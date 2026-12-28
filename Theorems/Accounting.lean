@@ -724,7 +724,8 @@ private theorem answers_true_rejects_saved_unknown_parts :
               Session.endingFields (if e = .saved 15 then .program .unknown else e))
             afterSave := by
   intro h
-  have same := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 (.saved 15) (.program .unknown) (by simp)
+  have same :=
+    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 (.saved 15) (.program .unknown) (by simp)
   cases same
 
 theorem answers_true_rejects_saved_unknown :
@@ -743,7 +744,7 @@ private theorem answers_true_rejects_silence_parts :
   intro h
   exact
     Session.outcomeFields_ne_nil (.exited 0)
-      ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 _))
+      ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 _))
 
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -889,7 +890,7 @@ theorem answers_true_rejects_looks_on :
           App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client) Session.impl
             afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 none none 0 (.recorded none)
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 none none 0 (.recorded none)
   revert k
   decide +kernel
 
@@ -899,7 +900,7 @@ theorem answers_true_rejects_visits_known :
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
             Session.impl afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 .typist (some [])
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2 .typist (some [])
   revert k
   decide +kernel
 
@@ -1225,7 +1226,7 @@ theorem answers_true_rejects_unsent_untold :
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUntold App.client)
             Session.impl afterSave := by
   intro h
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.2.2.1 "" 1
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 "" 1
   revert told
   decide +kernel
 
@@ -1235,8 +1236,16 @@ theorem answers_true_rejects_unsent_uncounted :
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUncounted App.client)
             Session.impl afterSave := by
   intro h
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.2.2.1 "" 1
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 "" 1
   revert told
   decide +kernel
+
+theorem answers_true_rejects_lost_is_done :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.lostIsDone App.client)
+            Session.impl afterSave := by
+  intro h
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 .lost) (by decide +kernel)
 
 end Linger

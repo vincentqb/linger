@@ -52,8 +52,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     often and as long from the look that first found it held, each only while no daemon
 #     holds the name (`heldWaits`); the final screen of a session a table did not see end, every
 #     10 ms while its ending daemon holds the name, for at most heldNameMs (45 s)
-#     (`finalScreen`), and how a session that an attach lost ended, as often and as long
-#     (`endedMeanwhile`); `wait`
+#     (`finalScreen`), and how a session that an attach lost ended, every askAgainMs (20 ms), as
+#     long, until whoever asked has left (`endedMeanwhile`); `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
 #     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
 #     holds, or whose daemon let the wait go (`Peer.excess`), every waitAgainMs (1 s), never past
@@ -66,10 +66,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     that did not end it, as at a name that a process holds and no daemon answers for or whose
 #     daemon let the look go, and waitAgainMs later once it told what it waits for.
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
-#     timeout: it wakes only for what the client sends, its leaving and, once, for the host's
-#     letting the attach in, for which what the client sent waits; and, once the client let
-#     it go, the relay of what it sent and then the host's end, each every 20 ms for at most endMs
-#     (10 s), after which its transport is stopped. A command's reads and writes of its host's
+#     timeout: it wakes only for what the client sends, its leaving, the controls `serve` hands it
+#     and, once, for the host's letting the attach in, for which what goes to the host waits; and,
+#     once the client let it go, the relay of what it sent and then the host's end, each every
+#     20 ms for at most endMs (10 s), after which its transport is stopped. A command's reads and
+#     writes of its host's
 #     `serve` wait as its talk's do, below, each answer it awaits until its method's
 #     `Serve.remote.answerMs` (`remoteWaitMs`, 5 min) from when it began to write the call, the
 #     handshake's among them and a bridge's, while awaiting the answer of a call that
@@ -87,13 +88,15 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     wakes only for the output, the `info` answers and the ending the daemon sends it, and once
 #     its watch closed, which the step that closes it, or the connection's ending, tells it on a
 #     pair of sockets of its own, as each of its waits for the daemon before it attached does
-#     (`leaving`, `heardFrom`); an
-#     attach, its daemon's connection, with no timeout, as a watch does, and, while `attachHold`
-#     bytes wait for its subscriber, the writer's sending them; a table, its attach's connection
-#     as an attach's and its mirror's as a watch's; each line's look at every attach's
-#     connection, whether its daemon hung up on it, which does not wait; and, once input ended
-#     while a control awaits its daemon's confirmation or its host's answer, at most
-#     replySilenceMs (10 s) for them, after which each still awaiting is answered that none came;
+#     (`leaving`, `heardFrom`), and a table's mirror as a watch; an attach and a table, as any
+#     client waits (`Client.run`), for its closing, told so too, and, on another pair, for the
+#     controls the step hands it and for its subscriber's reading on, a wake it takes with a look
+#     that does not wait (`Waker.take`); what is typed to one, as a send waits for its session's
+#     holder (`Client.typeOn`), and until the connection drained (`typist`); once input ended while
+#     a watch, an attach or a table is followed, at most replySilenceMs (10 s) for what they await,
+#     after which each control still awaiting is answered that no answer came and nothing waits for
+#     a program any more, and no longer than the connection takes to drain (`Machine.finish`); a
+#     look whether its client hung up, which does not wait (`hungUp`);
 #     and a line its output does not take at once, every 200 ms, with no deadline while its input
 #     is open, and once its input ended or hung up, for at most replySilenceMs (10 s) in which the
 #     output takes nothing (`emitBy`).
@@ -207,7 +210,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (45 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
-timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|^[[:space:]]+poll (#|fds )|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
+timers="$(code_grep '(IO[.]sleep [^[:space:]]|(←|<[|]) poll [^[:space:]]|^[[:space:]]+poll (#|fds )|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
@@ -219,7 +222,6 @@ Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: if ← nap deadline 10 then
-Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
@@ -230,11 +232,12 @@ Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: let revs ← poll #[ours, awaits] #[reads, POLLIN] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
+Linger/App/WorldCode/Serve.lean: let revents ← poll #[w.woken] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: if ← nap next sampleMs then
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd, woken] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
-Linger/App/WorldCode/Serve.lean: discard <| nap deadline silence
+Linger/App/WorldCode/Serve.lean: discard <| poll #[quit.woken] #[POLLIN] Linger.Session.Shell.Client.replySilenceMs
 Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[stop.woken] #[POLLIN] (Int32.ofNat left)
 Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
@@ -257,6 +260,7 @@ Linger/Session/WorldCode/Daemon/Hold.lean: else some (Linger.Session.Failures.na
 Linger/Session/WorldCode/Daemon/Hold.lean: revs ← poll fds evts (P.pollTimeout now deadlines)
 Linger/Session/WorldCode/Daemon/Loop.lean: revs ← poll fds evts (P.pollTimeout now deadlines)
 Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline step do
+Linger/Session/WorldCode/Daemon/Writers.lean: discard <| poll #[← bell] #[POLLIN] (Int32.ofNat (deadline - now))
 Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 0x7FFFFFFF left))
 Linger/Session/WorldCode/Migrate.lean: unless ← Os.Shell.nap deadline 10 do

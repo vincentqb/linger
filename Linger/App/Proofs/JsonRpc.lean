@@ -30,8 +30,7 @@ namespace Linger.App.Serve
 
 open ExactJSON.RPC (request)
 open ExactJSON (Value FromValue)
-variable {W : Session.Wire.Codec} {J : Json}
-  {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine W}
+variable {J : Json} {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine}
   {versionNumber : String} {C : Cli} {T : Target.Targets}
 
 /-- **`methods_read`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
@@ -56,12 +55,12 @@ theorem IsJsonRpc.serve_refuses_unread (h : IsJsonRpc J valueRead M versionNumbe
   h.2.2.2.1 evs read none
 
 /-- **`serve_responds`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
-at every state it holds, a line that opens no subscription and hands no control on to await its
-daemon's or its host's answer gets, once the requests it performs answered, the response JSON-RPC
-gives it with an answer for each of its calls, the results of those requests among them, in ticket
-order: each call's answer at its own place (`Line.answers`), of which there is one for each slot,
-one for each call (`Line.slots_length`), and a request performed for each ticket, so that each
-ticket's result is the answer of a call that performs (`Line.answers_sublist`). -/
+at every state it holds, a line that opens no subscription and hands no control to a session for it
+to answer gets, once the requests it performs answered, the response JSON-RPC gives it with an
+answer for each of its calls, the results of those requests among them, in ticket order: each
+call's answer at its own place (`Line.answers`), of which there is one for each slot, one for each
+call (`Line.slots_length`), and a request performed for each ticket, so that each ticket's result is
+the answer of a call that performs (`Line.answers_sublist`). -/
 theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (evs : List Event)
     (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows) (order : List Nat)
     (asks :
@@ -70,10 +69,8 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
           (M.step (reach M.init M.step evs) (.received read)).2)
     (forwards :
       ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.relay key (some asker) messages ∉
-            (M.step (reach M.init M.step evs) (.received read)).2 ∧
-          Effect.forward key (some asker) messages ∉
-            (M.step (reach M.init M.step evs) (.received read)).2)
+        Effect.forward key (some asker) messages ∉
+          (M.step (reach M.init M.step evs) (.received read)).2)
     (answering : order.Perm (tickets (M.step (reach M.init M.step evs) (.received read)).2)) :
     ∃ answers : List (Except ExactJSON.RPC.Error Value),
       answers.length = (Calls J.reader read).length ∧
@@ -146,7 +143,7 @@ theorem is_jsonrpc_holds :
         (responds_amid _ (waiting_reached evs) read results order amid asks forwards answering
               untouched).trans
           (responds_line _ read results order asks forwards answering).2⟩,
-      fun evs => negotiated _ (awaits_bounded evs), fun _ id asked fresh spoken named =>
+      fun evs => negotiated _, fun _ id asked fresh spoken named =>
       ⟨step_initialize _ id asked fresh spoken named,
         initialize_negotiates _ id asked fresh spoken named⟩,
       fun _ => step_initialized _, fun _ => step_answered_stream _⟩

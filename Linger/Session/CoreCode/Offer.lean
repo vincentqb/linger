@@ -10,12 +10,12 @@ public section
 
 /-! # Linger.Session.Offer — the command a resume offers
 
-What a save of a session's checkpoint holds of the command that runs in the session, to which client
-a resume offers it, and what that client types of it at the session's prompt, where it waits for
-Enter: one bundle, `Linger.Session.offer`, of the spec's `Offer.Offers`. A save looks at what is in
-the foreground as it runs, off the daemon's loop (`Resume.saver`), and the daemon types nothing: it
-offers the bytes of a paste to one client (`Wire.Msg.offer`), which types them as it types what its
-person does, unless they typed something first. -/
+What a save of a session's checkpoint holds of the command that runs in the session, and to which
+client a resume offers it, one bundle, `Linger.Session.offer`, of the spec's `Offer.Offers`. A save
+looks at what is in the foreground as it runs, off the daemon's loop (`Resume.saver`), and the
+daemon types nothing: it offers the bytes of a paste to one client (`Wire.Msg.offer`), which types
+them at the session's prompt as it types what its person does, unless they typed something first
+(`Offer.typed`), and there the line waits for Enter. -/
 
 namespace Linger.Session.Offer
 
@@ -207,6 +207,5 @@ namespace Linger.Session
 def offer : Offer.Offers Terminal.Vt.Vt where
   holds := Offer.holds
   next := fun v roster due => Offer.next (keyModes v.getModes) roster due
-  typed := Offer.typed
 
 end Linger.Session

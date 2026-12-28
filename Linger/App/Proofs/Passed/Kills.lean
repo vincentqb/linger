@@ -40,10 +40,10 @@ open ExactJSON (Value)
 
 section Told
 
-variable {S σ D : Type} {live : S → Prop} {feed : S → List UInt8 → S} {resize : S → Nat → Nat → S}
+variable {S σ : Type} {live : S → Prop} {feed : S → List UInt8 → S} {resize : S → Nat → Nat → S}
   {quiesce : S → S} {grid : S → Table.Grid} {history : Option S → S → Table.Edit}
   {clips : List (Option Terminal.Mediation.Clip) → Log (Option Terminal.Mediation.Clip)}
-  {watching : σ → Id → Option (Watch D)} {step' : σ → Event → σ × List Effect} {key : Id}
+  {watching : σ → Id → Option Watch} {step' : σ → Event → σ × List Effect} {key : Id}
 
 /-- An event that is no look at the table tells it as the events after it do. -/
 theorem Table.Told.unlooked {prev : Option S} {s : σ} {ev : Event} {evs : List Event}
@@ -104,8 +104,8 @@ end Told
 
 section Sent
 
-variable {S σ D : Type} {scrollback : S → List Terminal.Vt.Row} {pushes takes erases : S → Nat}
-  {runs : Terminal.Vt.Row → List Table.Span} {watching : σ → Id → Option (Watch D)}
+variable {S σ : Type} {scrollback : S → List Terminal.Vt.Row} {pushes takes erases : S → Nat}
+  {runs : Terminal.Vt.Row → List Table.Span} {watching : σ → Id → Option Watch}
   {step' : σ → Event → σ × List Effect} {key : Id} {prev : Option S} {pending : Table.Passed}
   {copy : List (Option (List Table.Span))} {read : List (Option (Option Terminal.Mediation.Clip))}
   {said : List (Option Terminal.Mediation.Clip)} {s : σ} {ev : Event} {evs : List Event}
@@ -175,8 +175,7 @@ end Sent
 /-- A line sends no frame of any table. -/
 theorem changed_received (s : State) (r : Except ExactJSON.ReadError Value) (key : Id) :
     Table.changed key (step s (.received r)).2 = [] :=
-  changed_quiet s _ key fun _ _ _ _ _ _ _ _ _ _ =>
-    ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
+  changed_quiet s _ key fun _ _ _ _ _ _ _ _ _ => ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
 
 /-- A clean handshake and `session/table` are lines. -/
 theorem prefix_lines : ∀ ev ∈ cleanHandshake ++ [tableLine], ∃ r, ev = .received r := by
@@ -217,7 +216,7 @@ theorem prefix_unlooked (key : Id) : ∀ ev ∈ cleanHandshake ++ [tableLine], e
 look. -/
 def tablingRec : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
-     watches := [(.integer 2, .tabling false none {})] } :
+     watches := [(.integer 2, .tabling false none)] } :
     StateRec)
 
 /-- The connection after its table's first look `look`, its turn queued. -/
@@ -225,7 +224,7 @@ def firstRec (look : Table.Look) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches :=
        [(.integer 2,
-           .table false 0 none look.grid (Table.Passed.join {} look.passed) {} (Link.fresh none))],
+           .table false 0 none look.grid (Table.Passed.join {} look.passed) (Link.fresh none))],
      queue := [.watch (.integer 2)] } :
     StateRec)
 
@@ -234,7 +233,7 @@ def toldRec (look : Table.Look) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches :=
        [(.integer 2,
-           .table false 1 (some look.grid) look.grid (Table.Passed.join {} look.passed).flushed {}
+           .table false 1 (some look.grid) look.grid (Table.Passed.join {} look.passed).flushed
              (Link.fresh none))] } :
     StateRec)
 
@@ -244,7 +243,7 @@ def secondRec (look look' : Table.Look) : State :=
      watches :=
        [(.integer 2,
            .table false 1 (some look.grid) look'.grid
-             ((Table.Passed.join {} look.passed).flushed.join look'.passed) {} (Link.fresh none))],
+             ((Table.Passed.join {} look.passed).flushed.join look'.passed) (Link.fresh none))],
      queue := [.watch (.integer 2)] } :
     StateRec)
 
@@ -692,9 +691,9 @@ theorem Table.Told.applies :
 
 section Remote
 
-variable {σ D : Type}
+variable {σ : Type}
   {tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg}
-  {watching : σ → Id → Option (Watch D)} {step' : σ → Event → σ × List Effect} {key : Id}
+  {watching : σ → Id → Option Watch} {step' : σ → Event → σ × List Effect} {key : Id}
   {held : Option Table.Grid} {pending : Table.Passed} {s : σ} {ev : Event} {evs : List Event}
   {frames : List Table.Frame}
 

@@ -58,6 +58,7 @@ def client : Client.Policy Terminal.Vt.Vt where
   send := Send.decide
   sendSays := Send.says
   waitingSays := Connect.says
+  attachFound := Attach.found
   unsentSays := Attach.says
   summaryMs := Patience.summaryMs
   startWaitMs := Patience.startWaitMs

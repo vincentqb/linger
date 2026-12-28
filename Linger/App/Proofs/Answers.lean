@@ -21,11 +21,10 @@ import all Linger.Session.Proofs.Session
 /-! # Answers are true
 
 `answers_true` states that what linger says of an ending, and of a send, is what happened, as
-`Linger.App.AnswersTrue`: how a dismissal's record and a wait read it, what a wait and a kill
-answer for every look, what a send answers of what it heard, what a visit does with a name's
-record and the fields an ending shows. The
-headlines it took the place of are derived here of any parts that meet it, and it is proved of
-linger's own. -/
+`Linger.App.AnswersTrue`: how a dismissal's record and a wait read it, what a wait and a kill answer
+for every look, what a send answers of what it heard, what an attach answers of why it ended, what a
+visit does with a name's record and the fields an ending shows. The headlines it took the place of
+are derived here of any parts that meet it, and it is proved of linger's own. -/
 
 public section
 
@@ -112,7 +111,7 @@ theorem AnswersTrue.endingFields_injective
     (h : AnswersTrue store I K outcomeFields endingFields afterSave) :
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
       ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ :=
-  ⟨h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1⟩
+  ⟨h.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1⟩
 
 end Linger.App
 
@@ -147,7 +146,8 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     AnswersTrue Session.store Import.impl client Session.outcomeFields Session.endingFields
       afterSave := by
   rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_killSays, client_send,
-    client_sendSays, client_waitingSays, client_unsentSays, client_visit, client_kept]
+    client_sendSays, client_waitingSays, client_attachFound, client_unsentSays, client_visit,
+    client_kept]
   exact
     ⟨fun deadline heldSince now pane => by
       rw [Import.impl_dismissal]
@@ -164,7 +164,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
       fun heard => ⟨Kill.kill_answers heard, fun _ => rfl⟩,
       ⟨Send.decide_answers.1, Send.decide_answers.2.1, Send.decide_answers.2.2.1,
         Send.decide_answers.2.2.2, fun _ _ _ => rfl⟩,
-      fun _ _ => rfl, fun _ _ => rfl, Session.endingFields_program, fun _ _ h =>
+      fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, Session.endingFields_program, fun _ _ h =>
       Session.endingFields_injective h, fun _ _ _ _ => rfl, fun _ _ => rfl⟩
 
 end Linger.App

@@ -242,7 +242,4 @@ namespace Linger.Session
 /-- The bundle's field is this definition: `offer.holds`. -/
 theorem offer_holds : offer.holds = Offer.holds := rfl
 
-/-- The bundle's field is this definition: `offer.typed`. -/
-theorem offer_typed : offer.typed = Offer.typed := rfl
-
 end Linger.Session

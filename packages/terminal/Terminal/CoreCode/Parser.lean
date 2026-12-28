@@ -2,6 +2,7 @@ module
 
 public import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Cut
+import Terminal.CoreSpec.Modes
 -- The parser reads a terminal's parser fields; it builds no terminal.
 import all Terminal.CoreCode.Vt
 
@@ -9,17 +10,31 @@ public section
 
 /-! # Terminal.Vt.Parser — the emulator's parser alone
 
-`Parser` holds the four fields of a terminal that its parser reads and writes, and `Parser.step`
-is `Vt.step` on them (`Vt.Parser.of_step`). -/
+`Parser` holds the fields of a terminal that its parser reads and writes, with the window title and
+the modes a key event is read under (`Modes.ofKeys`), which only sequences set, and `Parser.step` is
+`Vt.step` on them (`Vt.Parser.of_step`), so that whoever passes a terminal's output on can write the
+bytes of its keys without a screen of their own. -/
 
 namespace Terminal.Vt
 
-/-- A terminal's parser state between bytes, the UTF-8 character it holds and its window title. -/
+/-- What XTSAVE saved of the modes a key event is read under (`Modes.ofKeys`), every other slot as a
+terminal starts with it. -/
+private def Slots.ofKeys (s : Slots) : Slots where
+  appCursor := s.appCursor
+  bracketedPaste := s.bracketedPaste
+  x10 := s.x10
+  mouse := s.mouse
+  mouseEncoding := s.mouseEncoding
+
+/-- A terminal's parser state between bytes, the UTF-8 character it holds, its window title, and the
+modes a key event is read under with what XTSAVE saved of them. -/
 structure ParserRec where
   private pstate : PState := .ground
   private u8need : Nat := 0
   private u8acc : Nat := 0
   private title : String := ""
+  private modes : Modes := {}
+  private slots : Slots := {}
 
 /-- A terminal's parser, as the headline theorems name it: a definition over the sealed record
 `ParserRec`. -/
@@ -29,7 +44,8 @@ namespace Parser
 
 /-- The parser of the terminal `v`. -/
 def of (v : Vt) : Parser :=
-  { pstate := v.pstate, u8need := v.u8need, u8acc := v.u8acc, title := v.title }
+  { pstate := v.pstate, u8need := v.u8need, u8acc := v.u8acc, title := v.title,
+    modes := v.modes.ofKeys, slots := v.slots.ofKeys }
 
 /-- Whether `b` continues the character `p` holds, as `Vt.fits` reads it. -/
 private def fits (p : Parser) (b : UInt8) : Bool :=
@@ -133,6 +149,67 @@ private def stepEscInter (p : Parser) (i b : UInt8) : Parser :=
           if b ≥ 0x20 && b ≤ 0x2F then { p with pstate := .escInter 0 }
           else if b < 0x20 then p else { p with pstate := .escInter i }
 
+/-- `Vt.setMode` on the modes the parser keeps. -/
+private def setMode (p : Parser) (priv : Bool) (n : Nat) (on : Bool) : Parser :=
+  if priv then
+    match n with
+    | 1 => { p with modes := { p.modes with appCursor := on } }
+    | 9 => { p with modes := { p.modes with mouse := if on then 9 else 0 } }
+    | 1000 | 1002 | 1003 => { p with modes := { p.modes with mouse := if on then n else 0 } }
+    | 1001 => if on then p else { p with modes := { p.modes with mouse := 0 } }
+    | 1005 =>
+      { p with
+        modes := { p.modes with mouseEncoding := encodingAfter .utf8 on p.modes.mouseEncoding } }
+    | 1006 =>
+      { p with
+        modes := { p.modes with mouseEncoding := encodingAfter .sgr on p.modes.mouseEncoding } }
+    | 1015 =>
+      { p with
+        modes := { p.modes with mouseEncoding := encodingAfter .urxvt on p.modes.mouseEncoding } }
+    | 1016 =>
+      { p with
+        modes := { p.modes with mouseEncoding := encodingAfter .pixels on p.modes.mouseEncoding } }
+    | 2004 => { p with modes := { p.modes with bracketedPaste := on } }
+    | _ => p
+  else p
+
+/-- `Vt.saveMode` on what the parser keeps of the slots. -/
+private def saveMode (p : Parser) (n : Nat) : Parser :=
+  { p with slots := (Ref.saveSlot p.modes p.slots n).ofKeys }
+
+/-- `Vt.restoreMode` on the modes the parser keeps. -/
+private def restoreMode (p : Parser) (n : Nat) : Parser :=
+  match n with
+  | 1 => { p with modes := { p.modes with appCursor := p.slots.appCursor } }
+  | 9 => { p with modes := { p.modes with mouse := protocolOf p.slots.x10 } }
+  | 1000 | 1001 | 1002 | 1003 =>
+    { p with modes := { p.modes with mouse := protocolOf p.slots.mouse } }
+  | 1005 | 1006 | 1015 | 1016 =>
+    { p with modes := { p.modes with mouseEncoding := p.slots.mouseEncoding } }
+  | 2004 => { p with modes := { p.modes with bracketedPaste := p.slots.bracketedPaste } }
+  | _ => p
+
+/-- `Vt.csiDispatch` on the parser: SM and RM, and with `?` XTSAVE and XTRESTORE, change the modes
+and the slots it keeps, and no other final byte does. -/
+private def csiDispatch (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
+  if s.ignore || !s.takes final then p
+  else
+    match final with
+    | 0x68 => s.params.toList.foldl (fun q n => q.setMode (s.priv == 0x3F) n.1 true) p
+    | 0x6C => s.params.toList.foldl (fun q n => q.setMode (s.priv == 0x3F) n.1 false) p
+    | 0x72 => if s.priv == 0x3F then s.params.toList.foldl (fun q n => q.restoreMode n.1) p else p
+    | 0x73 => if s.priv == 0x3F then s.params.toList.foldl (fun q n => q.saveMode n.1) p else p
+    | _ => p
+
+/-- `Vt.csiFinish` on the parser. -/
+private def csiFinish (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
+  { p.csiDispatch s.close final with pstate := .ground }
+
+/-- `Vt.csiInterEnd` on the parser: DECSTR resets DECCKM. -/
+private def csiInterEnd (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
+  let p := { p with pstate := .ground }
+  if s.close.softResets final then { p with modes := { p.modes with appCursor := false } } else p
+
 /-- `Vt.stepCsi` on the parser. -/
 private def stepCsi (p : Parser) (s : CsiState) (b : UInt8) : Parser :=
   let b := fold b
@@ -155,7 +232,8 @@ private def stepCsi (p : Parser) (s : CsiState) (b : UInt8) : Parser :=
             else
               if b ≥ 0x20 && b ≤ 0x2F then { p with pstate := .csi (s.withInter b) }
               else
-                if b ≥ 0x40 && b ≤ 0x7E then { p with pstate := .ground }
+                if b ≥ 0x40 && b ≤ 0x7E then
+                  if s.inter != 0 then p.csiInterEnd s b else p.csiFinish s b
                 else
                   if b == 0x1B then { p with pstate := .esc }
                   else if b == 0x7F then p else if b < 0x20 then p else { p with pstate := .ground }
@@ -232,6 +310,10 @@ def atBoundary (p : Parser) : Bool := p.pstate == .ground && p.u8need == 0
 
 /-- The window title. -/
 def windowTitle (p : Parser) : String := p.title
+
+/-- The modes a key event is read under (`Modes.ofKeys`), every other as a terminal starts with
+it. -/
+def keyModes (p : Parser) : Modes := p.modes
 
 end Parser
 

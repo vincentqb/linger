@@ -100,14 +100,6 @@ bytes and a longer one as overlong. -/
 private def Reader.feed (cap : Nat) (r : Reader) (bytes : ByteArray) : Reader × Array HostLine :=
   Reader.feedAt cap bytes r 0 0 #[]
 
-/-- **Whether a message an attach client sends is a control `serve`'s step forwarded**, which the
-bridge of `serve`'s attach or table writes as the step forwarded it (`Remote.forwarded`), taking the
-oldest kind the step gave of what it forwarded (`Linger.App.Remote.Asks`): a key, a size or key
-events; any other message is the client's own. -/
-def Remote.isControl : Session.Wire.Msg → Bool
-  | .input _ | .resize .. | .keys _ => true
-  | _ => false
-
 /-- Whether a control a bridge forwards carries keys, whose answer a host's `serve` before
 `Serve.Remote.keyCountBuild` gives whatever its session's daemon dropped
 (`Serve.Remote.keysUncounted`): a key or key events. -/

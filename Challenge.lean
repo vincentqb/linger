@@ -53,7 +53,9 @@ def Linger.App.Serve.json : Serve.Json := sorry
 
 def Linger.Session.wire : Wire.Codec := sorry
 
-def Linger.App.Serve.impl : Serve.Machine Session.wire := sorry
+def Linger.App.Serve.impl : Serve.Machine := sorry
+
+def Linger.App.Serve.here : Serve.Here := sorry
 
 def Linger.App.Serve.screen : Serve.Screener Vt.Vt := sorry
 
@@ -2154,13 +2156,6 @@ theorem subscriptions_exact_rejects_unpainted :
   sorry
 
 @[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_unframed :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
-        (App.Serve.Screener.unframed App.Serve.screen) App.Serve.remote App.Serve.peer
-        Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_done_anyway :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json
         (App.Cli.doneAnyway App.cli) App.Serve.screen App.Serve.remote App.Serve.peer
@@ -2275,13 +2270,6 @@ theorem subscriptions_exact_rejects_hasty :
   sorry
 
 @[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_written :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.written App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_early :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.early App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
@@ -2289,23 +2277,16 @@ theorem subscriptions_exact_rejects_early :
   sorry
 
 @[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_drops_confirmed :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.dropsConfirmed App.Serve.impl App.Serve.json.result) App.Serve.json
-        App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_keyless_dropped :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keylessDropped App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_agreeable :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.agreeable App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_oldest_answered :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.oldestAnswered App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   sorry
 
 @[kills subscriptions_exact]
@@ -2633,18 +2614,6 @@ theorem subscriptions_exact_rejects_kept_unopened_end :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.keepsOn .ending .attaching App.Serve.impl) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_framing_ignored :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.framingIgnored App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_silent_reads :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.silentReads App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   sorry
 
 @[kills subscriptions_exact]
@@ -2977,20 +2946,6 @@ theorem subscriptions_exact_rejects_tabling_flushed :
   sorry
 
 @[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_tabling_read_answers :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.answersOn .read .tabling App.Serve.impl App.Serve.json.result)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_kept_tabling_read :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.keepsOn .read .tabling App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_parted_look :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.partedLook App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
@@ -3035,33 +2990,6 @@ theorem subscriptions_exact_rejects_table_sent :
 theorem subscriptions_exact_rejects_kept_table_look :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.keepsOn .look .table App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_break_unsettled :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.breakUnsettled App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_table_framing_ignored :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.tableFramingIgnored App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_muted_table_read :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.mutesOn .read .table App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_kept_table_read :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.keepsOn .read .table App.Serve.impl) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   sorry
 
@@ -3561,6 +3489,14 @@ theorem subscriptions_exact_rejects_unrecorded :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_ends_done :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.endsDone (App.Serve.Result.of App.cli.answer App.cli.code .done {}).json
+          App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_ends_refused :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.endsRefused
@@ -3620,6 +3556,39 @@ theorem subscriptions_exact_rejects_keyless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.keyless App.Serve.peer)
         Session.impl := by
+  sorry
+
+theorem controls_here :
+    App.Serve.Here.TypesAlike App.Serve.here App.client (App.Serve.json.result .done {}) := by sorry
+
+@[kills controls_here]
+theorem controls_here_rejects_mute :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.mute App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := by
+  sorry
+
+@[kills controls_here]
+theorem controls_here_rejects_fresh_keys :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.freshKeys App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := by
+  sorry
+
+@[kills controls_here]
+theorem controls_here_rejects_unasked :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.unasked App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := by
+  sorry
+
+@[kills controls_here]
+theorem controls_here_rejects_agrees :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.agrees App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := by
+  sorry
+
+@[kills controls_here]
+theorem controls_here_rejects_wordless :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.wordless App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := by
   sorry
 
 theorem history_resumes : App.Serve.Resumes.of Terminal.ops App.Serve.screen := by sorry
@@ -5733,6 +5702,14 @@ theorem answers_true_rejects_unsent_uncounted :
             Session.impl afterSave := by
   sorry
 
+@[kills answers_true]
+theorem answers_true_rejects_lost_is_done :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.lostIsDone App.client)
+            Session.impl afterSave := by
+  sorry
+
 theorem starts_once : App.StartsOnce App.client := by sorry
 
 @[kills starts_once]
@@ -7020,10 +6997,6 @@ theorem command_offered_rejects_repeated :
 @[kills command_offered]
 theorem command_offered_rejects_late :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.lingers Session.offer) := by sorry
-
-@[kills command_offered]
-theorem command_offered_rejects_overtyped :
-    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.overtypes Session.offer) := by sorry
 
 theorem unloaded_told : App.UnloadedTold App.client := by sorry
 

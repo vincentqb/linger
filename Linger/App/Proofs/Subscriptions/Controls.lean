@@ -13,15 +13,13 @@ import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Subscriptions.Tables
 import all Linger.App.Proofs.Table
-import all Linger.Session.CoreCode.Wire
-import all Linger.Session.Proofs.Wire
 
 /-! # Subscriptions are exact: what a connection gets wrong of its controls
 
 The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
 with one way it steps an attach's or a table's controls made wrong (`Machine`): their keys and
-sizes, the parting of their connection, their host's answers, and the requests that open a watch of
-a host's session. Each holds of a state linger's connection reaches from a clean handshake,
+sizes, their parting from their session, its answers, and the requests that open a watch of a host's
+session. Each holds of a state linger's connection reaches from a clean handshake,
 `session/attach` or `session/table` and what followed it, which the wrong connection reaches too,
 and of the event its kill gives. -/
 
@@ -69,13 +67,9 @@ theorem cleanHandshake_avoids (o : Watch.Occasion) :
 theorem tableLine_isOn (o : Watch.Occasion) : Event.isOn o tableLine = false :=
   isOn_request o (request?_request (.integer 2) "session/table" _) (by simp) (by simp)
 
-/-- `session/attach` of a host's session is the occasion of no watch. -/
-theorem farAttachLine_isOn (o : Watch.Occasion) : Event.isOn o farAttachLine = false :=
+/-- `session/attach` is the occasion of no watch. -/
+theorem attachLine_isOn (o : Watch.Occasion) : Event.isOn o attachLine = false :=
   isOn_request o (request?_request (.integer 2) "session/attach" _) (by simp) (by simp)
-
-/-- A size of 1 by 1 is one `serve` takes. -/
-theorem sizable_one : Sizable 1 1 := by
-  unfold Sizable; decide
 
 /-- A size of 0 by 1 is past what `serve` takes. -/
 theorem unsizable_zero : ¬Sizable 0 1 := by
@@ -141,154 +135,12 @@ theorem hostless_attaching (s : State) :
   simp only [hostless, request?_request, Watch.Opener.method, ↓reduceIte, hostlessParams_ah]
   rfl
 
-/-! ## What linger's connection reaches -/
-
-/-- linger's connection after a clean handshake with the table `2` of the session `a` open on
-`blankGrid`, its subscriber told no grid, the table's turn queued, and its link awaiting its
-daemon's confirmation of the controls `near`. -/
-def tableAwaiting (near : Near) : StateRec :=
-  { stage := .ready protocolVersion, clientName := "leanvim",
-    watches := [(.integer 2, .table false 0 none blankGrid {} {} (.near near))],
-    queue := [.watch (.integer 2)] }
-
-/-- **A size of the table `2` that its link has room for goes to its daemon**, the link awaiting
-its confirmation (`Near.took`). -/
-theorem step_tableAwaiting (near : Near) (room : (near.fenced ++ near.waiting).length < awaitCap) :
-    (step (tableAwaiting near) (sizing (.integer 3) (.integer 2) 1 1)).1 =
-      tableAwaiting (near.took (.integer 3) false) := by
-  have frames : sizeFrames 1 1 = .ok [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] :=
-    sizeFrames_sizable sizable_one
-  have conversed :
-    converse (tableAwaiting near) (some (some (.integer 3))) (.integer 2) false (sizeFrames 1 1) =
-      (tableAwaiting (near.took (.integer 3) false),
-        [.relay (.integer 2) (some (.integer 3))
-            ([.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ++ near.fence)],
-        .stream) := by
-    rw [frames,
-      converse_local (tableAwaiting near) (some (some (.integer 3))) (.integer 2)
-        [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]
-        (.table false 0 none blankGrid {} {} (.near near)) near
-        (by simp [State.watching, tableAwaiting]) rfl rfl]
-    dsimp only [fence]
-    rw [ite_eq_right (List.cons_ne_nil _ _), ite_eq_left room]
-    rfl
-  rw [step_sizing_streams _ protocolVersion rfl _ _ 1 1 _ _ conversed]
-
-/-- **Sizes of the table `2` that its link has room for each go to its daemon**: once one is in
-flight, each later one waits behind it. -/
-theorem reach_tableAwaiting (j k : Nat) (room : j + k < awaitCap) :
-    reach
-        (tableAwaiting
-          { fenced := [{ asker := .integer 3, keys := false }],
-            waiting := List.replicate j { asker := .integer 3, keys := false } })
-        step (List.replicate k (sizing (.integer 3) (.integer 2) 1 1)) =
-      tableAwaiting
-        { fenced := [{ asker := .integer 3, keys := false }],
-          waiting := List.replicate (j + k) { asker := .integer 3, keys := false } } := by
-  induction k generalizing j with
-  | zero => rfl
-  | succ k ih =>
-    rw [List.replicate_succ]
-    show reach (step (tableAwaiting _) (sizing (.integer 3) (.integer 2) 1 1)).1 step _ = _
-    rw [step_tableAwaiting _
-        (by
-          simp only [List.length_append, List.length_singleton, List.length_replicate]
-          omega)]
-    have took :
-      ({ fenced := [{ asker := .integer 3, keys := false }],
-         waiting := List.replicate j { asker := .integer 3, keys := false } } :
-              Near).took
-          (.integer 3) false =
-        { fenced := [{ asker := .integer 3, keys := false }],
-          waiting := List.replicate (j + 1) { asker := .integer 3, keys := false } } := by
-      simp [Near.took, List.replicate_succ']
-    rw [took, ih (j + 1) (by omega), show j + 1 + k = j + (k + 1) by omega]
-
-/-- The controls the table `2`'s link awaits once it took as many as it takes, `awaitCap`, each the
-request `3`'s: the first fenced and the rest waiting. -/
-def fullNear : Near :=
-  { fenced := [{ asker := .integer 3, keys := false }],
-    waiting := List.replicate 63 { asker := .integer 3, keys := false } }
-
-/-- **A table's link that awaits as many controls as it takes**: after `awaitCap` sizes of the
-table `2`, its daemon has yet to confirm every one (`fullNear`). -/
-theorem reach_tableFull :
-    reach State.init step
-        (cleanHandshake ++
-          [tableLine, .tabled (.integer 2) { grid := blankGrid },
-            sizing (.integer 3) (.integer 2) 1 1] ++
-          List.replicate 63 (sizing (.integer 3) (.integer 2) 1 1)) =
-      tableAwaiting fullNear := by
-  rw [reach_append, reach_fenced]
-  exact reach_tableAwaiting 0 63 (by decide)
-
-/-- linger's connection after a clean handshake with the writable attach `2` of the session `a` of
-the host `host` open, having shown nothing, its bridge awaiting its host's answers of the controls
-`awaiting`. -/
-def streamAwaiting (host : String) (awaiting : List Awaiting) : StateRec :=
-  { stage := .ready protocolVersion, clientName := "leanvim",
-    watches := [(.integer 2, .stream false {} [] (.far { host, awaiting }))],
-    queue := [.watch (.integer 2)] }
-
-/-- **A size of the attach `2` that its bridge has room for is forwarded to its host**, the bridge
-awaiting the one request it became. -/
-theorem step_streamAwaiting (host : String) (awaiting : List Awaiting)
-    (room : (awaiting.map (·.owed)).sum + 1 ≤ awaitCap) :
-    (step (streamAwaiting host awaiting) (sizing (.integer 3) (.integer 2) 1 1)).1 =
-      streamAwaiting host (awaiting ++ [{ asker := .integer 3, owed := 1 }]) := by
-  have frames : sizeFrames 1 1 = .ok [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] :=
-    sizeFrames_sizable sizable_one
-  have conversed :
-    converse (streamAwaiting host awaiting) (some (some (.integer 3))) (.integer 2) false
-        (sizeFrames 1 1) =
-      (streamAwaiting host (awaiting ++ [{ asker := .integer 3, owed := 1 }]),
-        [.forward (.integer 2) (some (.integer 3)) [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]],
-        .stream) := by
-    rw [frames,
-      converse_far (streamAwaiting host awaiting) (some (some (.integer 3))) (.integer 2)
-        [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]
-        (.stream false {} [] (.far { host, awaiting })) { host, awaiting }
-        (by simp [State.watching, streamAwaiting]) rfl rfl]
-    dsimp only [forward]
-    rw [ite_eq_right (List.cons_ne_nil _ _), ite_eq_left (by simpa using room)]
-    rfl
-  rw [step_sizing_streams _ protocolVersion rfl _ _ 1 1 _ _ conversed]
-
-/-- **Sizes of the attach `2` that its bridge has room for are each forwarded**, the bridge
-awaiting the one request each became. -/
-theorem reach_streamAwaiting (host : String) (j k : Nat) (room : j + k ≤ awaitCap) :
-    reach (streamAwaiting host (List.replicate j { asker := .integer 3, owed := 1 })) step
-        (List.replicate k (sizing (.integer 3) (.integer 2) 1 1)) =
-      streamAwaiting host (List.replicate (j + k) { asker := .integer 3, owed := 1 }) := by
-  induction k generalizing j with
-  | zero => rfl
-  | succ k ih =>
-    rw [List.replicate_succ]
-    show reach (step (streamAwaiting _ _) (sizing (.integer 3) (.integer 2) 1 1)).1 step _ = _
-    rw [step_streamAwaiting _ _ (by simpa using (by omega : j + 1 ≤ awaitCap))]
-    rw [← List.replicate_succ', ih (j + 1) (by omega), show j + 1 + k = j + (k + 1) by omega]
-
-/-- The bridge of the attach `2` of the session `a` of the host `host` once it awaits as many
-requests as it takes, `awaitCap`, each the one of a size of the request `3`. -/
-def fullFar (host : String) : Far :=
-  { host, awaiting := List.replicate 64 { asker := .integer 3, owed := 1 } }
-
-/-- **A bridge that awaits as many requests as it takes**: after `awaitCap` sizes of the attach `2`
-of a host's session, its host has yet to answer every one (`fullFar`). -/
-theorem reach_streamFull (host : String) (named : targetHost "a@h" = some host) :
-    reach State.init step
-        (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}] ++
-          List.replicate 64 (sizing (.integer 3) (.integer 2) 1 1)) =
-      streamAwaiting host (fullFar host).awaiting := by
-  rw [reach_append, reach_farStream host named]
-  exact reach_streamAwaiting host 0 64 (by decide)
-
 /-! ## A detach that ends nothing -/
 
 /-- `detachKept` steps a request alone of a call that is no `session/detach` of a subscription as
 the step it wraps does. -/
-theorem detachKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+theorem detachKept_asked {σ : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
     (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -306,8 +158,8 @@ theorem detachKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method)
   | _ => rfl
 
 /-- `detachKept` steps a notification as the step it wraps does. -/
-theorem detachKept_notified {σ D : Type} (reader : ExactJSON.FromValue Method)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+theorem detachKept_notified {σ : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
     (method : String) (params : Value)
     (asked : ExactJSON.RPC.request? v = some (none, method, params)) :
     detachKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
@@ -316,7 +168,7 @@ theorem detachKept_notified {σ D : Type} (reader : ExactJSON.FromValue Method)
 /-- **`detachKept` reaches over a clean handshake and `session/attach` the state the step it wraps
 reaches.** -/
 theorem detachKept_attach :
-    reach State.init (detachKept (D := Session.wire.D) Method.reader State.watching step)
+    reach State.init (detachKept Method.reader State.watching step)
         (cleanHandshake ++ [attachLine]) =
       reach State.init step (cleanHandshake ++ [attachLine]) := by
   have read :
@@ -337,7 +189,7 @@ theorem detachKept_attach :
         (detachKept_asked _ _ _ s _ _ _ _ _ (request?_request _ _ _) read fun _ e => by cases e)
 
 /-- **`detachKept` keeps the state on `session/detach` of the subscription of a watch held.** -/
-theorem detachKept_held {σ D : Type} (watching : σ → Id → Option (Watch D))
+theorem detachKept_held {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (n key : Id) (held : (watching s key).isSome) :
     (detachKept Method.reader watching step s (detaching n key)).1 = s := by
   simp only [detaching, detachKept, (detaching_line n key).1, (detaching_line n key).2, held,
@@ -347,8 +199,8 @@ theorem detachKept_held {σ D : Type} (watching : σ → Id → Option (Watch D)
 
 /-- `unsubscribeKept` steps a request alone of a call that is no `sessions/unsubscribe` as the step
 it wraps does. -/
-theorem unsubscribeKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+theorem unsubscribeKept_asked {σ : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
     (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -360,8 +212,8 @@ theorem unsubscribeKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method
   | _ => rfl
 
 /-- `unsubscribeKept` steps a notification as the step it wraps does. -/
-theorem unsubscribeKept_notified {σ D : Type} (reader : ExactJSON.FromValue Method)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+theorem unsubscribeKept_notified {σ : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
     (method : String) (params : Value)
     (asked : ExactJSON.RPC.request? v = some (none, method, params)) :
     unsubscribeKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
@@ -370,7 +222,7 @@ theorem unsubscribeKept_notified {σ D : Type} (reader : ExactJSON.FromValue Met
 /-- **`unsubscribeKept` reaches over a clean handshake and `session/attach` the state the step it
 wraps reaches.** -/
 theorem unsubscribeKept_attach :
-    reach State.init (unsubscribeKept (D := Session.wire.D) Method.reader State.watching step)
+    reach State.init (unsubscribeKept Method.reader State.watching step)
         (cleanHandshake ++ [attachLine]) =
       reach State.init step (cleanHandshake ++ [attachLine]) := by
   have read :
@@ -392,7 +244,7 @@ theorem unsubscribeKept_attach :
           cases e)
 
 /-- **`unsubscribeKept` keeps the state on `sessions/unsubscribe` of a watch held.** -/
-theorem unsubscribeKept_held {σ D : Type} (watching : σ → Id → Option (Watch D))
+theorem unsubscribeKept_held {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (n key : Id) (held : (watching s key).isSome) :
     (unsubscribeKept Method.reader watching step s (unsubscribingFrom n key)).1 = s := by
   simp only [unsubscribingFrom, unsubscribeKept, (unsubscribing_line n key).1,
@@ -455,53 +307,47 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {fields : Linger.Session.Ending → List (String × String)}
 
 /-- **An open table's keys that keep the state it had** leave its link awaiting nothing, where it
-should await its daemon's confirmation of them. -/
+should await its session's answer to them. -/
 theorem SubscriptionsExact.rejects_keepsOn_input_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .input .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .input .table State.watching step) (g :=
-      step) _ (Event.isOn .input) (keepsOn_off .input .table State.watching step) _
+  rw [reach_avoiding (f := keepsOn .input .table State.watching step) (g := step) _
+      (Event.isOn .input) (keepsOn_off .input .table State.watching step) _
       (by
         simp only [List.all_append, cleanHandshake_avoids, List.all_cons, List.all_nil,
           tableLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
         rfl),
     reach_tabled] at held
-  obtain ⟨chunks, flat, fenced⟩ :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (Base64.encode [97]) [97] 1 1
-              (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
+  obtain ⟨chunks, flat, one, forwards, -⟩ :=
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3)
+              (Base64.encode [97]) [97] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
           (Base64.decode_encode [97])).1
-      (.table false 0 none blankGrid {} {} (.near {})) {} rfl rfl rfl
-  have kept := (fenced.2.1 (inputs_ne_nil flat) (by decide)).2
-  simp [keepsOn, occasion?_typing, State.watching, Watch.kind, Watch.withLink, Near.took,
-    Session.wire] at kept
+      (.table false 0 none blankGrid {} {}) {} rfl rfl rfl
+  have kept :=
+    (forwards.2.1 (inputs_ne_nil flat) (by simpa using Nat.le_trans (one rfl) (by decide))).2
+  simp [keepsOn, occasion?_typing, State.watching, Watch.kind, Watch.withLink] at kept
 
-/-- **The keys of an attach of a host's session that send nothing** are neither forwarded nor
-refused. -/
+/-- **An open attach's keys that send nothing** are neither handed to its session nor refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_input_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .input .stream impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  obtain ⟨host, named⟩ := targetHost_ah
-  have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .input .stream State.watching step) (g :=
-      step) _ (mutesOn_state .input .stream State.watching step) _,
-    reach_farStream host named] at held
-  obtain ⟨chunks, flat, forwards⟩ :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (Base64.encode [97]) [97] 1 1
-              (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
-          (Base64.decode_encode [97])).2.1
-      (.stream false {} [] (.far { host })) { host } rfl rfl rfl
-  by_cases room :
-    (({ host } : Far).awaiting.map (·.owed)).sum + (chunks.map Session.Wire.Msg.input).length ≤
-      awaitCap
-  · have sent := (forwards.2.1 (inputs_ne_nil flat) room).1
-    simp [mutesOn, occasion?_typing, State.watching, Watch.kind, Session.wire] at sent
-  · have sent := forwards.2.2 (inputs_ne_nil flat) (Nat.lt_of_not_ge room)
-    simp [mutesOn, occasion?_typing, State.watching, Watch.kind, Session.wire] at sent
+  rw [reach_states (f := mutesOn .input .stream State.watching step) (g := step) _
+      (mutesOn_state .input .stream State.watching step) _,
+    reach_stream] at held
+  obtain ⟨chunks, flat, one, forwards, -⟩ :=
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3)
+              (Base64.encode [97]) [97] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
+          (Base64.decode_encode [97])).1
+      (.stream false [] {}) {} rfl rfl rfl
+  have sent :=
+    (forwards.2.1 (inputs_ne_nil flat) (by simpa using Nat.le_trans (one rfl) (by decide))).1
+  simp [mutesOn, occasion?_typing, State.watching, Watch.kind] at sent
 
 /-- **Keys of an attach not opened yet that send nothing** are not refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_input_attaching :
@@ -511,114 +357,99 @@ theorem SubscriptionsExact.rejects_mutesOn_input_attaching :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .input .attaching State.watching step) (g :=
-      step) _ (mutesOn_state .input .attaching State.watching step) _,
+  rw [reach_states (f := mutesOn .input .attaching State.watching step) (g := step) _
+      (mutesOn_state .input .attaching State.watching step) _,
     reach_attach] at held
   have refused :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-              ⟨"", none⟩ ⟨none, "", none⟩).1
-          (by simp [Base64.decode])).2.2.2
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+              (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
+          (by simp [Base64.decode])).2.2
       rfl
-  simp [mutesOn, occasion?_typing, State.watching, Watch.kind, Session.wire] at refused
+  simp [mutesOn, occasion?_typing, State.watching, Watch.kind] at refused
 
 /-- **An open table's size that keeps the state it had** leaves its link awaiting nothing, where it
-should await its daemon's confirmation of it. -/
+should await its session's answer to it. -/
 theorem SubscriptionsExact.rejects_keepsOn_resize_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .resize .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .resize .table State.watching step) (g :=
-      step) _ (Event.isOn .resize) (keepsOn_off .resize .table State.watching step) _
+  rw [reach_avoiding (f := keepsOn .resize .table State.watching step) (g := step) _
+      (Event.isOn .resize) (keepsOn_off .resize .table State.watching step) _
       (by
         simp only [List.all_append, cleanHandshake_avoids, List.all_cons, List.all_nil,
           tableLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
         rfl),
     reach_tabled] at held
   have kept :=
-    (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-                    ⟨"", none⟩ ⟨none, "", none⟩).2.1
+    (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+                    (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
                 sizable_one).1
-            (.table false 0 none blankGrid {} {} (.near {})) {} rfl rfl rfl).1
+            (.table false 0 none blankGrid {} {}) {} rfl rfl rfl).1.1
         (List.cons_ne_nil _ _) (by decide)).2
-  simp [keepsOn, occasion?_sizing, State.watching, Watch.kind, Watch.withLink, Near.took,
-    Session.wire] at kept
+  simp [keepsOn, occasion?_sizing, State.watching, Watch.kind, Watch.withLink] at kept
 
-/-- **An open table's size past the controls its link takes that sends nothing** is not
-refused. -/
+/-- **An open table's size that sends nothing** is not handed to its session. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .resize .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held :=
-    h.2.2.1
-      (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) { grid := blankGrid },
-          sizing (.integer 3) (.integer 2) 1 1] ++
-        List.replicate 63 (sizing (.integer 3) (.integer 2) 1 1))
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .resize .table State.watching step) (g :=
-      step) _ (mutesOn_state .resize .table State.watching step) _,
-    reach_tableFull] at held
-  have refused :=
-    ((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-                  ⟨"", none⟩ ⟨none, "", none⟩).2.1
-              sizable_one).1
-          (.table false 0 none blankGrid {} {} (.near fullNear)) fullNear rfl rfl rfl).2
-      (List.cons_ne_nil _ _) (by simp [fullNear, awaitCap])
-  simp [mutesOn, occasion?_sizing, State.watching, tableAwaiting, Watch.kind,
-    Session.wire] at refused
+  rw [reach_states (f := mutesOn .resize .table State.watching step) (g := step) _
+      (mutesOn_state .resize .table State.watching step) _,
+    reach_tabled] at held
+  have sent :=
+    (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+                    (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+                sizable_one).1
+            (.table false 0 none blankGrid {} {}) {} rfl rfl rfl).1.1
+        (List.cons_ne_nil _ _) (by decide)).1
+  simp [mutesOn, occasion?_sizing, State.watching, Watch.kind] at sent
 
-/-- **The size of an attach of a host's session that keeps the state it had** leaves its bridge
-awaiting nothing, where it should await its host's answer. -/
+/-- **An open attach's size that keeps the state it had** leaves its link awaiting nothing, where
+it should await its session's answer to it. -/
 theorem SubscriptionsExact.rejects_keepsOn_resize_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .resize .stream impl) json C Sc R colCount utf8s trim P
         fields := by
   intro h
-  obtain ⟨host, named⟩ := targetHost_ah
-  have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .resize .stream State.watching step) (g :=
-      step) _ (Event.isOn .resize) (keepsOn_off .resize .stream State.watching step) _
+  rw [reach_avoiding (f := keepsOn .resize .stream State.watching step) (g := step) _
+      (Event.isOn .resize) (keepsOn_off .resize .stream State.watching step) _
       (by
         simp only [List.all_append, cleanHandshake_avoids, List.all_cons, List.all_nil,
-          farAttachLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
+          attachLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
         rfl),
-    reach_farStream host named] at held
+    reach_stream] at held
   have kept :=
-    (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-                    ⟨"", none⟩ ⟨none, "", none⟩).2.1
-                sizable_one).2.1
-            (.stream false {} [] (.far { host })) { host } rfl rfl rfl).1
-        (List.cons_ne_nil _ _) (by simp [awaitCap])).2
-  simp [keepsOn, occasion?_sizing, State.watching, Watch.kind, Watch.withLink, Session.wire] at kept
+    (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+                    (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+                sizable_one).1
+            (.stream false [] {}) {} rfl rfl rfl).1.1
+        (List.cons_ne_nil _ _) (by decide)).2
+  simp [keepsOn, occasion?_sizing, State.watching, Watch.kind, Watch.withLink] at kept
 
-/-- **A size of an attach of a host's session past the requests its bridge takes that sends
-nothing** is not refused. -/
+/-- **An open attach's size that sends nothing** is not handed to its session. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .resize .stream impl) json C Sc R colCount utf8s trim P
         fields := by
   intro h
-  obtain ⟨host, named⟩ := targetHost_ah
-  have held :=
-    h.2.2.1
-      (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}] ++
-        List.replicate 64 (sizing (.integer 3) (.integer 2) 1 1))
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .resize .stream State.watching step) (g :=
-      step) _ (mutesOn_state .resize .stream State.watching step) _,
-    reach_streamFull host named] at held
-  have refused :=
-    ((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-                  ⟨"", none⟩ ⟨none, "", none⟩).2.1
-              sizable_one).2.1
-          (.stream false {} [] (.far (fullFar host))) (fullFar host) rfl rfl rfl).2
-      (List.cons_ne_nil _ _) (by simp [fullFar, awaitCap])
-  simp [mutesOn, occasion?_sizing, State.watching, streamAwaiting, Watch.kind,
-    Session.wire] at refused
+  rw [reach_states (f := mutesOn .resize .stream State.watching step) (g := step) _
+      (mutesOn_state .resize .stream State.watching step) _,
+    reach_stream] at held
+  have sent :=
+    (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+                    (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+                sizable_one).1
+            (.stream false [] {}) {} rfl rfl rfl).1.1
+        (List.cons_ne_nil _ _) (by decide)).1
+  simp [mutesOn, occasion?_sizing, State.watching, Watch.kind] at sent
 
 /-- **A read-only attach's size that also answers the attach's request** sends more than its
 refusal. -/
@@ -627,19 +458,18 @@ theorem SubscriptionsExact.rejects_answersOn_resize_stream :
         rowText (Machine.answersOn .resize .stream impl json.result) json C Sc R colCount utf8s trim
         P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []])
   simp only [Machine.answersOn, impl] at held
-  rw [reach_states (f :=
-      answersOn (D := Session.wire.D) .resize .stream State.watching json.result step) (g := step) _
+  rw [reach_states (f := answersOn .resize .stream State.watching json.result step) (g := step) _
       (answersOn_state .resize .stream State.watching json.result step) _,
     reach_readOnlyStream] at held
   have refused :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-              ⟨"", none⟩ ⟨none, "", none⟩).2.1
-          sizable_one).2.2.1
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+              (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+          sizable_one).2.1
       rfl
   have last := congrArg List.getLast? refused
-  simp [answersOn, occasion?_sizing, State.watching, Watch.kind, Session.wire] at last
+  simp [answersOn, occasion?_sizing, State.watching, Watch.kind] at last
 
 /-- **A size of an attach not opened yet that sends nothing** is not refused. -/
 theorem SubscriptionsExact.rejects_mutesOn_resize_attaching :
@@ -649,15 +479,15 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_attaching :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .resize .attaching State.watching step) (g :=
-      step) _ (mutesOn_state .resize .attaching State.watching step) _,
+  rw [reach_states (f := mutesOn .resize .attaching State.watching step) (g := step) _
+      (mutesOn_state .resize .attaching State.watching step) _,
     reach_attach] at held
   have refused :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-              ⟨"", none⟩ ⟨none, "", none⟩).2.1
-          sizable_one).2.2.2
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+              (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+          sizable_one).2.2
       rfl
-  simp [mutesOn, occasion?_sizing, State.watching, Watch.kind, Session.wire] at refused
+  simp [mutesOn, occasion?_sizing, State.watching, Watch.kind] at refused
 
 /-- **A size past what `serve` takes, of a table not answered yet, that sends nothing** is not
 refused. -/
@@ -668,14 +498,14 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .resize .tabling State.watching step) (g :=
-      step) _ (mutesOn_state .resize .tabling State.watching step) _,
+  rw [reach_states (f := mutesOn .resize .tabling State.watching step) (g := step) _
+      (mutesOn_state .resize .tabling State.watching step) _,
     reach_tabling] at held
   have refused :=
-    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 0 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "", none⟩).2.2.1
+    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 0 1
+          (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.1
       unsizable_zero
-  simp [mutesOn, occasion?_sizing, State.watching, Watch.kind, Session.wire] at refused
+  simp [mutesOn, occasion?_sizing, State.watching, Watch.kind] at refused
 
 /-- **An attach's parting that sends nothing** answers no control its link awaits. -/
 theorem SubscriptionsExact.rejects_mutesOn_parting_stream :
@@ -685,38 +515,36 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_stream :
   intro h
   have held :=
     h.2.2.1
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
+      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .parting .stream State.watching step) (g :=
-      step) _ (mutesOn_state .parting .stream State.watching step) _,
-    reach_nearSized] at held
+  rw [reach_states (f := mutesOn .parting .stream State.watching step) (g := step) _
+      (mutesOn_state .parting .stream State.watching step) _,
+    reach_sized] at held
   have settled :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
-        (.stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := false }] }))
-        (.near { fenced := [{ asker := .integer 3, keys := false }] }) rfl rfl).1
-  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Link.settle, Session.wire] at settled
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.1
+        (.stream false [] { awaiting := [{ asker := .integer 3, owed := 1 }] })
+        { awaiting := [{ asker := .integer 3, owed := 1 }] } rfl rfl).1
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Link.settle] at settled
 
 /-- **A parting taken for its watch's end** drops the attach, which should stay, read-only. -/
 theorem SubscriptionsExact.rejects_partedEnds :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.partedEnds impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.partedEnds, impl] at held
   rw [reach_avoiding (f := partedEnds step) (g := step) _ (Event.isOn .parting)
       (partedEnds_off step) _ (avoids_lines (o := .parting) rfl rfl _ rfl),
     reach_stream] at held
   have readOnly :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
-        (.stream false {} [] (.near {})) (.near {}) rfl rfl).2.1
-  simp [partedEnds, step, unwatched, State.phase, State.watching, State.dropWatch,
-    Session.wire] at readOnly
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.1
+        (.stream false [] {}) {} rfl rfl).2.1
+  simp [partedEnds, step, unwatched, State.phase, State.watching, State.dropWatch] at readOnly
 
 /-- **An attach's parting that keeps the state it had** keeps its link awaiting the control its
-daemon will not confirm. -/
+session will not answer. -/
 theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .parting .stream impl) json C Sc R colCount utf8s trim P
@@ -724,63 +552,58 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
   intro h
   have held :=
     h.2.2.1
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
+      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .parting .stream State.watching step) (g :=
-      step) _ (Event.isOn .parting) (keepsOn_off .parting .stream State.watching step) _
+  rw [reach_avoiding (f := keepsOn .parting .stream State.watching step) (g := step) _
+      (Event.isOn .parting) (keepsOn_off .parting .stream State.watching step) _
       (avoids_lines (o := .parting) rfl rfl _ rfl),
-    reach_nearSized] at held
+    reach_sized] at held
   have drained :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
-        (.stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := false }] }))
-        (.near { fenced := [{ asker := .integer 3, keys := false }] }) rfl rfl).2.2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.link?, Link.drained,
-    Session.wire] at drained
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.1
+        (.stream false [] { awaiting := [{ asker := .integer 3, owed := 1 }] })
+        { awaiting := [{ asker := .integer 3, owed := 1 }] } rfl rfl).2.2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.link?, Link.drained] at drained
 
-/-- **A host's answer to an attach's forwarded size that keeps the state it had** keeps its bridge
-awaiting what its host answered. -/
+/-- **A session's answer to a size its attach handed it that keeps the state it had** keeps the
+link awaiting what its session answered. -/
 theorem SubscriptionsExact.rejects_keepsOn_reply_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .reply .stream impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  obtain ⟨host, named⟩ := targetHost_ah
   have held :=
     h.2.2.1
-      (cleanHandshake ++
-        [farAttachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
+      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .reply .stream State.watching step) (g :=
-      step) _ (Event.isOn .reply) (keepsOn_off .reply .stream State.watching step) _
+  rw [reach_avoiding (f := keepsOn .reply .stream State.watching step) (g := step) _
+      (Event.isOn .reply) (keepsOn_off .reply .stream State.watching step) _
       (avoids_lines (o := .reply) rfl rfl _ rfl),
-    reach_farSized host named] at held
+    reach_sized] at held
   have heard :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-        (.stream false {} [] (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))
-        { host, awaiting := [{ asker := .integer 3, owed := 1 }] } rfl rfl).2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.withLink, Far.hear,
-    Session.wire] at heard
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        (.stream false [] { awaiting := [{ asker := .integer 3, owed := 1 }] })
+        { awaiting := [{ asker := .integer 3, owed := 1 }] } rfl rfl).2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.withLink, Link.hear,
+    Awaiting.hear] at heard
 
-/-- **A host's answer for an attach with no bridge that answers the attach's request** writes the
-answer, where it should write nothing. -/
+/-- **A session's answer to a control its attach's link does not await that answers the attach's
+request** writes the answer, where it should write nothing. -/
 theorem SubscriptionsExact.rejects_answersOn_reply_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersOn .reply .stream impl json.result) json C Sc R colCount utf8s trim
         P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.answersOn, impl] at held
-  rw [reach_states (f :=
-      answersOn (D := Session.wire.D) .reply .stream State.watching json.result step) (g := step) _
+  rw [reach_states (f := answersOn .reply .stream State.watching json.result step) (g := step) _
       (answersOn_state .reply .stream State.watching json.result step) _,
     reach_stream] at held
   have quiet :=
-    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-      rfl
-  simp [answersOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at quiet
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        (.stream false [] {}) {} rfl rfl).1
+  simp [answersOn, Event.occasion?, State.watching, Watch.kind, Link.hear, Awaiting.hear] at quiet
 
 /-- **`session/table` of a host's session taken for one of this host** opens a table of no host,
 where its target names one. -/
@@ -795,15 +618,15 @@ theorem SubscriptionsExact.rejects_hostless_table :
   have opened :
     (step ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec) tableLine).1 =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .tabling false none {})] } :
+         watches := [(.integer 2, .tabling false none)] } :
         StateRec) := by
     have tabled := reach_tabling
     rw [reach_append, reach_cleanHandshake] at tabled
     exact tabled
   have hosted :=
-    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) "" [] 1 1 (.ok .null)
-          ⟨"a@h", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-      (.tabling false none {}) rfl
+    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) (.integer 3) "" [] 1 1
+          (.ok .null) ⟨"a@h", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      (.tabling false none) rfl
       (by
         rw [hostless_tabling, opened]
         rfl)
@@ -828,8 +651,8 @@ theorem SubscriptionsExact.rejects_hostless_attach :
     rw [reach_append, reach_cleanHandshake] at attached
     exact attached
   have hosted :=
-    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) "" [] 1 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "a@h", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) (.integer 3) "" [] 1 1
+          (.ok .null) ⟨"", none⟩ ⟨none, "a@h", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       (.attaching false none) rfl
       (by
         rw [hostless_attaching, opened]
@@ -845,27 +668,26 @@ theorem SubscriptionsExact.rejects_detachKept :
   simp only [Machine.detachKept, impl, json_reader] at held
   rw [detachKept_attach, reach_attach] at held
   have ended :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.1
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.1
         (.attaching false none) rfl (.inl ⟨false, none, rfl⟩)).2
-  rw [detachKept_held (D := Session.wire.D) State.watching step] at ended
+  rw [detachKept_held State.watching step] at ended
   · simp [State.watching] at ended
   · rfl
 
-/-- **A connection that relays nothing awaiting no confirmation** hands a size sent as a
+/-- **A connection that hands a session nothing that awaits no answer** hands a size sent as a
 notification of a writable attach to no session. -/
 theorem SubscriptionsExact.rejects_unnoted :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.unnoted impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.unnoted, impl] at held
   rw [reach_states (f := unnoted step) (g := step) _ (fun _ ev => by cases ev <;> rfl) _,
     reach_stream] at held
   exact
-    controls_reach_rejects_unnoted _ protocolVersion rfl (.integer 2)
-      (.stream false {} [] (.near {})) {} (by simp [State.watching]) rfl rfl
-      (held protocolVersion rfl).2.2.2.2.1
+    controls_reach_rejects_unnoted _ (.integer 2) (.stream false [] {}) {}
+      (by simp [State.watching]) rfl rfl (held protocolVersion rfl).2.2.2.2.1
 
 /-- **An unsubscribe that answers no subscription's request** leaves an attach asked for and not
 answered yet unanswered when it ends it. -/
@@ -884,7 +706,7 @@ theorem SubscriptionsExact.rejects_unsubscribedUnanswered :
       (held protocolVersion rfl).2.2.2.2.1
 
 /-- **An unsubscribe that answers no control a link awaits** leaves a size an open table handed
-its daemon unanswered when it ends the table. -/
+its session unanswered when it ends the table. -/
 theorem SubscriptionsExact.rejects_unsubscribedUnsettled :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.unsubscribedUnsettled impl) json C Sc R colCount utf8s trim P fields := by
@@ -897,11 +719,10 @@ theorem SubscriptionsExact.rejects_unsubscribedUnsettled :
   simp only [Machine.unsubscribedUnsettled, impl] at held
   rw [reach_states (f := unsubscribedUnsettled step) (g := step) _ (fun _ ev => by cases ev <;> rfl)
       _,
-    reach_fenced] at held
+    reach_sizedTable] at held
   exact
     controls_reach_rejects_unsubscribedUnsettled _ protocolVersion rfl (.integer 2)
-      (.table false 0 none blankGrid {} {}
-        (.near { fenced := [{ asker := .integer 3, keys := false }] }))
+      (.table false 0 none blankGrid {} { awaiting := [{ asker := .integer 3, owed := 1 }] })
       (by simp [State.watching]) rfl (held protocolVersion rfl).2.2.2.2.1
 
 /-- **An unsubscribe that ends nothing** keeps an attach asked for and not answered yet. -/
@@ -914,10 +735,10 @@ theorem SubscriptionsExact.rejects_unsubscribeKept :
   simp only [Machine.unsubscribeKept, impl, json_reader] at held
   rw [unsubscribeKept_attach, reach_attach] at held
   have ended :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+            (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.2.2.2.1
         (.attaching false none) rfl (.inr (.inl ⟨false, none, rfl⟩))).2
-  rw [unsubscribeKept_held (D := Session.wire.D) State.watching step] at ended
+  rw [unsubscribeKept_held State.watching step] at ended
   · simp [State.watching] at ended
   · rfl
 
@@ -934,9 +755,9 @@ theorem SubscriptionsExact.rejects_keysTyped :
     (((held protocolVersion rfl).2.2.2.2.2.1 (.integer 2) (.integer 3) [halfPixel]).2
         halfPixel_unread).1
   have unsubscribed :=
-    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-              ⟨"", none⟩ ⟨none, "", none⟩).1
-          (by simp [Base64.decode])).2.2.2
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+              (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
+          (by simp [Base64.decode])).2.2
       rfl
   rw [keysTyped_unread _ _ _ _ _ halfPixel_unread] at unread
   rw [keysTyped_typing, unread] at unsubscribed

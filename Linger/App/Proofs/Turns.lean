@@ -93,53 +93,17 @@ theorem Queue.unwatched {s : State} (q : Queue s) (id : Id) (found : Api.Found)
     | exact q.dropWatch id
     | exact q
 
-/-- Turns kept are kept by a read of an attach's connection, at a ready connection that holds the
-attach. -/
-theorem Queue.streamed {s : State} (q : Queue s) {id : Id} {w : Watch Session.Wire.Decoder}
-    (ready : ∃ v, s.stage = .ready v) (held : s.watching id = some w) (readOnly : Bool)
-    (link : Link) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
-    Queue (Serve.streamed s id readOnly link dec pending bytes said).1 := by
-  unfold Serve.streamed
-  dsimp only
-  split
-  · exact q.dropWatch id
-  · split
-    · exact q.dropWatch id
-    · exact q.look ready held (by trivial)
-
-/-- Turns kept are kept by a read of an attach's or a table's connection. -/
-theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8)
-    (said : Log String) : Queue (Serve.readAttach s id bytes said).1 := by
+/-- Turns kept are kept by a read of an attach's session. -/
+theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8) :
+    Queue (Serve.readAttach s id bytes).1 := by
   unfold Serve.readAttach
   split
-  · rename_i ph held
-    exact q.streamed ⟨_, ph⟩ held _ _ _ _ _ _
-  · rename_i ph held
-    exact q.streamed ⟨_, ph⟩ held _ _ _ _ _ _
-  · rename_i _ held
-    exact
-      q.set held
-        (by
-          intro o; exact False.elim o)
-        (by
-          intro o; exact o)
-  · rename_i _ held
-    split
-    · exact
-        q.set held
-          (by
-            intro o; exact o)
-          (by
-            intro _; trivial)
-    · exact
-        q.set held
-          (by
-            intro o; exact o)
-          (by
-            intro _; trivial)
-  · exact q
+  all_goals
+    first
+    | exact q
+    | (rename_i ph held; exact q.look ⟨_, ph⟩ held (by trivial))
 
-/-- Turns kept are kept by a parting of an attach's or a table's connection. -/
+/-- Turns kept are kept by the parting of an attach or a table from its session. -/
 theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Look) :
     Queue (Serve.parted s id last).1 := by
   unfold Serve.parted
@@ -171,10 +135,10 @@ theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Lo
           intro _; trivial)
   · exact q
 
-/-- Turns kept are kept by a host's answer on a bridge. -/
-theorem Queue.replied {s : State} (q : Queue s) (id : Id)
+/-- Turns kept are kept by a session's answer to a control. -/
+theorem Queue.replied {s : State} (q : Queue s) (id asker : Id)
     (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
-    Queue (Serve.replied s id answer).1 := by
+    Queue (Serve.replied s id asker answer).1 := by
   unfold Serve.replied
   split
   · rename_i _ held
@@ -220,9 +184,9 @@ theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s 
   | tabled id look => exact q.tabled id look
   | flush id => exact q.flushed id
   | unwatched id found said => exact q.unwatched id found said
-  | read id bytes said => exact q.readAttach id bytes said
+  | read id bytes => exact q.readAttach id bytes
   | parted id last => exact q.parted id last
-  | replied id answer => exact q.replied id answer
+  | replied id asker answer => exact q.replied id asker answer
 
 /-- **Every state linger's connection reaches keeps its turns.** -/
 theorem queue_reached : Reached State.init step Queue := by
@@ -295,8 +259,8 @@ theorem writable_queue {s : State} {v : String} {id : Id} {was now : List Record
 
 /-- The writer's flush of an open watch of a ready connection takes the watch's turn and leaves the
 others. -/
-theorem flushed_queue {s : State} {v : String} {id : Id} {w : Watch Session.Wire.Decoder}
-    (ph : s.stage = .ready v) (held : s.watching id = some w) (opened : w.Open) :
+theorem flushed_queue {s : State} {v : String} {id : Id} {w : Watch} (ph : s.stage = .ready v)
+    (held : s.watching id = some w) (opened : w.Open) :
     (Serve.flushed s id).1.queue = s.queue.filter (· != .watch id) := by
   unfold Serve.flushed
   rw [show s.phase = .ready v from ph, held]
@@ -329,18 +293,6 @@ theorem Grows.enqueue (ts : List Turn) (t : Turn) : Grows ts (enqueue ts t) := b
     rw [List.mem_singleton] at mem
     rw [mem]
     exact fresh
-
-/-- A read of an attach's connection grows the turns. -/
-theorem grows_streamed (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
-    Grows s.queue (Serve.streamed s id readOnly link dec pending bytes said).1.queue := by
-  unfold Serve.streamed
-  dsimp only
-  split
-  · exact Grows.sublist List.filter_sublist
-  · split
-    · exact Grows.sublist List.filter_sublist
-    · exact Grows.enqueue _ _
 
 /-- **Every event but the writer's grows the turns.** -/
 theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
@@ -390,15 +342,13 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
       first
       | exact Grows.sublist List.filter_sublist
       | exact Grows.refl _
-  | read id bytes said =>
-    show Grows s.queue (Serve.readAttach s id bytes said).1.queue
+  | read id bytes =>
+    show Grows s.queue (Serve.readAttach s id bytes).1.queue
     unfold Serve.readAttach
-    split
-    · exact grows_streamed _ _ _ _ _ _ _ _
-    · exact grows_streamed _ _ _ _ _ _ _ _
-    · exact Grows.refl _
-    · split <;> exact Grows.refl _
-    · exact Grows.refl _
+    split <;>
+      first
+      | exact Grows.enqueue _ _
+      | exact Grows.refl _
   | parted id last =>
     show Grows s.queue (Serve.parted s id last).1.queue
     unfold Serve.parted
@@ -411,8 +361,9 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
       first
       | exact Grows.enqueue _ _
       | exact Grows.refl _
-  | replied id answer =>
-    show Grows s.queue (Serve.replied s id answer).1.queue
+  | replied id asker
+    answer =>
+    show Grows s.queue (Serve.replied s id asker answer).1.queue
     unfold Serve.replied
     split
     · split <;> exact Grows.refl _
@@ -575,8 +526,8 @@ connection that takes updates in their turn: from any state it reaches, through 
 of which the update is due and at each of the writer's the writer takes the first turn, another
 (`Turn.Waits`), the writer takes at most `maxWatches` turns, so that the next it takes is the
 update's, unless its watch ends or the update stops being due. -/
-theorem UpdatesInTurn.wait_bounded {W : Session.Wire.Codec} {M : Machine W} (h : UpdatesInTurn M)
-    (t : Turn) (pre evs : List Event) (waits : t.Waits M (reach M.init M.step pre) evs) :
+theorem UpdatesInTurn.wait_bounded {M : Machine} (h : UpdatesInTurn M) (t : Turn)
+    (pre evs : List Event) (waits : t.Waits M (reach M.init M.step pre) evs) :
     (evs.filter Event.writer).length ≤ maxWatches := by
   have ahead :
     ∀ (later start : List Event),
@@ -717,8 +668,8 @@ theorem not_grows_ahead {a b : Turn} (ne : b ≠ a) : ¬Grows [a] [b, a] := by
 
 /-- A connection that takes updates in their turn puts no turn ahead of one it holds alone, at an
 event other than the writer's. -/
-theorem UpdatesInTurn.not_ahead {W : Session.Wire.Codec} {M : Machine W} (h : UpdatesInTurn M)
-    (evs : List Event) (ev : Event) (other : ev.writer = false) {a b : Turn} (ne : b ≠ a)
+theorem UpdatesInTurn.not_ahead {M : Machine} (h : UpdatesInTurn M) (evs : List Event) (ev : Event)
+    (other : ev.writer = false) {a b : Turn} (ne : b ≠ a)
     (before : M.turns (reach M.init M.step evs) = [a])
     (after : M.turns (M.step (reach M.init M.step evs) ev).1 = [b, a]) : False := by
   obtain ⟨kept, added, sub, turns, fresh⟩ := (h evs).2.2.2.2.2 ev other

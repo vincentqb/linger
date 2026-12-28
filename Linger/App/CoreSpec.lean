@@ -115,10 +115,9 @@ which `scripts/gates.sh` reads in the commit that first wrote that count. -/
 @[expose]
 def Remote.sendCountBuild : Nat := 396
 
-/-- The first build whose `serve` answers a control of keys `done` only once the session's daemon
-told it that it dropped none of the connection's keys since its last answer, and else that it
-dropped keys (`Near.answer`): the step that brought that, which `scripts/gates.sh` reads in the
-commit that first wrote `Near.answer`. -/
+/-- The first build whose `serve` answers a control of keys `done` only once the session's program
+is to read them all, and else says that it is not: the step that brought that, which
+`scripts/gates.sh` reads in the commit that first wrote it. -/
 @[expose]
 def Remote.keyCountBuild : Nat := 398
 
@@ -547,8 +546,8 @@ method and params as `Remote.call` writes them; and linger reads what a host's `
 one as overlong, and what it holds after them is what it holds of the line they leave unended, at
 most a byte more than `hostLineCap` (`Received.heldAt`), read afresh. -/
 @[expose, reducible]
-def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
-    (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
+def OneRequest (J : Json) (C : Cli) (M : Machine) (R : RemoteClient) (T : Linger.Target.Targets)
+    (S : Linger.Display.Statuses) : Prop :=
   J.request? = Call.requestOf C.parse ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       J.request? c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
@@ -607,7 +606,7 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
       (fun s =>
         (∀ ids : List Id,
             ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length ≤ maxWatches) ∧
-          (∀ (id : Id) (w : Watch W.D) (link : Link),
+          (∀ (id : Id) (w : Watch) (link : Link),
             M.watching s id = some w →
               w.link? = some link → link.Bounded ∧ (w.converses = some true → link.awaits = [])) ∧
           ∀ (version : String) (v : Value) (id : Id) (params : Value) (m : Method) (c : Call)
@@ -641,7 +640,7 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
                     ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length < maxWatches) →
                   (M.step s (.received (.ok v))).2 =
                       [.perform (.stream id) c.method request bytes (M.client s)] ∧
-                    M.watching (M.step s (.received (.ok v))).1 id = c.watch? W.start request) ∧
+                    M.watching (M.step s (.received (.ok v))).1 id = c.watch? request) ∧
                 (c.watches = true →
                   (M.subscription s = some id ∨
                     (M.watching s id).isSome ∨
@@ -687,8 +686,7 @@ wrote nothing in that time, whose transport linger ends, linger says what the tr
 standard error, as the host's, and then that the host wrote nothing for that long, and whether it
 can tell what was done there (`Remote.Dead`). -/
 @[expose, reducible]
-def DeadLinksFound {W : Session.Wire.Codec} (M : Machine W) (R : RemoteClient)
-    (T : Linger.Target.Targets) : Prop :=
+def DeadLinksFound (M : Machine) (R : RemoteClient) (T : Linger.Target.Targets) : Prop :=
   (∀ (messages : List Value) (method : String) (ms : Nat),
       R.deadMs messages method = some ms ↔
         method ∈ Remote.noticed ∧
@@ -817,15 +815,15 @@ def Remote.Older (heard : List Value → UInt32 → Remote.Heard)
 client `R`, which takes a line of a host's table as `R.tableRelay` does, and of the connection `M`,
 from its start, before any look. -/
 @[expose, reducible]
-def Table.Relayed.of {W : Session.Wire.Codec} (R : RemoteClient) (M : Machine W) (key : Id)
-    (evs : List Event) (frames : List Table.Frame) : Prop :=
+def Table.Relayed.of (R : RemoteClient) (M : Machine) (key : Id) (evs : List Event)
+    (frames : List Table.Frame) : Prop :=
   Table.Relayed R.tableRelay M.step key none M.init evs frames
 
 /-- **A remote table sends its host's frames, joined** (`Table.Joined`), of the connection `M`,
 from its start, before any look and any frame. -/
 @[expose, reducible]
-def Table.Joined.of {W : Session.Wire.Codec} (M : Machine W) (key : Id) (evs : List Event)
-    (frames : List Table.Frame) : Prop := Table.Joined M.watching M.step key {} M.init evs frames
+def Table.Joined.of (M : Machine) (key : Id) (evs : List Event) (frames : List Table.Frame) :
+    Prop := Table.Joined M.watching M.step key {} M.init evs frames
 
 /-! ## `serve`'s subscriptions are exact -/
 
@@ -834,66 +832,63 @@ def Table.Joined.of {W : Session.Wire.Codec} (M : Machine W) (key : Id) (evs : L
 (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose cursor `cursorPos` places
 and their modes (`getModes`) show or hide, and whose title is `windowTitle`, which `textChar` makes
 clean, with the lines its `line` gives of rows as `capture` prints them (`rowText`); of the
-connection `M` (`Machine W`), which starts in `M.init`, whose states read as `M.phase`,
+connection `M` (`Machine`), which starts in `M.init`, whose states read as `M.phase`,
 `M.subscription`, the records it last told its subscriber, `M.told`, the latest records, `M.latest`,
 and `M.watching`, whose transition is `M.step` and whose results are what `serve` gives as JSON,
 `J.result` (`Serve.Json`), where the command line `C` gives the answer of what a watch found and
 an answer's code, a watch's end shows what its request said, each character as `textChar` makes it,
 and how a session it found ended, the record `J.records` gives of the ending's fields, `fields`,
-as a call's result shows them (`callShows`), `Sc.paint` frames a screen an attach shows, `W`
-decodes what a daemon sends as an attach client decodes it and `Sc.changes` gives a screen's
-updates; of the logs `Sc.push` keeps;
-of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a host's attach
-(`R.relay`), takes of a host's table (`R.tableRelay`) and the params it writes for keys (`R.keys`);
-of a table's grids, which `Sc.grid` gives
-of terminals whose columns `colCount` counts, of the runs `Sc.runs` draws of a row, where `utf8s`
-writes scalars in UTF-8 and `trim` drops trailing blanks, and of the frames `Sc.frames` gives; and
-of serve-table 2's peer, `P` (`Table.Peer.Machine`), whose start for a session's name is `P.start`,
-whose states read as `P.readOnly`, `P.version` and `P.ended`, which reads the pane's controls as
-`P.reader` reads them and whose transition is `P.step`. A live terminal's screen is a line per row,
-each with the row's text as `capture` prints it and compact spans that expand to its pens, then its
-cursor and its clean title, so that its lines' text is what `capture` prints, and one renderer draws
-its table's grids, with the terminal's modes (`Table.OneRenderer`). At every state a connection
-holds (`Reached`) once its handshake made it ready, a history's log counts what it drops
-(`HistoryLog`), an attach's stream is exact (`AttachStream`), a screen's table is exact
-(`ScreenTable`), a table follows its terminal exactly, in numbered frames (`TableFollows`), a
-control's answer means what happened (`ControlsReach`), and key events reach their session as its
-terminal asks for them (`KeysReach`); and of its subscription's sessions table, its opening,
-whatever was told before, sends nothing, keeps the subscription, tells its records and holds them as
-the latest, and once it told records a free writer sends exactly the records that changed and the
-keys that went, when any did, after which it has told the latest records, so that what it sends
-brings what the subscriber reads to the latest records, their keys distinct, while a listing sends
-nothing and holds its records as the latest: a subscriber that stops reading costs no queue. At
-every state it holds, an event keeps the subscription, the records it told and the latest, but for a
-`sessions/subscribe` that opens the subscription and a `sessions/unsubscribe` of the open one that
-closes it, each leaving nothing told and nothing latest, the opening of the open subscription's
-listing, and, once it told records and holds the latest, the writer's being free and a later listing
-(`TableKept`). Its first state holds no subscription, has told nothing, holds no latest records and
-holds no watch; and at every state it holds, an event keeps every watch but those it names
-(`WatchesKept`), and each effect it writes is one the event owns (`EffectsNamed`): a response, of a
-line or a performed request's answer; an answer to a subscription's request, of that request's
-answer, or of a watch it holds not answered yet, at a line that unsubscribes it or, an attach's or a
-table's, detaches it, or at its end or the event of its kind that answers it; `sessions/changed`
-only when the writer is free once it told records and holds the latest, and any other notification
-of the watch it names, of an open one at its flush or its end, or of an attach at a read; a
-performance only at a line, and a subscription's only at its own request; a relay or a forward only
-at a line that is a control of the attach or the table, or at a read of its connection; and a
-control's answer only of one a watch's link awaits. At every state it holds, an event also writes
-each subject at most once, performs only requests its calls ask for, each at most once and in their
-order, and answers only controls the links of distinct watches it names await, each at most once and
-oldest first (`EffectsCounted`). A remote attach is relayed exactly (`Remote.Relays`); a table's
-projection is serve-table 2's peer (`Table.Peer.Projects`); a log keeps its last entries, at most
-its cap, and counts the ones before them that it dropped; the params of the `session/input` linger
-writes of keys typed into a remote attach are the spec's (`Remote.keys`): the keys in base64, then
-the attach's subscription, and no other member; and linger takes each frame a host's table sends as
-it is (`Remote.Tables`). -/
+as a call's result shows them (`callShows`), and `Sc.changes` gives a screen's updates; of the
+logs `Sc.push` keeps; of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a
+host's attach (`R.relay`), takes of a host's table (`R.tableRelay`) and the params it writes for
+keys (`R.keys`); of a table's grids, which `Sc.grid` gives of terminals whose columns `colCount`
+counts, of the runs `Sc.runs` draws of a row, where `utf8s` writes scalars in UTF-8 and `trim` drops
+trailing blanks, and of the frames `Sc.frames` gives; and of serve-table 2's peer, `P`
+(`Table.Peer.Machine`), whose start for a session's name is `P.start`, whose states read as
+`P.readOnly`, `P.version` and `P.ended`, which reads the pane's controls as `P.reader` reads them
+and whose transition is `P.step`. A live terminal's screen is a line per row, each with the row's
+text as `capture` prints it and compact spans that expand to its pens, then its cursor and its clean
+title, so that its lines' text is what `capture` prints, and one renderer draws its table's grids,
+with the terminal's modes (`Table.OneRenderer`). At every state a connection holds (`Reached`) once
+its handshake made it ready, a history's log counts what it drops (`HistoryLog`), an attach's stream
+is exact (`AttachStream`), a screen's table is exact (`ScreenTable`), a table follows its terminal
+exactly, in numbered frames (`TableFollows`), a control's answer means what happened
+(`ControlsReach`), and key events reach their session (`KeysReach`); and of its subscription's
+sessions table, its opening, whatever was told before, sends nothing, keeps the subscription, tells
+its records and holds them as the latest, and once it told records a free writer sends exactly the
+records that changed and the keys that went, when any did, after which it has told the latest
+records, so that what it sends brings what the subscriber reads to the latest records, their keys
+distinct, while a listing sends nothing and holds its records as the latest: a subscriber that stops
+reading costs no queue. At every state it holds, an event keeps the subscription, the records it
+told and the latest, but for a `sessions/subscribe` that opens the subscription and a
+`sessions/unsubscribe` of the open one that closes it, each leaving nothing told and nothing latest,
+the opening of the open subscription's listing, and, once it told records and holds the latest, the
+writer's being free and a later listing (`TableKept`). Its first state holds no subscription, has
+told nothing, holds no latest records and holds no watch; and at every state it holds, an event
+keeps every watch but those it names (`WatchesKept`), and each effect it writes is one the event
+owns (`EffectsNamed`): a response, of a line or a performed request's answer; an answer to a
+subscription's request, of that request's answer, or of a watch it holds not answered yet, at a line
+that unsubscribes it or, an attach's or a table's, detaches it, or at its end or the event of its
+kind that answers it; `sessions/changed` only when the writer is free once it told records and holds
+the latest, and any other notification of the watch it names, an open one, at its flush or its end;
+a performance only at a line, and a subscription's only at its own request; messages handed to the
+session of an attach or a table only at a line that is a control of it; and a control's answer only
+of one a watch's link awaits. At every state it holds, an event also writes each subject at most
+once, performs only requests its calls ask for, each at most once and in their order, and answers
+only controls the links of distinct watches it names await, each at most once and oldest first
+(`EffectsCounted`). A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
+serve-table 2's peer (`Table.Peer.Projects`); a log keeps its last entries, at most its cap, and
+counts the ones before them that it dropped; the params of the `session/input` linger writes of keys
+typed into a remote attach are the spec's (`Remote.keys`): the keys in base64, then the attach's
+subscription, and no other member; and linger takes each frame a host's table sends as it is
+(`Remote.Tables`). -/
 @[expose]
-def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
-    (screenText : V → List UInt8) (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row)
-    (cursorPos : V → Nat × Nat) (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String)
-    (textChar : Char → Char) (rowText : Terminal.Vt.Row → List UInt8) (M : Machine W) (J : Json)
-    (C : Cli) (Sc : Screener V) (R : RemoteClient) (colCount : V → Nat)
-    (utf8s : List Char → List UInt8) (trim : List Char → List Char) (P : Table.Peer.Machine)
+def SubscriptionsExact {V : Type} (live : V → Prop) (screenText : V → List UInt8)
+    (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
+    (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
+    (rowText : Terminal.Vt.Row → List UInt8) (M : Machine) (J : Json) (C : Cli) (Sc : Screener V)
+    (R : RemoteClient) (colCount : V → Nat) (utf8s : List Char → List UInt8)
+    (trim : List Char → List Char) (P : Table.Peer.Machine)
     (fields : Session.Ending → List (String × String)) : Prop :=
   (∀ (v : V) (row : Terminal.Vt.Row),
       live v →
@@ -914,14 +909,14 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
             (∀ id pending screen left found said,
                 HistoryLog M.watching M.step J.result C.answer C.code textChar J.records fields s id
                   pending screen left found said) ∧
-              (∀ id dec pending bytes screen found said,
-                AttachStream M.watching M.step J.result C.answer C.code textChar J.records fields
-                  Sc.paint W.feed W.start W.failed s id dec pending bytes screen found said) ∧
+              (∀ id pending bytes found said,
+                AttachStream M.watching M.step J.result C.answer C.code textChar J.records fields s
+                  id pending bytes found said) ∧
               (∀ id was now screen left found said,
                 ScreenTable M.watching M.step J.result C.answer C.code textChar J.records fields
                   Sc.changes s id was now screen left found said) ∧
               TableFollows M.watching M.step J.result C.answer C.code textChar J.records fields
-                Sc.frames W.feed W.start W.failed s ∧
+                Sc.frames s ∧
               ControlsReach M.watching M.step J.result s ∧
               KeysReach M.watching M.step J.result s ∧
               (∀ id rows,
@@ -985,7 +980,7 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
 turn's event (`Turn.event`), and, for the sessions table's, the records the subscriber was last told
 are not the latest. -/
 @[expose]
-def Turn.Due {W : Session.Wire.Codec} (M : Machine W) (s : M.State) : Turn → Prop
+def Turn.Due (M : Machine) (s : M.State) : Turn → Prop
   | .table => (M.step s .writable).2 ≠ [] ∧ M.told s ≠ M.latest s
   | .watch id => (M.step s (.flush id)).2 ≠ []
 
@@ -998,7 +993,7 @@ the turns it adds, none of which it held. So an update that stays due is sent wi
 `maxWatches + 1` of the writer's turns, however much the other watches' sessions print and however
 slowly the client reads (`UpdatesInTurn.wait_bounded`). -/
 @[expose]
-def UpdatesInTurn {W : Session.Wire.Codec} (M : Machine W) : Prop :=
+def UpdatesInTurn (M : Machine) : Prop :=
   Reached M.init M.step fun s =>
     (M.turns s).Nodup ∧
       (M.turns s).length ≤ maxWatches + 1 ∧
@@ -1016,7 +1011,7 @@ def UpdatesInTurn {W : Session.Wire.Codec} (M : Machine W) : Prop :=
 (`Turn.Due`), and at each of the writer's events (`Event.writer`) the writer takes the first turn,
 at its event (`Turn.event`), and that turn is another. -/
 @[expose]
-def Turn.Waits {W : Session.Wire.Codec} (M : Machine W) (t : Turn) : M.State → List Event → Prop
+def Turn.Waits (M : Machine) (t : Turn) : M.State → List Event → Prop
   | _, [] => True
   | s, ev :: evs =>
     t.Due M s ∧
@@ -1026,7 +1021,7 @@ def Turn.Waits {W : Session.Wire.Codec} (M : Machine W) (t : Turn) : M.State →
 /-! ## `serve`'s lines in flight -/
 
 /-- **The lines in flight are bounded, and each request is answered once**, of the connection `M`
-(`Machine W`), which starts in `M.init`, whose states read as the tickets its lines wait on,
+(`Machine`), which starts in `M.init`, whose states read as the tickets its lines wait on,
 `M.lines`, and the listings its subscriptions wait on, `M.listings`, and whose transition is
 `M.step`: its first state waits on nothing; at every state it holds (`Reached`), each line waiting
 waits on a ticket, and on no ticket another line or itself waits on too; a line adds, the latest, a
@@ -1041,7 +1036,7 @@ while it waits on fewer than `maxInFlight` (`Roomy`), as `serve`'s executor read
 waits on fewer than `maxInFlight + maxAsks` at every state it reaches; and some such run hears, at a
 ready state, a line that performs a request. -/
 @[expose]
-def LinesBounded {W : Session.Wire.Codec} (M : Machine W) : Prop :=
+def LinesBounded (M : Machine) : Prop :=
   M.lines M.init = [] ∧
     M.listings M.init = [] ∧
     Reached M.init M.step
@@ -1083,7 +1078,7 @@ def LinesBounded {W : Session.Wire.Codec} (M : Machine W) : Prop :=
         tickets (M.step (reach M.init M.step evs) (.received read)).2 ≠ []
 
 /-- **A connection tells a client it has yet to answer that it still works on its requests**, of
-the connection `M` (`Machine W`), whose clock ticks once it wrote nothing for `M.noticeMs`
+the connection `M` (`Machine`), whose clock ticks once it wrote nothing for `M.noticeMs`
 (`Event.ticked`): it ticks once the connection wrote nothing for `Patience.noticeMs`; and at every
 state the connection holds (`Reached`), a tick changes nothing, and writes, once the connection is
 ready, that it still works on its requests (`Effect.pending`) exactly when it has yet to answer one
@@ -1091,7 +1086,7 @@ ready, that it still works on its requests (`Effect.pending`) exactly when it ha
 `session/wait`'s, hears from a live connection at least that often, and what the connection writes
 at its other events is what it would write had its clock not ticked. -/
 @[expose, reducible]
-def PendingNoticed {W : Session.Wire.Codec} (M : Machine W) : Prop :=
+def PendingNoticed (M : Machine) : Prop :=
   M.noticeMs = Patience.noticeMs ∧
     Reached M.init M.step
       (fun s =>
@@ -1375,14 +1370,15 @@ the session's holder said that the program was given every byte it was to send (
 no session has the name, `missing`, as a shell answers for a command it cannot find, when none has
 or the program ended before it was given any; not done when the program ended before it was given
 them all, or `send` typed nothing; and that it could not find out only when the holder was killed
-before it said how many; and what it says of each is `Send.says`; a command that waits for its session's daemon, which it does
-for as long as the daemon answers nothing (`Session.Start.asksAgain`), says so, and whether it has
-asked the daemon by then for anything but which daemon it is (`Connect.says`); an attach that left
-holding bytes typed for its session that its daemon did not take says how many (`Attach.says`); a
-visit by a watcher shows a session, telling how its program ended when its record says, and discards
-nothing; a writer's visit resumes a saved or running session, a name with no record and a session
-whose program a signal ended or whose end linger did not see (`Session.Outcome.interrupts`), and
-shows a program's exit and tells it, which only a typist's then discards; and the fields of a
+before it said how many; and what it says of each is `Send.says`; a command that waits for its
+session's daemon, which it does for as long as the daemon answers nothing
+(`Session.Start.asksAgain`), says so, and whether it has asked the daemon by then for anything but
+which daemon it is (`Connect.says`); an attach answers how it ended (`Attach.found`), and one that
+left holding bytes typed for its session that its daemon did not take says how many (`Attach.says`);
+a visit by a watcher shows a session, telling how its program ended when its record says, and
+discards nothing; a writer's visit resumes a saved or running session, a name with no record and a
+session whose program a signal ended or whose end linger did not see (`Session.Outcome.interrupts`),
+and shows a program's exit and tells it, which only a typist's then discards; and the fields of a
 program's ending are its outcome's, distinct endings showing distinct fields. A wait decides after
 each look as the spec's does (`Wait.decide`), giving up on a held name once `K.heldNameMs` passed,
 and a visit does with a record's bytes what the spec's does (`Recovery.visit`), reading them as the
@@ -1439,6 +1435,7 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
       (∀ total, K.send total .gone = .missing) ∧
       ∀ name total heard, K.sendSays name total heard = Send.says name total heard) ∧
     (∀ name asked, K.waitingSays name asked = Connect.says name asked) ∧
+    (∀ why, K.attachFound why = Attach.found why) ∧
     (∀ name unsent, K.unsentSays name unsent = Attach.says name unsent) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     (∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂) ∧

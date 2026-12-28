@@ -10,18 +10,16 @@ import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Stream
-import all Linger.Session.CoreCode.Wire
-import all Linger.Session.Proofs.Wire
 import Linger.App.Proofs.Readers
 
 /-! # Subscriptions are exact: what a connection gets wrong of its watches
 
 The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
 with one way it steps a watch or the sessions table made wrong (`Machine`): a history's and a
-screen's looks and flushes, an attach's reads, flushes and end, and the sessions table's opening,
-listings and writes. Each holds of a state linger's connection reaches from a clean handshake, a
-request of the watch's or `sessions/subscribe` and what followed it, which the wrong connection
-reaches too, and of the event its kill gives. -/
+screen's looks and flushes, an attach's reads, flushes and end, a table's end before its first look,
+and the sessions table's opening, listings and writes. Each holds of a state linger's connection
+reaches from a clean handshake, a request of the watch's or `sessions/subscribe` and what followed
+it, which the wrong connection reaches too, and of the event its kill gives. -/
 
 namespace Linger.App.Serve
 
@@ -119,7 +117,7 @@ theorem avoids_lines {o : Watch.Occasion} (input : (Watch.Occasion.input == o) =
   exact fun ev mem => not_isOn input resize ev (others ev mem)
 
 /-- `lookFlushes` steps a line as the step it wraps does: a line is no look. -/
-theorem lookFlushes_received {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option (Watch D))
+theorem lookFlushes_received {σ : Type} (k : Watch.Kind) (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (r : Except ExactJSON.ReadError Value) :
     lookFlushes k watching step s (.received r) = step s (.received r) := by
   have off := isOn_received (o := .look) rfl rfl r
@@ -142,8 +140,8 @@ def Event.isOpening : Event → Bool
   | _ => false
 
 /-- `keepsOn` steps every event but its occasion as the step it wraps does. -/
-theorem keepsOn_off {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
+theorem keepsOn_off {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isOn o = false) : keepsOn o k watching step s ev = step s ev := by
   unfold keepsOn
   unfold Event.isOn at off
@@ -155,15 +153,15 @@ theorem keepsOn_off {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
   · rfl
 
 /-- `mutesOn` steps every state as the step it wraps does. -/
-theorem mutesOn_state {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
-    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
-    (ev : Event) : (mutesOn o k watching step s ev).1 = (step s ev).1 := by
+theorem mutesOn_state {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    (mutesOn o k watching step s ev).1 = (step s ev).1 := by
   unfold mutesOn
   repeat' split
   all_goals rfl
 
 /-- `lookSends` steps every state as the step it wraps does. -/
-theorem lookSends_state {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option (Watch D))
+theorem lookSends_state {σ : Type} (k : Watch.Kind) (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (lookSends k watching step s ev).1 = (step s ev).1 := by
   unfold lookSends
@@ -171,17 +169,10 @@ theorem lookSends_state {σ D : Type} (k : Watch.Kind) (watching : σ → Id →
   all_goals rfl
 
 /-- `dropsUnsent` steps every state as the step it wraps does. -/
-theorem dropsUnsent_state {σ D : Type} (watching : σ → Id → Option (Watch D))
+theorem dropsUnsent_state {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (dropsUnsent watching step s ev).1 = (step s ev).1 := by
   unfold dropsUnsent
-  repeat' split
-  all_goals rfl
-
-/-- `silentReads` steps every state as the step it wraps does. -/
-theorem silentReads_state {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
-    (silentReads step s ev).1 = (step s ev).1 := by
-  unfold silentReads
   repeat' split
   all_goals rfl
 
@@ -193,7 +184,7 @@ theorem notifiesFirst_state {σ : Type} (step : σ → Event → σ × List Effe
   all_goals rfl
 
 /-- `emptyOutput` steps every state as the step it wraps does. -/
-theorem emptyOutput_state {σ D : Type} (watching : σ → Id → Option (Watch D))
+theorem emptyOutput_state {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (emptyOutput watching step s ev).1 = (step s ev).1 := by
   unfold emptyOutput
@@ -201,7 +192,7 @@ theorem emptyOutput_state {σ D : Type} (watching : σ → Id → Option (Watch 
   all_goals rfl
 
 /-- `chattyScreen` steps every state as the step it wraps does. -/
-theorem chattyScreen_state {σ D : Type} (watching : σ → Id → Option (Watch D))
+theorem chattyScreen_state {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (chattyScreen watching step s ev).1 = (step s ev).1 := by
   unfold chattyScreen
@@ -230,6 +221,12 @@ theorem unrecorded_off {σ : Type} (step : σ → Event → σ × List Effect) (
     first
     | rfl
     | simp [Event.isOn, Event.occasion?] at off
+
+/-- `endsDone` steps every state as the step it wraps does. -/
+theorem endsDone_state {σ : Type} (done : Value) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : (endsDone done step s ev).1 = (step s ev).1 := by
+  unfold endsDone
+  split <;> rfl
 
 /-- `endsRefused` steps every state as the step it wraps does. -/
 theorem endsRefused_state {σ : Type} (refusal : Value) (step : σ → Event → σ × List Effect) (s : σ)
@@ -378,60 +375,20 @@ theorem reach_looked (screen : Screen) (left : Log Line) :
     reach_append, reach_history]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- **A decoder that read nothing reads well-formed frames whole**, keeping nothing. -/
-theorem feed_frames (ms : List Session.Wire.Msg) (fits : ∀ m ∈ ms, m.Fits) :
-    Session.Wire.Decoder.feed {} (ms.flatMap Session.Wire.encode) =
-      ({ buf := [], errored := false }, ms) :=
-  Session.Wire.decode_encode_stream ms fun m hm => Session.Wire.fits_wf m (fits m hm)
-
-/-- A decoder that read nothing reads a well-formed frame whole. -/
-theorem feed_frame (m : Session.Wire.Msg) (fits : m.Fits) :
-    Session.Wire.Decoder.feed {} (Session.Wire.encode m) =
-      ({ buf := [], errored := false }, [m]) := by
-  simpa using feed_frames [m] (by simpa using fits)
-
-/-- A decoder that read nothing reads nothing of no bytes. -/
-theorem feed_nothing : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) :=
-  feed_frames [] (by simp)
-
-/-- A decoder that read nothing reads a `done` and an exit status, which ends an attach. -/
-theorem feed_ended :
-    Session.Wire.Decoder.feed {} (Session.Wire.encode .done ++ Session.Wire.encode (.exited 0)) =
-      ({ buf := [], errored := false }, [.done, .exited 0]) := by
-  simpa using feed_frames [.done, .exited 0] (by simp [Session.Wire.Msg.Fits])
-
-/-- A frame's header whose length is past the most a frame holds (`Wire.maxPayload`). -/
-def brokenFrame : List UInt8 := [0, 255, 255, 255, 255]
-
-/-- **A header past the most a frame holds breaks a connection's framing.** -/
-theorem feed_broken :
-    Session.Wire.Decoder.feed {} brokenFrame = ({ buf := [], errored := true }, []) := by
-  unfold Session.Wire.Decoder.feed brokenFrame
-  simp only [Bool.false_eq_true, ↓reduceIte, List.nil_append]
-  rw [Session.Wire.takeFrames.eq_def]
-  rfl
-
-/-- **An attach's read of an output frame leaves its bytes waiting for its subscriber.** -/
+/-- **What an attach client writes of an attach's session waits for its subscriber.** -/
 theorem reach_output :
     reach State.init step
-        (cleanHandshake ++
-          [attachLine, .read (.integer 2) [] {},
-            .read (.integer 2) (Session.Wire.encode (.output [65])) {}]) =
+        (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [65] (.near {}))],
-         queue := [.watch (.integer 2)] } :
+         watches := [(.integer 2, .stream false [65] {})], queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
-      cleanHandshake ++
-          [attachLine, .read (.integer 2) [] {},
-            .read (.integer 2) (Session.Wire.encode (.output [65])) {}] =
-        (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) ++
-          [.read (.integer 2) (Session.Wire.encode (.output [65])) {}]
+      cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]] =
+        (cleanHandshake ++ [attachLine, .read (.integer 2) []]) ++ [.read (.integer 2) [65]]
       from rfl,
     reach_append, reach_stream]
-  simp [reach, step, readAttach, State.phase, State.watching, streamed, State.setWatch,
-    feed_frame (.output [65]) (by simp [Session.Wire.Msg.Fits, Session.Wire.maxPayload]),
-    Session.Wire.shown, Session.Wire.Msg.ends, Link.heard, State.queueTurn, enqueue]
+  simp [reach, step, readAttach, State.phase, State.watching, State.setWatch, State.queueTurn,
+    enqueue]
 
 /-- **A connection that heard a clean handshake and `sessions/subscribe` opens its subscription**,
 its listing not yet come. -/
@@ -493,8 +450,8 @@ theorem SubscriptionsExact.rejects_historyShown :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [historyLine])
   simp only [Machine.historyShown, impl] at held
-  rw [reach_heard (f := historyShown (D := Session.wire.D) State.watching json.result step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_heard (f := historyShown State.watching json.result step) (g := step) _ (fun _ _ => rfl)
+      (fun _ _ _ => rfl) _ rfl,
     reach_history] at held
   have leaf := (((held protocolVersion rfl).1 (.integer 2) {} blankScreen {} .done {}).1 rfl).1
   simp [historyShown, State.watching] at leaf
@@ -508,15 +465,15 @@ theorem SubscriptionsExact.rejects_lookSends_history :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.lookSends, impl] at held
-  rw [reach_states (f := lookSends (D := Session.wire.D) .history State.watching step) (g := step) _
+  rw [reach_states (f := lookSends .history State.watching step) (g := step) _
       (lookSends_state .history State.watching step) _,
     reach_looked] at held
   have leaf :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen
             { tail := [blankLine] } .done {}).2
         rfl).1
-  simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
-    flushed, State.phase, State.setWatch, State.queueTurn, Log.append, Log.push, historyCap] at leaf
+  simp [lookSends, Event.occasion?, State.watching, Watch.kind, step, watched, flushed, State.phase,
+    State.setWatch, State.queueTurn, Log.append, Log.push, historyCap] at leaf
 
 /-- **A history's later look that keeps the state it had** keeps none of the lines that left, where
 its log should mask them. -/
@@ -527,25 +484,23 @@ theorem SubscriptionsExact.rejects_keepsOn_look_history :
   have held := h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.keepsOn, impl] at held
   have same :
-    reach State.init (keepsOn (D := Session.wire.D) .look .history State.watching step)
+    reach State.init (keepsOn .look .history State.watching step)
         (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]) =
       reach State.init step
         (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]) :=
-    reach_then (f := keepsOn (D := Session.wire.D) .look .history State.watching step) (g := step) _
+    reach_then (f := keepsOn .look .history State.watching step) (g := step) _
       (cleanHandshake ++ [historyLine]) _
-      (reach_heard (f := keepsOn (D := Session.wire.D) .look .history State.watching step) (g :=
-        step) _
+      (reach_heard (f := keepsOn .look .history State.watching step) (g := step) _
         (fun s r => keepsOn_off .look .history State.watching step s _ (isOn_received rfl rfl r))
         (fun _ _ _ => rfl) _ rfl)
       (by
-        rw [reach_history];
-        simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire])
+        rw [reach_history]; simp [keepsOn, Event.occasion?, State.watching, Watch.kind])
   rw [same, reach_looked] at held
   obtain ⟨kept, holds, masks⟩ :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen
             { tail := [blankLine] } .done {}).2
         rfl).2.1
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at holds
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at holds
   subst holds
   simp [Log.append, Log.reads, Log.Masks] at masks
 
@@ -558,7 +513,7 @@ theorem SubscriptionsExact.rejects_dropsUnsent :
   have held :=
     h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen { dropped := 1 }])
   simp only [Machine.dropsUnsent, impl] at held
-  rw [reach_states (f := dropsUnsent (D := Session.wire.D) State.watching step) (g := step) _
+  rw [reach_states (f := dropsUnsent State.watching step) (g := step) _
       (dropsUnsent_state State.watching step) _,
     reach_looked] at held
   have leaf :=
@@ -577,15 +532,15 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_history :
     h.2.2.1
       (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen { tail := [blankLine] }])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .flush .history State.watching step) (g :=
-      step) _ (Event.isOn .flush) (keepsOn_off .flush .history State.watching step) _
+  rw [reach_avoiding (f := keepsOn .flush .history State.watching step) (g := step) _
+      (Event.isOn .flush) (keepsOn_off .flush .history State.watching step) _
       (avoids_lines (o := .flush) rfl rfl _ rfl),
     reach_looked] at held
   have leaf :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} { tail := [blankLine] })
             blankScreen {} .done {}).2
         rfl).2.2.2.1
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire, Log.append, Log.push,
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Log.append, Log.push,
     historyCap] at leaf
 
 /-- **An unopened attach's end sent as an update** answers no request, where it should answer its
@@ -596,12 +551,11 @@ theorem SubscriptionsExact.rejects_unopenedUpdate :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.unopenedUpdate, impl] at held
-  rw [reach_heard (f := unopenedUpdate (D := Session.wire.D) State.watching step) (g := step) _
-      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_heard (f := unopenedUpdate State.watching step) (g := step) _ (fun _ _ => rfl)
+      (fun _ _ _ => rfl) _ rfl,
     reach_attach] at held
   have sent :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {} false none (.near {})).1
-        rfl).2.2.2.1
+    (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).1 rfl).2.2.1
   simp [unopenedUpdate, State.watching] at sent
 
 /-- **An unopened attach's end that keeps the state it had** keeps the attach. -/
@@ -612,14 +566,13 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_attaching :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .attaching State.watching step)
-      (g := step) _ (Event.isOn .ending) (keepsOn_off .ending .attaching State.watching step) _
+  rw [reach_avoiding (f := keepsOn .ending .attaching State.watching step) (g := step) _
+      (Event.isOn .ending) (keepsOn_off .ending .attaching State.watching step) _
       (avoids_lines (o := .ending) rfl rfl _ rfl),
     reach_attach] at held
   have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {} false none (.near {})).1
-        rfl).2.2.2.2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+    (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).1 rfl).2.2.2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
 /-- **An asked-for screen's end that sends nothing** answers its request with nothing, where it
 should answer it with what the watch found. -/
@@ -629,14 +582,14 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_asked :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .asked State.watching step) (g :=
-      step) _ (mutesOn_state .ending .asked State.watching step) _,
+  rw [reach_states (f := mutesOn .ending .asked State.watching step) (g := step) _
+      (mutesOn_state .ending .asked State.watching step) _,
     reach_screen] at held
   have sent :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
             {}).1
         rfl).2.2.1
-  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
 /-- **An asked-for screen's end that keeps the state it had** keeps the watch. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_asked :
@@ -645,15 +598,15 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_asked :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .asked State.watching step) (g :=
-      step) _ (Event.isOn .ending) (keepsOn_off .ending .asked State.watching step) _
+  rw [reach_avoiding (f := keepsOn .ending .asked State.watching step) (g := step) _
+      (Event.isOn .ending) (keepsOn_off .ending .asked State.watching step) _
       (avoids_lines (o := .ending) rfl rfl _ rfl),
     reach_screen] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
             {}).1
         rfl).2.2.2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
 /-- **An open screen's end that sends nothing** sends no last update, where it should send one
 that says what the watch found. -/
@@ -664,14 +617,14 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_screen :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .screen State.watching step) (g :=
-      step) _ (mutesOn_state .ending .screen State.watching step) _,
+  rw [reach_states (f := mutesOn .ending .screen State.watching step) (g := step) _
+      (mutesOn_state .ending .screen State.watching step) _,
     reach_shown] at held
   have sent :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
             {}).2.1
         rfl).2.2.2.2.1
-  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
 /-- **An open screen's end that keeps the state it had** keeps the watch. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_screen :
@@ -681,15 +634,15 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_screen :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .screen State.watching step) (g :=
-      step) _ (Event.isOn .ending) (keepsOn_off .ending .screen State.watching step) _
+  rw [reach_avoiding (f := keepsOn .ending .screen State.watching step) (g := step) _
+      (Event.isOn .ending) (keepsOn_off .ending .screen State.watching step) _
       (avoids_lines (o := .ending) rfl rfl _ rfl),
     reach_shown] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
             {}).2.1
         rfl).2.2.2.2.2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
 /-- **An open history's end that sends nothing** sends no last update, where it should send one
 that says what the watch found. -/
@@ -700,14 +653,14 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_history :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .history State.watching step) (g :=
-      step) _ (mutesOn_state .ending .history State.watching step) _,
+  rw [reach_states (f := mutesOn .ending .history State.watching step) (g := step) _
+      (mutesOn_state .ending .history State.watching step) _,
     reach_looked] at held
   have sent :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen {} .done
             {}).2
         rfl).2.2.2.2.1
-  simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
+  simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
 /-- **An open history's end that keeps the state it had** keeps the watch. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_history :
@@ -717,108 +670,56 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_history :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .history State.watching step) (g :=
-      step) _ (Event.isOn .ending) (keepsOn_off .ending .history State.watching step) _
+  rw [reach_avoiding (f := keepsOn .ending .history State.watching step) (g := step) _
+      (Event.isOn .ending) (keepsOn_off .ending .history State.watching step) _
       (avoids_lines (o := .ending) rfl rfl _ rfl),
     reach_looked] at held
   have leaf :=
     (((held protocolVersion rfl).1 (.integer 2) (Log.append historyCap {} {}) blankScreen {} .done
             {}).2
         rfl).2.2.2.2.2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A read that breaks the framing taken as a read of nothing** keeps the attach open. -/
-theorem SubscriptionsExact.rejects_framingIgnored :
-    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.framingIgnored impl) json C Sc R colCount utf8s trim P fields := by
-  intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
-  simp only [Machine.framingIgnored, impl] at held
-  have same :
-    reach State.init
-        (framingIgnored (D := Session.wire.D) State.watching Session.wire.feed Session.wire.failed
-          step)
-        (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) =
-      reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) :=
-    reach_then (f :=
-      framingIgnored (D := Session.wire.D) State.watching Session.wire.feed Session.wire.failed
-        step)
-      (g := step) _ (cleanHandshake ++ [attachLine]) _
-      (reach_heard _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl)
-      (by
-        rw [reach_attach]; rfl)
-  rw [same, reach_stream] at held
-  have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] brokenFrame [] .done {} false none
-            (.near {})).2
-        rfl).1
-  simp [Streamed, framingIgnored, State.watching, feed_broken, step, readAttach, State.phase,
-    streamed, feed_nothing, State.setWatch, State.queueTurn] at leaf
-
-/-- **A read whose notifications go unsent** sends no last update when the framing breaks. -/
-theorem SubscriptionsExact.rejects_silentReads :
-    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.silentReads impl) json C Sc R colCount utf8s trim P fields := by
-  intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
-  simp only [Machine.silentReads, impl] at held
-  rw [reach_states (f := silentReads step) (g := step) _ (silentReads_state step) _,
-    reach_stream] at held
-  have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] brokenFrame [] .done {} false none
-            (.near {})).2
-        rfl).1
-  simp [Streamed, silentReads, State.watching, feed_broken, step, readAttach, State.phase, streamed,
-    Link.settle, State.dropWatch] at leaf
-
-/-- **A read that ends the attach and keeps the state it had** keeps the attach open. -/
+/-- **A read that keeps the state it had** keeps none of the bytes it read. -/
 theorem SubscriptionsExact.rejects_keepsOn_read_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .read .stream impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.keepsOn, impl] at held
   have same :
-    reach State.init (keepsOn (D := Session.wire.D) .read .stream State.watching step)
-        (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) =
-      reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) :=
-    reach_then (f := keepsOn (D := Session.wire.D) .read .stream State.watching step) (g := step) _
+    reach State.init (keepsOn .read .stream State.watching step)
+        (cleanHandshake ++ [attachLine, .read (.integer 2) []]) =
+      reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) []]) :=
+    reach_then (f := keepsOn .read .stream State.watching step) (g := step) _
       (cleanHandshake ++ [attachLine]) _
-      (reach_heard (f := keepsOn (D := Session.wire.D) .read .stream State.watching step) (g :=
-        step) _
+      (reach_heard (f := keepsOn .read .stream State.watching step) (g := step) _
         (fun s r => keepsOn_off .read .stream State.watching step s _ (isOn_received rfl rfl r))
         (fun _ _ _ => rfl) _ rfl)
       (by
-        rw [reach_attach];
-        simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire])
+        rw [reach_attach]; simp [keepsOn, Event.occasion?, State.watching, Watch.kind])
   rw [same, reach_stream] at held
   have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] (Session.Wire.encode (.exited 0)) [] .done
-            {} false none (.near {})).2
-        rfl).1
-  simp [Streamed, keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire,
-    feed_frame (.exited 0) (by simp [Session.Wire.Msg.Fits]), Session.Wire.Msg.ends] at leaf
+    (((held protocolVersion rfl).2.1 (.integer 2) [] [65] .done {} false none {}).2 rfl).2.1
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A read that ends the attach and sends its last update first** sends it before the answer to
-the control the read confirms. -/
+/-- **An attach's end that sends its last update first** sends it before the answer to the control
+its link awaits. -/
 theorem SubscriptionsExact.rejects_notifiesFirst :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.notifiesFirst impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
     h.2.2.1
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
+      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.notifiesFirst, impl] at held
   rw [reach_states (f := notifiesFirst step) (g := step) _ (notifiesFirst_state step) _,
-    reach_nearSized] at held
-  have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} []
-            (Session.Wire.encode .done ++ Session.Wire.encode (.exited 0)) [] .done {} false none
-            (.near { fenced := [{ asker := .integer 3, keys := false }] })).2
-        rfl).1
-  simp [Streamed, notifiesFirst, State.watching, feed_ended, step, readAttach, State.phase,
-    streamed, Link.heard, Link.settle, Session.Wire.Msg.ends, State.dropWatch] at leaf
+    reach_sized] at held
+  obtain ⟨-, -, -, -, -, ⟨params, sent, -⟩, -⟩ :=
+    ((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none
+          { awaiting := [{ asker := .integer 3, owed := 1 }] }).2
+      rfl
+  simp [notifiesFirst, step, unwatched, State.phase, State.watching, Link.settle] at sent
 
 /-- **A read dropped while bytes wait** loses the bytes it read. -/
 theorem SubscriptionsExact.rejects_lossy :
@@ -826,40 +727,29 @@ theorem SubscriptionsExact.rejects_lossy :
         rowText (Machine.lossy impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
-    h.2.2.1
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {},
-          .read (.integer 2) (Session.Wire.encode (.output [65])) {}])
+    h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]])
   simp only [Machine.lossy, impl] at held
   have opened :
-    reach State.init (lossy (D := Session.wire.D) State.watching step)
-        (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) =
-      reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) :=
-    reach_then (f := lossy (D := Session.wire.D) State.watching step) (g := step) _
-      (cleanHandshake ++ [attachLine]) _ (reach_heard _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl)
+    reach State.init (lossy State.watching step)
+        (cleanHandshake ++ [attachLine, .read (.integer 2) []]) =
+      reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) []]) :=
+    reach_then (f := lossy State.watching step) (g := step) _ (cleanHandshake ++ [attachLine]) _
+      (reach_heard _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl)
       (by
         rw [reach_attach]; rfl)
   have same :
-    reach State.init (lossy (D := Session.wire.D) State.watching step)
-        (cleanHandshake ++
-          [attachLine, .read (.integer 2) [] {},
-            .read (.integer 2) (Session.Wire.encode (.output [65])) {}]) =
+    reach State.init (lossy State.watching step)
+        (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]]) =
       reach State.init step
-        (cleanHandshake ++
-          [attachLine, .read (.integer 2) [] {},
-            .read (.integer 2) (Session.Wire.encode (.output [65])) {}]) :=
-    reach_then (f := lossy (D := Session.wire.D) State.watching step) (g := step) _
-      (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) _ opened
+        (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]]) :=
+    reach_then (f := lossy State.watching step) (g := step) _
+      (cleanHandshake ++ [attachLine, .read (.integer 2) []]) _ opened
       (by
         rw [reach_stream]; rfl)
   rw [same, reach_output] at held
   have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [65] (Session.Wire.encode (.output [66])) []
-            .done {} false none (.near {})).2
-        rfl).1
-  simp [Streamed, lossy, State.watching, Session.wire,
-    feed_frame (.output [66]) (by simp [Session.Wire.Msg.Fits, Session.Wire.maxPayload]),
-    Session.Wire.shown, Session.Wire.Msg.ends, Link.heard] at leaf
+    (((held protocolVersion rfl).2.1 (.integer 2) [65] [66] .done {} false none {}).2 rfl).2.1
+  simp [lossy, State.watching] at leaf
 
 /-- **A flush that sends an update while nothing waits** sends one, where it should send
 nothing. -/
@@ -867,15 +757,13 @@ theorem SubscriptionsExact.rejects_emptyOutput :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.emptyOutput impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.emptyOutput, impl] at held
-  rw [reach_states (f := emptyOutput (D := Session.wire.D) State.watching step) (g := step) _
+  rw [reach_states (f := emptyOutput State.watching step) (g := step) _
       (emptyOutput_state State.watching step) _,
     reach_stream] at held
   have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {} false none (.near {})).2
-          rfl).2.1
-      rfl
+    (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).2 rfl).2.2.1 rfl
   simp [emptyOutput, State.watching] at leaf
 
 /-- **A flush that sends nothing** sends no update of the bytes that wait. -/
@@ -884,17 +772,13 @@ theorem SubscriptionsExact.rejects_holdsUpdates :
         rowText (Machine.holdsUpdates impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
-    h.2.2.1
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {},
-          .read (.integer 2) (Session.Wire.encode (.output [65])) {}])
+    h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]])
   simp only [Machine.holdsUpdates, impl] at held
   rw [reach_avoiding (f := holdsUpdates step) (g := step) _ (Event.isOn .flush)
       (holdsUpdates_off step) _ (avoids_lines (o := .flush) rfl rfl _ rfl),
     reach_output] at held
   obtain ⟨params, sent, -⟩ :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [65] [] [] .done {} false none (.near {})).2
-          rfl).2.2.1
+    (((held protocolVersion rfl).2.1 (.integer 2) [65] [] .done {} false none {}).2 rfl).2.2.2.1
       (by simp)
   simp [holdsUpdates] at sent
 
@@ -904,19 +788,15 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_stream :
         rowText (Machine.keepsOn .flush .stream impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have held :=
-    h.2.2.1
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {},
-          .read (.integer 2) (Session.Wire.encode (.output [65])) {}])
+    h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .flush .stream State.watching step) (g :=
-      step) _ (Event.isOn .flush) (keepsOn_off .flush .stream State.watching step) _
+  rw [reach_avoiding (f := keepsOn .flush .stream State.watching step) (g := step) _
+      (Event.isOn .flush) (keepsOn_off .flush .stream State.watching step) _
       (avoids_lines (o := .flush) rfl rfl _ rfl),
     reach_output] at held
   have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [65] [] [] .done {} false none (.near {})).2
-        rfl).2.2.2.1
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+    (((held protocolVersion rfl).2.1 (.integer 2) [65] [] .done {} false none {}).2 rfl).2.2.2.2.1
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
 /-- **An open attach's end that keeps the state it had** keeps the attach. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_stream :
@@ -924,16 +804,15 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_stream :
         rowText (Machine.keepsOn .ending .stream impl) json C Sc R colCount utf8s trim P
         fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .stream State.watching step) (g :=
-      step) _ (Event.isOn .ending) (keepsOn_off .ending .stream State.watching step) _
+  rw [reach_avoiding (f := keepsOn .ending .stream State.watching step) (g := step) _
+      (Event.isOn .ending) (keepsOn_off .ending .stream State.watching step) _
       (avoids_lines (o := .ending) rfl rfl _ rfl),
     reach_stream] at held
   have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {} false none (.near {})).2
-        rfl).2.2.2.2.2
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+    (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).2 rfl).2.2.2.2.2.2
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
 /-- **A screen's first look answered with a result that shows nothing** answers without the
 screen. -/
@@ -944,8 +823,8 @@ theorem SubscriptionsExact.rejects_screenUnshown :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine])
   simp only [Machine.screenUnshown, impl] at held
-  rw [reach_heard (f := screenUnshown (D := Session.wire.D) State.watching json.result step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_heard (f := screenUnshown State.watching json.result step) (g := step) _
+      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     reach_screen] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
@@ -962,15 +841,15 @@ theorem SubscriptionsExact.rejects_keepsOn_look_asked :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .look .asked State.watching step) (g :=
-      step) _ (Event.isOn .look) (keepsOn_off .look .asked State.watching step) _
+  rw [reach_avoiding (f := keepsOn .look .asked State.watching step) (g := step) _
+      (Event.isOn .look) (keepsOn_off .look .asked State.watching step) _
       (avoids_lines (o := .look) rfl rfl _ rfl),
     reach_screen] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {} .done
             {}).1
         rfl).2.1
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
 /-- **A screen's later look that sends its changes at once** sends something, where it should
 send nothing. -/
@@ -980,15 +859,15 @@ theorem SubscriptionsExact.rejects_lookSends_screen :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.lookSends, impl] at held
-  rw [reach_states (f := lookSends (D := Session.wire.D) .screen State.watching step) (g := step) _
+  rw [reach_states (f := lookSends .screen State.watching step) (g := step) _
       (lookSends_state .screen State.watching step) _,
     reach_shown] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {} .done
             {}).2.1
         rfl).1
-  simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
-    flushed, State.phase, State.setWatch, State.queueTurn, blankScreen, movedScreen] at leaf
+  simp [lookSends, Event.occasion?, State.watching, Watch.kind, step, watched, flushed, State.phase,
+    State.setWatch, State.queueTurn, blankScreen, movedScreen] at leaf
 
 /-- **A screen's later look that also takes the state a flush leaves** takes the subscriber for
 told of a screen it was not sent. -/
@@ -999,26 +878,23 @@ theorem SubscriptionsExact.rejects_lookFlushes_screen :
   have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.lookFlushes, impl] at held
   have same :
-    reach State.init (lookFlushes (D := Session.wire.D) .screen State.watching step)
+    reach State.init (lookFlushes .screen State.watching step)
         (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]) =
       reach State.init step
         (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]) :=
-    reach_then (f := lookFlushes (D := Session.wire.D) .screen State.watching step) (g := step) _
+    reach_then (f := lookFlushes .screen State.watching step) (g := step) _
       (cleanHandshake ++ [screenLine]) _
-      (reach_heard (f := lookFlushes (D := Session.wire.D) .screen State.watching step) (g := step)
-        _ (fun s r => lookFlushes_received .screen State.watching step s r) (fun _ _ _ => rfl) _
-        rfl)
+      (reach_heard (f := lookFlushes .screen State.watching step) (g := step) _
+        (fun s r => lookFlushes_received .screen State.watching step s r) (fun _ _ _ => rfl) _ rfl)
       (by
-        rw [reach_screen];
-        simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire])
+        rw [reach_screen]; simp [lookFlushes, Event.occasion?, State.watching, Watch.kind])
   rw [same, reach_shown] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen movedScreen {} .done
             {}).2.1
         rfl).2.1
-  simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire, step, watched,
-    flushed, State.phase, State.setWatch, State.queueTurn, State.dropTurn, blankScreen,
-    movedScreen] at leaf
+  simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, step, watched, flushed,
+    State.phase, State.setWatch, State.queueTurn, State.dropTurn, blankScreen, movedScreen] at leaf
 
 /-- **A screen's flush that sends an update when nothing changed** sends one, where it should send
 nothing. -/
@@ -1028,7 +904,7 @@ theorem SubscriptionsExact.rejects_chattyScreen :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}])
   simp only [Machine.chattyScreen, impl] at held
-  rw [reach_states (f := chattyScreen (D := Session.wire.D) State.watching step) (g := step) _
+  rw [reach_states (f := chattyScreen State.watching step) (g := step) _
       (chattyScreen_state State.watching step) _,
     reach_shown] at held
   have leaf :=
@@ -1048,16 +924,15 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_screen :
       (cleanHandshake ++
         [screenLine, .watched (.integer 2) blankScreen {}, .watched (.integer 2) movedScreen {}])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .flush .screen State.watching step) (g :=
-      step) _ (Event.isOn .flush) (keepsOn_off .flush .screen State.watching step) _
+  rw [reach_avoiding (f := keepsOn .flush .screen State.watching step) (g := step) _
+      (Event.isOn .flush) (keepsOn_off .flush .screen State.watching step) _
       (avoids_lines (o := .flush) rfl rfl _ rfl),
     reach_relooked] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen movedScreen blankScreen {} .done
             {}).2.1
         rfl).2.2.2.1
-  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire, blankScreen,
-    movedScreen] at leaf
+  simp [keepsOn, Event.occasion?, State.watching, Watch.kind, blankScreen, movedScreen] at leaf
 
 /-- **A free writer that closes the subscription once it told it** closes the subscription that
 should stay open. -/
@@ -1339,27 +1214,45 @@ theorem SubscriptionsExact.rejects_unrecorded :
   simp [endResult, Result.of, callShows, Said.shows, endRecord, one, Result.json, Shows.members,
     optional, strings, tableOf_eq_tableOf_iff, List.lookup] at closed
 
-/-- **A connection whose stream's last update at a read says that the attach was refused** closes
-an attach whose session's program exited without what its request said, where its `closed` should
-say how the attach ended. -/
+/-- **A connection that answers a watch that ended before it opened `done`** says of a table that a
+detach from elsewhere ended before its first look that it opened, when no frame of it follows. -/
+theorem SubscriptionsExact.rejects_endsDone :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.endsDone (Result.of C.answer C.code .done {}).json impl) json C Sc R
+        colCount utf8s trim P fields := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine])
+  simp only [Machine.endsDone, impl] at held
+  rw [reach_states (f := endsDone _ step) (g := step) _ (endsDone_state _ step) _,
+    reach_tabling] at held
+  let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
+  have sent :=
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none g {} { grid := g } .done {} none
+            {} ⟨"", none⟩).2.1
+        rfl).2.2.2.2.2.2.1
+  simp only [endsDone, step, unwatched, State.phase, State.watching] at sent
+  simp [neverOpened, result_eq, Result.of, Result.json, Shows.members, optional, callShows,
+    Said.shows, endRecord, strings, tableOf_eq_tableOf_iff, List.lookup] at sent
+
+/-- **A connection whose attach's last update says that the attach was refused** closes an attach
+that was detached without what its request said, where its `closed` should say how the attach
+ended. -/
 theorem SubscriptionsExact.rejects_endsRefused :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.endsRefused (Result.of C.answer C.code .refused {}).json impl) json C Sc R
         colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])
   simp only [Machine.endsRefused, impl] at held
   rw [reach_states (f := endsRefused _ step) (g := step) _ (endsRefused_state _ step) _,
     reach_stream] at held
-  have leaf :=
-    (((held protocolVersion rfl).2.1 (.integer 2) {} [] (Session.Wire.encode (.exited 0)) [] .done
-            {} false none (.near {})).2
-        rfl).1
-  simp [Streamed, endsRefused, State.watching, Session.wire,
-    feed_frame (.exited 0) (by simp [Session.Wire.Msg.Fits]), Session.Wire.Msg.ends, step,
-    readAttach, State.phase, streamed, Link.heard, Link.settle, State.dropWatch,
-    Output.update_withClosed, endResult, Result.of, callShows, Said.shows, endRecord, Stop.found,
-    Result.json, Shows.members, optional, strings, tableOf_eq_tableOf_iff, List.lookup] at leaf
+  obtain ⟨-, -, -, -, -, ⟨params, sent, -, closed⟩, -⟩ :=
+    ((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).2 rfl
+  simp [endsRefused, step, unwatched, State.phase, State.watching, Link.settle] at sent
+  subst sent
+  rw [Output.update_withClosed] at closed
+  simp [endResult, Result.of, callShows, Said.shows, endRecord, Result.json, Shows.members,
+    optional, strings, tableOf_eq_tableOf_iff, List.lookup] at closed
 
 end
 

@@ -495,8 +495,8 @@ its checkpoint holds. -/
 def Client.alwaysFresh {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with recover := fun _ _ => .fresh }
 
-/-- A wrong client: one whose `send` answers done once it typed what it sends, whatever the session's
-holder said of it. -/
+/-- A wrong client: one whose `send` answers done once it typed what it sends, whatever the
+session's holder said of it. -/
 @[expose]
 def Client.sendsBlind {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with send := fun _ _ => .done }
@@ -564,6 +564,16 @@ number. The headline that what linger says is what happened rejects it. -/
 @[expose]
 def Client.unsentUncounted {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with unsentSays := fun name _ => Attach.says name 0 }
+
+/-- A wrong client: one whose attach that lost its session answers that it is done, as when its
+person leaves. The headline that what linger says is what happened rejects it. -/
+@[expose]
+def Client.lostIsDone {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    attachFound := fun why =>
+      match why with
+      | .lost => .done
+      | why => K.attachFound why }
 
 /-- A wrong client: `K`, but `ls --summary` waits a quarter of a second for the daemons it asks,
 as it did, and counts nothing of one a loaded host made later. The headline that no verdict rests

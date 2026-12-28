@@ -30,10 +30,6 @@ theorem screen_changes : screen.changes = Screen.changes := rfl
 theorem screen_push {α : Type} (cap : Nat) (log : Log α) (entry : α) :
     screen.push cap log entry = Log.push cap log entry := rfl
 
-/-- `serve` frames a screen an attach shows as `paint` frames it. -/
-@[simp]
-theorem screen_paint : screen.paint = paint := rfl
-
 /-- `serve` draws a table's row as the runs `Table.row` gives. -/
 @[simp]
 theorem screen_runs : screen.runs = Table.row := rfl

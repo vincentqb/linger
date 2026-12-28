@@ -27,9 +27,9 @@ terminal parameters of the same names, and of the connection `M`, its JSON `J`, 
 peer `P` and the session machine `S`, whose ending's fields (`Session.Machine.endingFields`) a
 watch's end shows. -/
 @[expose, reducible]
-def SubscriptionsExact.of {V Q : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (M : Machine W)
-    (J : Json) (C : Cli) (Sc : Screener V) (R : RemoteClient) (P : Table.Peer.Machine)
-    (S : Session.Machine V Q) : Prop :=
+def SubscriptionsExact.of {V Q : Type} (T : Terminal.Ops V) (M : Machine) (J : Json) (C : Cli)
+    (Sc : Screener V) (R : RemoteClient) (P : Table.Peer.Machine) (S : Session.Machine V Q) :
+    Prop :=
   SubscriptionsExact (Terminal.Vt.Live T.init T.feed T.resize T.quiesce T.Decodable) T.screenText
     T.rowCount T.getRow T.cursorPos T.getModes T.windowTitle T.textChar T.rowText M J C Sc R
     T.colCount T.utf8s T.trim P S.endingFields
@@ -39,9 +39,9 @@ def SubscriptionsExact.of {V Q : Type} {W : Session.Wire.Codec} (T : Terminal.Op
 partial parser state and decoder's door reach (`Terminal.Vt.Live`), of what `serve` shows of a
 terminal `Sc` and of the connection `M`, from its start. -/
 @[expose, reducible]
-def Table.Told.of {V : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (Sc : Screener V)
-    (M : Machine W) (key : Id) (evs : List Event) (states : List V)
-    (told : List (List (Option Terminal.Mediation.Clip))) : Prop :=
+def Table.Told.of {V : Type} (T : Terminal.Ops V) (Sc : Screener V) (M : Machine) (key : Id)
+    (evs : List Event) (states : List V) (told : List (List (Option Terminal.Mediation.Clip))) :
+    Prop :=
   Table.Told (Terminal.Vt.Live T.init T.feed T.resize T.quiesce T.Decodable) T.feed T.resize
     T.quiesce Sc.grid Sc.history Sc.clips M.watching M.step key none M.init evs states told
 
@@ -49,9 +49,9 @@ def Table.Told.of {V : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (Sc :
 emulator's operations `T` (`Terminal.Ops`), of what `serve` shows of a terminal `Sc` and of the
 connection `M`, from its start, before any look and any frame. -/
 @[expose, reducible]
-def Table.Sent.of {V : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (Sc : Screener V)
-    (M : Machine W) (key : Id) (evs : List Event) (states : List V)
-    (told : List (List (Option Terminal.Mediation.Clip))) : Prop :=
+def Table.Sent.of {V : Type} (T : Terminal.Ops V) (Sc : Screener V) (M : Machine) (key : Id)
+    (evs : List Event) (states : List V) (told : List (List (Option Terminal.Mediation.Clip))) :
+    Prop :=
   Table.Sent T.scrollback T.pushes T.takes T.erases Sc.runs M.watching M.step key none {} [] [] []
     M.init evs states told
 

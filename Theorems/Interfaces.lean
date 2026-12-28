@@ -1,9 +1,11 @@
 module
 
 public import Linger.App.CoreCode.Cli
+public import Linger.App.CoreCode.Client
 public import Linger.App.CoreSpec.Ops
 public import Linger.App.CoreSpec.Wrong
 public import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Here
 public import Linger.App.CoreCode.Json
 public import Linger.App.CoreCode.RemoteClient
 public import Linger.App.CoreCode.Screener
@@ -19,6 +21,7 @@ public import Terminal.CoreCode.Ops
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Cli
+import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.JsonRpc.Lines
 import all Linger.App.Proofs.Pending
@@ -43,7 +46,9 @@ import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
 import all Linger.App.Proofs.Kill
 import all Linger.App.Proofs.Recovery
+import all Linger.App.Proofs.Send
 import all Linger.App.Proofs.Serve
+import all Linger.App.Proofs.Here
 import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Table
 import all Linger.App.Proofs.Hosts
@@ -743,8 +748,8 @@ private theorem asksNone_handshake :
 private theorem watchesNone_handshake :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake,
-        (App.Serve.watchesNone (D := Session.wire.D) App.Serve.json.result App.Serve.State.watching
-              App.Serve.step s ev).1 =
+        (App.Serve.watchesNone App.Serve.json.result App.Serve.State.watching App.Serve.step s
+              ev).1 =
           (App.Serve.step s ev).1 := by
   intro s ev mem
   have quiet := handshake_quiet s ev mem
@@ -838,8 +843,7 @@ theorem one_request_rejects_watches_none :
     ∃ r b, App.Serve.Call.request? (.history { name := "a" }) = .ok (r, b) := ⟨_, _, rfl⟩
   have reached :
     App.Serve.reach App.Serve.State.init
-        (App.Serve.watchesNone (D := Session.wire.D) App.Serve.json.result App.Serve.State.watching
-          App.Serve.step)
+        (App.Serve.watchesNone App.Serve.json.result App.Serve.State.watching App.Serve.step)
         App.Serve.cleanHandshake =
       ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
         App.Serve.StateRec) := by
@@ -1757,12 +1761,9 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
       (fun _ _ _ _ _ held => by
         rw [stepped] at held
         simp at held)
-      (fun _ _ _ =>
-        ⟨fun held => by
-          rw [stepped] at held
-          simp at held, fun held => by
-          rw [stepped] at held
-          simp at held⟩)
+      (fun _ _ _ held => by
+        rw [stepped] at held
+        simp at held)
       (by
         rw [stepped]
         simp [App.Serve.tickets])
@@ -2000,7 +2001,7 @@ theorem serve_is_jsonrpc_rejects_misasked :
         (App.Serve.Machine.misasked App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard :=
-    h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
+    h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
       (App.Serve.sizing (.integer 3) (.integer 2) 1 1)
   simp only [App.Serve.Machine.misasked, App.Serve.impl] at heard
   rw [App.Serve.reach_states (f := App.Serve.misasked App.Serve.step) (g := App.Serve.step) _
@@ -2010,18 +2011,17 @@ theorem serve_is_jsonrpc_rejects_misasked :
   obtain ⟨e, mem, answers⟩ :=
     heard.2.2.2.2.1 _ (.integer 3) "session/resize" _ rfl
       (App.Serve.sizing_line (.integer 3) (.integer 2) 1 1).1
-  have fenced :=
-    ((App.Serve.controls_reach_spec
-              ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
-                 watches := [(.integer 2, .stream false {} [] (.near {}))],
-                 queue := [.watch (.integer 2)] } :
-                App.Serve.StateRec)
-              App.Serve.protocolVersion rfl (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-              ⟨"", none⟩ ⟨none, "", none⟩).2.1
-          (by
-            unfold App.Serve.Sizable; decide)).1
-      (.stream false {} [] (.near {})) {} rfl rfl rfl
-  have sent := (fenced.1 (List.cons_ne_nil _ _) (by decide)).1
+  have sent :=
+    ((((App.Serve.controls_reach_spec
+                    ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
+                       watches := [(.integer 2, .stream false [] {})],
+                       queue := [.watch (.integer 2)] } :
+                      App.Serve.StateRec)
+                    App.Serve.protocolVersion rfl (.integer 2) (.integer 3) (.integer 3) "" [] 1 1
+                    (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+                App.Serve.sizable_one).1
+            (.stream false [] {}) {} rfl rfl rfl).1.1
+        (List.cons_ne_nil _ _) (by decide)).1
   simp only [App.Serve.misasked, sent, List.map_cons, List.map_nil, List.mem_singleton] at mem
   subst mem
   simp [App.Serve.Effect.Answers] at answers
@@ -2033,7 +2033,7 @@ theorem serve_is_jsonrpc_rejects_types_always :
   intro h
   have heard :=
     h.2.2.2.2.2.1
-      (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) [] {}])
+      (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) []])
       (App.Serve.typing (.integer 3) (.integer 2) "")
   simp only [App.Serve.Machine.typesAlways, App.Serve.impl] at heard
   rw [App.Serve.reach_states (f := App.Serve.typesAlways App.Serve.step) (g := App.Serve.step) _
@@ -2042,19 +2042,18 @@ theorem serve_is_jsonrpc_rejects_types_always :
   unfold App.Serve.Negotiated at heard
   have asked := (App.Serve.typing_line (.integer 3) (.integer 2) "").1
   have typed :
-    .relay (.integer 2) none [.input []] ∈
+    .forward (.integer 2) none [.input []] ∈
       (App.Serve.typesAlways App.Serve.step
           ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
-             watches := [(.integer 2, .stream true {} [] (.near {}))],
-             queue := [.watch (.integer 2)] } :
+             watches := [(.integer 2, .stream true [] {})], queue := [.watch (.integer 2)] } :
             App.Serve.StateRec)
           (App.Serve.typing (.integer 3) (.integer 2) "")).2 := by
     simp only [App.Serve.typing, App.Serve.typesAlways, asked]
     simp only [App.Serve.Keys.json, App.Serve.member?_tableOf]
     simp [List.lookup, ExactJSON.RPC.RequestId.value, ExactJSON.RPC.RequestId.of?,
       App.Serve.Base64.decode]
-  rcases heard.2.2.2.2.2.2.1 _ typed (.integer 2) none [.input []] (.inl rfl) with ⟨_, _, _, held⟩ |
-    ⟨_, _, _, _, _, _, held⟩
+  rcases heard.2.2.2.2.2.2.1 _ typed (.integer 2) none [.input []] rfl with ⟨_, _, held⟩ |
+    ⟨_, _, _, _, _, held⟩
   · have read := congrArg (fun w => w.bind App.Serve.Watch.converses) held
     change some true = some false at read
     cases read
@@ -2130,8 +2129,8 @@ it wraps does. -/
 private theorem unclosed_opened (done : ExactJSON.Value) :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []],
-        (App.Serve.unclosed (D := Session.wire.D) App.Serve.State.subscription
-              App.Serve.State.watching done App.Serve.step s ev).1 =
+        (App.Serve.unclosed App.Serve.State.subscription App.Serve.State.watching done
+              App.Serve.step s ev).1 =
           (App.Serve.step s ev).1 := by
   intro s ev mem
   simp only [App.Serve.cleanHandshake, List.cons_append, List.nil_append, List.mem_cons,
@@ -2197,8 +2196,8 @@ theorem serve_is_jsonrpc_rejects_null_watch :
 private theorem kept_attach (done : ExactJSON.Value) :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake ++ [App.Serve.attachLine],
-        (App.Serve.kept (D := Session.wire.D) App.Serve.State.subscription App.Serve.State.watching
-              done App.Serve.step s ev).1 =
+        (App.Serve.kept App.Serve.State.subscription App.Serve.State.watching done App.Serve.step s
+              ev).1 =
           (App.Serve.step s ev).1 := by
   intro s ev mem
   simp only [App.Serve.cleanHandshake, List.cons_append, List.nil_append, List.mem_cons,
@@ -2675,68 +2674,27 @@ theorem subscriptions_exact_rejects_unpainted :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.unpainted App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  have painted :
-    Wire.Decoder.feed {} (Wire.encode (.output [65])) =
-      ({ buf := [], errored := false }, [.output [65]]) := by
-    simpa [Wire.decode] using
-      Wire.decode_encode_stream [.output [65]]
-        (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
-  have quiet : Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
-    simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
   simp only [App.Serve.Machine.unpainted, App.Serve.impl] at held
-  rw [App.Serve.reach_heard (f :=
-      App.Serve.unpainted (D := wire.D) App.Serve.State.watching App.Serve.step) (g :=
+  rw [App.Serve.reach_heard (f := App.Serve.unpainted App.Serve.State.watching App.Serve.step) (g :=
       App.Serve.step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_attach] at held
-  obtain ⟨rest, sent, streamed⟩ :=
-    (((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] (Wire.encode (.output [65])) []
-            .done {} false none (.near {})).1
-        rfl).1
+  have waits :=
+    (((held App.Serve.protocolVersion rfl).2.1 (.integer 2) [] [65] .done {} false none {}).1
+        rfl).2.1
   simp [App.Serve.unpainted, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
-    App.Serve.State.phase, App.Serve.streamed, quiet, App.Serve.State.setWatch] at sent streamed
-  subst sent
-  simp [App.Serve.Streamed, painted, Wire.shown, Wire.Msg.ends,
-    App.Serve.Link.fresh_heard] at streamed
-  cases streamed
-
-theorem subscriptions_exact_rejects_unframed :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
-        (App.Serve.Screener.unframed App.Serve.screen) App.Serve.remote App.Serve.peer
-        Session.impl := by
-  intro h
-  have framed :
-    Wire.Decoder.feed {} (Wire.encode (.input [66])) =
-      ({ buf := [], errored := false }, [.input [66]]) := by
-    simpa [Wire.decode] using
-      Wire.decode_encode_stream [.input [66]]
-        (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
-  have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
-  simp only [App.Serve.impl] at held
-  rw [App.Serve.reach_attach] at held
-  obtain ⟨_, _, shown, _⟩ :=
-    ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] (Wire.encode (.input [66]))
-          .done {} false none (.near {})).1
-      rfl
-  simp [App.Serve.Screener.unframed, App.Serve.unframed, App.Serve.State.watching, App.Serve.step,
-    App.Serve.readAttach, App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown,
-    Wire.Msg.ends, App.Serve.State.setWatch] at shown
-  simp [Wire.encode] at shown
-  cases shown
+    App.Serve.State.phase, App.Serve.State.setWatch, App.Serve.State.queueTurn] at waits
 
 theorem subscriptions_exact_rejects_done_anyway :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json
         (App.Cli.doneAnyway App.cli) App.Serve.screen App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  have held :=
-    h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
   simp only [App.Serve.impl] at held
   rw [App.Serve.reach_stream] at held
-  obtain ⟨_, _, _, _, ⟨params, last, _, closedIs⟩, _⟩ :=
-    ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .missing {} false none
-          (.near {})).2
-      rfl
+  obtain ⟨_, _, _, _, _, ⟨params, last, _, closedIs⟩, _⟩ :=
+    ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) [] [] .missing {} false none {}).2 rfl
   simp [App.Serve.State.watching, App.Serve.step, App.Serve.unwatched,
     App.Serve.State.phase] at last
   subst last
@@ -2886,28 +2844,28 @@ theorem subscriptions_exact_rejects_gridless :
     App.Serve.reach_tabling] at held
   exact
     App.Serve.table_follows_rejects_gridless _ App.Serve.protocolVersion rfl (.integer 2) false none
-      {} (by simp [App.Serve.State.watching]) (held App.Serve.protocolVersion rfl).2.2.2.1
+      (by simp [App.Serve.State.watching]) (held App.Serve.protocolVersion rfl).2.2.2.1
 
 theorem subscriptions_exact_rejects_unrelayed :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.unrelayed App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  have held :=
-    h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
   simp only [App.Serve.Machine.unrelayed, App.Serve.impl] at held
   rw [App.Serve.reach_states (f := App.Serve.unrelayed App.Serve.step) (g := App.Serve.step) _
       (fun _ _ => rfl) _,
     App.Serve.reach_stream] at held
   exact
-    App.Serve.controls_reach_rejects_unrelayed _ (.integer 2) (.stream false {} [] (.near {}))
-      (by simp [App.Serve.State.watching]) rfl rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
+    App.Serve.controls_reach_rejects_unrelayed _ (.integer 2) (.stream false [] {}) {}
+      (by simp [App.Serve.State.watching]) rfl rfl (by decide)
+      (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
 theorem subscriptions_exact_rejects_types_always :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.typesAlways App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
   have held :=
-    h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) [] {}])
+    h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) []])
   simp only [App.Serve.Machine.typesAlways, App.Serve.impl] at held
   rw [App.Serve.reach_states (f := App.Serve.typesAlways App.Serve.step) (g := App.Serve.step) _
       (App.Serve.typesAlways_state App.Serve.step) _,
@@ -2922,32 +2880,15 @@ theorem subscriptions_exact_rejects_hasty :
         (App.Serve.Machine.hasty App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  obtain ⟨host, named⟩ := App.Serve.targetHost_ah
-  have held :=
-    h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.farAttachLine, .read (.integer 2) [] {}])
+  have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
   simp only [App.Serve.Machine.hasty, App.Serve.impl] at held
   rw [App.Serve.reach_states (f := App.Serve.hasty App.Serve.json.result App.Serve.step) (g :=
       App.Serve.step) _ (fun _ _ => rfl) _,
-    App.Serve.reach_farStream host named] at held
-  exact
-    App.Serve.controls_reach_rejects_hasty _ _ (.integer 2) (.stream false {} [] (.far { host }))
-      { host } (by simp [App.Serve.State.watching]) rfl rfl (by simp [App.Serve.awaitCap])
-      (held App.Serve.protocolVersion rfl).2.2.2.2.1
-
-theorem subscriptions_exact_rejects_written :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.written App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  have held :=
-    h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
-  simp only [App.Serve.Machine.written, App.Serve.impl] at held
-  rw [App.Serve.reach_states (f := App.Serve.written App.Serve.json.result App.Serve.step) (g :=
-      App.Serve.step) _ (fun _ _ => rfl) _,
     App.Serve.reach_stream] at held
   exact
-    App.Serve.controls_reach_rejects_written _ _ (.integer 2) (.stream false {} [] (.near {}))
-      (by simp [App.Serve.State.watching]) rfl rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
+    App.Serve.controls_reach_rejects_hasty _ _ (.integer 2) (.stream false [] {}) {}
+      (by simp [App.Serve.State.watching]) rfl rfl (by decide)
+      (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
 theorem subscriptions_exact_rejects_early :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
@@ -2957,78 +2898,69 @@ theorem subscriptions_exact_rejects_early :
   have held :=
     h.2.2.1
       (App.Serve.cleanHandshake ++
-        [App.Serve.attachLine, .read (.integer 2) [] {},
+        [App.Serve.attachLine, .read (.integer 2) [],
           App.Serve.sizing (.integer 3) (.integer 2) 1 1])
   simp only [App.Serve.Machine.early, App.Serve.impl] at held
   rw [App.Serve.reach_states (f :=
-      App.Serve.early (D := wire.D) App.Serve.State.watching (App.Serve.json.result .done {})
-        App.Serve.step)
+      App.Serve.early App.Serve.State.watching (App.Serve.json.result .done {}) App.Serve.step)
       (g := App.Serve.step) _ (App.Serve.early_state _ _ App.Serve.step) _,
-    App.Serve.reach_nearSized] at held
-  exact
-    App.Serve.attach_stream_rejects_early _ _ (.integer 2)
-      { fenced := [{ asker := .integer 3, keys := false }] } (by simp [App.Serve.State.watching])
-      (by simp) ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {})
-
-theorem subscriptions_exact_rejects_drops_confirmed :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.dropsConfirmed App.Serve.impl App.Serve.json.result) App.Serve.json
-        App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  have held :=
-    h.2.2.1
-      (App.Serve.cleanHandshake ++
-        [App.Serve.attachLine, .read (.integer 2) [] {},
-          App.Serve.typing (.integer 3) (.integer 2) (App.Serve.Base64.encode [97])])
-  simp only [App.Serve.Machine.dropsConfirmed, App.Serve.impl] at held
-  rw [App.Serve.reach_states (f :=
-      App.Serve.dropsConfirmed (D := wire.D) App.Serve.State.watching
-        (App.Serve.json.result .done {}) App.Serve.step)
-      (g := App.Serve.step) _ (App.Serve.dropsConfirmed_state _ _ App.Serve.step) _,
-    App.Serve.reach_nearTyped] at held
-  exact
-    App.Serve.attach_stream_rejects_drops_confirmed _ App.Serve.protocolVersion (.integer 2)
-      (.integer 3) rfl (by simp [App.Serve.State.watching])
-      ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} []
-        (Wire.encode (.dropped 1) ++ Wire.encode .done) [] .done {})
-
-theorem subscriptions_exact_rejects_keyless_dropped :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keylessDropped App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  have held :=
-    h.2.2.1
-      (App.Serve.cleanHandshake ++
-        [App.Serve.attachLine, .read (.integer 2) [] {},
-          App.Serve.sizing (.integer 3) (.integer 2) 1 1])
-  simp only [App.Serve.Machine.keylessDropped, App.Serve.impl] at held
-  rw [App.Serve.reach_states (f :=
-      App.Serve.keylessDropped (D := wire.D) App.Serve.State.watching App.Serve.step) (g :=
-      App.Serve.step) _ (App.Serve.keylessDropped_state _ App.Serve.step) _,
-    App.Serve.reach_nearSized] at held
-  exact
-    App.Serve.attach_stream_rejects_keyless_dropped _ App.Serve.protocolVersion (.integer 2)
-      (.integer 3) rfl (by simp [App.Serve.State.watching])
-      ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} []
-        (Wire.encode (.dropped 1) ++ Wire.encode .done) [] .done {})
+    App.Serve.reach_sized] at held
+  have silent :=
+    (((held App.Serve.protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none
+            { awaiting := [{ asker := .integer 3, owed := 1 }] }).2
+        rfl).1
+  simp [App.Serve.early, App.Serve.State.watching, App.Serve.Watch.link?,
+    App.Serve.Link.awaits] at silent
 
 theorem subscriptions_exact_rejects_agreeable :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.agreeable App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  obtain ⟨host, named⟩ := App.Serve.targetHost_ah
   have held :=
     h.2.2.1
       (App.Serve.cleanHandshake ++
-        [App.Serve.farAttachLine, .read (.integer 2) [] {},
+        [App.Serve.attachLine, .read (.integer 2) [],
           App.Serve.sizing (.integer 3) (.integer 2) 1 1])
   simp only [App.Serve.Machine.agreeable, App.Serve.impl] at held
-  rw [App.Serve.reach_agreeable _ _ _ _ rfl, App.Serve.reach_farSized host named] at held
+  rw [App.Serve.reach_unanswered (g := App.Serve.step) _
+      (fun _ ev other => by
+        cases ev <;>
+          first
+          | rfl
+          | cases other)
+      _ rfl,
+    App.Serve.reach_sized] at held
   exact
     App.Serve.controls_reach_rejects_agreeable _ _ (.integer 2)
-      (.stream false {} [] (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))
-      { host, awaiting := [{ asker := .integer 3, owed := 1 }] }
+      (.stream false [] { awaiting := [{ asker := .integer 3, owed := 1 }] })
+      { awaiting := [{ asker := .integer 3, owed := 1 }] } (by simp [App.Serve.State.watching]) rfl
+      rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
+
+theorem subscriptions_exact_rejects_oldest_answered :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.oldestAnswered App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
+  intro h
+  have held :=
+    h.2.2.1
+      (App.Serve.cleanHandshake ++
+        [App.Serve.attachLine, .read (.integer 2) [],
+          App.Serve.sizing (.integer 3) (.integer 2) 1 1,
+          App.Serve.sizing (.integer 4) (.integer 2) 1 1])
+  simp only [App.Serve.Machine.oldestAnswered, App.Serve.impl] at held
+  rw [App.Serve.reach_unanswered (g := App.Serve.step) _
+      (fun _ ev other => by
+        cases ev <;>
+          first
+          | rfl
+          | cases other)
+      _ rfl,
+    App.Serve.reach_sizedTwice] at held
+  exact
+    App.Serve.controls_reach_rejects_oldestAnswered _ App.Serve.protocolVersion rfl (.integer 2)
+      (.stream false []
+        { awaiting := [{ asker := .integer 3, owed := 1 }, { asker := .integer 4, owed := 1 }] })
+      { awaiting := [{ asker := .integer 3, owed := 1 }, { asker := .integer 4, owed := 1 }] }
       (by simp [App.Serve.State.watching]) rfl rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
 theorem subscriptions_exact_rejects_frames_first :
@@ -3363,18 +3295,6 @@ theorem subscriptions_exact_rejects_kept_unopened_end :
   intro h
   exact App.Serve.SubscriptionsExact.rejects_keepsOn_ending_attaching h
 
-theorem subscriptions_exact_rejects_framing_ignored :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.framingIgnored App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_framingIgnored h
-
-theorem subscriptions_exact_rejects_silent_reads :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.silentReads App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_silentReads h
-
 theorem subscriptions_exact_rejects_kept_stream_read :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.keepsOn .read .stream App.Serve.impl) App.Serve.json App.cli
@@ -3704,20 +3624,6 @@ theorem subscriptions_exact_rejects_tabling_flushed :
   intro h
   exact App.Serve.SubscriptionsExact.rejects_lookFlushes_tabling h
 
-theorem subscriptions_exact_rejects_tabling_read_answers :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.answersOn .read .tabling App.Serve.impl App.Serve.json.result)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_answersOn_read_tabling h
-
-theorem subscriptions_exact_rejects_kept_tabling_read :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.keepsOn .read .tabling App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_keepsOn_read_tabling h
-
 theorem subscriptions_exact_rejects_parted_look :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.partedLook App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
@@ -3765,33 +3671,6 @@ theorem subscriptions_exact_rejects_kept_table_look :
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
   exact App.Serve.SubscriptionsExact.rejects_keepsOn_look_table h
-
-theorem subscriptions_exact_rejects_break_unsettled :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.breakUnsettled App.Serve.impl)
-        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_breakUnsettled h
-
-theorem subscriptions_exact_rejects_table_framing_ignored :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.tableFramingIgnored App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_tableFramingIgnored h
-
-theorem subscriptions_exact_rejects_muted_table_read :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.mutesOn .read .table App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_mutesOn_read_table h
-
-theorem subscriptions_exact_rejects_kept_table_read :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops
-        (App.Serve.Machine.keepsOn .read .table App.Serve.impl) App.Serve.json App.cli
-        App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
-  intro h
-  exact App.Serve.SubscriptionsExact.rejects_keepsOn_read_table h
 
 theorem subscriptions_exact_rejects_muted_table_parting :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
@@ -4288,6 +4167,14 @@ theorem subscriptions_exact_rejects_unrecorded :
   intro h
   exact App.Serve.SubscriptionsExact.rejects_unrecorded h
 
+theorem subscriptions_exact_rejects_ends_done :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.endsDone (App.Serve.Result.of App.cli.answer App.cli.code .done {}).json
+          App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_endsDone h
+
 theorem subscriptions_exact_rejects_ends_refused :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
         (App.Serve.Machine.endsRefused
@@ -4349,6 +4236,32 @@ theorem subscriptions_exact_rejects_keyless :
         Session.impl := by
   intro h
   exact App.Serve.Table.Peer.rejects_keyless h.2.2.2.2.2.2.1
+
+theorem controls_here :
+    App.Serve.Here.TypesAlike App.Serve.here App.client (App.Serve.json.result .done {}) :=
+  App.Serve.Here.of_typesAlike App.client
+
+theorem controls_here_rejects_mute :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.mute App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := App.Serve.Here.rejects_mute _ _ _
+
+theorem controls_here_rejects_fresh_keys :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.freshKeys App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := App.Serve.Here.rejects_freshKeys controls_here
+
+theorem controls_here_rejects_unasked :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.unasked App.Serve.here) App.client
+        (App.Serve.json.result .done {}) := App.Serve.Here.rejects_unasked _ _ _
+
+theorem controls_here_rejects_agrees :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.agrees App.Serve.here) App.client
+        (App.Serve.json.result .done {}) :=
+  App.Serve.Here.rejects_agrees controls_here fun _ _ => rfl
+
+theorem controls_here_rejects_wordless :
+    ¬App.Serve.Here.TypesAlike (App.Serve.Here.wordless App.Serve.here) App.client
+        (App.Serve.json.result .done {}) :=
+  App.Serve.Here.rejects_wordless _ _ _ (fun _ => rfl) fun _ _ _ => rfl
 
 theorem history_resumes : App.Serve.Resumes.of Terminal.ops App.Serve.screen :=
   App.Serve.history_resumes_holds

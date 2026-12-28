@@ -220,9 +220,8 @@ theorem streams_tickets {read : Except ExactJSON.ReadError Value} {limit : Nat} 
     (st : slots.any Slot.streams = true) : slots.filterMap Slot.ticket? = [] := by
   have alone : ∃ id, single read = some (some id) := by
     rcases facts.streams st with ⟨id, method, request, input, client, held⟩ |
-      ⟨key, asker, messages, held | held⟩
+      ⟨key, asker, messages, held⟩
     · exact ⟨id, (facts.quiet _ held).2⟩
-    · exact ⟨asker, (facts.quiet _ held).2⟩
     · exact ⟨asker, (facts.quiet _ held).2⟩
   obtain ⟨id, hid⟩ := alone
   have short : slots.length ≤ 1 := by
@@ -425,8 +424,8 @@ theorem other_kept (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receive
     simp only [step]
     rw [h]
     exact ⟨rfl, rfl, rfl, rfl⟩
-  | read id bytes said =>
-    obtain ⟨ws, qs, h⟩ := readAttach_eq s id bytes said
+  | read id bytes =>
+    obtain ⟨ws, qs, h⟩ := readAttach_eq s id bytes
     simp only [step]
     rw [h]
     exact ⟨rfl, rfl, rfl, rfl⟩
@@ -435,8 +434,8 @@ theorem other_kept (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receive
     simp only [step]
     rw [h]
     exact ⟨rfl, rfl, rfl, rfl⟩
-  | replied id answer =>
-    obtain ⟨ws, h⟩ := replied_eq s id answer
+  | replied id asker answer =>
+    obtain ⟨ws, h⟩ := replied_eq s id asker answer
     simp only [step]
     rw [h]
     exact ⟨rfl, rfl, rfl, rfl⟩
@@ -1084,8 +1083,7 @@ theorem responds_amid (s : State) (w : Waiting s) (read : Except ExactJSON.ReadE
         Effect.perform (.stream id) method request input client ∉ (step s (.received read)).2)
     (forwards :
       ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.relay key (some asker) messages ∉ (step s (.received read)).2 ∧
-          Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
+        Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
     (answering : order.Perm (tickets (step s (.received read)).2))
     (untouched :
       ∀ ticket,
@@ -1104,17 +1102,13 @@ theorem responds_amid (s : State) (w : Waiting s) (read : Except ExactJSON.ReadE
     rcases form with ⟨st, h⟩ | ⟨st, wt, h⟩ | ⟨st, wt, h⟩
     · exfalso
       rcases facts.streams st with ⟨id, method, request, input, client, held⟩ |
-        ⟨key, asker, messages, held | held⟩
+        ⟨key, asker, messages, held⟩
       · exact
           asks id method request input client
             (by
               rw [hstep, h]; exact held)
       · exact
-          (forwards key asker messages).1
-            (by
-              rw [hstep, h]; exact held)
-      · exact
-          (forwards key asker messages).2
+          forwards key asker messages
             (by
               rw [hstep, h]; exact held)
     · obtain ⟨version, hv⟩ := waits_ready facts wt
@@ -1402,18 +1396,16 @@ theorem IsJsonRpc.rejects_forgetsAmid :
     intro id method request input client held
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
-  have noRelay :
+  have noForward :
     ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-      Effect.relay key (some asker) messages ∉
-          (step (reach State.init step cleanHandshake) killLine).2 ∧
-        Effect.forward key (some asker) messages ∉
-          (step (reach State.init step cleanHandshake) killLine).2 := by
-    intro key asker messages
-    refine ⟨fun held => ?_, fun held => ?_⟩ <;> obtain ⟨_, _, _, _, _, same⟩ := performs _ held <;>
-      cases same
+      Effect.forward key (some asker) messages ∉
+        (step (reach State.init step cleanHandshake) killLine).2 := by
+    intro key asker messages held
+    obtain ⟨_, _, _, _, _, same⟩ := performs _ held
+    cases same
   have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by
     rw [he, ht, reach_cleanHandshake]
-  obtain ⟨-, amid⟩ := line noStream noRelay perm
+  obtain ⟨-, amid⟩ := line noStream noForward perm
   have zero : responses (step (reach State.init step cleanHandshake) killLine).2 = [] := by
     rw [he]
     exact hr
@@ -1483,18 +1475,16 @@ theorem IsJsonRpc.rejects_unpipelined :
     intro id method request input client held
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
-  have noRelay :
+  have noForward :
     ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-      Effect.relay key (some asker) messages ∉
-          (step (reach State.init step cleanHandshake) killLine).2 ∧
-        Effect.forward key (some asker) messages ∉
-          (step (reach State.init step cleanHandshake) killLine).2 := by
-    intro key asker messages
-    refine ⟨fun held => ?_, fun held => ?_⟩ <;> obtain ⟨_, _, _, _, _, same⟩ := performs _ held <;>
-      cases same
+      Effect.forward key (some asker) messages ∉
+        (step (reach State.init step cleanHandshake) killLine).2 := by
+    intro key asker messages held
+    obtain ⟨_, _, _, _, _, same⟩ := performs _ held
+    cases same
   have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by
     rw [he, ht, reach_cleanHandshake]
-  obtain ⟨-, amid⟩ := line noStream noRelay perm
+  obtain ⟨-, amid⟩ := line noStream noForward perm
   have zero : responses (step (reach State.init step cleanHandshake) killLine).2 = [] := by
     rw [he]
     exact hr
@@ -1574,18 +1564,16 @@ theorem IsJsonRpc.rejects_exitsAtEnd :
     intro id method request input client held
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
-  have noRelay :
+  have noForward :
     ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-      Effect.relay key (some asker) messages ∉
-          (step (reach State.init step cleanHandshake) killLine).2 ∧
-        Effect.forward key (some asker) messages ∉
-          (step (reach State.init step cleanHandshake) killLine).2 := by
-    intro key asker messages
-    refine ⟨fun held => ?_, fun held => ?_⟩ <;> obtain ⟨_, _, _, _, _, same⟩ := performs _ held <;>
-      cases same
+      Effect.forward key (some asker) messages ∉
+        (step (reach State.init step cleanHandshake) killLine).2 := by
+    intro key asker messages held
+    obtain ⟨_, _, _, _, _, same⟩ := performs _ held
+    cases same
   have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by
     rw [he, ht, reach_cleanHandshake]
-  obtain ⟨-, amid⟩ := line noStream noRelay perm
+  obtain ⟨-, amid⟩ := line noStream noForward perm
   have zero : responses (step (reach State.init step cleanHandshake) killLine).2 = [] := by
     rw [he]
     exact hr

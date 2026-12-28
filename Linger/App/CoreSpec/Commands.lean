@@ -2,6 +2,7 @@ module
 
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Attach
 
 public section
 
@@ -1203,6 +1204,20 @@ def says (name : String) (total : Nat) : Heard → List String
 
 end Linger.App.Send
 
+namespace Linger.App.Attach
+
+/-- **What an attach answers of why it ended** (`Session.Attach.End`), a terminal's or one of
+`serve`'s: done when its person left or a command detached it, how the session ended when it did,
+and not done when the session refused it or it lost the session. -/
+@[expose]
+def found : Session.Attach.End → Api.Found
+  | .left | .detached => .done
+  | .ended ending => .ended ending
+  | .status status => .status status
+  | .refused _ | .unanswered | .lost => .refused
+
+end Linger.App.Attach
+
 namespace Linger.App.Capture
 
 /-- One step of `capture` of a saved session, which a command takes when no daemon answers for
@@ -1507,8 +1522,9 @@ holds and an attach with a saved session, whether an attach that found no sessio
 the steps of a capture of a saved session, the phases it runs them in and what it shows, what a
 command does with the session's daemon before it speaks to it, how it reaches the daemon and what it
 says when it refuses it, what `send` answers and says of what it heard, what a command says as it
-waits for its session's daemon, what an attach says of what it typed that its daemon did not take,
-and how long its commands wait for a daemon. linger's is `Linger.App.client`. -/
+waits for its session's daemon, what an attach answers of why it ended and says of what it typed
+that its daemon did not take, and how long its commands wait for a daemon. linger's is
+`Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait`, which looks again after each look, and every command whose answer rests on the name's
@@ -1574,6 +1590,9 @@ structure Client.Policy (V : Type) where
   /-- What a command says as it waits for the daemon of the session of a name, of whether it has
   asked the daemon for what it is to do (`Connect.says`). -/
   waitingSays : String → Bool → String
+  /-- What an attach answers of why it ended, a terminal's or one of `serve`'s
+  (`Attach.found`). -/
+  attachFound : Session.Attach.End → Api.Found
   /-- What an attach says once it left holding bytes typed for the session of a name that its
   daemon did not take, of how many (`Attach.says`). -/
   unsentSays : String → Nat → String

@@ -1,6 +1,5 @@
 module
 
-public import Linger.App.CoreSpec.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Serve
 import all Linger.App.Proofs.Serve
@@ -30,7 +29,7 @@ abbrev watchMethods : List String :=
 
 /-- What a call owns of what it writes, from a connection at `s`: the answer to the request of a
 watch held there not answered yet (`Watch.Unanswered`) that it unsubscribes, or of an attach or a
-table asked for that it detaches; messages relayed or forwarded to the attach or the table it is a
+table asked for that it detaches; messages handed to the session of the attach or the table it is a
 control of (`Method.control?`); the answer of a control that the link of a watch it ends
 (`Method.ends?`) awaits (`Link.awaits`); and anything else, which `Quiet` bounds. -/
 def CallOwns (s : State) (m : Method) : Effect → Prop
@@ -38,8 +37,8 @@ def CallOwns (s : State) (m : Method) : Effect → Prop
     (m = .«sessions/unsubscribe» id ∧ ∃ w, s.watching id = some w ∧ w.Unanswered) ∨
       m = .«session/detach» none (some id) ∧
         ((∃ readOnly host, s.watching id = some (.attaching readOnly host)) ∨
-          ∃ readOnly host decoder, s.watching id = some (.tabling readOnly host decoder))
-  | .relay id .. | .forward id .. => m.control? = some id
+          ∃ readOnly host, s.watching id = some (.tabling readOnly host))
+  | .forward id .. => m.control? = some id
   | .reply n _ =>
     ∃ id w link, s.watching id = some w ∧ w.link? = some link ∧ n ∈ link.awaits ∧ m.ends? = some id
   | _ => True
@@ -64,9 +63,8 @@ theorem Framed.idle {ctx : Option (Option Id)} {m : Method} {s : State} : Framed
   ⟨fun _ => .inl rfl, fun _ held => by cases held⟩
 
 /-- A watch set holds every other watch as it was. -/
-theorem setWatch_other (s : State) (id : Id) (w : Watch Session.Wire.Decoder) {key : Id}
-    (other : key ≠ id) : (s.setWatch id w).watching key = s.watching key := by
-  rw [setWatch_watching, ite_eq_right other]
+theorem setWatch_other (s : State) (id : Id) (w : Watch) {key : Id} (other : key ≠ id) :
+    (s.setWatch id w).watching key = s.watching key := by rw [setWatch_watching, ite_eq_right other]
 
 /-- A watch dropped holds every other watch as it was. -/
 theorem dropWatch_other (s : State) (id : Id) {key : Id} (other : key ≠ id) :
@@ -80,100 +78,8 @@ theorem dropWatch_self (s : State) (id : Id) : (s.dropWatch id).watching id = no
 theorem settle_awaits (link : Link) :
     ∀ e ∈ link.settle, ∃ n answer, e = .reply n answer ∧ n ∈ link.awaits := by
   intro e held
-  cases link with
-  | near pending =>
-    simp only [Link.settle, List.mem_map] at held
-    obtain ⟨c, within, rfl⟩ := held
-    exact ⟨c.asker, _, rfl, List.mem_map.mpr ⟨c, within, rfl⟩⟩
-  | far bridge =>
-    simp only [Link.settle, Far.lost, List.mem_map] at held
-    obtain ⟨a, within, rfl⟩ := held
-    exact ⟨a.asker, _, rfl, List.mem_map.mpr ⟨a, within, rfl⟩⟩
-
-/-- A read answers only controls its link awaits, and relays at most an `info` to what it reads. -/
-theorem heard_awaits (done : Value) (key : Id) (ms : List Session.Wire.Msg) (link : Link) :
-    ∀ e ∈ (link.heard done key ms).2,
-      (∃ n answer, e = .reply n answer ∧ n ∈ link.awaits) ∨ e = .relay key none [.info] := by
-  cases link with
-  | near pending =>
-    simp only [Link.heard]
-    split
-    · split
-      · intro e held
-        rcases List.mem_append.mp held with replied | refenced
-        · obtain ⟨c, within, rfl⟩ := List.mem_map.mp replied
-          exact .inl ⟨c.asker, _, rfl, List.mem_map.mpr ⟨c, List.mem_append_left _ within, rfl⟩⟩
-        · exact .inr (List.mem_singleton.mp refenced)
-      · intro e held
-        obtain ⟨c, within, rfl⟩ := List.mem_map.mp held
-        exact .inl ⟨c.asker, _, rfl, List.mem_map.mpr ⟨c, List.mem_append_left _ within, rfl⟩⟩
-    · split
-      · intro e held
-        cases held
-      · intro e held
-        cases held
-  | far far =>
-    intro e held
-    cases held
-
-/-- What a read leaves a link awaiting, the link awaited. -/
-theorem heard_keeps (done : Value) (key : Id) (ms : List Session.Wire.Msg) (link : Link) :
-    ∀ n ∈ (link.heard done key ms).1.awaits, n ∈ link.awaits := by
-  cases link with
-  | near pending =>
-    simp only [Link.heard]
-    split
-    · split
-      · intro n held
-        simp only [Link.awaits, List.append_nil, List.mem_map] at held ⊢
-        obtain ⟨c, within, rfl⟩ := held
-        exact ⟨c, List.mem_append_right _ within, rfl⟩
-      · intro n held
-        simp only [Link.awaits, List.nil_append, List.mem_map] at held ⊢
-        obtain ⟨c, within, rfl⟩ := held
-        exact ⟨c, List.mem_append_right _ within, rfl⟩
-    · split
-      · exact fun _ held => held
-      · exact fun _ held => held
-  | far far => exact fun _ held => held
-
-/-- A host's answer answers only a control its bridge awaits. -/
-theorem hear_awaits (done : Value) (far : Far) (answer : Except ExactJSON.RPC.Error Value) :
-    ∀ e ∈ (Far.hear done far answer).2,
-      ∃ n heard, e = .reply n heard ∧ n ∈ (Link.far far).awaits := by
-  unfold Far.hear
-  split
-  · simp
-  · rename_i oldest rest same
-    split
-    · intro e held
-      rw [List.mem_singleton.mp held]
-      refine ⟨oldest.asker, _, rfl, ?_⟩
-      simp [Link.awaits, same]
-    · simp
-
-/-- A watch with a bridge is linked by it. -/
-theorem far?_link {D : Type} {w : Watch D} {far : Far} (bridged : w.far? = some far) :
-    w.link? = some (.far far) := by
-  cases w with
-  | stream readOnly decoder pending link =>
-    cases link with
-    | near near => simp [Watch.far?] at bridged
-    | far bridge =>
-      simp only [Watch.far?, Option.some.injEq] at bridged
-      rw [bridged]
-      rfl
-  | table readOnly version told latest pending decoder link =>
-    cases link with
-    | near near => simp [Watch.far?] at bridged
-    | far bridge =>
-      simp only [Watch.far?, Option.some.injEq] at bridged
-      rw [bridged]
-      rfl
-  | _ => simp [Watch.far?] at bridged
-
-/-- A link just opened awaits nothing. -/
-theorem fresh_awaits (host : Option String) : (Link.fresh host).awaits = [] := by cases host <;> rfl
+  obtain ⟨a, within, rfl⟩ := List.mem_map.mp held
+  exact ⟨a.asker, _, rfl, List.mem_map.mpr ⟨a, within, rfl⟩⟩
 
 /-- `sessions/unsubscribe` of a key, of the call that unsubscribes it, framed. -/
 theorem unsubscribe_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
@@ -224,40 +130,16 @@ theorem dropped_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key 
     exact .inr (.inr (.inl ⟨ends, dropWatch_self _ _⟩))
   · exact .inl (dropWatch_other _ _ same)
 
-/-- A control of a writable attach or table of this host's session, framed. -/
-theorem fence_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (w : Watch Session.Wire.Decoder) (near : Near) (messages : List Session.Wire.Msg)
-    (controls : m.control? = some key) :
-    Framed ctx m s (fence s ctx key w near messages).1 (fence s ctx key w near messages).2.1 := by
-  unfold fence
-  split
-  · rename_i n
-    split
-    · exact Framed.idle
-    · split
-      · refine ⟨fun id => ?_, fun e held => ?_⟩
-        · by_cases same : id = key
-          · subst same
-            exact .inr (.inr (.inr ⟨controls, n, rfl⟩))
-          · exact .inl (setWatch_other _ _ _ same)
-        · rw [List.mem_singleton.mp held]
-          exact controls
-      · exact Framed.idle
-  · exact
-      ⟨fun _ => .inl rfl, fun e held => by
-        rw [List.mem_singleton.mp held]; exact controls⟩
-  · exact Framed.idle
-
-/-- A control of a writable attach or table over a bridge to a host, framed. -/
-theorem forward_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (w : Watch Session.Wire.Decoder) (far : Far) (messages : List Session.Wire.Msg)
-    (controls : m.control? = some key) :
-    Framed ctx m s (forward s ctx key w far messages).1 (forward s ctx key w far messages).2.1 := by
+/-- A control of a writable attach or table, framed. -/
+theorem forward_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id) (w : Watch)
+    (link : Link) (control : Control) (controls : m.control? = some key) :
+    Framed ctx m s (forward s ctx key w link control).1 (forward s ctx key w link control).2.1 := by
   unfold forward
   split
   · rename_i n
     split
     · exact Framed.idle
+    · exact Framed.idle
     · split
       · refine ⟨fun id => ?_, fun e held => ?_⟩
         · by_cases same : id = key
@@ -267,33 +149,33 @@ theorem forward_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key 
         · rw [List.mem_singleton.mp held]
           exact controls
       · exact Framed.idle
-  · exact
-      ⟨fun _ => .inl rfl, fun e held => by
-        rw [List.mem_singleton.mp held]; exact controls⟩
+  · refine ⟨fun _ => .inl rfl, fun e held => ?_⟩
+    obtain ⟨_, -, rfl⟩ := List.mem_map.mp held
+    exact controls
   · exact Framed.idle
 
 /-- A request of an attach's or a table's conversation, framed, of a call that is `session/detach`
 of the attach or the table when it detaches and is a control of it when it does not. -/
 theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (detach : Bool) (messages : Except String (List Session.Wire.Msg))
+    (detach : Bool) (control : Except String Control)
     (ends : detach = true → m = .«session/detach» none (some key))
     (controls : detach = false → m.control? = some key) :
-    Framed ctx m s (converse s ctx key detach messages).1
-      (converse s ctx key detach messages).2.1 := by
+    Framed ctx m s (converse s ctx key detach control).1
+      (converse s ctx key detach control).2.1 := by
   have ends' : detach = true → m.ends? = some key := fun detaching => by
     have same := ends detaching
     subst same
     rfl
   unfold converse
-  cases messages with
+  cases control with
   | error why => exact Framed.idle
-  | ok messages =>
+  | ok control =>
     dsimp only
     cases held : s.watching key with
     | none => exact Framed.idle
     | some w =>
       cases w with
-      | attaching r h =>
+      | attaching =>
         dsimp only
         split
         · rename_i detaching
@@ -301,65 +183,28 @@ theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key
           rw [List.mem_singleton.mp sent]
           exact .inr ⟨ends detaching, .inl ⟨_, _, held⟩⟩
         · exact Framed.idle
-      | tabling r h d =>
+      | tabling =>
         dsimp only
         split
         · rename_i detaching
           refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
           rw [List.mem_singleton.mp sent]
-          exact .inr ⟨ends detaching, .inr ⟨_, _, _, held⟩⟩
+          exact .inr ⟨ends detaching, .inr ⟨_, _, held⟩⟩
         · exact Framed.idle
-      | asked h => exact Framed.idle
-      | screen t l => exact Framed.idle
-      | history p => exact Framed.idle
-      | stream r d p g =>
+      | stream _ _ link
+      | table _ _ _ _ _ link =>
         dsimp only [Watch.converses, Watch.link?]
         split
         · rename_i detaching
           refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
-          obtain ⟨n, answer, rfl, within⟩ := settle_awaits g e sent
-          exact ⟨key, _, g, held, rfl, within, ends' detaching⟩
+          obtain ⟨n, answer, rfl, within⟩ := settle_awaits link e sent
+          exact ⟨key, _, link, held, rfl, within, ends' detaching⟩
         · rename_i staying
           simp only [Bool.not_eq_true] at staying
           split
           · exact Framed.idle
-          · cases g with
-            | far far => exact forward_framed ctx m s key _ far messages (controls staying)
-            | near near => exact fence_framed ctx m s key _ near messages (controls staying)
-      | table r v t l p d g =>
-        dsimp only [Watch.converses, Watch.link?]
-        split
-        · rename_i detaching
-          refine dropped_framed ctx m s key _ (ends' detaching) fun e sent => ?_
-          obtain ⟨n, answer, rfl, within⟩ := settle_awaits g e sent
-          exact ⟨key, _, g, held, rfl, within, ends' detaching⟩
-        · rename_i staying
-          simp only [Bool.not_eq_true] at staying
-          split
-          · exact Framed.idle
-          · cases g with
-            | far far => exact forward_framed ctx m s key _ far messages (controls staying)
-            | near near => exact fence_framed ctx m s key _ near messages (controls staying)
-
-/-- A call of `session/keys` of an attach or a table, framed: it forwards its key events over the
-bridge, refuses them, or takes them as a control of their keys messages. -/
-theorem converseKeys_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (strokes : List Stroke) (controls : m.control? = some key) :
-    Framed ctx m s (converseKeys s ctx key strokes).1 (converseKeys s ctx key strokes).2.1 := by
-  unfold converseKeys
-  split
-  · exact Framed.idle
-  · split
-    · split
-      · split
-        · split
-          · exact forward_framed _ m s key _ _ _ controls
-          · split
-            · exact Framed.idle
-            · exact Framed.idle
-        · exact Framed.idle
-      · exact converse_framed ctx m s key false _ (fun h => by cases h) fun _ => controls
-    · exact converse_framed ctx m s key false _ (fun h => by cases h) fun _ => controls
+          · exact forward_framed ctx m s key _ link control (controls staying)
+      | _ => exact Framed.idle
 
 /-- A call of a method `methods` lists, performed as its command line's request, framed. -/
 theorem performs_framed (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
@@ -421,7 +266,6 @@ theorem readyCall_framed (ctx : Option (Option Id)) (limit : Nat) (s : State) (m
     | exact unsubscribe_framed ctx _ s _ rfl
     | exact converse_framed ctx _ s _ false _ (fun h => by cases h) fun _ => rfl
     | exact converse_framed ctx _ s _ true _ (fun _ => rfl) fun h => by cases h
-    | exact converseKeys_framed ctx _ s _ _ rfl
     | exact Framed.idle
     | skip
   split
@@ -450,9 +294,9 @@ theorem CallOwns.back {s s' : State} {m : Method} {e : Effect}
   | answer id r =>
     rcases owns with ⟨same, w, hw, un⟩ | ⟨same, held⟩
     · exact .inl ⟨same, w, shrinks id w hw, un⟩
-    · rcases held with ⟨readOnly, host, hw⟩ | ⟨readOnly, host, decoder, hw⟩
+    · rcases held with ⟨readOnly, host, hw⟩ | ⟨readOnly, host, hw⟩
       · exact .inr ⟨same, .inl ⟨readOnly, host, shrinks id _ hw⟩⟩
-      · exact .inr ⟨same, .inr ⟨readOnly, host, decoder, shrinks id _ hw⟩⟩
+      · exact .inr ⟨same, .inr ⟨readOnly, host, shrinks id _ hw⟩⟩
   | reply n r =>
     obtain ⟨id, w, link, held, linked, within, ends⟩ := owns
     exact ⟨id, w, link, shrinks id w held, linked, within, ends⟩
@@ -578,8 +422,7 @@ theorem line_owns (s : State) (read : Except ExactJSON.ReadError Value) (e : Eff
       obtain ⟨-, alone⟩ := quiet
       obtain ⟨v, method', params, rfl, request'⟩ := single_some alone
       exact ⟨v, method', params, rfl, request'⟩
-  | relay id asker messages => exact .inl ⟨read, rfl, m, within, owns⟩
-  | forward id asker messages => exact .inl ⟨read, rfl, m, within, owns⟩
+  | forward id asker messages => exact ⟨read, rfl, m, within, owns⟩
   | reply n r =>
     obtain ⟨id, w, link, held, linked, within', ends⟩ := owns
     exact ⟨id, w, link, held, linked, within', .inl ⟨read, rfl, m, within, ends⟩⟩
@@ -661,27 +504,11 @@ theorem unwatched_other (s : State) (id : Id) (found : Api.Found) (said : Log St
   unfold unwatched
   split <;> simp only [dropWatch_watching, other, ↓reduceIte]
 
-/-- A read of an attach's connection holds every other watch as it was. -/
-theorem streamed_other (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) {key : Id}
-    (other : key ≠ id) :
-    (streamed s id readOnly link dec pending bytes said).1.watching key = s.watching key := by
-  simp only [streamed]
-  split
-  · simp only [dropWatch_watching, other, ↓reduceIte]
-  · split <;>
-      simp only [dropWatch_watching, queueTurn_watching, setWatch_watching, other, ↓reduceIte]
-
-/-- A read of an attach's or a table's connection holds every other watch as it was. -/
-theorem readAttach_other (s : State) (id : Id) (bytes : List UInt8) (said : Log String) {key : Id}
-    (other : key ≠ id) : (readAttach s id bytes said).1.watching key = s.watching key := by
+/-- What an attach client writes of an attach's session holds every other watch as it was. -/
+theorem readAttach_other (s : State) (id : Id) (bytes : List UInt8) {key : Id} (other : key ≠ id) :
+    (readAttach s id bytes).1.watching key = s.watching key := by
   unfold readAttach
-  split
-  · exact streamed_other s id _ _ {} [] bytes said other
-  · exact streamed_other s id _ _ _ _ bytes said other
-  · simp only [setWatch_watching, other, ↓reduceIte]
-  · split <;> simp only [setWatch_watching, other, ↓reduceIte]
-  · rfl
+  split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A parting holds every other watch as it was. -/
 theorem parted_other (s : State) (id : Id) (last : Option Table.Look) {key : Id}
@@ -692,9 +519,10 @@ theorem parted_other (s : State) (id : Id) (last : Option Table.Look) {key : Id}
   · split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
   all_goals simp only [setWatch_watching, other, ↓reduceIte]
 
-/-- A host's answer holds every other watch as it was. -/
-theorem replied_other (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error Value) {key : Id}
-    (other : key ≠ id) : (replied s id answer).1.watching key = s.watching key := by
+/-- A session's answer holds every other watch as it was. -/
+theorem replied_other (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value)
+    {key : Id} (other : key ≠ id) :
+    (replied s id asker answer).1.watching key = s.watching key := by
   unfold replied
   split
   · split
@@ -704,55 +532,15 @@ theorem replied_other (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error
 
 /-- A notification of a method other than `sessions/changed` and `serve/pending`, naming an open
 watch, at its flush or its end, is owned. -/
-theorem owns_notify_open {D : Type} {told latest : Option (List Record)}
-    {watching : Id → Option (Watch D)} {ev : Event} {method : String} {params : Value} {id : Id}
-    {w : Watch D} (other : method ≠ "sessions/changed") (unpending : method ≠ "serve/pending")
+theorem owns_notify_open {told latest : Option (List Record)} {watching : Id → Option Watch}
+    {ev : Event} {method : String} {params : Value} {id : Id} {w : Watch}
+    (other : method ≠ "sessions/changed") (unpending : method ≠ "serve/pending")
     (names : member? "subscription" params = some id.value)
     (heard : ev = .flush id ∨ ∃ found said, ev = .unwatched id found said)
     (held : watching id = some w) (opened : w.Open) :
     Event.Owns Method.reader told latest watching ev (.notify method params) :=
   ⟨fun same => absurd same other, fun same => absurd same unpending, fun _ _ =>
-    ⟨id, names, .inl ⟨heard, w, held, opened⟩⟩⟩
-
-/-- A notification of a method other than `sessions/changed` and `serve/pending`, naming an
-attach, at a read of its connection, is owned. -/
-theorem owns_notify_attach {D : Type} {told latest : Option (List Record)}
-    {watching : Id → Option (Watch D)} {method : String} {params : Value} {id : Id}
-    {bytes : List UInt8} {said : Log String} {w : Watch D} (other : method ≠ "sessions/changed")
-    (unpending : method ≠ "serve/pending") (names : member? "subscription" params = some id.value)
-    (held : watching id = some w) (attach : w.Attach) :
-    Event.Owns Method.reader told latest watching (.read id bytes said) (.notify method params) :=
-  ⟨fun same => absurd same other, fun same => absurd same unpending, fun _ _ =>
-    ⟨id, names, .inr ⟨⟨bytes, said, rfl⟩, w, held, attach⟩⟩⟩
-
-/-- What a read of an attach's connection writes: the stream's updates, each naming the attach,
-the answers of controls its link awaited, and an `info` relayed to the attach. -/
-theorem streamed_owns (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
-    ∀ e ∈ (streamed s id readOnly link dec pending bytes said).2,
-      (∃ params,
-          e = .notify "session/output" params ∧ member? "subscription" params = some id.value) ∨
-        (∃ n answer, e = .reply n answer ∧ n ∈ link.awaits) ∨ e = .relay id none [.info] := by
-  simp only [streamed]
-  split
-  · intro e sent
-    rcases List.mem_append.mp sent with settled | sent
-    · exact .inr (.inl (settle_awaits link e settled))
-    · exact .inl ⟨_, List.mem_singleton.mp sent, output_update_names _ _ _⟩
-  · split
-    · intro e sent
-      rcases List.mem_append.mp sent with sent | sent
-      · rcases List.mem_append.mp sent with heard | settled
-        · rcases heard_awaits _ _ _ _ e heard with replied | relayed
-          · exact .inr (.inl replied)
-          · exact .inr (.inr relayed)
-        · obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e settled
-          exact .inr (.inl ⟨n, answer, rfl, heard_keeps _ _ _ _ n within⟩)
-      · exact .inl ⟨_, List.mem_singleton.mp sent, output_update_names _ _ _⟩
-    · intro e sent
-      rcases heard_awaits _ _ _ _ e sent with replied | relayed
-      · exact .inr (.inl replied)
-      · exact .inr (.inr relayed)
+    ⟨id, names, heard, w, held, opened⟩⟩
 
 /-- The input's end, framed: it keeps every watch and writes nothing. -/
 theorem ended_frame (s : State) :
@@ -888,7 +676,7 @@ theorem tabled_frame (s : State) (id : Id) (look : Table.Look) :
       | (cases held; done)
       | ( rename_i hw
           rw [List.mem_singleton.mp held]
-          exact .inr (.inr (.inr (.inl ⟨_, rfl, _, _, _, hw⟩))))
+          exact .inr (.inr (.inr (.inl ⟨_, rfl, _, _, hw⟩))))
 
 /-- A free writer's update of a watch, framed: it keeps every other watch and writes at most the
 watch's update, which names it. -/
@@ -946,55 +734,31 @@ theorem unwatched_frame (s : State) (id : Id) (found : Api.Found) (said : Log St
       | ( rename_i hw
           rcases List.mem_append.mp held with settled | sent
           · obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e settled
-            exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))⟩
+            exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inl ⟨_, _, rfl⟩))⟩
           · rw [List.mem_singleton.mp sent]
             refine owns_notify_open (by decide) (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
             first
             | exact table_update_names _ _ _
             | exact output_update_names _ _ _)
 
-/-- A read of an attach's or a table's connection, framed: it keeps every other watch and writes
-the answer to an attach's request, its stream's updates, which name it, the answers of the controls
-its link awaits and an `info` relayed to it. -/
-theorem read_frame (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
-    WatchesKept Method.reader State.watching step s (.read id bytes said) ∧
+/-- What an attach client writes of an attach's session, framed: it keeps every other watch and
+writes at most the answer to the attach's request. -/
+theorem read_frame (s : State) (id : Id) (bytes : List UInt8) :
+    WatchesKept Method.reader State.watching step s (.read id bytes) ∧
       EffectsNamed Method.reader State.told State.latest State.watching step s
-        (.read id bytes said) := by
+        (.read id bytes) := by
   unfold WatchesKept EffectsNamed
   refine ⟨fun key => ?_, fun e held => ?_⟩
   · by_cases same : id = key
     · exact .inr same
-    · exact .inl (readAttach_other s id bytes said (Ne.symm same))
-  · change e ∈ (readAttach s id bytes said).2 at held
-    have relayed :
-      Event.Owns Method.reader (State.told s) (State.latest s) s.watching (.read id bytes said)
-        (.relay id none [.info]) :=
-      .inr ⟨bytes, said, rfl⟩
+    · exact .inl (readAttach_other s id bytes (Ne.symm same))
+  · change e ∈ (readAttach s id bytes).2 at held
     unfold readAttach at held
     split at held
-    · rename_i readOnly host _ hw
-      rcases List.mem_cons.mp held with rfl | sent
-      · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨bytes, said, rfl, _, _, hw⟩)))))
-      · rcases streamed_owns s id readOnly _ {} [] bytes said e sent with ⟨params, rfl, names⟩ |
-          ⟨n, answer, rfl, within⟩ | rfl
-        · exact owns_notify_attach (by decide) (by decide) names hw trivial
-        · rw [fresh_awaits] at within
-          cases within
-        · exact relayed
-    · rename_i readOnly dec pending link _ hw
-      rcases streamed_owns s id readOnly link dec pending bytes said e held with
-        ⟨params, rfl, names⟩ | ⟨n, answer, rfl, within⟩ | rfl
-      · exact owns_notify_attach (by decide) (by decide) names hw trivial
-      · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
-      · exact relayed
+    · rename_i hw
+      rw [List.mem_singleton.mp held]
+      exact .inr (.inr (.inr (.inr (.inr (.inl ⟨bytes, rfl, _, _, hw⟩)))))
     · cases held
-    · rename_i readOnly version told latest dec link _ hw
-      split at held
-      · obtain ⟨n, answer, rfl, within⟩ := settle_awaits link e held
-        exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
-      · rcases heard_awaits _ _ _ link e held with ⟨n, answer, rfl, within⟩ | rfl
-        · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
-        · exact relayed
     · cases held
 
 /-- A parting, framed: it keeps every other watch and writes at most the answer to a table's
@@ -1014,38 +778,38 @@ theorem parted_frame (s : State) (id : Id) (last : Option Table.Look) :
     · rename_i hw
       split at held
       · rw [List.mem_singleton.mp held]
-        exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, rfl, _, _, _, hw⟩)))))
+        exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, rfl, _, _, hw⟩)))))
       · cases held
     · rename_i hw
       split at held
       all_goals
         obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e held
-        exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inl ⟨_, rfl⟩))⟩
+        exact ⟨id, _, _, hw, rfl, within, .inr (.inl ⟨_, rfl⟩)⟩
     · cases held
     · rename_i hw
       obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e held
-      exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inl ⟨_, rfl⟩))⟩
+      exact ⟨id, _, _, hw, rfl, within, .inr (.inl ⟨_, rfl⟩)⟩
     · cases held
 
-/-- A host's answer, framed: it keeps every other watch and writes at most the answer of a control
-the watch's bridge awaits. -/
-theorem replied_frame (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
-    WatchesKept Method.reader State.watching step s (.replied id answer) ∧
+/-- A session's answer, framed: it keeps every other watch and writes at most the answer of the
+control it answers, one the watch's link awaits. -/
+theorem replied_frame (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value) :
+    WatchesKept Method.reader State.watching step s (.replied id asker answer) ∧
       EffectsNamed Method.reader State.told State.latest State.watching step s
-        (.replied id answer) := by
+        (.replied id asker answer) := by
   unfold WatchesKept EffectsNamed
   refine ⟨fun key => ?_, fun e held => ?_⟩
   · by_cases same : id = key
     · exact .inr same
-    · exact .inl (replied_other s id answer (Ne.symm same))
-  · change e ∈ (replied s id answer).2 at held
+    · exact .inl (replied_other s id asker answer (Ne.symm same))
+  · change e ∈ (replied s id asker answer).2 at held
     unfold replied at held
     split at held
     · rename_i w _ hw
       split at held
-      · rename_i far bridged
-        obtain ⟨n, heard, rfl, within⟩ := hear_awaits _ far answer e held
-        exact ⟨id, w, .far far, hw, far?_link bridged, within, .inr (.inr (.inr (.inr ⟨_, rfl⟩)))⟩
+      · rename_i link linked
+        obtain ⟨heard, rfl, within⟩ := hear_replies _ asker _ link.awaiting e held
+        exact ⟨id, w, link, hw, linked, within, .inr (.inr (.inr ⟨_, rfl⟩))⟩
       · cases held
     · cases held
 
@@ -1077,9 +841,9 @@ theorem frame_step (s : State) (ev : Event) :
   | tabled id look => exact tabled_frame s id look
   | flush id => exact flush_frame s id
   | unwatched id found said => exact unwatched_frame s id found said
-  | read id bytes said => exact read_frame s id bytes said
+  | read id bytes => exact read_frame s id bytes
   | parted id last => exact parted_frame s id last
-  | replied id answer => exact replied_frame s id answer
+  | replied id asker answer => exact replied_frame s id asker answer
   | ticked => exact ticked_frame s
 
 /-- **linger's connection meets the watches' and the effects' frame** at every state it holds. -/

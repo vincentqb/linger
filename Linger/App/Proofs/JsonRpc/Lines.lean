@@ -45,8 +45,8 @@ theorem reanswered_fst {σ : Type} (reader : ExactJSON.FromValue Method)
 /-- **A connection whose one effect at a line, at a state it reaches, is a response other than the
 one the line's calls come to** (`Line.answers`, the line performing nothing) does not speak
 JSON-RPC 2.0. -/
-theorem IsJsonRpc.rejects_response {W : Session.Wire.Codec} {J : Json}
-    {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine W}
+theorem IsJsonRpc.rejects_response {J : Json}
+    {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine}
     {versionNumber : String} {C : Cli} (evs : List Event) (s : M.State)
     (reached : reach M.init M.step evs = s) (read : Except ExactJSON.ReadError Value) (out : Value)
     (wrote : (M.step s (.received read)).2 = [.respond out])
@@ -66,12 +66,9 @@ theorem IsJsonRpc.rejects_response {W : Session.Wire.Codec} {J : Json}
       (fun _ _ _ _ _ held => by
         rw [wrote] at held
         simp at held)
-      (fun _ _ _ =>
-        ⟨fun held => by
-          rw [wrote] at held
-          simp at held, fun held => by
-          rw [wrote] at held
-          simp at held⟩)
+      (fun _ _ _ held => by
+        rw [wrote] at held
+        simp at held)
       (by
         rw [wrote]
         exact List.Perm.refl _)
@@ -189,8 +186,8 @@ theorem respondIn_batchTwo (reader : ExactJSON.FromValue Method) {v w : Value} {
 
 /-- **What the calls of a line in a batch come to**: each call's, from what the connection
 holds. -/
-theorem Line.slots_none {D : Type} (J : Json) (linger : String) (build : Nat) (phase : Phase)
-    (subscription : Option Id) (watching : Id → Option (Watch D))
+theorem Line.slots_none (J : Json) (linger : String) (build : Nat) (phase : Phase)
+    (subscription : Option Id) (watching : Id → Option Watch)
     {read : Except ExactJSON.ReadError Value} (alone : single read = none) :
     Line.slots J linger build phase subscription watching read =
       Line.calls J phase none { subscription, watching, performed := 0 } (Calls J.reader read) := by
@@ -213,8 +210,8 @@ theorem handleLine_now {s : State} {read : Except ExactJSON.ReadError Value} {ef
 
 /-- **The answers `traded` gives a batch** at a ready connection: its calls' answers, the first two
 traded. -/
-theorem traded_batch {σ D : Type} (J : Json) (phase : σ → Phase) (subscription : σ → Option Id)
-    (watching : σ → Id → Option (Watch D)) (s : σ) {items : Array Value} {version : String}
+theorem traded_batch {σ : Type} (J : Json) (phase : σ → Phase) (subscription : σ → Option Id)
+    (watching : σ → Id → Option Watch) (s : σ) {items : Array Value} {version : String}
     {calls : List Method} {first second : Except ExactJSON.RPC.Error Value}
     {rest : List (Except ExactJSON.RPC.Error Value)} (ready : phase s = .ready version)
     (called : Calls J.reader (.ok (.array items)) = calls)
@@ -260,8 +257,8 @@ theorem json_subscribe : json.request? (.subscribe {}) = .ok (.list (.every true
 
 /-- **`sessions/subscribe` in a batch** comes to its refusal as no message of its own
 (`alone`). -/
-theorem Line.ready_subscribe {D : Type} (J : Json) (h : Line.Held D) {request : Api.Request}
-    {input : List UInt8} (parsed : J.request? (.subscribe {}) = .ok (request, input)) :
+theorem Line.ready_subscribe (J : Json) (h : Line.Held) {request : Api.Request} {input : List UInt8}
+    (parsed : J.request? (.subscribe {}) = .ok (request, input)) :
     Line.ready J none h .«sessions/subscribe» = (.now (.error (refused alone)), h) := by
   unfold Line.ready
   simp only [Method.call?, parsed]
@@ -276,7 +273,7 @@ abbrev handshaken : State :=
 /-- The ready state with leanvim's writable attach open under the id 2. -/
 abbrev writableAttach : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
-     watches := [(.integer 2, .stream false {} [] (.near {}))], queue := [.watch (.integer 2)] } :
+     watches := [(.integer 2, .stream false [] {})], queue := [.watch (.integer 2)] } :
     StateRec)
 
 /-- `initialized` and `sessions/unsubscribe` of the subscription 9, as the requests 1 and 2, in a
@@ -427,13 +424,15 @@ theorem step_typedBatch :
     (handleCalls (single typedBatch) (writableAttach.nextTicket + maxAsks) writableAttach
           (Calls Method.reader typedBatch)).2 =
       ([], [.now (.error (refused controlAlone))]) := by
+    obtain ⟨control, keys, -⟩ := keyControl_decoded (Base64.decode_encode [97])
     rewrite [calls_typedBatch]
     show
-      ((converse writableAttach none (.integer 2) false (keyFrames (Base64.encode [97]))).2.1 ++ [],
+      ((converse writableAttach none (.integer 2) false (keyControl (Base64.encode [97]))).2.1 ++
+            [],
           [(converse writableAttach none (.integer 2) false
-                (keyFrames (Base64.encode [97]))).2.2]) =
+                (keyControl (Base64.encode [97]))).2.2]) =
         _
-    rewrite [keyFrames_decoded (Base64.decode_encode [97])]
+    rewrite [keys]
     rfl
   show (received writableAttach typedBatch).2 = _
   rewrite [received_none (rfl : single typedBatch = none),
@@ -588,9 +587,9 @@ attach open, keys a batch may not hold. -/
 theorem IsJsonRpc.rejects_controlsDone :
     ¬IsJsonRpc json ExactJSON.readSpec (Machine.controlsDone impl json) Mediation.versionNumber
         cli :=
-  IsJsonRpc.rejects_response (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
-    writableAttach ((reach_states State.init (reanswered_fst _ _ step) _).trans reach_stream)
-    typedBatch (.array #[ExactJSON.RPC.response (.integer 1) (.ok (json.result .done {}))])
+  IsJsonRpc.rejects_response (cleanHandshake ++ [attachLine, .read (.integer 2) []]) writableAttach
+    ((reach_states State.init (reanswered_fst _ _ step) _).trans reach_stream) typedBatch
+    (.array #[ExactJSON.RPC.response (.integer 1) (.ok (json.result .done {}))])
     (reanswered_line json.reader step_typedBatch batchAnswered_typedBatch
       (by
         rewrite [json_reader]
@@ -605,7 +604,7 @@ theorem IsJsonRpc.rejects_controlsDone :
                 [(Line.converse json.result none
                       { subscription := none, watching := State.watching writableAttach,
                         performed := 0 }
-                      (.integer 2) false (Line.keys (Base64.encode [97])) true).1]
+                      (.integer 2) false (Line.keys (Base64.encode [97])) fun _ => true).1]
                 [])).toList
       rewrite [Line.keys_encode]
       change _ ≠ (respondIn Method.reader typedBatch [.error (refused controlAlone)]).toList

@@ -10,10 +10,9 @@ public section
 
 What `serve` shows of a terminal and of what a request says, as the headlines state it: the screen
 it renders (`Screen.render`) and the line it gives of each row (`Line.of`), the updates it sends of
-a screen (`Screen.changes`), the log it keeps (`Log.push`), the frames of a screen an attach shows
-(`paint`), a table's runs (`Table.row`), grids (`Table.render`), frames (`Table.changes`), history
-edits (`Table.Edit.of`) and clipboard writes (`Table.clipLog`), and the lines a history's watch
-keeps of a restart (`Log.resumed`). -/
+a screen (`Screen.changes`), the log it keeps (`Log.push`), a table's runs (`Table.row`), grids
+(`Table.render`), frames (`Table.changes`), history edits (`Table.Edit.of`) and clipboard writes
+(`Table.clipLog`), and the lines a history's watch keeps of a restart (`Log.resumed`). -/
 
 namespace Linger.App.Serve
 
@@ -25,7 +24,6 @@ def screen : Screener Terminal.Vt.Vt where
   line := Line.of
   changes := Screen.changes
   push := Log.push
-  paint := Serve.paint
   runs := Table.row
   grid := Table.render
   frames := Table.changes

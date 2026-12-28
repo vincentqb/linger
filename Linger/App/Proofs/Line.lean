@@ -17,13 +17,12 @@ import Linger.App.Proofs.InFlight
 
 /-! # What each call of a line comes to
 
-A line that opens no subscription and hands no control on to await its daemon's or its host's
-answer performs exactly the requests its calls come to (`Line.slots`), and gets, once they answered,
-the response JSON-RPC gives it with each call's answer at its own place (`Line.answers`). Of any
-connection, a line's calls come each to one slot, its answers are as many, and the results of the
-requests it performs are among them, in ticket order. Of linger's, what a connection does with a
-line agrees with what its calls come to, call by call, unless the line opens a subscription or
-hands a control on to await. -/
+A line that opens no subscription and hands no control to a session for it to answer performs
+exactly the requests its calls come to (`Line.slots`), and gets, once they answered, the response
+JSON-RPC gives it with each call's answer at its own place (`Line.answers`). Of any connection, a
+line's calls come each to one slot, its answers are as many, and the results of the requests it
+performs are among them, in ticket order. Of linger's, what a connection does with a line agrees
+with what its calls come to, call by call, unless the line is answered later (`Later`). -/
 
 namespace Linger.App.Serve
 
@@ -34,15 +33,15 @@ open ExactJSON (Value)
 public section
 
 /-- A line's calls come each to one slot. -/
-theorem Line.calls_length {D : Type} (J : Json) (phase : Phase) (ctx : Option (Option Id)) :
-    ∀ (h : Line.Held D) (ms : List Method), (Line.calls J phase ctx h ms).length = ms.length
+theorem Line.calls_length (J : Json) (phase : Phase) (ctx : Option (Option Id)) :
+    ∀ (h : Line.Held) (ms : List Method), (Line.calls J phase ctx h ms).length = ms.length
   | _, [] => rfl
   | h, m :: ms => by simp only [Line.calls, List.length_cons, Line.calls_length J phase ctx _ ms]
 
 /-- **What each call of a line comes to**: the handshake's call, alone, gets its answer, and each
 call of any other line comes to what `Line.calls` says. -/
-theorem Line.slots_cases {D : Type} (J : Json) (linger : String) (build : Nat) (phase : Phase)
-    (subscription : Option Id) (watching : Id → Option (Watch D))
+theorem Line.slots_cases (J : Json) (linger : String) (build : Nat) (phase : Phase)
+    (subscription : Option Id) (watching : Id → Option Watch)
     (read : Except ExactJSON.ReadError Value) :
     (∃ asked m,
         single read = some asked ∧
@@ -68,8 +67,8 @@ theorem Line.slots_cases {D : Type} (J : Json) (linger : String) (build : Nat) (
         · exact .inr (by simp [hg])
 
 /-- A line's calls come each to one slot: as many slots as calls. -/
-theorem Line.slots_length {D : Type} (J : Json) (linger : String) (build : Nat) (phase : Phase)
-    (subscription : Option Id) (watching : Id → Option (Watch D))
+theorem Line.slots_length (J : Json) (linger : String) (build : Nat) (phase : Phase)
+    (subscription : Option Id) (watching : Id → Option Watch)
     (read : Except ExactJSON.ReadError Value) :
     (Line.slots J linger build phase subscription watching read).length =
       (Calls J.reader read).length := by
@@ -140,32 +139,10 @@ end
 
 /-! ## Of linger's connection -/
 
-/-- Whether a line's effects open a subscription, or hand a control on to await its daemon's or its
-host's answer: what `Line.slots` leaves out. -/
-def Unscoped (effects : List Effect) : Prop :=
-  (∃ id method request input client,
-      Effect.perform (.stream id) method request input client ∈ effects) ∨
-    ∃ key asker messages,
-      Effect.relay key (some asker) messages ∈ effects ∨
-        Effect.forward key (some asker) messages ∈ effects
-
-theorem Unscoped.left {a : List Effect} (b : List Effect) (u : Unscoped a) : Unscoped (a ++ b) := by
-  rcases u with ⟨id, method, request, input, client, held⟩ | ⟨key, asker, messages, held | held⟩
-  · exact .inl ⟨id, method, request, input, client, List.mem_append_left _ held⟩
-  · exact .inr ⟨key, asker, messages, .inl (List.mem_append_left _ held)⟩
-  · exact .inr ⟨key, asker, messages, .inr (List.mem_append_left _ held)⟩
-
-theorem Unscoped.right (a : List Effect) {b : List Effect} (u : Unscoped b) :
-    Unscoped (a ++ b) := by
-  rcases u with ⟨id, method, request, input, client, held⟩ | ⟨key, asker, messages, held | held⟩
-  · exact .inl ⟨id, method, request, input, client, List.mem_append_right _ held⟩
-  · exact .inr ⟨key, asker, messages, .inl (List.mem_append_right _ held)⟩
-  · exact .inr ⟨key, asker, messages, .inr (List.mem_append_right _ held)⟩
-
 /-- How a connection's state stands to what the calls of a line before a call left (`Line.Held`),
 the line's first ticket `start`: the same subscription and watches, and its next ticket past the
 requests the line performed. -/
-structure Holds (start : Nat) (s : State) (h : Line.Held Session.Wire.Decoder) : Prop where
+structure Holds (start : Nat) (s : State) (h : Line.Held) : Prop where
   /-- The same subscription. -/
   subscription : h.subscription = s.subscription
   /-- The same watches. -/
@@ -196,15 +173,15 @@ inductive AllAgree : List Slot → List Line.Slot → Prop where
   cons {slot : Slot} {model : Line.Slot} {slots : List Slot} {models : List Line.Slot} :
     Agrees slot model → AllAgree slots models → AllAgree (slot :: slots) (model :: models)
 
-/-- What a call does agrees with what it comes to, unless it opens a subscription or hands a
-control on to await: the connection stands to what it leaves as before, the call's slot to what it
-comes to, and the requests it performs are those it comes to. -/
-abbrev CallAgrees (start : Nat) (r : State × List Effect × Slot)
-    (l : Line.Slot × Line.Held Session.Wire.Decoder) : Prop :=
-  Unscoped r.2.1 ∨ Holds start r.1 l.2 ∧ Agrees r.2.2 l.1 ∧ performed r.2.1 = Line.requests [l.1]
+/-- What a call does agrees with what it comes to, unless it is answered later (`Later`), which
+`Line.slots` leaves out: the connection stands to what it leaves as before, the call's slot to what
+it comes to, and the requests it performs are those it comes to. -/
+abbrev CallAgrees (start : Nat) (r : State × List Effect × Slot) (l : Line.Slot × Line.Held) :
+    Prop :=
+  Later r.2.1 ∨ Holds start r.1 l.2 ∧ Agrees r.2.2 l.1 ∧ performed r.2.1 = Line.requests [l.1]
 
-theorem Holds.drop {start : Nat} {s : State} {h : Line.Held Session.Wire.Decoder}
-    (hold : Holds start s h) (key : Id) : Holds start (s.dropWatch key) (h.drop key)
+theorem Holds.drop {start : Nat} {s : State} {h : Line.Held} (hold : Holds start s h) (key : Id) :
+    Holds start (s.dropWatch key) (h.drop key)
     where
   subscription := hold.subscription
   watching := by
@@ -220,34 +197,57 @@ theorem performed_respond (l : List Value) : performed (l.map Effect.respond) = 
   simp [performed]
 
 theorem performed_settle (link : Link) : performed link.settle = [] := by
-  cases link <;> simp [Link.settle, Far.lost, performed]
+  simp [Link.settle, performed]
 
-/-- What a control's messages and what it carries stand to each other: the same refusal of its
-params, or messages exactly when it carries any. -/
-def Frames (messages : Except String (List Session.Wire.Msg)) (carries : Except String Bool) :
+/-- What a control is to its session, what it carries and whether it fits stand to each other: the
+same refusal of its params, or, as a request to the session of a link, messages exactly when it
+fits, and some exactly when it carries any. -/
+def Frames (control : Except String Control) (carries : Except String Bool) (fits : Link → Bool) :
     Prop :=
-  (∃ why, messages = .error why ∧ carries = .error why) ∨
-    ∃ ms carry, messages = .ok ms ∧ carries = .ok carry ∧ (ms = [] ↔ carry = false)
+  (∃ why, control = .error why ∧ carries = .error why) ∨
+    ∃ becomes carry,
+      control = .ok becomes ∧
+        carries = .ok carry ∧
+        ∀ link,
+          becomes link true = none ∧ fits link = false ∨
+            ∃ messages,
+              becomes link true = some messages ∧ fits link = true ∧ (messages = [] ↔ carry = false)
 
-theorem keys_frames (data : String) : Frames (keyFrames data) (Line.keys data) := by
-  unfold keyFrames Line.keys
+theorem keys_frames (data : String) : Frames (keyControl data) (Line.keys data) fun _ => true := by
+  unfold keyControl Line.keys
   cases Base64.decode data.toList with
   | none => exact .inl ⟨_, rfl, rfl⟩
   | some bytes =>
-    refine .inr ⟨_, _, rfl, rfl, ?_⟩
-    cases bytes <;> simp [Session.Wire.inputFrames, Session.Wire.inputChunks]
+    refine .inr ⟨_, _, rfl, rfl, fun link => .inr ⟨_, rfl, rfl, ?_⟩⟩
+    cases bytes <;> cases link.host.isSome <;>
+      simp [Session.Wire.inputFrames, Session.Wire.inputChunks]
 
-theorem size_frames (cols rows : Nat) : Frames (sizeFrames cols rows) (Line.size cols rows) := by
+theorem strokes_frames (strokes : List Stroke) :
+    Frames (strokeControl strokes) (Line.strokes strokes) (Line.fits strokes) := by
+  unfold strokeControl Line.strokes Line.fits
+  cases Stroke.events? strokes with
+  | none => exact .inl ⟨_, rfl, rfl⟩
+  | some events =>
+    refine .inr ⟨_, _, rfl, rfl, fun link => ?_⟩
+    simp only [Option.all_some]
+    cases fit : events.all fun e => link.fits true [e]
+    · exact .inl ⟨by simp only [Bool.false_eq_true, ↓reduceIte], rfl⟩
+    · refine .inr ⟨_, ite_eq_left rfl, rfl, ?_⟩
+      rw [List.map_eq_nil_iff, Link.groups_eq_nil]
+      cases events <;> simp
+
+theorem size_frames (cols rows : Nat) :
+    Frames (sizeControl cols rows) (Line.size cols rows) fun _ => true := by
   unfold Line.size
   by_cases sizable : Sizable cols rows
-  · rw [sizeFrames_sizable sizable, ite_eq_left sizable]
-    exact .inr ⟨_, _, rfl, rfl, by simp⟩
-  · rw [sizeFrames_unsizable sizable, ite_eq_right sizable]
+  · rw [sizeControl_sizable sizable, ite_eq_left sizable]
+    exact .inr ⟨_, _, rfl, rfl, fun link => .inr ⟨_, rfl, rfl, by simp⟩⟩
+  · rw [sizeControl_unsizable sizable, ite_eq_right sizable]
     exact .inl ⟨_, rfl, rfl⟩
 
 /-- `sessions/unsubscribe`, as its call comes to it. -/
-theorem unsubscribe_agrees {start : Nat} {s : State} {h : Line.Held Session.Wire.Decoder}
-    (hold : Holds start s h) (key : Id) :
+theorem unsubscribe_agrees {start : Nat} {s : State} {h : Line.Held} (hold : Holds start s h)
+    (key : Id) :
     CallAgrees start (unsubscribe s key)
       (if h.subscription = some key ∨ (h.watching key).isSome then
         (.now (.ok (result .done {})), h.close key)
@@ -298,295 +298,80 @@ theorem unsubscribe_agrees {start : Nat} {s : State} {h : Line.Held Session.Wire
           rw [hs, hw]; exact named)]
     exact .inr ⟨hold, .error _, rfl⟩
 
-/-- **A control of an attach's conversation, as its call comes to it**, whose messages stand to
-what it carries as `Frames` says. -/
-theorem converse_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
-    {h : Line.Held Session.Wire.Decoder} (hold : Holds start s h) (key : Id) (detach : Bool)
-    {messages : Except String (List Session.Wire.Msg)} {carries : Except String Bool}
-    (frames : Frames messages carries) :
-    CallAgrees start (converse s ctx key detach messages)
-      (Line.converse result ctx h key detach carries true) := by
-  have hw : h.watching key = s.watching key := congrFun hold.watching key
-  rcases frames with ⟨why, rfl, rfl⟩ | ⟨ms, carry, rfl, rfl, empty⟩
+/-- **A control of a writable attach or table, as its call comes to it.** -/
+theorem forward_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
+    (hold : Holds start s h) (key : Id) (w : Watch) (link : Link) {control : Control}
+    {carry fit : Bool}
+    (frames :
+      control link true = none ∧ fit = false ∨
+        ∃ messages,
+          control link true = some messages ∧ fit = true ∧ (messages = [] ↔ carry = false)) :
+    CallAgrees start (forward s ctx key w link control)
+      (match ctx with
+      | some (some _) =>
+        if !fit then (.now (.error (ExactJSON.RPC.invalidParams keysTooLong)), h)
+        else if carry then (.now (.error link.full), h) else (.now (.ok (result .done {})), h)
+      | some none => (.now (.ok (result .done {})), h)
+      | none => (.now (.error (refused controlAlone)), h)) := by
+  unfold forward
+  rcases ctx with _ | _ | n
+  · exact .inr ⟨hold, .error _, rfl⟩
+  · exact .inr ⟨hold, .ok _ _, by simp [performed, Line.requests]⟩
+  · rcases frames with ⟨becomes, rfl⟩ | ⟨messages, becomes, rfl, empty⟩
+    · simp only [becomes]
+      exact .inr ⟨hold, .error _, rfl⟩
+    · cases messages with
+      | nil =>
+        obtain rfl := empty.mp rfl
+        simp only [becomes]
+        exact .inr ⟨hold, .ok _ _, rfl⟩
+      | cons first
+        rest =>
+        obtain rfl : carry = true := by
+          cases carry
+          · exact absurd (empty.mpr rfl) (List.cons_ne_nil _ _)
+          · rfl
+        simp only [becomes, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        split
+        · exact .inl (.inr ⟨key, n, first :: rest, List.mem_singleton.mpr rfl⟩)
+        · exact .inr ⟨hold, .error _, rfl⟩
+
+/-- **A control of an attach's conversation, as its call comes to it**, which stands to what it
+carries and whether it fits as `Frames` says. -/
+theorem converse_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
+    (hold : Holds start s h) (key : Id) (detach : Bool) {control : Except String Control}
+    {carries : Except String Bool} {fits : Link → Bool} (frames : Frames control carries fits) :
+    CallAgrees start (converse s ctx key detach control)
+      (Line.converse result ctx h key detach carries fits) := by
+  rcases frames with ⟨why, rfl, rfl⟩ | ⟨becomes, carry, rfl, rfl, frames⟩
   · exact .inr ⟨hold, .error _, rfl⟩
   · unfold converse Line.converse
     dsimp only
-    rw [hw]
-    cases hk : s.watching key with
+    rw [show h.watching key = s.watching key from congrFun hold.watching key]
+    cases s.watching key with
     | none => exact .inr ⟨hold, .error _, rfl⟩
     | some w =>
       cases w with
       | asked history => exact .inr ⟨hold, .error _, rfl⟩
       | screen told latest => exact .inr ⟨hold, .error _, rfl⟩
       | history pending => exact .inr ⟨hold, .error _, rfl⟩
-      | attaching readOnly host =>
+      | attaching readOnly host
+      | tabling readOnly host =>
         cases detach
         · exact .inr ⟨hold, .error _, rfl⟩
         · exact .inr ⟨hold.drop key, .ok _ _, rfl⟩
-      | tabling readOnly host decoder =>
-        cases detach
-        · exact .inr ⟨hold, .error _, rfl⟩
-        · exact .inr ⟨hold.drop key, .ok _ _, rfl⟩
-      | stream readOnly decoder pending link =>
-        cases detach
-        · cases readOnly
-          · cases link with
-            | near
-              near =>
-              simp only [Watch.converses, Watch.link?, Bool.false_eq_true, ↓reduceIte]
-              cases ctx with
-              | none => exact .inr ⟨hold, .error _, rfl⟩
-              | some asker =>
-                cases asker with
-                | none => exact .inr ⟨hold, .ok _ _, rfl⟩
-                | some n =>
-                  by_cases hm : ms = []
-                  · obtain rfl := empty.mp hm
-                    subst hm
-                    exact .inr ⟨hold, .ok _ _, rfl⟩
-                  · have carried : carry = true := by
-                      cases carry
-                      · exact absurd (empty.mpr rfl) hm
-                      · rfl
-                    subst carried
-                    by_cases room : (near.fenced ++ near.waiting).length < awaitCap
-                    · refine .inl (.inr ⟨key, n, ms ++ near.fence, .inl ?_⟩)
-                      simp only [fence, hm, room, ↓reduceIte]
-                      exact List.mem_singleton.mpr rfl
-                    · simp only [fence, hm, room, ↓reduceIte, Line.full, eq_self]
-                      exact .inr ⟨hold, .error _, rfl⟩
-            | far
-              far =>
-              simp only [Watch.converses, Watch.link?, Bool.false_eq_true, Bool.not_true,
-                ↓reduceIte]
-              cases ctx with
-              | none => exact .inr ⟨hold, .error _, rfl⟩
-              | some asker =>
-                cases asker with
-                | none => exact .inr ⟨hold, .ok _ _, rfl⟩
-                | some n =>
-                  by_cases hm : ms = []
-                  · obtain rfl := empty.mp hm
-                    subst hm
-                    exact .inr ⟨hold, .ok _ _, rfl⟩
-                  · have carried : carry = true := by
-                      cases carry
-                      · exact absurd (empty.mpr rfl) hm
-                      · rfl
-                    subst carried
-                    by_cases room : (far.awaiting.map (·.owed)).sum + ms.length ≤ awaitCap
-                    · refine .inl (.inr ⟨key, n, ms, .inr ?_⟩)
-                      simp only [forward, hm, room, ↓reduceIte]
-                      exact List.mem_singleton.mpr rfl
-                    · simp only [forward, hm, room, ↓reduceIte, Line.full, eq_self]
-                      exact .inr ⟨hold, .error _, rfl⟩
-          · exact .inr ⟨hold, .error _, rfl⟩
-        · exact .inr ⟨hold.drop key, .ok _ _, performed_settle link⟩
-      | table readOnly version told latest pending decoder
+      | stream readOnly pending link
+      | table readOnly version told latest pending
         link =>
         cases detach
         · cases readOnly
-          · cases link with
-            | near
-              near =>
-              simp only [Watch.converses, Watch.link?, Bool.false_eq_true, ↓reduceIte]
-              cases ctx with
-              | none => exact .inr ⟨hold, .error _, rfl⟩
-              | some asker =>
-                cases asker with
-                | none => exact .inr ⟨hold, .ok _ _, rfl⟩
-                | some n =>
-                  by_cases hm : ms = []
-                  · obtain rfl := empty.mp hm
-                    subst hm
-                    exact .inr ⟨hold, .ok _ _, rfl⟩
-                  · have carried : carry = true := by
-                      cases carry
-                      · exact absurd (empty.mpr rfl) hm
-                      · rfl
-                    subst carried
-                    by_cases room : (near.fenced ++ near.waiting).length < awaitCap
-                    · refine .inl (.inr ⟨key, n, ms ++ near.fence, .inl ?_⟩)
-                      simp only [fence, hm, room, ↓reduceIte]
-                      exact List.mem_singleton.mpr rfl
-                    · simp only [fence, hm, room, ↓reduceIte, Line.full, eq_self]
-                      exact .inr ⟨hold, .error _, rfl⟩
-            | far
-              far =>
-              simp only [Watch.converses, Watch.link?, Bool.false_eq_true, Bool.not_true,
-                ↓reduceIte]
-              cases ctx with
-              | none => exact .inr ⟨hold, .error _, rfl⟩
-              | some asker =>
-                cases asker with
-                | none => exact .inr ⟨hold, .ok _ _, rfl⟩
-                | some n =>
-                  by_cases hm : ms = []
-                  · obtain rfl := empty.mp hm
-                    subst hm
-                    exact .inr ⟨hold, .ok _ _, rfl⟩
-                  · have carried : carry = true := by
-                      cases carry
-                      · exact absurd (empty.mpr rfl) hm
-                      · rfl
-                    subst carried
-                    by_cases room : (far.awaiting.map (·.owed)).sum + ms.length ≤ awaitCap
-                    · refine .inl (.inr ⟨key, n, ms, .inr ?_⟩)
-                      simp only [forward, hm, room, ↓reduceIte]
-                      exact List.mem_singleton.mpr rfl
-                    · simp only [forward, hm, room, ↓reduceIte, Line.full, eq_self]
-                      exact .inr ⟨hold, .error _, rfl⟩
+          · exact forward_agrees ctx hold key _ link (frames link)
           · exact .inr ⟨hold, .error _, rfl⟩
         · exact .inr ⟨hold.drop key, .ok _ _, performed_settle link⟩
-
-/-- Whether a control's events fit a line to a host changes nothing of what it comes to but of an
-attach or a table that converses writable over a bridge to a host. -/
-theorem Line.converse_fits {D : Type} (result : Api.Found → Shows → Value)
-    (ctx : Option (Option Id)) (h : Line.Held D) (key : Id) (detach : Bool)
-    (carries : Except String Bool) (fits : Bool)
-    (unbridged :
-      ∀ w far,
-        h.watching key = some w → w.converses = some false → w.link? = some (.far far) → False) :
-    Line.converse result ctx h key detach carries fits =
-      Line.converse result ctx h key detach carries true := by
-  unfold Line.converse
-  cases carries with
-  | error why => rfl
-  | ok carries =>
-    dsimp only
-    cases hk : h.watching key with
-    | none => rfl
-    | some w =>
-      cases w with
-      | asked history => rfl
-      | screen told latest => rfl
-      | history pending => rfl
-      | attaching readOnly host => rfl
-      | tabling readOnly host decoder => rfl
-      | stream readOnly decoder pending link =>
-        cases readOnly
-        · cases link with
-          | near near => rfl
-          | far far => exact (unbridged _ far hk rfl rfl).elim
-        · rfl
-      | table readOnly version told latest pending decoder
-        link =>
-        cases readOnly
-        · cases link with
-          | near near => rfl
-          | far far => exact (unbridged _ far hk rfl rfl).elim
-        · rfl
-
-/-- A control of an attach or a table that converses writable over a bridge to a host comes to
-what its asker, its events' fit and what it carries say. -/
-theorem Line.converse_far {D : Type} (result : Api.Found → Shows → Value) (ctx : Option (Option Id))
-    (h : Line.Held D) (key : Id) (carries fits : Bool) {w : Watch D} {far : Far}
-    (hk : h.watching key = some w) (writable : w.converses = some false)
-    (link : w.link? = some (.far far)) :
-    Line.converse result ctx h key false (.ok carries) fits =
-      match ctx with
-      | some (some _) =>
-        if !fits then (.now (.error (ExactJSON.RPC.invalidParams keysTooLong)), h)
-        else
-          if carries then (.now (.error (Line.full (.far far))), h)
-          else (.now (.ok (result .done {})), h)
-      | some none => (.now (.ok (result .done {})), h)
-      | none => (.now (.error (refused controlAlone)), h) := by
-  unfold Line.converse
-  rw [hk]
-  cases w <;>
-    simp only [Watch.converses, Watch.link?, reduceCtorEq, Option.some.injEq] at writable link
-  all_goals
-    subst writable link
-    rfl
-
-/-- **`session/keys` of an attach's conversation, as its call comes to it.** -/
-theorem converseKeys_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
-    {h : Line.Held Session.Wire.Decoder} (hold : Holds start s h) (key : Id)
-    (strokes : List Stroke) :
-    CallAgrees start (converseKeys s ctx key strokes)
-      (Line.converse result ctx h key false (Line.strokes strokes) (Line.fitsFar strokes)) := by
-  have hw : h.watching key = s.watching key := congrFun hold.watching key
-  cases read : Stroke.events? strokes with
-  | none =>
-    rw [converseKeys_unread read]
-    simp only [Line.strokes, read, Line.converse]
-    exact .inr ⟨hold, .error _, rfl⟩
-  | some
-    events =>
-    have strokes_eq : Line.strokes strokes = .ok !events.isEmpty := by
-      simp only [Line.strokes, read]
-    have fits_eq : Line.fitsFar strokes = events.all fun e => Far.fits true (Far.keysLine [e]) := by
-      simp only [Line.fitsFar, read, Option.all_some]
-    rw [strokes_eq, fits_eq]
-    by_cases bridged :
-      ∃ w far, s.watching key = some w ∧ w.converses = some false ∧ w.link? = some (.far far)
-    · obtain ⟨w, far, hk, writable, link⟩ := bridged
-      rw [converseKeys_far read hk writable link,
-        Line.converse_far result ctx h key _ _ (hw.trans hk) writable link]
-      cases ctx with
-      | none => exact .inr ⟨hold, .error _, rfl⟩
-      | some asker =>
-        cases asker with
-        | none =>
-          simp only [Option.isSome_none]
-          split
-          · exact .inr ⟨hold, .ok _ _, rfl⟩
-          · exact .inr ⟨hold, .ok _ _, rfl⟩
-        | some n =>
-          simp only [Option.isSome_some, ↓reduceIte]
-          by_cases fit : (events.all fun e => Far.fits true (Far.keysLine [e])) = true
-          · rw [ite_eq_left fit, fit]
-            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-            by_cases none : events = []
-            · subst none
-              exact .inr ⟨hold, .ok _ _, rfl⟩
-            · have carried : (!events.isEmpty) = true := by
-                cases events with
-                | nil => exact absurd rfl none
-                | cons e rest => rfl
-              have sent :
-                ((Far.groups true events).map fun g => Session.Wire.Msg.keys (g.map .event)) ≠
-                  [] := by
-                rw [Ne, List.map_eq_nil_iff, Far.groups_eq_nil]
-                exact none
-              rw [carried]
-              simp only [↓reduceIte]
-              by_cases room :
-                (far.awaiting.map (·.owed)).sum +
-                    ((Far.groups true events).map fun g =>
-                        Session.Wire.Msg.keys (g.map .event)).length ≤
-                  awaitCap
-              · refine
-                  .inl
-                    (.inr
-                      ⟨key, n,
-                        (Far.groups true events).map fun g => Session.Wire.Msg.keys (g.map .event),
-                        .inr ?_⟩)
-                simp only [forward, sent, room, ↓reduceIte]
-                exact List.mem_singleton.mpr rfl
-              · simp only [forward, sent, room, ↓reduceIte, Line.full]
-                exact .inr ⟨hold, .error _, rfl⟩
-          · have unfit : (events.all fun e => Far.fits true (Far.keysLine [e])) = false := by
-              simpa using fit
-            rw [ite_eq_right fit, unfit]
-            simp only [Bool.not_false, ↓reduceIte]
-            exact .inr ⟨hold, .error _, rfl⟩
-    · have unbridged :
-        ∀ w far,
-          s.watching key = some w → w.converses = some false → w.link? = some (.far far) → False :=
-        fun w far hk writable link => bridged ⟨w, far, hk, writable, link⟩
-      rw [converseKeys_near read unbridged,
-        Line.converse_fits result ctx h key false _ _ fun w far hk => unbridged w far (hw ▸ hk)]
-      refine converse_agrees ctx hold key false (.inr ⟨_, _, rfl, rfl, ?_⟩)
-      rw [Session.Wire.keyFrames_eq_nil]
-      cases events with
-      | nil => exact iff_of_true rfl rfl
-      | cons e rest => exact iff_of_false (List.cons_ne_nil e rest) Bool.noConfusion
 
 /-- A call its method reads, whose params `J.request?` refuses, comes to invalid params. -/
-theorem Line.ready_unparsed {D : Type} (J : Json) (ctx : Option (Option Id)) (h : Line.Held D)
-    {m : Method} {call : Call} (called : m.call? = some call) {why : String}
+theorem Line.ready_unparsed (J : Json) (ctx : Option (Option Id)) (h : Line.Held) {m : Method}
+    {call : Call} (called : m.call? = some call) {why : String}
     (refused : J.request? call = .error why) :
     Line.ready J ctx h m = (.now (.error (ExactJSON.RPC.invalidParams why)), h) := by
   unfold Line.ready
@@ -597,9 +382,9 @@ theorem Line.ready_unparsed {D : Type} (J : Json) (ctx : Option (Option Id)) (h 
     | (rw [called]; simp only [refused])
 
 /-- A call its method reads, whose request `J.request?` reads, comes to its request's branch. -/
-theorem Line.ready_request {D : Type} (J : Json) (ctx : Option (Option Id)) (h : Line.Held D)
-    {m : Method} {call : Call} (called : m.call? = some call) {request : Api.Request}
-    {input : List UInt8} (parsed : J.request? call = .ok (request, input)) :
+theorem Line.ready_request (J : Json) (ctx : Option (Option Id)) (h : Line.Held) {m : Method}
+    {call : Call} (called : m.call? = some call) {request : Api.Request} {input : List UInt8}
+    (parsed : J.request? call = .ok (request, input)) :
     Line.ready J ctx h m =
       if call.subscribes then
         match ctx with
@@ -628,10 +413,9 @@ theorem readyCall_unparsed {ctx : Option (Option Id)} {limit : Nat} {s : State} 
     | (rw [called]; simp only [refused])
 
 /-- **A request of a call its method reads, as its call comes to it.** -/
-theorem performs_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
-    {h : Line.Held Session.Wire.Decoder} (hold : Holds start s h) {m : Method} {call : Call}
-    (called : m.call? = some call) {req : Api.Request} {bytes : List UInt8}
-    (parsed : call.request? = .ok (req, bytes)) :
+theorem performs_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
+    (hold : Holds start s h) {m : Method} {call : Call} (called : m.call? = some call)
+    {req : Api.Request} {bytes : List UInt8} (parsed : call.request? = .ok (req, bytes)) :
     CallAgrees start (performs s ctx (start + maxAsks) call.method req bytes call.host)
       (Line.ready json ctx h m) := by
   rw [Line.ready_request json ctx h called (show json.request? call = .ok (req, bytes) from parsed)]
@@ -677,8 +461,8 @@ theorem performs_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
             exact .inr ⟨hold, .ok _ _, rfl⟩
 
 /-- **A call of a ready connection, as it comes to it** (`Line.ready`). -/
-theorem ready_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
-    {h : Line.Held Session.Wire.Decoder} (hold : Holds start s h) (m : Method) :
+theorem ready_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
+    (hold : Holds start s h) (m : Method) :
     CallAgrees start (readyCall ctx (start + maxAsks) s m) (Line.ready json ctx h m) := by
   cases called : m.call? with
   | some call =>
@@ -695,12 +479,15 @@ theorem ready_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
     cases m
     case «sessions/unsubscribe» key => exact unsubscribe_agrees hold key
     case «session/input» data key => exact converse_agrees ctx hold key false (keys_frames data)
-    case «session/keys» strokes key => exact converseKeys_agrees ctx hold key strokes
+    case «session/keys» strokes key =>
+      exact converse_agrees ctx hold key false (strokes_frames strokes)
     case «session/detach» name
       subscription =>
       cases name <;> cases subscription
       · exact .inr ⟨hold, .error _, rfl⟩
-      · exact converse_agrees ctx hold _ true (.inr ⟨[], false, rfl, rfl, by simp⟩)
+      · exact
+          converse_agrees ctx hold _ true
+            (.inr ⟨_, false, rfl, rfl, fun _ => .inr ⟨[], rfl, rfl, by simp⟩⟩)
       · simp [Method.call?] at called
       · exact .inr ⟨hold, .error _, rfl⟩
     case «session/resize» cols name rows
@@ -715,9 +502,8 @@ theorem ready_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
     all_goals simp [Method.call?] at called
 
 /-- **A call of a line, as it comes to it** (`Line.call`). -/
-theorem call_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
-    {h : Line.Held Session.Wire.Decoder} (hold : Holds start s h) {phase : Phase}
-    (staged : s.phase = phase) (m : Method) :
+theorem call_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
+    (hold : Holds start s h) {phase : Phase} (staged : s.phase = phase) (m : Method) :
     CallAgrees start (handleCall ctx (start + maxAsks) s m) (Line.call json phase ctx h m) := by
   subst staged
   cases greets : m.greets
@@ -753,13 +539,12 @@ theorem call_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
     rw [code, model]
     exact .inr ⟨hold, .error _, rfl⟩
 
-/-- **A line's calls, each as it comes to it** (`Line.calls`), unless one opens a subscription or
-hands a control on to await. -/
+/-- **A line's calls, each as it comes to it** (`Line.calls`), unless one is answered later. -/
 theorem calls_agree {start : Nat} (ctx : Option (Option Id)) (phase : Phase) :
-    ∀ (ms : List Method) (s : State) (h : Line.Held Session.Wire.Decoder),
+    ∀ (ms : List Method) (s : State) (h : Line.Held),
       Holds start s h →
         s.phase = phase →
-        Unscoped (handleCalls ctx (start + maxAsks) s ms).2.1 ∨
+        Later (handleCalls ctx (start + maxAsks) s ms).2.1 ∨
           AllAgree (handleCalls ctx (start + maxAsks) s ms).2.2 (Line.calls json phase ctx h ms) ∧
             performed (handleCalls ctx (start + maxAsks) s ms).2.1 =
               Line.requests (Line.calls json phase ctx h ms)
@@ -831,8 +616,7 @@ theorem greet_agrees (s : State) (asked : Option Id) (m : Method) :
 /-- What a connection does with a line, as what its calls come to: the handshake's call, alone,
 answered as `greet` answers it, or the line handled (`handleLine`). -/
 theorem received_slots (s : State) (read : Except ExactJSON.ReadError Value) (linger : String)
-    (build : Nat) (phase : Phase) (subscription : Option Id)
-    (watching : Id → Option (Watch Session.Wire.Decoder)) :
+    (build : Nat) (phase : Phase) (subscription : Option Id) (watching : Id → Option Watch) :
     (∃ asked m,
         step s (.received read) =
             ((greet s asked m).1,
@@ -880,9 +664,9 @@ theorem handleLine_effects (s : State) (read : Except ExactJSON.ReadError Value)
     · exact ⟨_, rfl⟩
 
 /-- **What a connection does with a line agrees with what its calls come to** (`Line.slots`), when
-the line opens no subscription and hands no control on to await: it performs exactly the requests
-its calls come to, in order, and gets, once they answered, one at a time in any order, the response
-JSON-RPC gives it with each call's answer at its own place (`Line.answers`). -/
+the line opens no subscription and hands no control to a session for it to answer: it performs
+exactly the requests its calls come to, in order, and gets, once they answered, one at a time in any
+order, the response JSON-RPC gives it with each call's answer at its own place (`Line.answers`). -/
 theorem responds_line (s : State) (read : Except ExactJSON.ReadError Value)
     (results : Nat → Api.Found × Shows) (order : List Nat)
     (asks :
@@ -890,8 +674,7 @@ theorem responds_line (s : State) (read : Except ExactJSON.ReadError Value)
         Effect.perform (.stream id) method request input client ∉ (step s (.received read)).2)
     (forwards :
       ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.relay key (some asker) messages ∉ (step s (.received read)).2 ∧
-          Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
+        Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
     (answering : order.Perm (tickets (step s (.received read)).2)) :
     performed (step s (.received read)).2 =
         Line.requests
@@ -929,14 +712,12 @@ theorem responds_line (s : State) (read : Except ExactJSON.ReadError Value)
       ⟨agrees, perfs⟩
     · exfalso
       obtain ⟨extra, he⟩ := handleLine_effects s read
-      have unscoped : Unscoped (step s (.received read)).2 := by
+      have later : Later (step s (.received read)).2 := by
         rw [hstep, he]
         exact bad.left _
-      rcases unscoped with ⟨id, method, request, input, client, held⟩ |
-        ⟨key, asker, messages, held | held⟩
+      rcases later with ⟨id, method, request, input, client, held⟩ | ⟨key, asker, messages, held⟩
       · exact asks id method request input client held
-      · exact (forwards key asker messages).1 held
-      · exact (forwards key asker messages).2 held
+      · exact forwards key asker messages held
     · rw [hslots]
       have facts :=
         handleCalls_handled (single read) (s.nextTicket + maxAsks) s (Calls Method.reader read)

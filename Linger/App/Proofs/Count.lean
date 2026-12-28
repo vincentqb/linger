@@ -96,73 +96,35 @@ theorem settle_performed (link : Link) : performed link.settle = [] :=
       exact ⟨n, a, h⟩).2
 
 /-- **A link's end answers every control it awaits, oldest first.** -/
-theorem replies_settle (link : Link) : replies link.settle = link.awaits := by
-  cases link with
-  | near pending => exact replies_map _ _ _
-  | far bridge => exact replies_map _ _ _
+theorem replies_settle (link : Link) : replies link.settle = link.awaits := replies_map _ _ _
 
-/-- **What a read does to a link's controls**: it relays at most an `info`, to what it reads, it
-performs nothing, and it answers the oldest controls the link awaited, in order, leaving it awaiting
-the rest. -/
-theorem heard_counts (done : Value) (key : Id) (ms : List Session.Wire.Msg) (link : Link) :
-    ((link.heard done key ms).2.filterMap Effect.subject? = [] ∨
-        (link.heard done key ms).2.filterMap Effect.subject? = [.write key]) ∧
-      performed (link.heard done key ms).2 = [] ∧
-      replies (link.heard done key ms).2 ++ (link.heard done key ms).1.awaits = link.awaits := by
-  cases link with
-  | near pending =>
-    simp only [Link.heard]
+/-- A session's answer answers at most the control it answers, which the link awaits. -/
+theorem hear_replied (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error) :
+    ∀ awaiting : List Awaiting,
+      (replies (Awaiting.hear done asker fault awaiting).2).Sublist (awaiting.map (·.asker))
+  | [] => List.nil_sublist _
+  | a :: rest => by
+    simp only [Awaiting.hear]
     split
-    · split
-      · obtain ⟨subjects, quiet⟩ :=
-          replying (effects :=
-            pending.fenced.map fun control =>
-              .reply control.asker
-                (Near.answer done pending.answered (Near.tells pending.told ms) control.keys))
-            fun e held => by
-            obtain ⟨c, -, rfl⟩ := List.mem_map.mp held
-            exact ⟨_, _, rfl⟩
-        refine ⟨.inr ?_, ?_, ?_⟩
-        · rw [List.filterMap_append, subjects]
-          rfl
-        · rw [performed_append, quiet]
-          rfl
-        · rw [replies_append, replies_map]
-          simp [replies, Link.awaits]
-      · obtain ⟨subjects, quiet⟩ :=
-          replying (effects :=
-            pending.fenced.map fun control =>
-              .reply control.asker
-                (Near.answer done pending.answered (Near.tells pending.told ms) control.keys))
-            fun e held => by
-            obtain ⟨c, -, rfl⟩ := List.mem_map.mp held
-            exact ⟨_, _, rfl⟩
-        refine ⟨.inl subjects, quiet, ?_⟩
-        rw [replies_map]
-        simp [Link.awaits]
-    · split
-      · exact ⟨.inl rfl, rfl, rfl⟩
-      · exact ⟨.inl rfl, rfl, rfl⟩
-  | far far => exact ⟨.inl rfl, rfl, rfl⟩
+    · rename_i same
+      split
+      · rw [List.map_cons, same]
+        exact List.Sublist.cons_cons _ (List.nil_sublist _)
+      · exact List.nil_sublist _
+    · exact (hear_replied done asker fault rest).cons _
 
-/-- **What a host's answer does to a bridge's controls**: it answers at most the oldest it awaits,
-writes nothing of any subject and performs nothing. -/
-theorem hear_counts (done : Value) (far : Far) (answer : Except ExactJSON.RPC.Error Value) :
-    (Far.hear done far answer).2.filterMap Effect.subject? = [] ∧
-      performed (Far.hear done far answer).2 = [] ∧
-      (replies (Far.hear done far answer).2).Sublist (Link.far far).awaits := by
+/-- **What a session's answer does to a link's controls**: it answers at most the one it answers,
+which the link awaits, writes nothing of any subject and performs nothing. -/
+theorem hear_counts (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error)
+    (awaiting : List Awaiting) :
+    (Awaiting.hear done asker fault awaiting).2.filterMap Effect.subject? = [] ∧
+      performed (Awaiting.hear done asker fault awaiting).2 = [] ∧
+      (replies (Awaiting.hear done asker fault awaiting).2).Sublist (awaiting.map (·.asker)) := by
   obtain ⟨subjects, quiet⟩ :=
     replying fun e held => by
-      obtain ⟨n, a, h, -⟩ := hear_awaits done far answer e held
-      exact ⟨n, a, h⟩
-  refine ⟨subjects, quiet, ?_⟩
-  unfold Far.hear
-  split
-  · exact List.nil_sublist _
-  · rename_i oldest rest same
-    split
-    · simp [replies, Link.awaits, same]
-    · exact List.nil_sublist _
+      obtain ⟨answer, h, -⟩ := hear_replies done asker fault awaiting e held
+      exact ⟨asker, answer, h⟩
+  exact ⟨subjects, quiet, hear_replied done asker fault awaiting⟩
 
 /-! ## A call's counts -/
 
@@ -177,7 +139,7 @@ def awaitsAt (s : State) (id : Id) : List Id :=
   (((s.watching id).bind Watch.link?).map Link.awaits).getD []
 
 /-- The controls a watch's link awaits, of a watch held with that link. -/
-theorem awaitsAt_link {s : State} {id : Id} {w : Watch Session.Wire.Decoder} {link : Link}
+theorem awaitsAt_link {s : State} {id : Id} {w : Watch} {link : Link}
     (held : s.watching id = some w) (linked : w.link? = some link) :
     awaitsAt s id = link.awaits := by simp [awaitsAt, held, linked]
 
@@ -217,14 +179,7 @@ theorem Counted.answer {ctx : Option (Option Id)} {m : Method} {s s' : State} {k
   ⟨Nat.le_refl 1, (fun _ sent => .inl ⟨key, List.mem_singleton.mp sent, held, gone⟩),
     List.nil_sublist _, .inl rfl⟩
 
-/-- A call that writes to an attach or a table, not in a batch, is counted. -/
-theorem Counted.relay {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id}
-    {asker : Option Id} {ms : List Session.Wire.Msg} (alone : ctx ≠ none) :
-    Counted ctx m s s' [.relay key asker ms] :=
-  ⟨Nat.le_refl 1, (fun _ sent => .inr ⟨key, List.mem_singleton.mp sent, alone⟩), List.nil_sublist _,
-    .inl rfl⟩
-
-/-- A call that forwards to an attach or a table, not in a batch, is counted. -/
+/-- A call that hands the session of an attach or a table messages, not in a batch, is counted. -/
 theorem Counted.forward {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id}
     {asker : Option Id} {ms : List Session.Wire.Msg} (alone : ctx ≠ none) :
     Counted ctx m s s' [.forward key asker ms] :=
@@ -233,10 +188,10 @@ theorem Counted.forward {ctx : Option (Option Id)} {m : Method} {s s' : State} {
 
 /-- A call that ends a watch held before it and not after, answering every control its link
 awaits, is counted. -/
-theorem Counted.settle {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id}
-    {w : Watch Session.Wire.Decoder} {link : Link} (ends : m.ends? = some key)
-    (held : s.watching key = some w) (linked : w.link? = some link)
-    (gone : s'.watching key = none) : Counted ctx m s s' link.settle :=
+theorem Counted.settle {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id} {w : Watch}
+    {link : Link} (ends : m.ends? = some key) (held : s.watching key = some w)
+    (linked : w.link? = some link) (gone : s'.watching key = none) :
+    Counted ctx m s s' link.settle :=
   ⟨(by
       rw [settle_subjects]; exact Nat.zero_le _),
     (fun x sent => by
@@ -278,107 +233,57 @@ theorem unsubscribe_counted (ctx : Option (Option Id)) (m : Method) (s : State) 
       · exact Counted.quiet
   · exact Counted.quiet
 
-/-- A control of a writable attach or table of this host's session, counted. -/
-theorem fence_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (w : Watch Session.Wire.Decoder) (near : Near) (messages : List Session.Wire.Msg) :
-    Counted ctx m s (fence s ctx key w near messages).1 (fence s ctx key w near messages).2.1 := by
-  unfold fence
-  split
-  · split
-    · exact Counted.quiet
-    · split
-      · exact Counted.relay (by simp)
-      · exact Counted.quiet
-  · exact Counted.relay (by simp)
-  · exact Counted.quiet
-
-/-- A control of a writable attach or table over a bridge to a host, counted. -/
-theorem forward_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (w : Watch Session.Wire.Decoder) (far : Far) (messages : List Session.Wire.Msg) :
-    Counted ctx m s (forward s ctx key w far messages).1
-      (forward s ctx key w far messages).2.1 := by
+/-- A control of a writable attach or table, counted. -/
+theorem forward_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id) (w : Watch)
+    (link : Link) (control : Control) :
+    Counted ctx m s (forward s ctx key w link control).1
+      (forward s ctx key w link control).2.1 := by
   unfold forward
   split
   · split
     · exact Counted.quiet
+    · exact Counted.quiet
     · split
       · exact Counted.forward (by simp)
       · exact Counted.quiet
-  · exact Counted.forward (by simp)
+  · cases control link false with
+    | none => exact Counted.quiet
+    | some messages => exact Counted.forward (by simp)
   · exact Counted.quiet
 
 /-- A request of an attach's or a table's conversation, of a call that ends the attach or the table
 when it detaches, counted. -/
 theorem converse_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (detach : Bool) (messages : Except String (List Session.Wire.Msg))
-    (ends : detach = true → m.ends? = some key) :
-    Counted ctx m s (converse s ctx key detach messages).1
-      (converse s ctx key detach messages).2.1 := by
+    (detach : Bool) (control : Except String Control) (ends : detach = true → m.ends? = some key) :
+    Counted ctx m s (converse s ctx key detach control).1
+      (converse s ctx key detach control).2.1 := by
   unfold converse
-  cases messages with
+  cases control with
   | error why => exact Counted.quiet
-  | ok messages =>
+  | ok control =>
     dsimp only
     cases held : s.watching key with
     | none => exact Counted.quiet
     | some w =>
       cases w with
-      | attaching r h =>
+      | attaching _ _
+      | tabling _ _ =>
         dsimp only
         split
         · refine Counted.answer ?_ (dropWatch_self _ _)
           rw [held]
           rfl
         · exact Counted.quiet
-      | tabling r h d =>
-        dsimp only
-        split
-        · refine Counted.answer ?_ (dropWatch_self _ _)
-          rw [held]
-          rfl
-        · exact Counted.quiet
-      | asked h => exact Counted.quiet
-      | screen t l => exact Counted.quiet
-      | history p => exact Counted.quiet
-      | stream r d p g =>
+      | stream _ _ link
+      | table _ _ _ _ _ link =>
         dsimp only [Watch.converses, Watch.link?]
         split
         · rename_i detaching
           exact Counted.settle (ends detaching) held rfl (dropWatch_self _ _)
         · split
           · exact Counted.quiet
-          · cases g with
-            | far far => exact forward_counted ctx m s key _ far messages
-            | near near => exact fence_counted ctx m s key _ near messages
-      | table r v t l p d g =>
-        dsimp only [Watch.converses, Watch.link?]
-        split
-        · rename_i detaching
-          exact Counted.settle (ends detaching) held rfl (dropWatch_self _ _)
-        · split
-          · exact Counted.quiet
-          · cases g with
-            | far far => exact forward_counted ctx m s key _ far messages
-            | near near => exact fence_counted ctx m s key _ near messages
-
-/-- A call of `session/keys` of an attach or a table, counted. -/
-theorem converseKeys_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
-    (strokes : List Stroke) :
-    Counted ctx m s (converseKeys s ctx key strokes).1 (converseKeys s ctx key strokes).2.1 := by
-  unfold converseKeys
-  split
-  · exact Counted.quiet
-  · split
-    · split
-      · split
-        · split
-          · exact forward_counted _ m s key _ _ _
-          · split
-            · exact Counted.quiet
-            · exact Counted.quiet
-        · exact Counted.quiet
-      · exact converse_counted ctx m s key false _ fun h => by cases h
-    · exact converse_counted ctx m s key false _ fun h => by cases h
+          · exact forward_counted ctx m s key _ link control
+      | _ => exact Counted.quiet
 
 /-- A call of a method `methods` lists, performed as its command line's request, counted. -/
 theorem performs_counted (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
@@ -423,7 +328,6 @@ theorem readyCall_counted (ctx : Option (Option Id)) (limit : Nat) (s : State) (
     | exact unsubscribe_counted ctx _ s _ rfl
     | exact converse_counted ctx _ s _ false _ fun h => by cases h
     | exact converse_counted ctx _ s _ true _ fun _ => rfl
-    | exact converseKeys_counted ctx _ s _ _
     | exact Counted.quiet
     | skip
   split
@@ -901,109 +805,13 @@ theorem unwatched_counted (s : State) (id : Id) (found : Api.Found) (said : Log 
             exact List.Sublist.refl _)
   exact counted_one rfl facts.1 facts.2.1 facts.2.2
 
-/-- What a read of an attach's connection writes: its stream's update, after the answers of the
-controls its link awaited, oldest first, and an `info` relayed to it, each once. -/
-theorem streamed_counts (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
-    ((streamed s id readOnly link dec pending bytes said).2.filterMap Effect.subject?).Nodup ∧
-      (∀ x ∈ (streamed s id readOnly link dec pending bytes said).2.filterMap Effect.subject?,
-        ∀ k, x ≠ .answer k) ∧
-      performed (streamed s id readOnly link dec pending bytes said).2 = [] ∧
-      (replies (streamed s id readOnly link dec pending bytes said).2).Sublist link.awaits := by
-  simp only [streamed]
-  split
-  · refine ⟨?_, ?_, ?_, ?_⟩
-    · rw [List.filterMap_append, settle_subjects, subjects_notify, List.nil_append]
-      exact nodup_short (Nat.le_refl 1)
-    · intro x sent k same
-      rw [List.filterMap_append, settle_subjects, subjects_notify, List.nil_append] at sent
-      rw [List.mem_singleton.mp sent] at same
-      cases same
-    · rw [performed_append, settle_performed, performed_notify, List.append_nil]
-    · rw [replies_append, replies_settle, replies_notify, List.append_nil]
-      exact List.Sublist.refl _
-  · obtain ⟨subjects, quiet, answered⟩ :=
-      heard_counts (result .done {}) id ((dec.feed bytes).2) link
-    generalize link.heard (result .done {}) id (dec.feed bytes).2 = heard at subjects quiet answered ⊢
-    obtain ⟨link', written⟩ := heard
-    dsimp only at subjects quiet answered ⊢
-    have shape : ∀ x ∈ written.filterMap Effect.subject?, x = .write id := by
-      intro x sent
-      rcases subjects with h | h
-      · rw [h] at sent
-        cases sent
-      · rw [h] at sent
-        exact List.mem_singleton.mp sent
-    have short : (written.filterMap Effect.subject?).Nodup := by
-      rcases subjects with h | h <;> rw [h]
-      · exact List.nodup_nil
-      · exact nodup_short (Nat.le_refl 1)
-    split
-    · refine ⟨?_, ?_, ?_, ?_⟩
-      · rw [List.filterMap_append, List.filterMap_append, settle_subjects, List.append_nil,
-          subjects_notify]
-        refine List.nodup_append.mpr ⟨short, nodup_short (Nat.le_refl 1), fun a sent b sent' same => ?_⟩
-        rw [shape a sent, List.mem_singleton.mp sent'] at same
-        cases same
-      · intro x sent k same
-        rw [List.filterMap_append, List.filterMap_append, settle_subjects, List.append_nil,
-          subjects_notify] at sent
-        rcases List.mem_append.mp sent with sent | sent
-        · rw [shape x sent] at same
-          cases same
-        · rw [List.mem_singleton.mp sent] at same
-          cases same
-      · rw [performed_append, performed_append, settle_performed, quiet, performed_notify,
-          List.append_nil, List.append_nil]
-      · rw [replies_append, replies_append, replies_settle, replies_notify, List.append_nil,
-          answered]
-        exact List.Sublist.refl _
-    · refine ⟨short, fun x sent k same => ?_, quiet, ?_⟩
-      · rw [shape x sent] at same
-        cases same
-      · rw [← answered]
-        exact List.sublist_append_left _ _
-
-/-- A read of an attach's or a table's connection, counted. -/
-theorem read_counted (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
-    EffectsCounted Method.reader Call.request? State.watching step s (.read id bytes said) := by
-  have facts :
-      ((readAttach s id bytes said).2.filterMap Effect.subject?).Nodup ∧
-        performed (readAttach s id bytes said).2 = [] ∧
-        (replies (readAttach s id bytes said).2).Sublist (awaitsAt s id) := by
-    unfold readAttach
-    split
-    · rename_i readOnly host _ hw
-      obtain ⟨nodup, unanswered, quiet, bound⟩ :=
-        streamed_counts s id readOnly (Link.fresh host) {} [] bytes said
-      rw [fresh_awaits] at bound
-      refine ⟨?_, ?_, ?_⟩
-      · rw [subjects_answer_cons]
-        exact List.nodup_cons.mpr ⟨fun within => unanswered _ within id rfl, nodup⟩
-      · rw [performed_answer_cons]
-        exact quiet
-      · rw [replies_answer_cons, List.eq_nil_of_sublist_nil bound]
-        exact List.nil_sublist _
-    · rename_i readOnly dec pending link _ hw
-      obtain ⟨nodup, -, quiet, bound⟩ := streamed_counts s id readOnly link dec pending bytes said
-      refine ⟨nodup, quiet, ?_⟩
-      rw [awaitsAt_link hw rfl]
-      exact bound
-    · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
-    · rename_i readOnly version told latest pending dec link _ hw
-      split
-      · rw [settle_subjects, settle_performed, replies_settle, awaitsAt_link hw rfl]
-        exact ⟨List.nodup_nil, rfl, List.Sublist.refl _⟩
-      · obtain ⟨subjects, quiet, answered⟩ :=
-          heard_counts (result .done {}) id ((dec.feed bytes).2) link
-        refine ⟨?_, quiet, ?_⟩
-        · rcases subjects with h | h <;> rw [h]
-          · exact List.nodup_nil
-          · exact nodup_short (Nat.le_refl 1)
-        · rw [awaitsAt_link hw rfl, ← answered]
-          exact List.sublist_append_left _ _
-    · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
-  exact counted_one rfl facts.1 facts.2.1 facts.2.2
+/-- What an attach client writes of an attach's session writes at most the answer to its request. -/
+theorem read_counted (s : State) (id : Id) (bytes : List UInt8) :
+    EffectsCounted Method.reader Call.request? State.watching step s (.read id bytes) := by
+  refine counted_short ?_ fun e held => .inl ⟨id, _, read_effects s id bytes e held⟩
+  show (readAttach s id bytes).2.length ≤ 1
+  unfold readAttach
+  split <;> simp
 
 /-- A parting writes at most the answer to a table's request, or the answers of every control the
 link awaits, oldest first. -/
@@ -1030,20 +838,24 @@ theorem parted_counted (s : State) (id : Id) (last : Option Table.Look) :
     · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
   exact counted_one rfl facts.1 facts.2.1 facts.2.2
 
-/-- A host's answer writes at most the answer of the oldest control its bridge awaits. -/
-theorem replied_counted (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
-    EffectsCounted Method.reader Call.request? State.watching step s (.replied id answer) := by
+/-- A session's answer writes at most the answer of the control it answers, one its link awaits. -/
+theorem replied_counted (s : State) (id asker : Id)
+    (answer : Except ExactJSON.RPC.Error Value) :
+    EffectsCounted Method.reader Call.request? State.watching step s
+      (.replied id asker answer) := by
   have facts :
-      ((replied s id answer).2.filterMap Effect.subject?).Nodup ∧
-        performed (replied s id answer).2 = [] ∧
-        (replies (replied s id answer).2).Sublist (awaitsAt s id) := by
+      ((replied s id asker answer).2.filterMap Effect.subject?).Nodup ∧
+        performed (replied s id asker answer).2 = [] ∧
+        (replies (replied s id asker answer).2).Sublist (awaitsAt s id) := by
     unfold replied
     split
     · rename_i w _ hw
       split
-      · rename_i far bridged
-        obtain ⟨subjects, quiet, bound⟩ := hear_counts (result .done {}) far answer
-        rw [subjects, quiet, awaitsAt_link hw (far?_link bridged)]
+      · rename_i link linked
+        obtain ⟨subjects, quiet, bound⟩ :=
+          hear_counts (result .done {}) asker (link.fault (result .done {}) answer) link.awaiting
+        simp only [Link.hear]
+        rw [subjects, quiet, awaitsAt_link hw linked]
         exact ⟨List.nodup_nil, rfl, bound⟩
       · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
     · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
@@ -1065,9 +877,9 @@ theorem count_step (s : State) (ev : Event) :
   | tabled id look => exact tabled_counted s id look
   | flush id => exact flush_counted s id
   | unwatched id found said => exact unwatched_counted s id found said
-  | read id bytes said => exact read_counted s id bytes said
+  | read id bytes => exact read_counted s id bytes
   | parted id last => exact parted_counted s id last
-  | replied id answer => exact replied_counted s id answer
+  | replied id asker answer => exact replied_counted s id asker answer
   | ticked => exact ticked_counted s
 
 /-- **linger's connection meets the effects' counts** at every state it holds. -/

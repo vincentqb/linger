@@ -34,8 +34,8 @@ namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value FromValue)
-variable {W : Session.Wire.Codec} {J : Json} {C : Cli} {M : Machine W} {R : RemoteClient}
-  {T : Linger.Target.Targets} {S : Linger.Display.Statuses}
+variable {J : Json} {C : Cli} {M : Machine} {R : RemoteClient} {T : Linger.Target.Targets}
+  {S : Linger.Display.Statuses}
 
 /-- Of any parts that name one request, a call reads as the request its words parse as, with its
 input, exactly when it carries that input. -/
@@ -232,7 +232,7 @@ theorem received_none {s : State} {read : Except ExactJSON.ReadError ExactJSON.V
 /-- **What a watch's request asks for is the watch its call opens** (`Call.watch?`), of the
 command line's request it reads as. -/
 theorem asking_watch? {c : Call} (watches : c.watches = true) (req : Api.Request) :
-    some (Watch.asking c.method (readsOnly req) c.host) = c.watch? {} req := by
+    some (Watch.asking c.method (readsOnly req) c.host) = c.watch? req := by
   cases c <;>
     first
     | (simp [Call.watches] at watches; done)
@@ -254,22 +254,6 @@ of distinct ids it holds a watch under is longer. -/
 theorem Keyed.bounded {s : State} (keyed : Keyed s) (ids : List Id) (nodup : ids.Nodup)
     (held : ∀ i ∈ ids, (s.watching i).isSome) : ids.length ≤ maxWatches :=
   Nat.le_trans (held_length nodup held) keyed.2
-
-/-- **Every link of a connection is bounded, and a read-only one awaits nothing**, as
-`Link.Bounded` and `Link.awaits` say it, when it is so as `Awaits` says it. -/
-theorem Awaits.bounded {s : State} (awaits : Awaits s) (id : Id) (w : Watch Session.Wire.Decoder)
-    (link : Link) (held : s.watching id = some w) (linked : w.link? = some link) :
-    link.Bounded ∧ (w.converses = some true → link.awaits = []) := by
-  obtain ⟨within, quiet⟩ := awaits id w held link linked
-  refine ⟨by cases link <;> exact within, fun readOnly => ?_⟩
-  have settled := quiet readOnly
-  cases link with
-  | near pending =>
-    simp only [Link.settle, List.map_eq_nil_iff] at settled
-    simp [Link.awaits, settled]
-  | far bridge =>
-    simp only [Link.settle, Far.lost, List.map_eq_nil_iff] at settled
-    simp [Link.awaits, settled]
 
 /-- `sessions/subscribe` is the one call that opens a subscription and asks for no watch. -/
 theorem subscribe_call_method {c : Call} (subscribing : c.subscribes = true)
@@ -325,7 +309,7 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
         (∀ ids : List Id,
           ids.Nodup → (∀ i ∈ ids, (s.watching i).isSome) → ids.length < maxWatches) →
         (step s (.received (.ok v))).2 = [.perform (.stream id) c.method req bytes s.client] ∧
-          (step s (.received (.ok v))).1.watching id = c.watch? {} req) ∧
+          (step s (.received (.ok v))).1.watching id = c.watch? req) ∧
       (c.watches = true →
         (s.subscription = some id ∨
           (s.watching id).isSome ∨
@@ -514,7 +498,7 @@ theorem one_request_holds :
         Remote.overdue_written, Remote.overdue_eq⟩,
       Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
       Linger.Target.Remote.argv_eq, fun evs =>
-      ⟨Keyed.bounded (keyed_reached evs), Awaits.bounded (awaits_bounded evs),
+      ⟨Keyed.bounded (keyed_reached evs), fun id w link held => awaits_bounded evs id w held link,
         fun version v id params m c req bytes ready asked read called parsed =>
         ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read
           called parsed⟩,

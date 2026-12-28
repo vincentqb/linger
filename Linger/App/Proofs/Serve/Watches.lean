@@ -12,8 +12,8 @@ import Linger.App.Proofs.Readers
 
 /-! # The watches a connection holds
 
-What a watch's look, a free writer's update, a watch's end and a read of an attach's connection
-change of a connection, and the ids it then holds a watch under; the updates the spec states, each
+What a watch's look, a free writer's update, a watch's end and what an attach's session sent change
+of a connection, and the ids it then holds a watch under; the updates the spec states, each
 naming its subscription. The sessions table's subscriber first holds its subscription's listing, a
 later listing sends nothing and replaces the latest records, and a free writer sends
 `sessions/changed` exactly when the latest records differ from those it told; a screen's and a
@@ -27,7 +27,7 @@ open ExactJSON (Value toValue)
 /-! ## Watches held -/
 
 /-- A watch set or dropped, or one more asked for, leaves the rest of a connection as it was. -/
-theorem setWatch_eq (s : State) (id : Id) (w : Watch Session.Wire.Decoder) :
+theorem setWatch_eq (s : State) (id : Id) (w : Watch) :
     ∃ ws, s.setWatch id w = { s with watches := ws } := ⟨_, rfl⟩
 
 /-- A watch dropped, with its turn, leaves the rest of a connection as it was. -/
@@ -89,7 +89,7 @@ theorem lookup_drop {β : Type} (id : Id) :
 
 /-- What a connection holds for a watch once one is set: the watch, where it held one, and for
 every other id what it held. -/
-theorem setWatch_watching (s : State) (id : Id) (w : Watch Session.Wire.Decoder) (key : Id) :
+theorem setWatch_watching (s : State) (id : Id) (w : Watch) (key : Id) :
     (s.setWatch id w).watching key =
       if key = id then (s.watching key).map fun _ => w else s.watching key :=
   lookup_set id w s.watches key
@@ -203,79 +203,26 @@ theorem unwatched_watching (s : State) (id : Id) (found : Api.Found) (said : Log
         · simp at held
         · exact held)
 
-/-- A read of an attach's connection sets the attach and queues its turn, or drops it with its
-turn, and nothing else. -/
-theorem streamed_eq (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) :
+/-- What an attach client writes of an attach's session sets the attach and queues its turn, and
+nothing else. -/
+theorem readAttach_eq (s : State) (id : Id) (bytes : List UInt8) :
     ∃ ws qs,
-      (streamed s id readOnly link dec pending bytes said).1 =
-        { s with
-          watches := ws, queue := qs } := by
-  simp only [streamed]
-  split
-  · exact dropWatch_eq _ _
-  · split
-    · exact dropWatch_eq _ _
-    · exact ⟨_, _, rfl⟩
-
-/-- A read of an attach's connection, as a connection takes it, sets the attach and queues its
-turn, or drops it with its turn, and nothing else. -/
-theorem readAttach_eq (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
-    ∃ ws qs,
-      (readAttach s id bytes said).1 =
+      (readAttach s id bytes).1 =
         { s with
           watches := ws, queue := qs } := by
   unfold readAttach
   split
-  · exact streamed_eq _ _ _ _ _ _ _ _
-  · exact streamed_eq _ _ _ _ _ _ _ _
-  · exact ⟨_, s.queue, rfl⟩
-  · split
-    · exact ⟨_, s.queue, rfl⟩
-    · exact ⟨_, s.queue, rfl⟩
-  · exact ⟨s.watches, s.queue, rfl⟩
+  all_goals exact ⟨_, _, rfl⟩
 
-/-- A read of an attach's connection holds a watch under an id only where the connection held
-one. -/
-theorem streamed_watching (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) (key : Id)
-    (held : ((streamed s id readOnly link dec pending bytes said).1.watching key).isSome) :
-    (s.watching key).isSome := by
-  simp only [streamed] at held
-  split at held
-  · rw [dropWatch_watching] at held
-    split at held
-    · simp at held
-    · exact held
-  · split at held
-    · rw [dropWatch_watching] at held
-      split at held
-      · simp at held
-      · exact held
-    · rw [queueTurn_watching, setWatch_watching] at held
-      split at held
-      · simpa using held
-      · exact held
-
-/-- A read of an attach's connection, as a connection takes it, holds a watch under an id only
-where the connection held one. -/
-theorem read_watching (s : State) (id : Id) (bytes : List UInt8) (said : Log String) (key : Id)
-    (held : ((readAttach s id bytes said).1.watching key).isSome) : (s.watching key).isSome := by
-  unfold readAttach at held
-  split at held
-  · exact streamed_watching s id _ _ {} [] bytes said key held
-  · exact streamed_watching s id _ _ _ _ bytes said key held
-  · rw [setWatch_watching] at held
-    split at held
-    · simpa using held
-    · exact held
-  · split at held
-    all_goals
-      rw [setWatch_watching] at held
-      split at held
-      · simpa using held
-      · exact held
-  · exact held
+/-- What an attach client writes of an attach's session holds a watch under an id exactly where the
+connection held one. -/
+theorem read_watching (s : State) (id : Id) (bytes : List UInt8) (key : Id) :
+    ((readAttach s id bytes).1.watching key).isSome = (s.watching key).isSome := by
+  unfold readAttach
+  split
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
+  · rw [queueTurn_watching, setWatch_watching]; split <;> simp
+  · rfl
 
 /-- The sessions table's update is the one the spec states. -/
 theorem changed_eq (id : Id) (records : List Record) (gone : List String) :

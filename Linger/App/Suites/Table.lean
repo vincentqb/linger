@@ -552,13 +552,13 @@ the table's watch, that comes before it took the first is taken before it: with 
 ends then, seen by that attach alone, which is told it ended (status 6), so the daemon deletes the
 session's checkpoint, `ckptPath`, as one does once a client saw the ending, and is gone, its socket
 removed and every connection closed, the first attach never let in; with `detach`, a detach comes
-then, which closes that attach's connection, the only one attached, and the first attach is let in
-after, its repaint sent. With no other attach by the hold's end, `end` is gone then, the session
-having ended unseen, its checkpoint kept, and `detach` lets the first attach in, then, at the next
-attach, closes every connection, as a detach closes every attached one. It ends with 5 when another
-attach came before it took the first, at once with `end`, and with `detach` once the client leaves
-or `outlastMs` passed; 3 when `end` was gone at the hold's end; 4 when `detach` closed both; and 1
-when no attach came, or nothing came after, under the hang guard. -/
+then, which tells that attach of it and closes its connection, the only one attached, and the first
+attach is let in after, its repaint sent. With no other attach by the hold's end, `end` is gone
+then, the session having ended unseen, its checkpoint kept, and `detach` lets the first attach in,
+then, at the next attach, tells both of a detach and closes every connection. It ends with 5 when
+another attach came before it took the first, at once with `end`, and with `detach` once the client
+leaves or `outlastMs` passed; 3 when `end` was gone at the hold's end; 4 when `detach` closed both;
+and 1 when no attach came, or nothing came after, under the hang guard. -/
 def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
@@ -640,13 +640,16 @@ def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
                   pure ()
                 gone
                 return 5
-              -- a detach closes every attached connection, this one alone
+              -- a detach tells every attached connection of it and closes it, this one alone
               early := true
+              send fd .detached
               Os.Shell.close fd
               conns.modify (·.filter (·.1 != fd))
               send heldFd repaint
               letIn := true
             else if !early then
+              for attached in [heldFd, fd] do
+                send attached .detached
               gone
               return 4
           | _ =>
@@ -734,10 +737,10 @@ private def heldRun (panes : IO.Ref (List Peer)) (e : Env) (name mode : String) 
 reads the table's attach after a watch's sees no watch of the table's before it. A session that
 ends before its daemon lets the table in was then seen by no client, so the table looks again,
 shows the screen the program left and exits 6 saying how the session ended, and no session begins
-under the name; and a detach from elsewhere then closes the table's own connection with its
-watch's, which ends serve-table as it ends `attach`, exit 1, saying the connection was lost, never
-a table that runs on with no watch. The daemon is a fixture in the place of the session's, which
-ended unseen. -/
+under the name; and a detach from elsewhere then ends the table's own connection with its watch's,
+before the table opened, which ends serve-table, exit 1, as it showed nothing, saying that it was
+detached, never a table that runs on with no watch. The daemon is a fixture in the place of the
+session's, which ended unseen. -/
 private def heldChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let ended ← heldRun panes e "held-end" "end"
   expect
@@ -749,10 +752,9 @@ private def heldChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
       s!"a table whose session ends before its daemon lets the table in watches no screen of it, so no client saw the ending: the table looks again, shows the screen the program left and exits 6 saying how the session ended, and no session begins under the name ({ended})"
   let loosed ← heldRun panes e "held-detach" "detach"
   expect
-      (loosed.ready && loosed.code == some 1 &&
-        has loosed.err "connection lost for 'held-detach'" &&
+      (loosed.ready && loosed.code == some 1 && has loosed.err "detached from 'held-detach'" &&
         loosed.served == some 4)
-      s!"a table watches its session only once its daemon let the table in, so a detach from elsewhere ends serve-table as it ends attach: exit 1, saying the connection was lost ({loosed})"
+      s!"a table watches its session only once its daemon let the table in, so a detach from elsewhere ends serve-table: before its table opened, exit 1, saying that it was detached ({loosed})"
 
 /-- A pane that stops reading, its standard input still open, ends serve-table at once, which lets
 the session go, and the session runs on. -/
@@ -776,8 +778,8 @@ private def deafChecks (e : Env) : IO Unit := do
     catch _ =>
       pure ()
 
-/-- A detach from elsewhere ends serve-table as it ends `attach`: it exits 1, saying the connection
-was lost, as `attach` says it. -/
+/-- A detach from elsewhere ends serve-table as it ends `attach`: it exits 0, saying that it was
+detached, as `attach` says it. -/
 private def detachChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let ready ← started e "loosed" "printf 'loosed-ready'; read a" "loosed-ready"
   let p ← Pane.start panes e #["loosed"]
@@ -786,8 +788,8 @@ private def detachChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     let (rc, _, _) ← e.cli #["detach", "loosed"]
     let code ← awaitProcess p.child "serve-table of loosed to end"
     let err ← errors p
-    expect (ready && rc == 0 && code == some 1 && has err "connection lost for 'loosed'")
-        s!"a detach from elsewhere ends serve-table as it ends attach: exit 1, saying the connection was lost ({code}, {err.trimAscii})"
+    expect (ready && rc == 0 && code == some 0 && has err "detached from 'loosed'")
+        s!"a detach from elsewhere ends serve-table as it ends attach: exit 0, saying that it was detached ({code}, {err.trimAscii})"
   finally
     reapOrKill p.child 1000
 

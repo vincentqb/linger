@@ -14,14 +14,14 @@ import all Linger.App.Proofs.Subscriptions.Watches
 /-! # Subscriptions are exact: what an event writes once, performs and answers
 
 The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
-writing again, after what it writes at an event, the first effect a pick picks of them (`twice`):
-keys relayed for no control, an answer to a subscription's request or a control's answer at
-`sessions/unsubscribe`, an end's answer or its last update, `sessions/subscribe` performed, or
-`session/send` performed at a batch of notifications; or performing at a batch another request
-than the one its call asks for (`performsAs`). Each wrong connection reaches the states linger's
-does, and at a state linger's connection reaches from a clean handshake and what followed it, the
-event its kill gives writes a subject twice, performs a request twice or one no call asks for, or
-answers a control twice, which the effects' counts refuse (`EffectsCounted`). -/
+writing again, after what it writes at an event, the first effect a pick picks of them (`twice`): a
+size handed to a session for no control, an answer to a subscription's request or a control's answer
+at `sessions/unsubscribe`, an end's answer or its last update, `sessions/subscribe` performed, or
+`session/send` performed at a batch of notifications; or performing at a batch another request than
+the one its call asks for (`performsAs`). Each wrong connection reaches the states linger's does,
+and at a state linger's connection reaches from a clean handshake and what followed it, the event
+its kill gives writes a subject twice, performs a request twice or one no call asks for, or answers
+a control twice, which the effects' counts refuse (`EffectsCounted`). -/
 
 namespace Linger.App.Serve
 
@@ -105,24 +105,6 @@ theorem names_unsubscribe {key id : Id} (h : (unsubscribeLine key).Names Method.
 
 /-! ## The runs and their effects -/
 
-/-- A ready connection's line that holds one notification alone, of a call `Method.reader` reads
-and that is no handshake's, whose call its handling answers at once: what the handling writes, and
-no response. -/
-theorem step_notified (s : State) (v : Value) (method : String) (params : Value) (m : Method)
-    (asked : ExactJSON.RPC.request? v = some (none, method, params))
-    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
-    (greets : m.greets = false) (effects : List Effect)
-    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
-    (handled : (handleCall (some none) (s.nextTicket + maxAsks) s m).2 = (effects, .now answer)) :
-    (step s (.received (.ok v))).2 = effects := by
-  have hs : single (.ok v) = some none := single_request asked
-  have hc : Calls Method.reader (.ok v) = [m] := by rw [Calls_request Method.reader asked, read]
-  show (received s (.ok v)).2 = _
-  simp only [received, hs, hc, greets, Bool.false_eq_true, ↓reduceIte, handleLine, handleCalls,
-    handled, List.append_nil]
-  cases answer <;>
-    simp [Slot.streams, Slot.waits, Slot.answer?, respondIn_notification Method.reader asked]
-
 /-- What a ready connection writes at `sessions/unsubscribe` of `key`, as the request `key`: what
 `unsubscribe` writes, then the answer `done`. -/
 theorem unsubscribe_effects (s : State) (version : String) (ready : s.phase = .ready version)
@@ -153,53 +135,17 @@ abbrev screenAsked : State :=
   { stage := .ready protocolVersion, clientName := "leanvim",
     watches := [(.integer 2, .asked false)] }
 
-/-- The state of a ready connection whose attach 2 is open and writable. -/
-abbrev streamOpen : State :=
-  { stage := .ready protocolVersion, clientName := "leanvim",
-    watches := [(.integer 2, .stream false {} [] (.near {}))], queue := [.watch (.integer 2)] }
-
-/-- The state of a ready connection whose attach 2 awaits its daemon's confirmation of the keys
-of the request 3. -/
-abbrev streamTyped : State :=
-  { stage := .ready protocolVersion, clientName := "leanvim",
-    watches :=
-      [(.integer 2,
-          .stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := true }] }))],
-    queue := [.watch (.integer 2)] }
-
 /-- The handshake, then a writable attach 2, open. -/
-abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]
+abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 2) []]
 
-/-- `session/input` of the key `a`, for the attach 2, as a notification. -/
-def typedNote : Event :=
-  .received
-    (.ok
-      (notification "session/input"
-        (Keys.json { data := Base64.encode [97], subscription := .integer 2 })))
-
-/-- `session/input` of the key `a`, as a notification, reads as a notification. -/
-theorem typedNote_line :
-    ExactJSON.RPC.request?
-        (notification "session/input"
-          (Keys.json { data := Base64.encode [97], subscription := .integer 2 })) =
-      some
-        (none, "session/input",
-          Keys.json { data := Base64.encode [97], subscription := .integer 2 }) :=
-  ExactJSON.RPC.request?_notification _ rfl
-
-/-- At the attach open, `session/input` as a notification relays its keys once. -/
+/-- At the attach open, a size as a notification is handed to its session once. -/
 theorem relays_once :
-    (step (reach State.init step attachRun) typedNote).2 =
-      [.relay (.integer 2) none [.input [97]]] := by
+    (step (reach State.init step attachRun) (sizingNote (.integer 2) 1 1)).2 =
+      [.forward (.integer 2) none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
   rw [reach_stream]
   exact
-    step_notified streamOpen _ _ _ _ typedNote_line
-      (Method.reader_json (.«session/input» (Base64.encode [97]) (.integer 2))) rfl _
-      (.ok (.done, {}))
-      (by
-        rw [handleCall_input _ _ streamOpen protocolVersion rfl,
-          keyFrames_decoded (Base64.decode_encode [97]), inputFrames_single]
-        rfl)
+    congrArg Prod.snd
+      (sizing_notes _ protocolVersion rfl (.integer 2) 1 1 _ _ (.ok (.done, {})) rfl)
 
 /-- With the screen watch 2 asked for, `sessions/unsubscribe` of it answers its request `done`, then
 the unsubscribe. -/
@@ -213,21 +159,18 @@ theorem unsubscribes_asked :
     unsubscribe_effects screenAsked protocolVersion rfl _ [.answer (.integer 2) (result .done {})]
       rfl
 
-/-- With the keys of the request 3 awaiting the daemon of the attach 2, `sessions/unsubscribe` of
-the attach answers that control that its daemon did not confirm it, then the unsubscribe. -/
-theorem unsubscribes_typed :
+/-- With the size of the request 3 awaiting the session of the attach 2, `sessions/unsubscribe` of
+the attach answers that control that its session did not answer it, then the unsubscribe. -/
+theorem unsubscribes_sized :
     (step
           (reach State.init step
             (cleanHandshake ++
-              [attachLine, .read (.integer 2) [] {},
-                typing (.integer 3) (.integer 2) (Base64.encode [97])]))
+              [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1]))
           (unsubscribeLine (.integer 2))).2 =
       [.reply (.integer 3) (.error unconfirmed),
         .respond (ExactJSON.RPC.response (.integer 2) (.ok (result .done {})))] := by
-  rw [reach_nearTyped]
-  exact
-    unsubscribe_effects streamTyped protocolVersion rfl _ [.reply (.integer 3) (.error unconfirmed)]
-      rfl
+  rw [reach_sized]
+  exact unsubscribe_effects _ protocolVersion rfl _ [.reply (.integer 3) (.error unconfirmed)] rfl
 
 /-- After the handshake, `sessions/subscribe` performs the sessions table's request once. -/
 theorem subscribes_once :
@@ -327,21 +270,22 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {trim : List Char → List Char} {P : Table.Peer.Machine}
   {fields : Linger.Session.Ending → List (String × String)}
 
-/-- **A connection that relays again, at a line, the keys it relays for no control** writes to
-the attach twice at one event. -/
+/-- **A connection that hands a session again, at a line, the size it hands it for no control**
+hands the attach's session messages twice at one event. -/
 theorem SubscriptionsExact.rejects_relaysTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.relaysTwice impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have counted :
     EffectsCounted json.reader json.request? State.watching (twice relayedAlone step)
-      (reach State.init (twice relayedAlone step) attachRun) typedNote :=
-    (h.2.2.2.2.1.2.2.2.2 attachRun typedNote).2.2
+      (reach State.init (twice relayedAlone step) attachRun) (sizingNote (.integer 2) 1 1) :=
+    (h.2.2.2.2.1.2.2.2.2 attachRun (sizingNote (.integer 2) 1 1)).2.2
   rw [reach_twice] at counted
   obtain ⟨nodup, -⟩ := counted
   have effects :
-    (twice relayedAlone step (reach State.init step attachRun) typedNote).2 =
-      [.relay (.integer 2) none [.input [97]], .relay (.integer 2) none [.input [97]]] := by
+    (twice relayedAlone step (reach State.init step attachRun) (sizingNote (.integer 2) 1 1)).2 =
+      [.forward (.integer 2) none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32],
+        .forward (.integer 2) none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
     rw [twice_snd relayedAlone _ _ relays_once]
     rfl
   rw [effects] at nodup
@@ -372,8 +316,8 @@ theorem SubscriptionsExact.rejects_answersUnsubscribeTwice :
   rw [effects] at nodup
   exact not_nodup_of_mem (List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl)) nodup
 
-/-- **A connection that answers a control again at `sessions/unsubscribe`** answers the keys the
-attach it ends awaits twice, where the one watch the line names awaits them once. -/
+/-- **A connection that answers a control again at `sessions/unsubscribe`** answers the size the
+attach it ends awaits twice, where the one watch the line names awaits it once. -/
 theorem SubscriptionsExact.rejects_settlesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.settlesTwice impl) json C Sc R colCount utf8s trim P fields := by
@@ -382,8 +326,7 @@ theorem SubscriptionsExact.rejects_settlesTwice :
     EffectsCounted json.reader json.request? State.watching (twice repliedUnsubscribing step)
       (reach State.init (twice repliedUnsubscribing step)
         (cleanHandshake ++
-          [attachLine, .read (.integer 2) [] {},
-            typing (.integer 3) (.integer 2) (Base64.encode [97])]))
+          [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1]))
       (unsubscribeLine (.integer 2)) :=
     (h.2.2.2.2.1.2.2.2.2 _ (unsubscribeLine (.integer 2))).2.2
   rw [reach_twice] at counted
@@ -392,15 +335,14 @@ theorem SubscriptionsExact.rejects_settlesTwice :
     (twice repliedUnsubscribing step
           (reach State.init step
             (cleanHandshake ++
-              [attachLine, .read (.integer 2) [] {},
-                typing (.integer 3) (.integer 2) (Base64.encode [97])]))
+              [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1]))
           (unsubscribeLine (.integer 2))).2 =
       [.reply (.integer 3) (.error unconfirmed),
         .respond (ExactJSON.RPC.response (.integer 2) (.ok (result .done {}))),
         .reply (.integer 3) (.error unconfirmed)] := by
-    rw [twice_snd repliedUnsubscribing _ _ unsubscribes_typed]
+    rw [twice_snd repliedUnsubscribing _ _ unsubscribes_sized]
     simp [repliedUnsubscribing, unsubscribing_line]
-  rw [effects, reach_nearTyped] at answers
+  rw [effects, reach_sized] at answers
   exact
     not_two_sublist
       (flatMap_short distinct (fun id held => names_unsubscribe (named id held))
@@ -425,15 +367,15 @@ theorem SubscriptionsExact.rejects_endsAskedTwice :
   have once :
     (step (reach State.init step (cleanHandshake ++ [screenLine]))
           (.unwatched (.integer 2) .done {})).2 =
-      [.answer (.integer 2) (result .done (foundShows .done {}))] := by
+      [.answer (.integer 2) (result .refused (foundShows .done {}))] := by
     rw [reach_screen]
     rfl
   have effects :
     (twice (answeredAsked State.watching) step
           (reach State.init step (cleanHandshake ++ [screenLine]))
           (.unwatched (.integer 2) .done {})).2 =
-      [.answer (.integer 2) (result .done (foundShows .done {})),
-        .answer (.integer 2) (result .done (foundShows .done {}))] := by
+      [.answer (.integer 2) (result .refused (foundShows .done {})),
+        .answer (.integer 2) (result .refused (foundShows .done {}))] := by
     rw [twice_snd _ _ _ once, reach_screen]
     rfl
   rw [effects] at nodup

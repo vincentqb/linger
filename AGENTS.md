@@ -134,8 +134,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection, one bundle,
   `Linger.App.Serve.impl`, of the spec's `Serve.Machine` (`CoreCode/Serve.lean`), and its messages'
   codecs, with how it reads its lines and what it reads and writes as JSON, one bundle,
-  `Linger.App.Serve.json`, of the spec's `Serve.Json` (`CoreCode/Json.lean`), what it shows of a
-  screen, one bundle,
+  `Linger.App.Serve.json`, of the spec's `Serve.Json` (`CoreCode/Json.lean`), what a control is to a
+  session of this host and what answers it, one bundle, `Linger.App.Serve.here`, of the spec's
+  `Serve.Here` (`CoreCode/Here.lean`), what it shows of a screen, one bundle,
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), of the
   screens, serve-table 2's tables and the logs of `CoreSpec/Screen.lean`, which `CoreSpec.lean`
   imports, and serve-table 2's peer, one bundle, `Linger.App.Serve.peer`, of the spec's

@@ -108,6 +108,10 @@ theorem client_sendSays : client.sendSays = Send.says := rfl
 @[simp]
 theorem client_waitingSays : client.waitingSays = Connect.says := rfl
 
+/-- linger's attach answers of why it ended what `Attach.found` does. -/
+@[simp]
+theorem client_attachFound : client.attachFound = Attach.found := rfl
+
 /-- linger's attach says of what it typed that its daemon did not take what `Attach.says` does. -/
 @[simp]
 theorem client_unsentSays : client.unsentSays = Attach.says := rfl

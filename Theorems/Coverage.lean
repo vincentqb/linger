@@ -248,10 +248,12 @@ public meta def ungatedUses (main : Lean.Name := `Linger.App.WorldCode.Main)
 
 /-- The parts of the program's bundles that only statements read: what a state holds back, what it
 was told of its saves, its handoff, whether a checkpoint decodes to it, whether an outbox shows a
-repaint, and the messages a framer holds. -/
+repaint, the messages a framer holds, and the frames of a client's key events, which a daemon still
+reads and no client writes any more, as each types on its session's keyboard. -/
 public meta def statedOnly : List Lean.Name :=
   [`Linger.Session.impl.unheld, `Linger.Session.impl.saves, `Linger.Session.impl.save,
-    `Linger.Session.store.within, `Linger.Session.outbox.shows, `Linger.Session.framer.pending]
+    `Linger.Session.store.within, `Linger.Session.outbox.shows, `Linger.Session.framer.pending,
+    `Linger.Session.wire.keyFrames]
 
 /-- The parts of the program's bundles, the holes of `Challenge.lean`, that `main` does not reach:
 neither through the bundle, by the field's projection, nor by the name of the definition the bundle

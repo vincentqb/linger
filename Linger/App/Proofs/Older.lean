@@ -172,7 +172,7 @@ private theorem shown_output (bytes : List UInt8) :
     ⟨by simp [member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.value], Base64.encode bytes, by
       simp [member?_tableOf, List.lookup], Base64.decode_encode bytes⟩
   rw [relay_output carried, shown_outputFrames]
-  simp [member?_tableOf, List.lookup, Session.Wire.shown]
+  simp [member?_tableOf, List.lookup, shown_nil]
 
 /-- 257's update of a table is the notification of params that name the table 2 and write no
 clipboard. -/

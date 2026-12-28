@@ -276,7 +276,7 @@ theorem SubscriptionsExact.rejects_answersFree :
   have owned := h.untold_owns cleanHandshake .writable
   rw [reach_cleanHandshake] at owned
   rcases owned _ (List.mem_singleton_self _) with ⟨_, _, answered⟩ | ⟨_, line, -⟩ |
-    ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, _, read, -⟩ | ⟨_, parted, -⟩
+    ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases line
   · cases looked
@@ -297,7 +297,7 @@ theorem SubscriptionsExact.rejects_performsFree :
   cases heard
 
 /-- **A connection that sends the screen watch 2's latest look whole when the writer is free**
-notifies the watch at an event that is not its flush or its end, and no read of an attach. -/
+notifies the watch at an event that is not its flush or its end. -/
 theorem SubscriptionsExact.rejects_screensFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.screensFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -305,11 +305,10 @@ theorem SubscriptionsExact.rejects_screensFree :
   have owned :=
     h.untold_owns (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]) .writable
   rw [reach_shown] at owned
-  obtain ⟨_, -, ⟨flushed | ⟨_, _, ended⟩, -⟩ | ⟨⟨_, _, read⟩, -⟩⟩ :=
+  obtain ⟨_, -, flushed | ⟨_, _, ended⟩, -⟩ :=
     (owned _ (List.mem_singleton_self _)).2.2 (by decide) (by decide)
   · cases flushed
   · cases ended
-  · cases read
 
 /-- **A connection that writes the line `null` when the writer is free** writes a response at an
 event that is no line and no request's answer. -/
@@ -331,30 +330,26 @@ theorem SubscriptionsExact.rejects_repliesFree :
   intro h
   have owned :=
     h.untold_owns
-      (cleanHandshake ++
-        [attachLine, .read (.integer 2) [] {},
-          typing (.integer 3) (.integer 2) (Base64.encode [97])])
+      (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1])
       .writable
-  rw [reach_nearTyped] at owned
+  rw [reach_sized] at owned
   rcases owned _ (List.mem_singleton_self _) with
-    ⟨_, _, _, -, -, -, ⟨_, heard, -⟩ | ⟨_, _, read⟩ | ⟨_, parted⟩ | ⟨_, _, ended⟩ | ⟨_, replied⟩⟩
+    ⟨_, _, _, -, -, -, ⟨_, heard, -⟩ | ⟨_, parted⟩ | ⟨_, _, ended⟩ | ⟨_, replied⟩⟩
   · cases heard
-  · cases read
   · cases parted
   · cases ended
   · cases replied
 
-/-- **A connection that relays a size to the watch 2 when the writer is free** relays at an event
-that is no control of the attach and no read of its connection. -/
+/-- **A connection that hands the watch 2's session a size when the writer is free** hands it at an
+event that is no line. -/
 theorem SubscriptionsExact.rejects_relaysFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.relaysFree impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have owned := h.untold_owns (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}]) .writable
+  have owned := h.untold_owns (cleanHandshake ++ [attachLine, .read (.integer 2) []]) .writable
   rw [reach_stream] at owned
-  rcases owned _ (List.mem_singleton_self _) with ⟨_, heard, -⟩ | ⟨_, _, read⟩
-  · cases heard
-  · cases read
+  obtain ⟨_, heard, -⟩ := owned _ (List.mem_singleton_self _)
+  cases heard
 
 /-- **Each effect a connection that writes more at each event writes, at a state linger's
 connection reaches, is one the event owns**, if that connection meets the frame. -/
@@ -394,7 +389,7 @@ theorem SubscriptionsExact.rejects_answersEnd :
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_shown] at owns
   rcases owns with ⟨_, _, answered⟩ | ⟨_, line, -⟩ | ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ |
-    ⟨-, w, held, unanswered⟩ | ⟨_, _, read, -⟩ | ⟨_, parted, -⟩
+    ⟨-, w, held, unanswered⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases line
   · cases looked
@@ -423,7 +418,7 @@ theorem SubscriptionsExact.rejects_answersLook :
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_attach] at owns
   rcases owns with ⟨_, _, answered⟩ | ⟨_, line, -⟩ | ⟨_, _, -, _, held⟩ | ⟨_, tabled, -⟩ |
-    ⟨⟨_, _, ended⟩, -⟩ | ⟨_, _, read, -⟩ | ⟨_, parted, -⟩
+    ⟨⟨_, _, ended⟩, -⟩ | ⟨_, read, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases line
   · simp [State.watching] at held
@@ -432,35 +427,29 @@ theorem SubscriptionsExact.rejects_answersLook :
   · cases read
   · cases parted
 
-/-- **A connection that sends an open history's update at a read** notifies a watch at a read,
-which notifies only an attach. -/
+/-- **A connection that sends an open history's update at a read** notifies a watch at an event
+that is not its flush or its end. -/
 theorem SubscriptionsExact.rejects_notifiesRead :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.notifiesRead impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   have owned :=
     h.addsAt_owns (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}])
-      (.read (.integer 2) [] {})
+      (.read (.integer 2) [])
   have written :
     Effect.notify "session/history/changed"
         (Log.update (.integer 2) (Log.append historyCap {} {})) ∈
       notifiesRead State.phase State.watching
         (reach State.init step
           (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]))
-        (.read (.integer 2) [] {}) := by
+        (.read (.integer 2) []) := by
     rw [reach_historyShown]
     exact List.mem_singleton_self _
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_historyShown] at owns
-  obtain ⟨id, names, ⟨heard, -⟩ | ⟨⟨_, _, read⟩, w, held, attach⟩⟩ :=
-    owns.2.2 (by decide) (by decide)
-  · rcases heard with flushed | ⟨_, _, ended⟩
-    · cases flushed
-    · cases ended
-  · cases read
-    simp [State.watching] at held
-    subst held
-    exact attach
+  obtain ⟨_, -, flushed | ⟨_, _, ended⟩, -⟩ := owns.2.2 (by decide) (by decide)
+  · cases flushed
+  · cases ended
 
 /-- **A connection that answers a screen asked for at its `session/detach`** answers a watch at a
 line that detaches, which answers only an attach or a table. -/
@@ -483,9 +472,8 @@ theorem SubscriptionsExact.rejects_answersDetach :
   rw [reach_screen] at owns
   have calls := Calls_request Method.reader line
   rw [read] at calls
-  rcases owns with ⟨_, _, answered⟩ |
-    ⟨_, heard, ⟨within, -⟩ | ⟨-, ⟨_, _, held⟩ | ⟨_, _, _, held⟩⟩⟩ | ⟨_, _, looked, -⟩ |
-    ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, _, bytes, -⟩ | ⟨_, parted, -⟩
+  rcases owns with ⟨_, _, answered⟩ | ⟨_, heard, ⟨within, -⟩ | ⟨-, ⟨_, _, held⟩ | ⟨_, _, held⟩⟩⟩ |
+    ⟨_, _, looked, -⟩ | ⟨_, tabled, -⟩ | ⟨⟨_, _, ended⟩, -⟩ | ⟨_, bytes, -⟩ | ⟨_, parted, -⟩
   · cases answered
   · cases heard
     change Method.«sessions/unsubscribe» _ ∈ Calls Method.reader _ at within

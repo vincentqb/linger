@@ -6,6 +6,7 @@ import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
+import Terminal.CoreSpec.Modes
 import ExactJSON.Solution.Read
 import ExactJSON.Solution.Render
 meta import Lean.Compiler.IR.CompilerM
@@ -25,29 +26,27 @@ what a connection answers each line, however it is spelled, the parse error's da
 reason and where it stopped, the ids it echoes, a batch's one array, the handshake and a
 subscription each a message of its own, a method's params as its codec reads them, and the lines it
 writes, which hold no control character but their newline, nor a line or paragraph separator, and
-are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON integers; a
-control's keys, which go on as input frames and await their daemon's confirmation as keys; an
-`info`'s answer to the controls it confirms, `done` to those of keys only when their daemon told no
-more of their keys dropped than at its last answer, and else how many it dropped since, a count
-split from its `done` kept for it, and `done` to those of no keys, sizes, whatever it told; what a
-subscribe and each watch's call open, the watch of its kind, and when each is refused: a subscribe
-while a subscription is open or under a watch's id, and a watch under the id of either or past
-`maxWatches`, each answered `refused` and changing nothing; the writer's turns, first come, first
-served: the update that came due first goes first, though its watch is the younger, another look
-keeps a waiting turn's place, a turn taken leaves the one that waited longest, and a younger watch's
-update goes within two turns though an older one has another due at each, the sessions table taking
-its turn as a watch does; a table's turn, which each look queues whether or not it found another
-grid, so that the writer reads no grid, and whose flush sends nothing when the table's two grids are
-one; a table's look, which draws anew only the rows its terminal changed and whose grid is the one
-`Table.render` draws whole; the most rows a frame says its history holds, as many as the emulator's
-scrollback keeps; a table's colours, pens, cells, rows and grids compared with direct
-calls, each one exactly when its derived equality finds them one; and the compiled code of those
-calls, which makes and applies no closure, allocates no cell and changes no reference count, and
-through which a frame and its flush compare rows and grids, calling no derived equality; and
-serve-table 2's peer, which reads `serve`'s messages as JSON-RPC 2.0 states a response and a
-notification: it answers the pane's control once `serve` answered the request it handed it, and
-does nothing with a message with no `jsonrpc`, an answer of its table's request whose error is no
-error object or a request of `serve`'s, though it is of `session/table/changed`. -/
+are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON integers;
+what a control of an attach hands its session, the modes that decide the bytes of its key events,
+and when its request is answered, as its session answers it, in whatever order it answers them, or
+once the attach ends; what a subscribe and each watch's call open, the watch of its kind, and when
+each is refused: a subscribe while a subscription is open or under a watch's id, and a watch under
+the id of either or past `maxWatches`, each answered `refused` and changing nothing; the writer's
+turns, first come, first served: the update that came due first goes first, though its watch is the
+younger, another look keeps a waiting turn's place, a turn taken leaves the one that waited longest,
+and a younger watch's update goes within two turns though an older one has another due at each, the
+sessions table taking its turn as a watch does; a table's turn, which each look queues whether or
+not it found another grid, so that the writer reads no grid, and whose flush sends nothing when the
+table's two grids are one; a table's look, which draws anew only the rows its terminal changed and
+whose grid is the one `Table.render` draws whole; the most rows a frame says its history holds, as
+many as the emulator's scrollback keeps; a table's colours, pens, cells, rows and grids compared
+with direct calls, each one exactly when its derived equality finds them one; and the compiled code
+of those calls, which makes and applies no closure, allocates no cell and changes no reference
+count, and through which a frame and its flush compare rows and grids, calling no derived equality;
+and serve-table 2's peer, which reads `serve`'s messages as JSON-RPC 2.0 states a response and a
+notification: it answers the pane's control once `serve` answered the request it handed it, and does
+nothing with a message with no `jsonrpc`, an answer of its table's request whose error is no error
+object or a request of `serve`'s, though it is of `session/table/changed`. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -319,7 +318,7 @@ def grid (title : String) : Table.Grid :=
 latest look found `latest`, with no turn queued. -/
 def tableAt (latest : Table.Grid) : State :=
   { stage := .ready "2025-06-18"
-    watches := [(.integer 1, .table true 1 (some (grid "")) latest {} {} (.near {}))] }
+    watches := [(.integer 1, .table true 1 (some (grid "")) latest {} {})] }
 
 /-- The turn the writer takes next at `s`, when nothing else waits: the first queued. -/
 def next (s : State) : Option Turn := (impl.turns s).head?
@@ -415,21 +414,24 @@ def tableAfter : State :=
 #guard next (step tableAfter (.flush (.integer 2))).1 == some .table
 
 /-- A ready connection that holds a writable attach of this host's session under the id 1, whose
-daemon has yet to confirm the controls `near` holds. -/
-def attachAt (near : Near) : State :=
+session has yet to answer the controls `awaiting`. -/
+def attachAt (awaiting : List Awaiting) : State :=
   { stage := .ready "2025-06-18"
-    watches := [(.integer 1, .stream false {} [] (.near near))] }
+    watches := [(.integer 1, .stream false [] { awaiting })] }
 
 /-- `session/resize` of the attach 1 to 80 columns and 24 rows, as the request `n`. -/
 def resizing (n : Nat) : String :=
   "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":" ++
     "{\"cols\":80,\"rows\":24,\"subscription\":1}}"
 
-/-- What a connection at `s` hands the attach 1's connection when it reads `text` as a line: each
-relay's messages, after whether a request awaits its daemon's confirmation of them. -/
+/-- What a connection at `s` comes to when it reads `text` as a line. -/
+def after (s : State) (text : String) : State := (step s (.received (json.readLine text.toUTF8))).1
+
+/-- What a connection at `s` hands the session of the attach 1 when it reads `text` as a line: each
+control's messages, after whether a request awaits its answer to them. -/
 def handed (s : State) (text : String) : List (Bool × List Session.Wire.Msg) :=
   (step s (.received (json.readLine text.toUTF8))).2.filterMap fun
-    | .relay _ asker messages => some (asker.isSome, messages)
+    | .forward _ asker messages => some (asker.isSome, messages)
     | _ => none
 
 /-- `session/input` of the attach 1 of the key `x`, as the request `n`. -/
@@ -437,28 +439,22 @@ def keying (n : Nat) : String :=
   "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"session/input\",\"params\":" ++
     "{\"data\":\"eA==\",\"subscription\":1}}"
 
-/-- The controls the attach 1 at `s` awaits its daemon's confirmation of, each with whether it
-carries keys: those the `info` in flight covers, then those after it. -/
-def awaited (s : State) : Option (List (Id × Bool) × List (Id × Bool)) :=
-  ((s.watching (.integer 1)).bind Watch.near?).map fun near =>
-    (near.fenced.map fun c => (c.asker, c.keys), near.waiting.map fun c => (c.asker, c.keys))
+/-- The controls the attach 1 at `s` awaits its session's answers to, each with how many. -/
+def awaited (s : State) : Option (List (Id × Nat)) :=
+  ((s.watching (.integer 1)).bind Watch.link?).map fun link =>
+    link.awaiting.map fun a => (a.asker, a.owed)
 
-/-- The control of the request `n`, a size, which carries no keys. -/
-def resized (n : Nat) : Confirming := { asker := .integer n, keys := false }
+/-- The control of the request `n`, of one message, which its session has yet to answer. -/
+def owing (n : Nat) : Awaiting := { asker := .integer n, owed := 1 }
 
-/-- What a connection at `s` does when the attach 1's connection reads `msgs`. -/
-def reading (s : State) (msgs : List Session.Wire.Msg) : State × List Effect :=
-  step s (.read (.integer 1) (msgs.flatMap Session.Wire.encode) {})
+/-- What a connection at `s` does with its session's answer `answer` to the control `n` of the
+attach 1. -/
+def replying (s : State) (n : Nat) (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
+    State × List Effect := step s (.replied (.integer 1) (.integer n) answer)
 
-/-- The lines a connection at `s` writes when the attach 1's connection reads `msgs`. -/
-def heard (s : State) (msgs : List Session.Wire.Msg) : List String :=
-  (reading s msgs).2.filterMap fun e => e.line?.map ExactJSON.Value.render
-
-/-- What a connection at `s` hands the attach 1's connection when that connection reads `msgs`. -/
-def refenced (s : State) (msgs : List Session.Wire.Msg) : List (List Session.Wire.Msg) :=
-  (reading s msgs).2.filterMap fun
-    | .relay _ _ messages => some messages
-    | _ => none
+/-- The lines `effects` write. -/
+def written (effects : List Effect) : List String :=
+  effects.filterMap fun e => e.line?.map ExactJSON.Value.render
 
 /-- The line that answers the request `n` `done`. -/
 def doneLine (n : Int) : String :=
@@ -468,85 +464,88 @@ def doneLine (n : Int) : String :=
 def errorLine (n : Int) (e : ExactJSON.RPC.Error) : String :=
   ExactJSON.Value.render (ExactJSON.RPC.response (.integer n) (.error e))
 
--- a control of a writable attach of this host's session goes on its connection, followed by an
--- `info` when none is in flight, and is not answered yet
-#guard answers (attachAt {}) (resizing 3) == []
+-- the modes an attach's parser knows of its session's terminal decide the bytes of a key event as
+-- all of the terminal's do
+example (m : Terminal.Vt.Modes) : Session.keyModes m.ofKeys = Session.keyModes m := rfl
 
-#guard handed (attachAt {}) (resizing 3) == [(true, [.resize 80 24, .info])]
+-- a control of a writable attach goes to its session, and is not answered yet
+#guard answers (attachAt []) (resizing 3) == []
 
-#guard
-  awaited (step (attachAt {}) (.received (json.readLine (resizing 3).toUTF8))).1 ==
-    some ([(.integer 3, false)], [])
+#guard handed (attachAt []) (resizing 3) == [(true, [.resize 80 24])]
 
--- keys go on as input frames, and the control awaits its daemon's confirmation as one of keys
-#guard handed (attachAt {}) (keying 3) == [(true, [.input [120], .info])]
+#guard awaited (after (attachAt []) (resizing 3)) == some [(.integer 3, 1)]
 
-#guard
-  awaited (step (attachAt {}) (.received (json.readLine (keying 3).toUTF8))).1 ==
-    some ([(.integer 3, true)], [])
+-- keys go as they were typed, one answer to await
+#guard handed (attachAt []) (keying 3) == [(true, [.input [120]])]
 
--- while an `info` is in flight, the next control goes on alone and waits for the next one
-#guard handed (attachAt { fenced := [resized 3] }) (resizing 4) == [(true, [.resize 80 24])]
+#guard awaited (after (attachAt []) (keying 3)) == some [(.integer 3, 1)]
 
-#guard
-  awaited
-      (step (attachAt { fenced := [resized 3] })
-          (.received (json.readLine (resizing 4).toUTF8))).1 ==
-    some ([(.integer 3, false)], [(.integer 4, false)])
+-- while a control awaits its answer, the next goes to the session too, and awaits its own
+#guard handed (attachAt [owing 3]) (resizing 4) == [(true, [.resize 80 24])]
 
--- the daemon's `done`, its answer to the `info`, answers the controls before it `done`, and an
--- `info` goes on to cover those after it
-#guard
-  heard (attachAt { fenced := [resized 3], waiting := [resized 4] }) [.infoReply [], .done] ==
-    [doneLine 3]
+#guard awaited (after (attachAt [owing 3]) (resizing 4)) == some [(.integer 3, 1), (.integer 4, 1)]
+
+-- the session's answer to a control is its request's, `done` or the error it gives, whichever of
+-- the controls it answers first
+#guard written (replying (attachAt [owing 3, owing 4]) 4 (.ok (result .done {}))).2 == [doneLine 4]
 
 #guard
-  refenced (attachAt { fenced := [resized 3], waiting := [resized 4] }) [.infoReply [], .done] ==
-    [[.info]]
+  awaited (replying (attachAt [owing 3, owing 4]) 4 (.ok (result .done {}))).1 ==
+    some [(.integer 3, 1)]
 
 #guard
-  awaited
-      (reading (attachAt { fenced := [resized 3], waiting := [resized 4] })
-          [.infoReply [], .done]).1 ==
-    some ([(.integer 4, false)], [])
+  written (replying (attachAt [owing 3]) 3 (.error readOnlyRefused)).2 ==
+    [errorLine 3 readOnlyRefused]
 
--- a read without the `done` answers nothing, and an ending before it answers the controls that their
--- daemon did not confirm them
-#guard heard (attachAt { fenced := [resized 3] }) [.output [65]] == []
+/-- The lines a connection writes as its attach 1's session answers the control `3`, which became
+`owed` messages, with each of `answers` in turn. -/
+def heard (owed : Nat) (answers : List (Except ExactJSON.RPC.Error ExactJSON.Value)) :
+    List String :=
+  written
+    (answers.foldl
+        (fun (acc : State × List Effect) answer =>
+          let next := replying acc.1 3 answer
+          (next.1, acc.2 ++ next.2))
+        (attachAt [{ asker := .integer 3, owed }], [])).2
+
+-- a control of several messages is answered once its session answered each of them: `done` when
+-- each answer is, and else the first error; and a result that is not `done`'s is no answer
+#guard heard 2 [.ok (result .done {})] == []
+
+#guard heard 2 [.ok (result .done {}), .ok (result .done {})] == [doneLine 3]
 
 #guard
-  (heard (attachAt { fenced := [resized 3] }) [.exited 0, .done]).head? ==
+  heard 3 [.ok (result .done {}), .error readOnlyRefused, .error nearFull] ==
+    [errorLine 3 readOnlyRefused]
+
+#guard heard 1 [.ok .null] == [errorLine 3 unconfirmed]
+
+-- what an attach client writes of the session answers no control, and an attach that ends answers
+-- each that its session did not answer it
+#guard written (step (attachAt [owing 3]) (.read (.integer 1) [65])).2 == []
+
+#guard
+  (written (step (attachAt [owing 3]) (.unwatched (.integer 1) .done {})).2).head? ==
     some (errorLine 3 unconfirmed)
 
--- at the cap, a control is refused and nothing goes on the connection
-#guard
-  answers
-      (attachAt { fenced := [resized 0], waiting := (List.range 63).map fun n => resized (n + 1) })
-      (resizing 99) ==
-    [errorLine 99 nearFull]
+-- at the cap, a control is refused and nothing goes to the session
+#guard answers (attachAt ((List.range awaitCap).map owing)) (resizing 99) == [errorLine 99 nearFull]
 
-#guard
-  handed
-      (attachAt { fenced := [resized 0], waiting := (List.range 63).map fun n => resized (n + 1) })
-      (resizing 99) ==
-    []
+#guard handed (attachAt ((List.range awaitCap).map owing)) (resizing 99) == []
 
--- in a batch, a control is refused, since the batch's response would wait on its daemon
+-- in a batch, a control is refused, since the batch's response would wait on its session
 #guard
-  answers (attachAt {}) ("[" ++ resizing 3 ++ "]") ==
+  answers (attachAt []) ("[" ++ resizing 3 ++ "]") ==
     ["[" ++ errorLine 3 (refused controlAlone) ++ "]"]
 
-#guard handed (attachAt {}) ("[" ++ resizing 3 ++ "]") == []
+#guard handed (attachAt []) ("[" ++ resizing 3 ++ "]") == []
 
--- a notification goes on the connection and awaits nothing
+-- a notification goes to the session and awaits nothing
 #guard
-  handed (attachAt {})
+  handed (attachAt [])
       ("{\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":" ++
         "{\"cols\":80,\"rows\":24,\"subscription\":1}}") ==
     [(false, [.resize 80 24])]
-
-/-- What a connection at `s` comes to when it reads `text` as a line. -/
-def after (s : State) (text : String) : State := (step s (.received (json.readLine text.toUTF8))).1
 
 /-- `sessions/subscribe`, as the request `n`. -/
 def subscribing (n : Nat) : String :=
@@ -582,7 +581,7 @@ def kindAt (s : State) (n : Int) : Option String :=
   (impl.watching s (.integer n)).map fun
     | .asked history => s!"asked {history}"
     | .attaching readOnly host => s!"attaching {readOnly} {host}"
-    | .tabling readOnly host _ => s!"tabling {readOnly} {host}"
+    | .tabling readOnly host => s!"tabling {readOnly} {host}"
     | _ => "open"
 
 /-- A ready connection with the subscription 5 open. -/
@@ -811,78 +810,6 @@ meta def flaws (body : IR.FnBody) : Array String :=
           todo := todo.push b.body
     return found
 
-/-- The lines a read of the messages `ms` writes of what `link` awaits, for the attach `9`. -/
-def heardLines (link : Link) (ms : List Linger.Session.Wire.Msg) : List String :=
-  ((link.heard (result .done {}) (.integer 9) ms).2.filterMap Effect.line?).map
-    ExactJSON.Value.render
-
-/-- The line that answers the control `n` with `answer`. -/
-def replyLine (n : Int) (answer : Except ExactJSON.RPC.Error ExactJSON.Value) : String :=
-  ExactJSON.Value.render (ExactJSON.RPC.response (.integer n) answer)
-
-/-- A link that awaits its daemon's answer to the `info` after the control `1`, of keys, its daemon
-having told it of `answered` bytes of its keys dropped as of its last answer. -/
-def awaiting (answered : Nat) : Link :=
-  .near { fenced := [{ asker := .integer 1, keys := true }], answered, told := answered }
-
-/-- The line that answers the control `1` `done`. -/
-def confirmed : String := replyLine 1 (.ok (result .done {}))
-
--- an `info`'s answer confirms its controls `done` when their daemon told no more of the
--- connection's keys dropped than at its last answer, telling none or the same count
-#guard heardLines (awaiting 0) [.done] == [confirmed]
-
-#guard heardLines (awaiting 5) [.dropped 5, .infoReply [], .done] == [confirmed]
-
--- and answers them that it dropped keys, how many since its last answer, when it told more
-#guard heardLines (awaiting 0) [.dropped 3, .done] == [replyLine 1 (.error (droppedKeys 0 3))]
-
-#guard
-  heardLines (awaiting 5) [.dropped 7, .infoReply [], .done] ==
-    [replyLine 1 (.error (droppedKeys 5 7))]
-
-#guard (droppedKeys 5 7).message.startsWith "the session's daemon dropped 2 bytes of the keys"
-
--- a control of no keys, a size, is answered `done` whatever its daemon told dropped, alone or
--- answered with keys, which are answered that it dropped them
-#guard
-  heardLines (.near { fenced := [resized 2] }) [.dropped 3, .done] ==
-    [replyLine 2 (.ok (result .done {}))]
-
-#guard
-  heardLines (.near { fenced := [{ asker := .integer 1, keys := true }, resized 2] })
-      [.dropped 3, .done] ==
-    [replyLine 1 (.error (droppedKeys 0 3)), replyLine 2 (.ok (result .done {}))]
-
--- a count a read ends before the `done` that follows it is kept for that `done`, which another
--- read brings
-#guard heardLines (awaiting 0) [.dropped 3] == []
-
-#guard
-  heardLines ((awaiting 0).heard (result .done {}) (.integer 9) [.dropped 3]).1 [.done] ==
-    [replyLine 1 (.error (droppedKeys 0 3))]
-
--- once its daemon told the most it counts, no answer confirms a control: the first says that it
--- dropped at least as many since, and every later one that it cannot tell
-#guard
-  heardLines (awaiting 0) [.dropped Linger.Session.Peer.droppedCap.toUInt32, .done] ==
-    [replyLine 1 (.error (droppedKeys 0 Linger.Session.Peer.droppedCap))]
-
-#guard
-  (droppedKeys 0 Linger.Session.Peer.droppedCap).message.startsWith
-    "the session's daemon dropped at least 4294967295 bytes of the keys"
-
-#guard
-  heardLines (awaiting Linger.Session.Peer.droppedCap)
-      [.dropped Linger.Session.Peer.droppedCap.toUInt32, .done] ==
-    [replyLine 1
-        (.error (droppedKeys Linger.Session.Peer.droppedCap Linger.Session.Peer.droppedCap))]
-
-#guard
-  ((droppedKeys Linger.Session.Peer.droppedCap Linger.Session.Peer.droppedCap).message.splitOn
-        "cannot tell").length ==
-    2
-
 /-! ## serve-table 2's peer -/
 
 /-- The lines serve-table 2's peer at `s` writes the pane when it hears this message of
@@ -960,16 +887,5 @@ run_cmd
         throwError m!"{n}, which a table's comparisons call, has no compiled code"
     unless reached.contains ``Table.Pen.same && reached.contains ``Table.sameScalars do
       throwError m!"no compiled code of a table's comparisons: {reached.toList}"
-
--- the bridge of `serve`'s attach or table writes each control the step forwarded, a key, a size or
--- key events, as the step forwarded it, taking its kind, and any other message as the client's own
-#guard
-  [Linger.Session.Wire.Msg.input [0x61], .resize 80 24, .keys [.event (.key (.char 'a') {})],
-        .keys [.piece "ab", .event (.paste "c")]].all
-    Linger.App.Serve.Remote.isControl
-
-#guard
-  ![Linger.Session.Wire.Msg.attach .writable 80 24, .info, .detachAll, .kill, .history].any
-      Linger.App.Serve.Remote.isControl
 
 end Linger.App.Tests.Serve

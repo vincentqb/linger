@@ -7,9 +7,9 @@ meta import Terminal.CoreCode.Ops
 
 /-! # Offer fixtures — the command a save holds and a resume offers, evaluated
 
-The headlines say that linger's part does what `Offer.Holds`, `Offer.next` and `Offer.typed` say;
-these evaluate what they say of a program's words, of a line at a prompt, of a prompt used within
-one round and of what a checkpoint holds. -/
+The headlines say that linger's part does what `Offer.Holds` and `Offer.next` say; these evaluate
+what they say of a program's words, of a line at a prompt, of a prompt used within one round and of
+what a checkpoint holds. -/
 
 namespace Linger.Session.Offer.Tests
 

@@ -128,7 +128,7 @@ def attachProbe (name : String) : IO UInt32 := do
   if (← counter s!"{dir}/sample-count") != (← counter s!"{dir}/sample-finished") then
     return 5
   match outcome with
-  | .detached =>
+  | .ok .left | .ok .detached =>
     return 0
   | _ =>
     return 4

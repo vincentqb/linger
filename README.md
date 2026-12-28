@@ -161,9 +161,8 @@ connections and nothing else: the holder starts another, which goes on from the 
 one finished, with everything the program wrote and was typed, each once and in order, and with the
 session saved again at once. A command that had yet to hear from the first one asks the next, and an
 attached client attaches to the next by itself and shows the session again, ending, its connection
-lost, only once three workers in a row ended before they had shown it whole. What a client of
-`serve` had typed that the first one had yet to take goes with it. No worker dumps a core, which
-would hold the next one up. Once two in a row
+lost, only once three workers in a row ended before they had shown it whole. No worker dumps a core,
+which would hold the next one up. Once two in a row
 failed, ending within ten seconds of their start or before they served, the next one starts after a
 tenth of a second, which doubles while they keep failing, up to a second, and runs the holder's own
 binary and the one that last served in turn. A worker takes what waited for it as it began one piece
@@ -280,8 +279,9 @@ notification, which gets no response. A line may hold a batch, an array of messa
 array of the responses to its members, in order, and none when they are all notifications. A line's
 response waits for each request it holds, whatever other lines and updates come between, and a line
 performs at most 64 requests; `serve` reads a line only while the requests its lines performed that
-are unanswered, but the at most 16 that open a watch, an attach or a table, and the messages waiting
-to be written, to its client or to an attach's daemon, are fewer than 64 together. While a line it
+are unanswered, but the at most 16 that open a watch, an attach or a table, the messages waiting to
+be written, the keys and sizes sent as notifications that wait for their session, and the attaches
+and tables let go whose keys are still being typed are fewer than 64 together. While a line it
 read has yet to be answered, `serve` writes the notification `serve/pending`, its params `{}`, each
 time it wrote nothing for 30 s, since the connection began, since its last line or since its last
 notice, so that a client awaiting an answer that may take hours, as a `session/wait`'s, tells a
@@ -343,7 +343,7 @@ attach, a detach, an upgrade and a resume of its checkpoint keep it, and a sessi
 lists by its end record, which holds none. A `name@host` session reaches its
 host's `serve`, as on the command line. Once its standard input ends, it ends its watches and writes
 the response of every line it read, each once its requests answer, and the end of every watch,
-answering each control that awaits its daemon or its host as they answer it, or, 10 s after input
+answering each control that awaits its session or its host as they answer it, or, 10 s after input
 ended, that no answer came, then exits; only a failed or closed output ends it first, or one that
 takes nothing for 10 s once input ended. A client that reads slowly is never cut while its input
 is open. An input that cannot be read ends as one that ended does, and `serve` then says why and
@@ -381,7 +381,8 @@ A client that is a terminal attaches to a session as `linger attach` does. `sess
 session under the name with `command`, or the shell, when none holds it, and with no size of its
 own until the client gives one; it answers `done`, and from then on
 `session/output` (`subscription`, `data`) carries in base64 exactly the bytes the session's daemon
-sends an attach client: the synchronized repaint, then the output as it comes. `session/input`
+sends an attach client: the synchronized repaint, then the output as it comes, and another repaint
+when the session's worker ended and the next one serves. `session/input`
 (`subscription`, `data` in base64) types into the session, `session/keys` (`subscription`,
 `events`) types key events into it, `session/resize` (`subscription`, `cols`, `rows`) gives it the
 client's size, and `session/detach` (`subscription`) ends the attach; the session runs on. Until it
@@ -396,41 +397,31 @@ is a key, `{"key":{"name":"enter"}}`, named as a character it types or as one of
 `motion`, its button `left`, `middle`, `right`, `none`, `wheelUp` or `wheelDown`, its cell counted
 from 0, as a frame's cursor counts it, and, when the client knows it, its position in pixels, `x`
 and `y`; or a paste, `{"paste":{"text":"…"}}`; a key or a mouse event holds `alt`, `ctrl` and
-`shift` `true` when held. The session's daemon writes each event as the modes its program set
-encode it, so a client need not know them: a paste between bracketed paste's markers while the
+`shift` `true` when held. Each event is typed as the modes the session's program set encode it, so a
+client need not know them: a paste between bracketed paste's markers while the
 program asked for them, and under pixel reports (mode 1016) nothing of a mouse event without
 pixels. An event `serve` does not read gets -32602, `each event names a key, or a mouse event's
 action and button, with both of its pixels or neither, and each but a paste fits a message`, and,
 to a `name@host` session, one whose line to the host would pass 1 MiB, `each key event's line to
-the host takes at most 1048576 bytes`. `session/input`, `session/keys` and `session/resize` are
-answered `done` once the session's daemon stepped their keys or size and dropped none of their
-keys: `serve` writes them on the attach's connection to the daemon, followed by an `info` request
-when none is in flight, and the daemon answers that only once it stepped every frame before it,
-telling first how many bytes of the connection's keys it dropped, so one answer confirms every
-control written before it. The daemon holds at most 4 MiB of keys for a program that does not read
-its terminal, and drops, whole, each frame of keys that would pass that: when an answer tells more
-bytes dropped than the one before it, each `session/input` and `session/keys` it covers is
-answered -32803, `the session's daemon dropped N bytes of the keys of this request and of those
-answered with it: its program left unread all the input its daemon holds for it`, since the count
-does not say whose keys it dropped, and each
-`session/resize` `done`, since the daemon drops no size. So `done` says the daemon took all of a
-request's keys, not that the program read them. A control the daemon never confirms, as when it
-lets the client go at a detach, a kill or the session's end and reads nothing more, is
-answered -32803, `no answer from the session's daemon`, when the attach ends: its keys or size may
-or may not have reached the session. At most 64 controls await their daemon; one more gets -32803 at
-once, saying that nothing was typed. A `name@host` attach's controls go to its host's `serve`, and
-each is answered as the host answered it, or -32803, `no answer from linger serve on 'host'`, when
+the host takes at most 1048576 bytes`. `session/input` and `session/keys` type as `linger send`
+does, at the session's keyboard, and are answered as a send exits: `done` where it exits 0, and else
+-32803 with what it says, as `session 'NAME' ended: its program was given N of the M bytes sent`.
+`session/resize` is answered `done` once the session's daemon took the size. Each waits as long as
+its session takes, holding up no other session's, and one still waiting when its attach ends, as at
+a detach, gets -32803, `no answer from the session`: its keys or size may or may not reach the
+session. At most 64 of an attach wait; one more gets -32803 at once, saying that nothing was typed.
+A `name@host` attach's controls go to its host's `serve`, and each is answered as the host answered
+it, whichever the host answers first, or -32803, `no answer from linger serve on 'host'`, when
 the host's `serve` gives none, or writes, while a control awaits it, a line that is neither a
-JSON-RPC 2.0 response nor a notification, or a response to another request than the oldest waiting
-control's or the attach's, which ends the attach or table as a lost connection does, `linger serve
-on the host answered out of turn`; but a host's `serve` of a build before 398 answers keys `done`
+JSON-RPC 2.0 response nor a notification, or a response to a request it was not asked, which ends
+the attach or table as a lost connection does, `linger serve on the host answered out of turn`; but
+a host's `serve` of a build before 398 answers keys `done`
 whatever its session's daemon dropped, so a `session/input` it answered so is answered -32803,
 `HOST runs build N of linger, whose serve does not tell what its session's daemon drops, so these
 keys may or may not have reached the session; upgrade it`, and a `session/resize` as it answered.
 A read-only attach refuses all three with -32001, `read-only: input refused`, and its session
-receives nothing of them; an attach is read-only from then on once its connection to the daemon is
-gone, as when the session ends, once its daemon hung up on it, which `serve` sees before it steps
-the client's next line, or once a write on it failed. When the session ends, the last update carries
+receives nothing of them, as does any attach once its session ended. When the session ends, the last
+update carries
 `closed`, the result of the attach: the answer its ending gives, how the session ended as `ending`,
 and what the attach said as `said`, as of the daemon's last message when that ended it, before the
 line that says how the session ended, which `ending` gives. Every session `linger attach` reaches,
@@ -454,7 +445,8 @@ attaches to the session as `session/attach` does, writable unless `readOnly`, an
 session it reaches, a `name@host` session through its host's `session/table`; it answers `done`,
 and from then on `session/table/changed` brings the client's grid to the session's screen, the one
 `session/screen` follows, with the `subscription`, the latest when the client reads late, never a
-backlog. Its params are serve-table 2's frame, whose members are, by key: `clipboard`, the writes
+backlog; a table that a detach from elsewhere ends before it opened answers `notDone` instead.
+Its params are serve-table 2's frame, whose members are, by key: `clipboard`, the writes
 the session's program asked for (OSC 52) since the frame before,
 `{"dropped":N,"writes":[[SELECTION,DATA],...]}`, the last 16, each `null` when too long to hold,
 and how many came before them, never a read of the clipboard; `cursor`, `[Y,X,SHOWN]`; `history`,
@@ -477,9 +469,9 @@ take a new size once the session's next output confirms it, as `session/screen`'
 `name@host` table whose host sends a frame serve-table 2 does not admit, as a host whose `serve`
 speaks serve-table 1 does, ends, saying `the host sent a frame serve-table 2 does not admit`.
 `session/input`, `session/keys`, `session/resize` and `session/detach` work on a table as on an
-attach, the first three answered `done` as an attach's are: a table not answered yet refuses them
-with -32602, `no such subscription`, and a read-only table, or one whose connection to the daemon
-is gone or hung up, with -32001. When the session ends, the last update carries the frame of the
+attach, the first three answered as an attach's are: a table not answered yet refuses them with
+-32602, `no such subscription`, and a read-only table, or one whose session ended, with -32001. When
+the session ends, the last update carries the frame of the
 last screen its program left, and `closed`, with how it ended and, as `said`, what the table's
 request said, as `attach` says it.
 
@@ -498,8 +490,7 @@ carries them. The pane's `ui/input` types the UTF-8 of its `bytes` into the sess
 it starts reach the session, and hands each control to its `serve` as the table's `session/input`,
 `session/keys` or `session/resize`; it answers the control by its id once `serve` answered that,
 `{"version":N}`, N the number of the last frame written before the answer, 0 before the first, and
-otherwise with `serve`'s error, so a success means the session's daemon stepped the keys or the
-size, as `serve`'s `done` does.
+otherwise with `serve`'s error, so a success means what `serve`'s `done` does.
 `--read-only` attaches read-only and refuses all three with -32001, `read-only: input refused`, the
 error `serve` gives a read-only attach's input. A control's params read as `serve` reads a
 method's: a member the control does not define is ignored, and a member missing or of another type

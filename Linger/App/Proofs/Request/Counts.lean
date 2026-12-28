@@ -141,9 +141,7 @@ def screenAt (k : Nat) : Event :=
 `n - 1`: each screen asked for under its request. -/
 def screening (n : Nat) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
-     watches :=
-       (List.range n).map fun k : Nat =>
-         ((.integer k : Id), (.asked false : Watch Session.Wire.Decoder)) } :
+     watches := (List.range n).map fun k : Nat => ((.integer k : Id), (.asked false : Watch)) } :
     StateRec)
 
 /-- **`screening n` holds no watch under `n`.** -/
@@ -221,12 +219,12 @@ theorem OneRequest.rejects_unbounded : ¬OneRequest json C (Machine.unbounded im
   simp only [List.length_map, List.length_range] at bound
   omega
 
-/-- **A connection whose every attach awaits its daemon's confirmation of one control more than
-its link takes** holds an attach that awaits more than `awaitCap` once its first read came. -/
+/-- **A connection whose every attach awaits more answers of its session than its link takes**
+holds an attach that awaits more than `awaitCap` once its first read came. -/
 theorem OneRequest.rejects_overdue : ¬OneRequest json C (Machine.overdue impl) R T S := by
   intro h
   have bounded :=
-    (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])).2.1
+    (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])).2.1
   simp only [Machine.overdue, impl] at bounded
   rw [reach_stream] at bounded
   have over := (bounded (.integer 2) _ _ rfl rfl).1
@@ -356,10 +354,7 @@ theorem OneRequest.rejects_subscribingOverWatch :
       ((k protocolVersion _ (.integer 2) _ _ (.subscribe {}) req bytes rfl asked read rfl
             parsed).2.2.1
         rfl rfl (.inr rfl))
-      rfl lone
-      (by
-        simp [State.watching, List.lookup]
-        rfl)
+      rfl lone (by simp [State.watching, List.lookup])
 
 /-- **A connection that performs `sessions/subscribe` while it holds a subscription** performs
 leanvim's second `sessions/subscribe`, under 3, where it should refuse it. -/
@@ -422,7 +417,6 @@ theorem OneRequest.rejects_screenAsHistory :
   change State.watching (step _ historyLine).1 (.integer 2) = _ at opened
   rw [show (step _ historyLine).1 = _ from history] at opened
   simp [State.watching, List.lookup, Call.watch?] at opened
-  exact Bool.noConfusion (Watch.asked.inj (Option.some.inj opened))
 
 /-- **A connection whose read-only `session/attach` opens a writable attach** opens leanvim's
 read-only attach writable, where it should open it read-only. -/
@@ -474,7 +468,6 @@ theorem OneRequest.rejects_escalating :
   change State.watching (step _ attachLine).1 (.integer 2) = _ at opened
   rw [show (step _ attachLine).1 = _ from writable] at opened
   simp [State.watching, List.lookup, Call.watch?, readOnly] at opened
-  exact Bool.noConfusion (Watch.attaching.inj (Option.some.inj opened)).1
 
 /-- **A connection whose writable `session/attach` opens a read-only attach** opens leanvim's
 writable attach read-only, where it should open it writable. -/
@@ -521,6 +514,5 @@ theorem OneRequest.rejects_deescalating :
   change State.watching (step _ readOnlyAttachLine).1 (.integer 2) = _ at opened
   rw [show (step _ readOnlyAttachLine).1 = _ from readOnly] at opened
   simp [State.watching, List.lookup, Call.watch?, writable] at opened
-  exact Bool.noConfusion (Watch.attaching.inj (Option.some.inj opened)).1
 
 end Linger.App.Serve

@@ -274,13 +274,6 @@ def sendMsg (fd : UInt32) (m : Msg) : IO Unit := do
     | _ =>
       throw (IO.userError "the daemon took nothing written to it in time")
 
-/-- Write `m`'s complete frame to `fd` with `writeAll`, which waits while a nonblocking `fd` is
-full with no deadline, as a blocking write waits for its reader: the backpressure of a writer on a
-thread of its own, whose wait holds up nothing but what it writes, as `serve`'s relayer of an
-attach's keys is, which drops none of them. Throws when the peer is gone or when the write fails. -/
-def relayMsg (fd : UInt32) (m : Msg) : IO Unit :=
-  writeAll fd (ByteArray.mk (Linger.Session.wire.encode m).toArray)
-
 /-- What the holder says on the line `fd` of its session's keyboard as it closes it, how many of the
 bytes typed there the program was given, waiting for it as `waiting` waits: none of a line that ended
 before it said so. -/
@@ -639,42 +632,12 @@ private def splitDetach (bs : ByteArray) (enabled : Bool) : ByteArray × Bool :=
     | none => (bs, false)
     | some i => (ByteArray.mk (bs.toList.take i).toArray, true)
 
-/-- How an interactive attach ended. Each constructor carries exactly the facts
-its case has, so a refusal or lost daemon cannot be reported as a detach. -/
-inductive Outcome where
-  /-- The session's program ended this way. -/
-  | ended (ending : Ending)
-  /-- The viewer left without ending a session. -/
-  | detached
-  /-- The daemon refused the attach and said why. -/
-  | refused (msg : String)
-  /-- The socket closed or its framing became invalid before an outcome. -/
-  | lost (why : String)
-  /-- The daemon closed the socket before it sent anything, so it never let the attach in, as an
-  ending daemon closes the connections it has not let attach, telling them nothing. -/
-  | unanswered
-  /-- The signal with this number ended the client, which handed the terminal back first. -/
-  | stopped (signal : UInt8)
-  deriving Repr, Inhabited
-
-/-- How an attach ended, as its client's machine says (`Session.attach`). -/
-private def Outcome.of : Attach.End → Outcome
-  | .left | .detached => .detached
-  | .ended (.program outcome) => .ended (.outcome outcome)
-  | .ended (.saved signal) => .ended (.saved signal)
-  -- what a record says once a person discarded the session, and no daemon says to a client
-  | .ended .dismissed => .ended (.outcome .unknown)
-  | .status status => .ended (.status status)
-  | .refused why => .refused (replyText "attach refused" why)
-  | .unanswered => .unanswered
-  | .lost => .lost "connection lost"
-
 /-- A view of the saved session `name` from its checkpoint `snapshot`, titled with the glyph of
 `status`'s state and redrawn at each size its terminal takes, until the detach key or a signal of
-`handbackSignals`, which it answers with `detached` or `stopped`. -/
+`handbackSignals`, which is its error. -/
 def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Display.Status.Status) :
-    IO Outcome :=
-  watching handbackSignals Outcome.stopped fun stops => do
+    IO (Except UInt8 Unit) :=
+  watching handbackSignals Except.error fun stops => do
     let lastWidth ← IO.mkRef 0
     let saved ← termRaw stdinFd
     let sizes ← resizes
@@ -711,17 +674,17 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
           lastSize := some size
         let ready ← poll fds events 200
         if let some signal← stops.came then
-          return .stopped signal
+          return .error signal
         if ready[0]! &&& POLLNVAL != 0 then
           throw (IO.userError "viewer input descriptor became invalid")
         if ready[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
           match ← read stdinFd 65536 with
           | none =>
-            return .detached
+            return .ok ()
           | some bytes =>
             if (splitDetach bytes true).2 then
-              return .detached
-      return .detached
+              return .ok ()
+      return .ok ()
     finally
       sizes.stop
       try
@@ -988,10 +951,10 @@ holds the terminal back and loses nothing of it; leaving, it gives them `replySi
 to take what is typed, reads what its terminal still holds while it is raw, for at most `replyMs`,
 when it held it back, so that the shell that ran the attach reads nothing typed for the session, and
 tells `unsent` how many bytes of both they did not take, once the terminal is handed back, when
-there are any. -/
+there are any. A signal that ended it is its error. -/
 private def converse (name : String) (reaches : Reaches) (sampler : Option Sampler)
-    (readOnly : Bool) (unsent : Nat → IO Unit) : IO Outcome :=
-  watching handbackSignals Outcome.stopped fun stops => do
+    (readOnly : Bool) (unsent : Nat → IO Unit) : IO (Except UInt8 Attach.End) :=
+  watching handbackSignals Except.error fun stops => do
     let detachEnabled := Linger.Os.Env.detachEnabled readOnly (← IO.getEnv "LINGER_NO_DETACH_KEY")
     -- the rights travel as the mode, and the size, 0×0 for a terminal that has none yet, as itself:
     -- a writable client types whatever its size
@@ -1098,7 +1061,7 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
     let told ← untaken.get
     if told > 0 then
       unsent told
-    return .of why
+    return .ok why
 
 /-- Interactive attach to the session `name`, reached as `reaches` says, on this process's terminal
 (`converse`). `readOnly` attaches read-only: output mirrors, keyboard is not forwarded, detach key
@@ -1108,12 +1071,13 @@ is raw (`Sampler.start`), so that the attach starts no thread while it is, and a
 process can start none shows no sample. The sampler is joined after the connection closes, so the
 daemon sees a detach at once and no sample outlives the attachment. Once the terminal is handed
 back, `unsent` hears how many bytes typed for the session it did not take, when it did not take
-some. -/
+some. It gives how the attach ended, or the signal of `handbackSignals` that ended it. -/
 def attach (name : String) (reaches : Reaches)
     (sample :
       Nat →
         Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
-    (readOnly : Bool := false) (unsent : Nat → IO Unit := fun _ => pure ()) : IO Outcome := do
+    (readOnly : Bool := false) (unsent : Nat → IO Unit := fun _ => pure ()) :
+    IO (Except UInt8 Attach.End) := do
   let sampler ← Sampler.start sample
   try
     converse name reaches sampler readOnly unsent

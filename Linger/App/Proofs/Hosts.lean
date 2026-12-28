@@ -729,17 +729,19 @@ theorem Remote.dead_eq (host : String) (untold : Bool) (errors : List String) :
 /-- An attach client writes nothing of a message that ends the attach, nor of what follows it. -/
 theorem shown_ends {m : Session.Wire.Msg} (ends : m.ends = true) (rest : List Session.Wire.Msg) :
     Session.Wire.shown (m :: rest) = [] := by
-  cases m <;> simp_all [Session.Wire.shown, Session.Wire.Msg.ends]
+  cases m <;>
+    first
+    | rfl
+    | cases ends
 
 /-- The message that ends an attach as `closed` says ends it, and fits a frame. -/
 theorem ending_ends (closed : Value) :
     (Remote.ending closed).ends = true ∧ (Remote.ending closed).Fits := by
   unfold Remote.ending
-  split
-  · simp [Session.Wire.Msg.ends, Session.Wire.Msg.Fits]
-  · simp [Session.Wire.Msg.ends, Session.Wire.Msg.Fits]
-  · refine ⟨rfl, ?_⟩
-    simp only [Session.Wire.Msg.Fits, Session.Wire.maxPayload, Remote.endedText]
+  split <;> refine ⟨rfl, ?_⟩
+  · simp [Session.Wire.Msg.Fits]
+  · simp [Session.Wire.Msg.Fits]
+  · simp only [Session.Wire.Msg.Fits, Session.Wire.maxPayload, Remote.endedText]
     decide
 
 /-- An update whose params name a subscription is a notification of `session/output`, its params
@@ -771,7 +773,7 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
     Remote.Relays Remote.relay Remote.keys id stream typed := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · induction stream with
-    | nil => simp [Session.Wire.shown]
+    | nil => simp [shown_nil]
     | cons first rest ih =>
       intro carried closedLast
       have relayed := relay_output (carried first (by simp))
@@ -791,7 +793,7 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
         · rw [shown_outputFrames]
           split
           · simp [shown_ends (ending_ends _).1]
-          · simp [Session.Wire.shown]
+          · simp [shown_nil]
       | cons second
         more =>
         have opened : member? "closed" first.1 = none := closedLast first (by simp)
@@ -836,7 +838,8 @@ theorem Remote.relays_rejects_undecoded :
           simp at member; subst member; exact carried)
         (by simp)).2
   simp [Remote.undecoded, Remote.keys, Keys.json, Remote.output, member?_tableOf, List.lookup,
-    Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, Session.Wire.shown] at shown
+    Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, shown_nil,
+    shown_cons_output] at shown
 
 /-- A message whose method is `session/output`, its `id` left out, is the object of its members but
 its `id`. -/
@@ -884,7 +887,7 @@ theorem Remote.relays_rejects_outputRequest :
   rw [taken, relay_output carried] at relayed
   have shown := congrArg Session.Wire.shown relayed
   rw [shown_outputFrames] at shown
-  simp [Session.Wire.shown] at shown
+  simp [shown_nil] at shown
 
 /-- **The host an attach or a table reaches is the one the command line reaches**: of a target
 `parseTarget` takes, the host `targetHost` reads, which `serve` bridges an attach or a table to, is

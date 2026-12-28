@@ -4,6 +4,7 @@ public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
 public import Terminal.CoreSpec.Controls
 public import Terminal.CoreSpec.Keys
+public import Terminal.CoreSpec.Modes
 public import Terminal.CoreSpec.Wrong
 meta import SoftwareChallenge
 
@@ -100,6 +101,8 @@ def Terminal.Vt.Parser.feed : Vt.Parser → List UInt8 → Vt.Parser := sorry
 def Terminal.Vt.Parser.atBoundary : Vt.Parser → Bool := sorry
 
 def Terminal.Vt.Parser.windowTitle : Vt.Parser → String := sorry
+
+def Terminal.Vt.Parser.keyModes : Vt.Parser → Vt.Modes := sorry
 
 def Terminal.Title.ansi : String → Render.Bytes := sorry
 
@@ -7384,6 +7387,36 @@ theorem parser_agrees_rejects_fresh :
           (chunks.foldl (Vt.Ref.fresh (Vt.Parser.of (Vt.Vt.init 1 1)) Vt.Parser.feed)
                 (Vt.Parser.of v)).windowTitle =
             (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+theorem parser_key_modes (v : Vt.Vt) (chunks : List (List UInt8)) :
+    (chunks.foldl Vt.Parser.feed (Vt.Parser.of v)).keyModes =
+      (chunks.foldl Vt.Vt.feed v).getModes.ofKeys := by
+  sorry
+
+@[kills parser_key_modes]
+theorem parser_key_modes_rejects_unrestored :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl
+              (Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [2004] 0x72).bytes [] Vt.Parser.feed)
+              (Vt.Parser.of v)).keyModes =
+          (chunks.foldl Vt.Vt.feed v).getModes.ofKeys := by
+  sorry
+
+@[kills parser_key_modes]
+theorem parser_key_modes_rejects_soft_kept :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [] Vt.Parser.feed)
+              (Vt.Parser.of v)).keyModes =
+          (chunks.foldl Vt.Vt.feed v).getModes.ofKeys := by
+  sorry
+
+@[kills parser_key_modes]
+theorem parser_key_modes_rejects_fresh :
+    ¬∀ (v : Vt.Vt) (chunks : List (List UInt8)),
+        (chunks.foldl (Vt.Ref.fresh (Vt.Parser.of (Vt.Vt.init 1 1)) Vt.Parser.feed)
+              (Vt.Parser.of v)).keyModes =
+          (chunks.foldl Vt.Vt.feed v).getModes.ofKeys := by
   sorry
 
 theorem replay_cached (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan) :

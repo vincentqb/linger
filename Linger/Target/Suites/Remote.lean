@@ -1528,47 +1528,46 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
     discard <| IO.wait reader
     h.far.killAll #["served", "begun"]
 
-/-- Keys an attach on `name@host` types reach the far session whole, however many its daemon has
-yet to confirm: the attach writes them to the host's `serve` as notifications, which await no
-answer, so that none is refused past the controls `serve` lets await their daemon (`awaitCap`).
-The far session is the fence's daemon (`Linger.App.Suites.Serve.fenceDaemon`), muted, reading and
-recording every frame but answering no `info`, so that no control a request sent would ever be
-confirmed, while a paste of many more frames than that cap is written, since a terminal hands the
-attach at most a buffer of 4096 bytes a read. -/
+/-- What an attach on `name@host` types reaches the far session's program whole while that session's
+worker is stopped: a paste of a mebibyte, which the attach writes the host's `serve` as
+notifications, which await no answer, and which that types on the session's keyboard, as it does
+what an attach there types. -/
 private def burstChecks (e : Env) (h : Hosts) : IO Unit := do
-  let base := s!"{h.far.dir}/burst"
-  let server ←
-    launch <|
-        IO.Process.spawn
-          { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
-            stderr := .null }
+  let name := "burst"
+  let got := s!"{h.far.dir}/{name}.typed"
   let payload := String.ofList ((List.range 1048576).map fun i => Char.ofNat (97 + i % 26))
-  let typed : IO String := do
-    let record ← Linger.App.Suites.Serve.recordOf base
-    return String.join (record.filterMap fun line => (line.dropPrefix? "input:").map (·.toString))
+  let (started, _, _) ←
+    h.far.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"stty raw -echo; echo burst-ready; exec cat > {shellQuote got}"]
+  let c ← e.spawnEnv h.ptyPath #["attach", s!"{name}@far"] 100 24
   try
-    let ready ← await s!"{base}.ready to exist" (System.FilePath.pathExists s!"{base}.ready")
-    let c ← e.spawnEnv h.ptyPath #["attach", "burst@far"] 100 24
-    try
-      let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "FENCED-SCREEN")
-      let muted ← Linger.App.Suites.Serve.phaseTo base "mute"
-      let pasted ← c.paste payload "the attach on name@host to take a paste"
-      let whole ← await "the paste to reach the far session whole" (return (← typed) == payload)
-      let answering ← Linger.App.Suites.Serve.phaseTo base "read"
-      expect (ready && painted && muted && pasted && whole && answering)
-          s!"a paste of many more frames than serve lets await their daemon reaches a session on a host whole, through an attach on name@host, though its daemon confirms none ({(← typed).length} of {payload.length} bytes)"
-      c.detach
-      discard <| c.awaitExit
-    finally
-      c.bye (sendDetach := false)
+    let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "burst-ready")
+    let typed ←
+      h.far.withDaemon name fun worker => do
+          try
+            let halted ←
+              if ← worker.signal Os.Shell.sigstop then
+                await s!"the worker of {name} to stop" (stopped worker.pid)
+              else
+                pure false
+            let pasted ← c.paste payload "the attach on name@host to take a paste"
+            let whole ←
+              await "the paste to reach the far session's program" do
+                  return (← (System.FilePath.metadata got).toBaseIO).toOption.any
+                      (·.byteSize.toNat == payload.utf8ByteSize)
+            return halted && pasted && whole && (← stopped worker.pid)
+          finally
+            discard <| worker.signal Os.Shell.sigcont
+    let same := (← (readText got).toBaseIO).toOption == some payload
+    expect (started == 0 && painted && typed == some true && same)
+        s!"a paste into an attach on name@host reaches the far session's program whole while the \
+          session's worker is stopped ({started}, {painted}, {typed}, {same})"
+    c.detach
+    discard <| c.awaitExit
   finally
-    IO.FS.writeFile s!"{base}.stop" ""
-    reapOrKill server hangMs
-    for suffix in [".sock", ".ready", ".stop", ".phase", ".ack", ".record"] do
-      try
-        IO.FS.removeFile s!"{base}{suffix}"
-      catch _ =>
-        pure ()
+    c.bye (sendDetach := false)
+    h.far.killAll #[name]
 
 /-- The controls among the lines linger wrote a host's `serve`, in `path`: its `session/input` and
 `session/resize` messages, in order. -/

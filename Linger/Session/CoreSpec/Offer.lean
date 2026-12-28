@@ -279,9 +279,6 @@ structure Offers (V : Type) where
   /-- What the daemon offers as a round ends, to which connection, and what it has yet to offer, of
   the session's terminal and connections after the round and what it had yet to offer. -/
   next : V → List Peer → Due → Option (Nat × List UInt8) × Option Due
-  /-- What a client types of the bytes it is offered, of whether its person typed anything since it
-  attached. -/
-  typed : Bool → List UInt8 → List UInt8
 
 /-- **A save holds the command that runs in its session** (`command_held`), of linger's part `O`
 and the emulator `T`: at every terminal and whatever the save sees, the line `Holds` says. -/
@@ -289,14 +286,13 @@ and the emulator `T`: at every terminal and whatever the save sees, the line `Ho
 def Held {V : Type} (T : Terminal.Ops V) (O : Offers V) : Prop :=
   ∀ (v : V) (s : Seen), Holds T v s (O.holds v s)
 
-/-- **A resume offers the command once, to a person at a prompt who typed nothing first**
-(`command_offered`), of linger's part `O` and the emulator `T`: at every terminal, connections and
-line, what `next` says under the modes the terminal has, and at every client what `typed` says. -/
+/-- **A resume offers the command once, to a person at a prompt** (`command_offered`), of linger's
+part `O` and the emulator `T`: at every terminal, connections and line, what `next` says under the
+modes the terminal has. What the client it offers it to types of it, `attach_goes_on` says. -/
 @[expose, reducible]
 def Offered {V : Type} (T : Terminal.Ops V) (O : Offers V) : Prop :=
-  (∀ (v : V) (roster : List Peer) (due : Due),
-      O.next v roster due = next (keyModes (T.getModes v)) roster due) ∧
-    ∀ (before : Bool) (offered : List UInt8), O.typed before offered = typed before offered
+  ∀ (v : V) (roster : List Peer) (due : Due),
+    O.next v roster due = next (keyModes (T.getModes v)) roster due
 
 /-! ## Wrong parts -/
 
@@ -369,10 +365,6 @@ def repeats {V : Type} (O : Offers V) : Offers V :=
 @[expose]
 def lingers {V : Type} (O : Offers V) : Offers V :=
   { O with next := fun v roster due => O.next v roster { due with prompted := false } }
-
-/-- A wrong part: `O`, whose clients type the line though their person typed something first. -/
-@[expose]
-def overtypes {V : Type} (O : Offers V) : Offers V := { O with typed := fun _ offered => offered }
 
 end Offers
 

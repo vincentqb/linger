@@ -37,10 +37,9 @@ for tie in \
 done
 # A subscription's id names one watch, attach or table at a time, so a follow of `serve` hands its
 # connection's step a look, a read, an answer, a parting or its ending only while it holds its
-# watch, or while its own connection is the one registered: an ending follow would else reach a
-# later one's.
+# watch: an ending follow, or its typist, would else reach a later one's.
 follows="$(awk '/stepShared wake \([.][a-z]+ id( |[)])/ && !/[.]opened id/ \
-      && prev !~ /(if ← holds id number|attached[.]contains [(]id, fd[)]) then$/ \
+      && prev !~ /if ← holds id number then$/ \
       && prev !~ /stepShared wake \([.][a-z]+ id( |[)])/ { print "  " FNR ": " $0 }
     { prev = $0 }' Linger/App/WorldCode/Serve.lean)"
 [ -z "$follows" ] && [ "$(code_count 'if ← holds id number then$' Linger/App/WorldCode/Serve.lean)" -ge 8 ] \

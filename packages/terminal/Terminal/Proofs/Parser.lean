@@ -2,6 +2,7 @@ module
 
 import all Terminal.CoreCode.Parser
 import all Terminal.Proofs.Vt
+import all Terminal.Proofs.Vt.Blind
 
 /-! # The parser keeps step with the terminal
 
@@ -10,141 +11,213 @@ The parser of a terminal after a byte is the parser of the terminal before it af
 
 namespace Terminal.Vt
 
-/-! ## The title, which only OSC 0 and OSC 2 write -/
+namespace Parser
 
-theorem ti_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ v a, (f v a).title = v.title) :
-    ∀ (l : List α) (v : Vt), (l.foldl f v).title = v.title := fun l v =>
-  invariant_foldl (fun w => w.title = v.title) f (fun w a hw => (hf w a).trans hw) l v rfl
+/-! ## The operations that keep the parser -/
 
-theorem ti_clearPending (v : Vt) : v.clearPending.title = v.title := by rfl
+theorem of_foldl {α : Type} {f : Vt → α → Vt} {g : Parser → α → Parser}
+    (h : ∀ v a, of (f v a) = g (of v) a) :
+    ∀ (l : List α) (v : Vt), of (l.foldl f v) = l.foldl g (of v)
+  | [], _ => rfl
+  | a :: l, v => by rw [List.foldl_cons, List.foldl_cons, of_foldl h l, h]
 
-theorem ti_carriageReturn (v : Vt) : v.carriageReturn.title = v.title := by rfl
+theorem of_foldl_keeps {α : Type} {f : Vt → α → Vt} (h : ∀ v a, of (f v a) = of v) (l : List α)
+    (v : Vt) : of (l.foldl f v) = of v :=
+  invariant_foldl (fun w => of w = of v) f (fun w a hw => (h w a).trans hw) l v rfl
 
-theorem ti_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).title = v.title := by rfl
+theorem of_clearPending (v : Vt) : of v.clearPending = of v := by rfl
 
-theorem ti_moveRel (v : Vt) (dx dy : Int) : (v.moveRel dx dy).title = v.title := by rfl
+theorem of_carriageReturn (v : Vt) : of v.carriageReturn = of v := by rfl
 
-theorem ti_setCol (v : Vt) (x : Nat) : (v.setCol x).title = v.title := by rfl
+theorem of_moveTo (v : Vt) (x y : Nat) : of (v.moveTo x y) = of v := by rfl
 
-theorem ti_eraseRowSpan (v : Vt) (y a b : Nat) : (v.eraseRowSpan y a b).title = v.title := by rfl
+theorem of_moveRel (v : Vt) (dx dy : Int) : of (v.moveRel dx dy) = of v := by rfl
 
-theorem ti_scrollDownIn (v : Vt) (t b : Nat) : (v.scrollDownIn t b).title = v.title := by rfl
+theorem of_setCol (v : Vt) (x : Nat) : of (v.setCol x) = of v := by rfl
 
-theorem ti_deleteChars (v : Vt) (n : Nat) : (v.deleteChars n).title = v.title := by rfl
+theorem of_eraseRowSpan (v : Vt) (y a b : Nat) : of (v.eraseRowSpan y a b) = of v := by rfl
 
-theorem ti_insertChars (v : Vt) (n : Nat) : (v.insertChars n).title = v.title := by rfl
+theorem of_scrollDownIn (v : Vt) (t b : Nat) : of (v.scrollDownIn t b) = of v := by rfl
 
-theorem ti_applySgr (v : Vt) (ps : List (Nat × Bool)) : (v.applySgr ps).title = v.title := by rfl
+theorem of_deleteChars (v : Vt) (n : Nat) : of (v.deleteChars n) = of v := by rfl
 
-theorem ti_backTab (v : Vt) : v.backTab.title = v.title := by rfl
+theorem of_insertChars (v : Vt) (n : Nat) : of (v.insertChars n) = of v := by rfl
 
-theorem ti_saveCursor (v : Vt) : v.saveCursor.title = v.title := by rfl
+theorem of_applySgr (v : Vt) (ps : List (Nat × Bool)) : of (v.applySgr ps) = of v := by rfl
 
-theorem ti_restoreCursor (v : Vt) : v.restoreCursor.title = v.title := by rfl
+theorem of_backTab (v : Vt) : of v.backTab = of v := by rfl
 
-theorem ti_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).title = v.title := by
+theorem of_saveCursor (v : Vt) : of v.saveCursor = of v := by rfl
+
+theorem of_restoreCursor (v : Vt) : of v.restoreCursor = of v := by rfl
+
+theorem of_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : of (v.scrollUpIn t b a) = of v := by rfl
+
+theorem of_scrollUp (v : Vt) : of v.scrollUp = of v := of_scrollUpIn _ _ _ _
+
+theorem of_scrollDown (v : Vt) : of v.scrollDown = of v := of_scrollDownIn _ _ _
+
+theorem of_lineFeed (v : Vt) : of v.lineFeed = of v := by
+  rw [frame_lineFeed]; rfl
+
+theorem of_reverseIndex (v : Vt) : of v.reverseIndex = of v := by
+  rw [frame_reverseIndex]; rfl
+
+theorem of_backspace (v : Vt) : of v.backspace = of v := by rfl
+
+theorem of_tab (v : Vt) : of v.tab = of v := by rfl
+
+theorem of_eraseChars (v : Vt) (n : Nat) : of (v.eraseChars n) = of v := of_eraseRowSpan _ _ _ _
+
+theorem of_eraseLine (v : Vt) (m : Nat) : of (v.eraseLine m) = of v := by
+  rw [frame_eraseLine]; rfl
+
+theorem of_eraseScreen (v : Vt) (m : Nat) : of (v.eraseScreen m) = of v := by
+  rw [frame_eraseScreen]; rfl
+
+theorem of_insertLines (v : Vt) (n : Nat) : of (v.insertLines n) = of v := by
+  rw [frame_insertLines]; rfl
+
+theorem of_deleteLines (v : Vt) (n : Nat) : of (v.deleteLines n) = of v := by
+  rw [frame_deleteLines]; rfl
+
+theorem of_toAlt (v : Vt) : of v.toAlt = of v := by
+  rw [frame_toAlt]; rfl
+
+theorem of_toMain (v : Vt) : of v.toMain = of v := by
+  rw [frame_toMain]; rfl
+
+theorem of_enterAlt (v : Vt) : of v.enterAlt = of v := by
+  rw [frame_enterAlt]; rfl
+
+theorem of_leaveAltClear (v : Vt) : of v.leaveAltClear = of v := by
+  rw [frame_leaveAltClear]; rfl
+
+theorem of_leaveAlt (v : Vt) : of v.leaveAlt = of v :=
+  (of_restoreCursor v.toMain).trans (of_toMain v)
+
+theorem of_print (v : Vt) (c : Char) : of (v.print c) = of v := by
+  have off := off_print v c
+  have saved := (bare_print c v).2
+  show
+    ({ pstate := (offScreen (v.print c)).pstate, u8need := (offScreen (v.print c)).u8need,
+       u8acc := (offScreen (v.print c)).u8acc, title := (offScreen (v.print c)).title,
+       modes := (offScreen (v.print c)).modes.ofKeys, slots := (v.print c).slots.ofKeys } :
+        Parser) =
+      of v
+  rw [off, saved]
   rfl
 
-theorem ti_scrollUp (v : Vt) : v.scrollUp.title = v.title := ti_scrollUpIn _ _ _ _
-
-theorem ti_scrollDown (v : Vt) : v.scrollDown.title = v.title := ti_scrollDownIn _ _ _
-
-theorem ti_lineFeed (v : Vt) : v.lineFeed.title = v.title := by rw [frame_lineFeed]
-
-theorem ti_reverseIndex (v : Vt) : v.reverseIndex.title = v.title := by rw [frame_reverseIndex]
-
-theorem ti_backspace (v : Vt) : v.backspace.title = v.title := by rfl
-
-theorem ti_tab (v : Vt) : v.tab.title = v.title := by rfl
-
-theorem ti_eraseChars (v : Vt) (n : Nat) : (v.eraseChars n).title = v.title :=
-  ti_eraseRowSpan _ _ _ _
-
-theorem ti_eraseLine (v : Vt) (m : Nat) : (v.eraseLine m).title = v.title := by rw [frame_eraseLine]
-
-theorem ti_eraseScreen (v : Vt) (m : Nat) : (v.eraseScreen m).title = v.title := by
-  rw [frame_eraseScreen]
-
-theorem ti_insertLines (v : Vt) (n : Nat) : (v.insertLines n).title = v.title := by
-  rw [frame_insertLines]
-
-theorem ti_deleteLines (v : Vt) (n : Nat) : (v.deleteLines n).title = v.title := by
-  rw [frame_deleteLines]
-
-theorem ti_toAlt (v : Vt) : v.toAlt.title = v.title := by rw [frame_toAlt]
-
-theorem ti_toMain (v : Vt) : v.toMain.title = v.title := by rw [frame_toMain]
-
-theorem ti_enterAlt (v : Vt) : v.enterAlt.title = v.title := by rw [frame_enterAlt]
-
-theorem ti_leaveAltClear (v : Vt) : v.leaveAltClear.title = v.title := by rw [frame_leaveAltClear]
-
-theorem ti_leaveAlt (v : Vt) : v.leaveAlt.title = v.title := by rw [frame_leaveAlt]
-
-theorem ti_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
-    (v.setMode priv n on).title = v.title := by
-  unfold Vt.setMode
-  repeat' split
-  all_goals
-    try
-      simp only [ti_moveTo, ti_toAlt, ti_toMain, ti_enterAlt, ti_leaveAltClear, ti_leaveAlt,
-        ti_saveCursor, ti_restoreCursor]
-
-theorem ti_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
-    (v.setModes priv ps on).title = v.title :=
-  ti_foldl (fun w (p : Nat × Bool) => w.setMode priv p.1 on) (fun w p => ti_setMode w priv p.1 on)
-    ps v
-
-theorem ti_print (v : Vt) (c : Char) : (v.print c).title = v.title :=
-  congrArg OffScreen.title (off_print v c)
-
-theorem ti_acceptChar (v : Vt) (n : Nat) : (v.acceptChar n).title = v.title := by
+theorem of_acceptChar (v : Vt) (n : Nat) : of (v.acceptChar n) = of v := by
   unfold Vt.acceptChar; split
   · rfl
-  · split <;> exact ti_print _ _
+  · split <;> exact of_print _ _
 
-theorem ti_restoreMode (v : Vt) (n : Nat) : (v.restoreMode n).title = v.title := by
-  unfold Vt.restoreMode
+/-! ## The modes, which SM, RM and XTRESTORE set, and the slots, which XTSAVE sets -/
+
+theorem of_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
+    of (v.setMode priv n on) = (of v).setMode priv n on := by
+  fun_cases Vt.setMode v priv n on
+  all_goals
+    subst_vars
+    first
+    | rfl
+    | exact of_toAlt v
+    | exact of_toMain v
+    | exact of_leaveAltClear v
+    | exact of_enterAlt v
+    | exact of_leaveAlt v
+    |
+      (unfold setMode;
+       split <;> (try split) <;>
+         first
+         | rfl
+         | contradiction)
+
+theorem of_saveMode (v : Vt) (n : Nat) : of (v.saveMode n) = (of v).saveMode n := by
+  unfold Vt.saveMode saveMode Ref.saveSlot
   split <;> rfl
 
-theorem ti_saveMode (v : Vt) (n : Nat) : (v.saveMode n).title = v.title := rfl
+theorem of_restoreMode (v : Vt) (n : Nat) : of (v.restoreMode n) = (of v).restoreMode n := by
+  fun_cases Vt.restoreMode v n
+  all_goals
+    first
+    | rfl
+    |
+      (unfold restoreMode;
+       split <;>
+         first
+         | rfl
+         | contradiction)
 
-theorem ti_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
-    (v.csiDispatch s final).title = v.title := by
+/-- A final byte but SM's, RM's, XTRESTORE's and XTSAVE's keeps the parser. -/
+theorem of_csiDispatch_keeps (v : Vt) (s : CsiState) (final : UInt8) (hsm : final ≠ 0x68)
+    (hrm : final ≠ 0x6C) (hr : final ≠ 0x72) (hs : final ≠ 0x73) :
+    of (v.csiDispatch s final) = of v := by
   fun_cases Vt.csiDispatch v s final
   all_goals
     try
-      simp only [ti_insertChars, ti_moveRel, ti_carriageReturn, ti_setCol, ti_moveTo,
-        ti_eraseScreen, ti_eraseLine, ti_insertLines, ti_deleteLines, ti_deleteChars, ti_eraseChars,
-        ti_clearPending, ti_setModes, ti_applySgr, ti_saveCursor, ti_restoreCursor, Vt.repeatAtMost]
+      simp only [of_insertChars, of_moveRel, of_carriageReturn, of_setCol, of_moveTo,
+        of_eraseScreen, of_eraseLine, of_insertLines, of_deleteLines, of_deleteChars, of_eraseChars,
+        of_clearPending, of_applySgr, of_restoreCursor, Vt.repeatAtMost]
   all_goals
-    with_reducible
-      first
-      | rfl
-      | exact ti_foldl _ (fun w _ => ti_tab w) _ _
-      | exact ti_foldl _ (fun w _ => ti_scrollUp w) _ _
-      | exact ti_foldl _ (fun w _ => ti_scrollDown w) _ _
-      | exact ti_foldl _ (fun w _ => ti_backTab w) _ _
-      | exact ti_foldl _ (fun w _ => ti_print w _) _ _
-      | exact ti_foldl _ (fun w (p : Nat × Bool) => ti_restoreMode w p.1) _ _
-      | exact ti_foldl _ (fun w (p : Nat × Bool) => ti_saveMode w p.1) _ _
+    first
+    |
+      with_reducible
+        first
+        | rfl
+        | exact of_foldl_keeps (fun w _ => of_tab w) _ _
+        | exact of_foldl_keeps (fun w _ => of_scrollUp w) _ _
+        | exact of_foldl_keeps (fun w _ => of_scrollDown w) _ _
+        | exact of_foldl_keeps (fun w _ => of_backTab w) _ _
+        | exact of_foldl_keeps (fun w _ => of_print w _) _ _
+    | contradiction
+    | rfl
+
+theorem of_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
+    of (v.csiDispatch s final) = (of v).csiDispatch s final := by
+  unfold csiDispatch
+  split
+  · rw [csiDispatch_skipped v ‹_›]
+  · split
+    · unfold Vt.csiDispatch
+      rw [ite_eq_right ‹¬_›]
+      exact of_foldl (fun w (p : Nat × Bool) => of_setMode w _ p.1 _) _ _
+    · unfold Vt.csiDispatch
+      rw [ite_eq_right ‹¬_›]
+      exact of_foldl (fun w (p : Nat × Bool) => of_setMode w _ p.1 _) _ _
+    · split
+      · unfold Vt.csiDispatch
+        rw [ite_eq_right ‹¬(s.ignore || _) = true›]
+        exact
+          (congrArg of (ite_eq_left ‹_›)).trans
+            (of_foldl (fun w (p : Nat × Bool) => of_restoreMode w p.1) _ _)
+      · rw [frame_csiDispatch_stbm v s (Bool.eq_false_iff.mpr ‹_›)]
+        rfl
+    · by_cases hp : (s.priv == 0x3F) = true
+      · rw [ite_eq_left hp]
+        unfold Vt.csiDispatch
+        rw [ite_eq_right ‹¬(s.ignore || _) = true›]
+        exact
+          (congrArg of (ite_eq_left hp)).trans
+            (of_foldl (fun w (p : Nat × Bool) => of_saveMode w p.1) _ _)
+      · rw [ite_eq_right hp]
+        unfold Vt.csiDispatch
+        rw [ite_eq_right ‹¬(s.ignore || _) = true›]
+        refine (congrArg of (ite_eq_right hp)).trans ?_
+        split <;> rfl
+    · exact of_csiDispatch_keeps v s final ‹_› ‹_› ‹_› ‹_›
 
 /-! ## Each stage keeps the parser's step -/
 
-namespace Parser
-
-theorem of_eq {v w : Vt} (hp : w.pstate = v.pstate) (hn : w.u8need = v.u8need)
-    (ha : w.u8acc = v.u8acc) (ht : w.title = v.title) : of w = of v := by
-  unfold of; rw [hp, hn, ha, ht]
-
-theorem of_print (v : Vt) (c : Char) : of (v.print c) = of v :=
-  of_eq (ps_print v c) (un_print v c) (ua_print v c) (ti_print v c)
-
-theorem of_acceptChar (v : Vt) (n : Nat) : of (v.acceptChar n) = of v :=
-  of_eq (ps_acceptChar v n) (un_acceptChar v n) (ua_acceptChar v n) (ti_acceptChar v n)
-
-theorem of_ctl (v : Vt) (b : UInt8) : of (v.ctl b) = of v :=
-  of_eq (ps_ctl v b) (un_ctl v b) (ua_ctl v b) (title_ctl v b)
+theorem of_ctl (v : Vt) (b : UInt8) : of (v.ctl b) = of v := by
+  unfold Vt.ctl
+  split
+  all_goals
+    first
+    | exact of_lineFeed v
+    | exact of_print v _
+    | rfl
 
 theorem of_cancel (v : Vt) (b : UInt8) : of (v.cancel b) = (of v).cancel := by
   unfold Vt.cancel cancel; rw [of_ctl]; rfl
@@ -179,9 +252,9 @@ theorem of_stepEsc (v : Vt) (b : UInt8) : of (v.stepEsc b) = (of v).stepEsc b :=
   all_goals
     first
     | rfl
-    | ( simp only [of, un_lineFeed, ua_lineFeed, ti_lineFeed, un_carriageReturn, ua_carriageReturn,
-          ti_carriageReturn, un_reverseIndex, ua_reverseIndex, ti_reverseIndex]
-        done)
+    | exact congrArg (fun p : Parser => { p with pstate := .ground }) (of_lineFeed v)
+    | exact congrArg (fun p : Parser => { p with pstate := .ground }) (of_lineFeed v.carriageReturn)
+    | exact congrArg (fun p : Parser => { p with pstate := .ground }) (of_reverseIndex v)
     | ( symm
         split
         all_goals
@@ -198,22 +271,21 @@ theorem of_stepEscInter (v : Vt) (i b : UInt8) :
   simp only [of, ite_self]
 
 theorem of_csiFinish (v : Vt) (s : CsiState) (final : UInt8) :
-    of (v.csiFinish s final) = { of v with pstate := .ground } := by
-  unfold Vt.csiFinish
-  dsimp only
-  simp only [of, un_csiDispatch, ua_csiDispatch, ti_csiDispatch]
+    of (v.csiFinish s final) = (of v).csiFinish s final :=
+  congrArg (fun p : Parser => { p with pstate := .ground }) (of_csiDispatch v s.close final)
 
 theorem of_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) :
-    of (v.csiInterEnd s final) = { of v with pstate := .ground } := by
-  unfold Vt.csiInterEnd Vt.softReset
+    of (v.csiInterEnd s final) = (of v).csiInterEnd s final := by
+  unfold Vt.csiInterEnd csiInterEnd
   dsimp only
-  split <;> rfl
+  rw [apply_ite of]
+  rfl
 
 theorem of_stepCsi (v : Vt) (s : CsiState) (b : UInt8) :
     of (v.stepCsi s b) = (of v).stepCsi s b := by
   unfold Vt.stepCsi stepCsi
   dsimp only
-  simp only [apply_ite of, of_cancel, of_high, of_ctl, of_csiFinish, of_csiInterEnd, ite_self]
+  simp only [apply_ite of, of_cancel, of_high, of_ctl, of_csiFinish, of_csiInterEnd]
   rfl
 
 theorem of_oscFinish (v : Vt) (acc : Array UInt8) :
@@ -292,9 +364,15 @@ theorem of_feed (v : Vt) (bytes : List UInt8) : of (v.feed bytes) = (of v).feed 
     show of ((v.step b).feed rest) = ((of v).step b).feed rest
     rw [ih, of_step]
 
+/-- …and after reads, one after another. -/
+theorem of_feeds (chunks : List (List UInt8)) (v : Vt) :
+    chunks.foldl feed (of v) = of (chunks.foldl Vt.feed v) := (of_foldl of_feed chunks v).symm
+
 theorem atBoundary_of (v : Vt) : (of v).atBoundary = v.atBoundary := rfl
 
 theorem windowTitle_of (v : Vt) : (of v).windowTitle = v.windowTitle := rfl
+
+theorem keyModes_of (v : Vt) : (of v).keyModes = v.getModes.ofKeys := rfl
 
 theorem atBoundary_iff (p : Parser) : p.atBoundary = true ↔ p.pstate = .ground ∧ p.u8need = 0 := by
   simp [atBoundary]

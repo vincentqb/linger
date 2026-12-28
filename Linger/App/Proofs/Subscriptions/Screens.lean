@@ -75,7 +75,6 @@ theorem SubscriptionsExact.follows_ready
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText impl J C Sc R colCount utf8s trim P fields) :
     TableFollows State.watching step J.result C.answer C.code textChar J.records fields Sc.frames
-      Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
       (reach State.init step cleanHandshake) :=
   h.table_follows cleanHandshake protocolVersion ready_cleanHandshake
 
@@ -261,28 +260,26 @@ theorem Table.rejects_bareBlanks :
 /-- Frames numbered one less than asked are not numbered as asked, at any state. -/
 theorem table_follows_rejects_zeroBased (s : State) :
     ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
-        records Linger.Session.endingFields (Table.zeroBased Table.changes)
-        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+        records Linger.Session.endingFields (Table.zeroBased Table.changes) s := by
   intro h
   have :=
     (h (.integer 1) false 0 none
         { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" } {}
         { grid := { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" } } .done
-        {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.1
+        {} none {} ⟨"", none⟩).2.2.2.1
   simp [Table.zeroBased] at this
 
 /-- Frames with no window title bring a pane from no grid to one with none, where the latest is
 titled `x`, at any state. -/
 theorem table_follows_rejects_untitled (s : State) :
     ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
-        records Linger.Session.endingFields (Table.untitled Table.changes) Session.Wire.Decoder.feed
-        {} Session.Wire.Decoder.errored s := by
+        records Linger.Session.endingFields (Table.untitled Table.changes) s := by
   intro h
   have exact :=
     (h (.integer 1) false 0 none
           { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" } {}
           { grid := { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" } }
-          .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2
+          .done {} none {} ⟨"", none⟩).2.2.2.2
       rfl (fun _ none_eq => by cases none_eq)
   have := congrArg Table.Grid.title exact.1
   simp [Table.untitled, Table.Grid.apply] at this
@@ -291,8 +288,7 @@ theorem table_follows_rejects_untitled (s : State) :
 at any state. -/
 theorem table_follows_rejects_rowsTwice (s : State) :
     ¬TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
-        records Linger.Session.endingFields (Table.rowsTwice Table.changes)
-        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+        records Linger.Session.endingFields (Table.rowsTwice Table.changes) s := by
   intro h
   have exact :=
     (h (.integer 1) false 0 none
@@ -304,7 +300,7 @@ theorem table_follows_rejects_rowsTwice (s : State) :
               { rows := 1, cols := 1,
                 lines := [[{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }]],
                 cursor := ⟨0, 0, true⟩, title := "" } }
-          .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2
+          .done {} none {} ⟨"", none⟩).2.2.2.2
       rfl (fun _ none_eq => by cases none_eq)
   exact absurd exact.2.2 (by decide +kernel)
 

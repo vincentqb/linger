@@ -1160,34 +1160,29 @@ theorem command_held_rejects_believed :
   revert held
   decide +kernel
 
-theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer :=
-  ⟨fun _ _ _ => rfl, fun _ _ => rfl⟩
+theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := fun _ _ _ => rfl
 
 theorem command_offered_rejects_eager :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.eager Session.offer) := fun h =>
-  absurd (h.1 (Vt.Vt.init 1 1) [{ id := 1, attached := true }] { line := "a" }) (by decide +kernel)
+  absurd (h (Vt.Vt.init 1 1) [{ id := 1, attached := true }] { line := "a" }) (by decide +kernel)
 
 theorem command_offered_rejects_unsized :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.unsized Session.offer) := fun h =>
   absurd
-    (h.1 ((Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList)
+    (h ((Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList)
       [{ id := 1, cols := 0, rows := 0, attached := true }] { line := "a" })
     (by decide +kernel)
 
 theorem command_offered_rejects_repeated :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.repeats Session.offer) := fun h =>
   absurd
-    (h.1 ((Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList) [{ id := 1, attached := true }]
+    (h ((Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList) [{ id := 1, attached := true }]
       { line := "a" })
     (by decide +kernel)
 
 theorem command_offered_rejects_late :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.lingers Session.offer) := fun h =>
-  absurd (h.1 (Vt.Vt.init 1 1) [] { line := "a", prompted := true }) (by decide +kernel)
-
-theorem command_offered_rejects_overtyped :
-    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.overtypes Session.offer) := fun h =>
-  absurd (h.2 true [0]) (by decide)
+  absurd (h (Vt.Vt.init 1 1) [] { line := "a", prompted := true }) (by decide +kernel)
 
 theorem unloaded_told : App.UnloadedTold App.client :=
   ⟨fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩

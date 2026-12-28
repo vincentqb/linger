@@ -119,29 +119,39 @@ structure Watched where
   /-- Say why the daemon refused the watch once it attached. -/
   refused : String → IO Unit := fun _ => pure ()
 
+/-- How an attach went: why it ended (`Session.Attach.End`), or, of one on this process's terminal,
+the signal that ended it. -/
+abbrev Went : Type := Except UInt8 Linger.Session.Attach.End
+
+/-- Types bytes into a session of this host as `send` types them (`typeAt`), until the descriptor
+given can be read: how many there were, and what it heard of them, which `send` answers
+(`Linger.App.client.send`). -/
+abbrev Types : Type := UInt32 → List UInt8 → IO (Nat × Linger.App.Send.Heard)
+
 /-- A terminal an attach converses on instead of this process's, as `serve` gives one for each
-`session/attach` and `session/table`: given the connection to a session's daemon once its `info`
-answer admitted the attach, and the way to the daemon a watch of the session attaches over, for a
-local session, it converses with the daemon as the attach client does, taking the daemon's output
-to whoever reads it and the keys and the size whoever writes give it, and closes the connection
-when it is done; how the attach ended. It shows a saved session's screen, as the attach client
-shows one, to whoever reads it, and, when nothing follows the showing (`hold`), keeps showing it
-until whoever reads it lets the attach go. A table's terminal takes a host's session as the looks
-of the host's `session/table` (`looks`), and an attach's as the bytes of its `session/attach`. -/
+`session/attach` and `session/table`: once the session's daemon admitted the attach, it runs the
+client that an attach on this process's terminal runs (`Client.run`), taking the session's output to
+whoever reads it and the keys and the size whoever writes give it, and says why the attach ended. It
+shows a saved session's screen, as the attach client shows one, to whoever reads it, and, when
+nothing follows the showing (`hold`), keeps showing it until whoever reads it lets the attach go. A
+table's terminal takes a host's session as the looks of the host's `session/table` (`looks`), and an
+attach's as the bytes of its `session/attach`. -/
 structure Tty where
-  /-- Converse over the connection, as an attach in this mode, about the session of this name,
-  which a watch reaches as `Watched` says, when it is local. -/
+  /-- Attach to the session of this name in this mode, reached so, the connection its daemon
+  answered on first; one of this host with how what is typed reaches it, when the attach types, and
+  how a watch reaches it. -/
   attach :
-    (name : String) → (fd : UInt32) → Linger.Session.Mode → Option Watched → IO Client.Outcome
+    (name : String) →
+      Client.Reaches →
+        Linger.Session.Mode → Option Types → Option Watched → IO Linger.Session.Attach.End
   /-- Show the saved screen of the session of this name, and, with `hold`, keep it shown until
   whoever reads it lets the attach go. -/
-  view : (name : String) → Terminal.Vt.Vt → (hold : Bool) → IO Client.Outcome
+  view : (name : String) → Terminal.Vt.Vt → (hold : Bool) → IO Unit
   /-- A table's: take each look a host's table gives its subscriber, the grid it then holds and
   what passed with it, in order; none for an attach's terminal. -/
   looks : Option (Serve.Table.Look → IO Unit) := none
-  /-- `serve`'s: how the bridge to a host's session speaks for its step, which forwards the
-  attach's or the table's controls to the host (`Remote.Asks`); none for the command line's
-  terminal. -/
+  /-- `serve`'s: the attach's or the table's controls, which its bridge to a host's session sends
+  the host as requests of their own (`Remote.Asks`); none for the command line's terminal. -/
   asks : Option Linger.App.Remote.Asks := none
 
 /-- Where and how the API works: the namespace its sessions live in, the linger executable that
@@ -1292,8 +1302,8 @@ that is unset or empty where a resume's directory is gone, or a HOME or SHELL it
 bytes are not UTF-8, is refused before it begins one, on the line the daemon says it with
 (`refuseBeforeStart`). -/
 private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
-    (began : IO.Ref (Option (UInt32 × String × Option UInt32)))
-    (lookAgain : IO (Option Client.Outcome)) : IO (Except (Except Found Client.Outcome) Unit) := do
+    (began : IO.Ref (Option (UInt32 × String × Option UInt32))) (lookAgain : IO (Option Went)) :
+    IO (Except (Except Found Went) Unit) := do
   if ← listens s then
     return .ok ()
   -- Recovery, including its saved cwd, happens only after the daemon owns both resources. A
@@ -1536,12 +1546,6 @@ private def endingTold : Client.Ending → Linger.Session.Ending
   | .outcome outcome => .program outcome
   | .saved signal => .saved signal
   | .status _ => .program .unknown
-
-/-- What an attach finds that tells how a session ended, as its daemon reported it (`endingTold`);
-an older daemon's status is the program's. -/
-private def endingFound : Client.Ending → Found
-  | .status status => .status status
-  | ending => .ended (endingTold ending)
 
 /-- Bytes a reply carries that a request does not show. -/
 private def unshown (_ : ByteArray) : IO Unit := pure ()
@@ -1914,8 +1918,8 @@ later step, so a session it may not have shown is kept; a view the viewer leaves
 steps after it, telling how the program ended and discarding the session when they say so. -/
 private def runVisit (env : Env) (s : Names.Ref) (shown : ByteArray) (vt : Terminal.Vt.Vt)
     (status : Linger.Display.Status.Status) (steps : List Linger.App.Visit.Step) :
-    IO (Option Client.Outcome) := do
-  let mut result : Client.Outcome := .detached
+    IO (Option Went) := do
+  let mut result : Went := .ok .left
   for step in steps do
     match step with
     | .resume =>
@@ -1926,15 +1930,13 @@ private def runVisit (env : Env) (s : Names.Ref) (shown : ByteArray) (vt : Termi
       let viewed ←
         match env.tty with
         | some tty =>
-          tty.view s.name vt (hold := steps == [.show])
+          Except.ok <$> tty.view s.name vt (hold := steps == [.show])
         | none =>
           Client.viewSaved s.name vt status
-      if let .detached := viewed then
-        pure ()
-      else
-        return some viewed
+      if let .error signal := viewed then
+        return some (.error signal)
     | .tell outcome =>
-      result := .ended (.outcome outcome)
+      result := .ok (.ended (.program outcome))
     | .discard =>
       discardShown env s shown
   return some result
@@ -1950,7 +1952,7 @@ record alone decides a resume, so a resume leaves the checkpoint unread, to the 
 A fresh ID's claim, which the command holds until it begins a request of it (`Names.claim`), holds
 the name as its locks would (`Ref.holdsClaim`). -/
 private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
-    IO (Except String (Except (Answer × Os.Found ByteArray) (Option Client.Outcome))) := do
+    IO (Except String (Except (Answer × Os.Found ByteArray) (Option Went))) := do
   let entered ← IO.mkRef false
   let read :
     Except String
@@ -2002,33 +2004,34 @@ private def nameFree (s : Names.Ref) : IO Bool := do
 
 /-- How an attach to the session `s` ends that lost it, no daemon taking another connection, when
 the session ended meanwhile, as its end record says: an ending daemon writes that before it gives
-the name up, so it is looked for every 10 ms until the name is free, for at most `Wait.heldNameMs`.
-A program that exited while the attach was between two connections left a screen nobody saw, which
-the attach shows, as one that comes later does (`visitOffline`), looking again as long where another
-process, as a listing, took the name in between; of one a signal ended, and of a session a signal to
-its daemon saved, the attach tells how, and resumes none. None of a session whose record says no
-ending, as one a daemon still listens for and one whose daemons were killed. -/
-private def endedMeanwhile (env : Env) (s : Names.Ref) (readOnly : Bool) :
-    IO (Option Client.Outcome) := do
+the name up, so it is looked for every 20 ms until the name is free, for at most `Wait.heldNameMs`,
+or until whoever asked has left (`Env.left`). A program that exited while the attach was between two
+connections left a screen nobody saw, which the attach shows, as one that comes later does
+(`visitOffline`), looking again as long where another process, as a listing, took the name in
+between; of one a signal ended, and of a session a signal to its daemon saved, the attach tells how,
+and resumes none. None of a session whose record says no ending, as one a daemon still listens for
+and one whose daemons were killed. -/
+private def endedMeanwhile (env : Env) (s : Names.Ref) (readOnly : Bool) : IO (Option Went) := do
   let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
+  let waiting := { ← Client.Waiting.quietly (some deadline) with left := env.left }
   repeat
     -- a name free before the record is read has no daemon left that would write it
     let free ← nameFree s
-    let mut told : Option Client.Outcome := none
+    let mut told : Option Went := none
     match Linger.Session.Record.settled (← Record.load s.id) with
     | some (some (.program outcome)) =>
-      told := some (.ended (.outcome outcome))
+      told := some (.ok (.ended (.program outcome)))
       if free then
         if let .ok visited← visitOffline env s readOnly then
           return visited.toOption.join <|> told
     | some (some (.saved signal)) =>
-      return some (.ended (.saved signal))
+      return some (.ok (.ended (.saved signal)))
     | _ =>
       if free then
         return none
     if ← listens s then
       return told
-    unless ← nap deadline 10 do
+    unless ← waiting.again do
       return told
   return none
 
@@ -2038,24 +2041,23 @@ this linger's wire level. Otherwise find `refused`, saying why on one line: a da
 level, which this linger did not hand over, refuses this version's attach as a message it does not
 know, and one that does not say its level may not read it. A daemon whose session ended lets the
 attach in while it holds the name, showing it the last screen and how the session ended, and one
-that closes the attach before it lets it in (`Client.Outcome.unanswered`), as an ending one closes
-the connections it has not let attach, gives why, and the attach looks at the name again
-(`cmdAttach`); an attach on this process's terminal that lost its session as the session ended ends
-as that did (`endedMeanwhile`). None when no daemon answers for the session, so that the attach goes
-on with what the name keeps, and a detach once whoever asked has left. -/
+that closes the attach before it lets it in (`Attach.End.unanswered`), as an ending one closes the
+connections it has not let attach, gives why, and the attach looks at the name again (`cmdAttach`);
+an attach that lost its session as the session ended ends as that did (`endedMeanwhile`). None when
+no daemon answers for the session, so that the attach goes on with what the name keeps, and a detach
+once whoever asked has left. -/
 private def attachReached (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
-    (attached : UInt32 → IO Client.Outcome) :
-    Reached → IO (Option (Except String (Except Found Client.Outcome)))
+    (attached : UInt32 → IO Went) : Reached → IO (Option (Except String (Except Found Went)))
   | .spoken fd _ => do
     let ended ← attached fd
-    let outcome ←
-      if env.tty.isNone && ended matches .lost _ then
+    let went ←
+      if ended matches .ok .lost then
         pure ((← endedMeanwhile env s (mode == .readOnly)).getD ended)
       else
         pure ended
-    if let .unanswered := outcome then
+    if let .ok .unanswered := went then
       return some (.error s!"session '{s.name}' closed the attach before it let it in")
-    return some (.ok (.ok outcome))
+    return some (.ok (.ok went))
   | .refused fields => do
     say env (Linger.App.client.refusal s.name fields)
     return some (.ok (.error .refused))
@@ -2063,7 +2065,7 @@ private def attachReached (env : Env) (s : Names.Ref) (mode : Linger.Session.Mod
     say env s!"session '{s.name}' did not say which wire level it speaks ({why})"
     return some (.ok (.error .refused))
   | .gone => pure none
-  | .left => pure (some (.ok (.ok .detached)))
+  | .left => pure (some (.ok (.ok (.ok .left))))
 
 /-- **Attach to the session `s` before its daemon answers**, on this process's terminal: the client
 types on the session's keyboard, which the session's holder keeps, on a line that `line` opens,
@@ -2075,7 +2077,7 @@ attach is over it says and tells nothing, and its waits end (`Env.left`). What i
 when whoever attached left, and how the attach ended; none when this process can start no thread. -/
 private def attachAtOnce (env : Env) (s : Names.Ref) (waiting : Client.Waiting)
     (reach : Env → Client.Waiting → IO Reached) (line : IO (Except Os.Connect.Failure UInt32)) :
-    IO (Option (Reached × Client.Outcome)) := do
+    IO (Option (Reached × Went)) := do
   let reached ← IO.mkRef (none : Option (Except IO.Error Reached))
   let taken ← IO.mkRef false
   let over ← IO.mkRef false
@@ -2123,27 +2125,85 @@ private def attachAtOnce (env : Env) (s : Names.Ref) (waiting : Client.Waiting)
   if let .ok (.spoken fd _) := reached then
     unless ← taken.get do
       close fd
-  let outcome ← IO.ofExcept ended
-  if outcome matches .detached | .stopped _ then
-    return some (.left, outcome)
-  return some (← IO.ofExcept reached, outcome)
+  let went ← IO.ofExcept ended
+  if went matches .error _ | .ok .left | .ok .detached then
+    return some (.left, went)
+  return some (← IO.ofExcept reached, went)
+
+/-- **Open a line on the keyboard of the session `s`** for `send`, the transition `act`, asking its
+daemon nothing, and trying again while the keyboard's queue of connections is full. Of a session
+with no keyboard, as one that an older linger's daemon keeps has none, `send` first has this binary
+take the session up (`reachOn`). None, saying what `send` heard, when that leaves it none, or no
+session has the name. -/
+private def lineOn (env : Env) (s : Names.Ref) (act : Act) :
+    IO (Except Linger.App.Send.Heard UInt32) := do
+  let waiting ← env.waits s.name
+  let mut reached := false
+  repeat
+    match ← Client.openLine s.id with
+    | .ok fd =>
+      return .ok fd
+    | .error failure =>
+      if Client.queued failure then
+        unless ← waiting.again do
+          break
+      else if reached then
+        return .error (.refused (noKeyboard s.name))
+      else
+        match ← reachOn env s act waiting with
+        | .spoken fd fields =>
+          close fd
+          if endedIn fields then
+            break
+          reached := true
+        | .refused fields =>
+          return .error (.refused (Linger.App.client.refusal s.name fields))
+        | .unheard why =>
+          return .error
+              (.refused s!"session '{s.name}' did not say which wire level it speaks ({why})")
+        | .gone | .left =>
+          break
+  return .error .gone
+
+/-- **Type `text`, or standard input when there is none, into the session `s`** for the transition
+`act`, on a line of the session's keyboard (`lineOn`, `Client.typeOn`), byte for byte: how many
+bytes that was, and what the line heard of them, which `Linger.App.client.send` answers. `send`
+types so, and so does the typist of an attach or a table of `serve`'s. A line that ends with no count
+was never taken by a holder whose session had ended, as its end record then says, and else is one
+whose holder was killed. -/
+private def typeAt (env : Env) (s : Names.Ref) (act : Act) (text : Option ByteArray) :
+    IO (Nat × Linger.App.Send.Heard) := do
+  match ← lineOn env s act with
+  | .error heard =>
+    return ((text.map (·.size)).getD 0, heard)
+  | .ok line =>
+    try
+      match ← Client.typeOn line text (← env.waits s.name (asked := true)) with
+      | (total, some count) =>
+        return (total, .typed count)
+      | (total, none) =>
+        let ended := Linger.Session.Record.settled (← Record.load s.id) matches some (some _)
+        return (total, if ended then .gone else .cut)
+    finally
+      close line
 
 /-- Attach in `mode` to the daemon of `s`, waiting for it as `waiting` waits, for an attach that
 would start `command` in a new session, once `reachOn` reached the daemon for that attach
 (`attachReached`), handing it over first to this binary when `Handover.plan` says so
 (`upgrade_continues`): a hand-over the daemon refuses says on one line why, and the attach goes on
-with the daemon that answers. It attaches on the terminal `Env.tty` gives, or else on this
-process's, where the client connects to the session once more each time its connection ends, and
-where one that types attaches at once to a session that has a keyboard, before the daemon answers
-(`attachAtOnce`). Once a daemon said that it speaks this linger's wire level, before the attach
-shows anything of it, `spoke` runs, given where it says what it says and the answer's fields, as an
-attach's wait for the daemon it began then ends (`endBegan`): a daemon answers so only once its
-program runs, so that the daemon it began, if it answered, reports nothing, and if another did,
-reports what nothing reads. None when no daemon answers for the session. -/
+with the daemon that answers. It attaches on the terminal `Env.tty` gives, which types into the
+session as `send` does (`typeAt`), or else on this process's, where one that types attaches at once
+to a session that has a keyboard, before the daemon answers (`attachAtOnce`); on either, the client
+connects to the session once more each time its connection ends. Once a daemon said that it speaks
+this linger's wire level, before the attach shows anything of it, `spoke` runs, given where it says
+what it says and the answer's fields, as an attach's wait for the daemon it began then ends
+(`endBegan`): a daemon answers so only once its program runs, so that the daemon it began, if it
+answered, reports nothing, and if another did, reports what nothing reads. None when no daemon
+answers for the session. -/
 private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
     (command : List String) (waiting : Client.Waiting)
     (spoke : Env → List (String × String) → IO Unit) :
-    IO (Option (Except String (Except Found Client.Outcome))) := do
+    IO (Option (Except String (Except Found Went))) := do
   let reach (env : Env) (waiting : Client.Waiting) : IO Reached := do
     let reached ← reachOn env s (.attach mode command) waiting
     if let .spoken _ fields := reached then
@@ -2151,23 +2211,27 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
     return reached
   let types := mode == .writable
   if types && env.tty.isNone then
-    if let some (reached, outcome)←
+    if let some (reached, went)←
         Client.onKeyboard s.id fun line => line.bindM (attachAtOnce env s waiting reach) then
       if reached matches .left then
-        return some (.ok (.ok outcome))
+        return some (.ok (.ok went))
       -- the terminal was just handed back
       let env := { env with say := fun said => env.say { said with fresh := true } }
-      return ← attachReached env s mode (fun _ => pure outcome) reached
-  let attached (fd : UInt32) : IO Client.Outcome := do
-    if let some tty := env.tty then
-      -- a mirror that cannot connect, as one does while the session ends, says nothing: the attach
-      -- tells how the session ended, and its final screen is the last look
-      let mirror : Watched :=
-        { name := s.name, connect := watchConnect { env with say := fun _ => pure () } s
-          final := finalScreen s }
-      return ← tty.attach s.name fd mode (some mirror)
+      return ← attachReached env s mode (fun _ => pure went) reached
+  let attached (fd : UInt32) : IO Went := do
     Client.beginningWith fd (Client.reach s.id) fun view => do
-        let attach (line : Option (IO (Except Os.Connect.Failure UInt32))) : IO Client.Outcome :=
+        if let some tty := env.tty then
+          -- a mirror that cannot connect, as one does while the session ends, says nothing: the
+          -- attach tells how the session ended, and its final screen is the last look; what is typed
+          -- is answered on its own
+          let quiet := { env with say := fun _ => pure () }
+          let mirror : Watched :=
+            { name := s.name, connect := watchConnect quiet s, final := finalScreen s }
+          let type (left : UInt32) (bytes : List UInt8) : IO (Nat × Linger.App.Send.Heard) :=
+            typeAt { quiet with left := some left } s (.deliver bytes) (some bytes.toByteArray)
+          return .ok
+              (← tty.attach s.name { view } mode (if types then some type else none) (some mirror))
+        let attach (line : Option (IO (Except Os.Connect.Failure UInt32))) : IO Went :=
           Client.attach s.name { view, line } (attentionSample s.name) (!types)
             (unsentSaid env s.name)
         if types then
@@ -2176,28 +2240,30 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
           attach none
   attachReached env s mode attached (← reach env waiting)
 
-/-- What an attach to the session `name` found, of how it went, saying how it ended on the
-terminal it handed back: a refusal before it attached as it was; a session a signal to its daemon
-saved, how its program ended, a signal that stopped the attach and a detach, each said on a line
-of its own; and a daemon's refusal and a lost connection said, and found `refused`. -/
-private def attachEnded (env : Env) (name : String) (result : Except Found Client.Outcome) :
-    IO Found := do
+/-- What an attach to the session `name` says, on the terminal it handed back, of why it ended: that
+its person or a command detached it, how the session ended, what its daemon refused it with, or that
+it lost the session. -/
+private def endSays (name : String) : Linger.Session.Attach.End → String
+  | .left | .detached => s!"detached from '{name}'"
+  | .ended (.saved signal) =>
+    s!"session '{name}' was saved when signal {signal} stopped its daemon; attach to resume it"
+  | .ended (.program outcome) => ended (.outcome outcome)
+  | .ended .dismissed => ended (.outcome .unknown)
+  | .status status => ended (.status status)
+  | .refused why => Client.replyText "attach refused" why
+  | .unanswered | .lost => s!"connection lost for '{name}'"
+where
+  /-- That the session ended so. -/
+  ended (ending : Client.Ending) : String := s!"session '{name}' ended ({ending.describe})"
+
+/-- What an attach to the session `name` found, of how it went, saying why it ended on the terminal
+it handed back (`endSays`), as linger's client answers it (`Linger.App.client.attachFound`): a
+refusal before it attached as it was, and a signal that stopped the attach `stopped`. -/
+private def attachEnded (env : Env) (name : String) (result : Except Found Went) : IO Found := do
   match result with
   | .error found =>
     return found
-  | .ok (.ended (.saved signal)) =>
-    -- the system stopping linger may have hung up this terminal too: the answer says it
-    try
-      sayFresh env
-          s!"session '{name}' was saved when signal {signal} stopped its daemon; attach to \
-            resume it"
-    catch _ =>
-      pure ()
-    return endingFound (.saved signal)
-  | .ok (.ended ending) =>
-    sayFresh env s!"session '{name}' ended ({ending.describe})"
-    return endingFound ending
-  | .ok (.stopped signal) =>
+  | .ok (.error signal) =>
     -- the terminal is handed back, but a hung-up one cannot show why: the answer says it, and
     -- `main` then ends the process by the signal
     try
@@ -2205,18 +2271,14 @@ private def attachEnded (env : Env) (name : String) (result : Except Found Clien
     catch _ =>
       pure ()
     return .stopped signal
-  | .ok .detached =>
-    sayFresh env s!"detached from '{name}'"
-    return .done
-  | .ok (.refused msg) =>
-    sayFresh env msg
-    return .refused
-  | .ok (.lost why) =>
-    sayFresh env s!"{why} for '{name}'"
-    return .refused
-  | .ok .unanswered =>
-    sayFresh env s!"connection lost for '{name}'"
-    return .refused
+  | .ok (.ok why) =>
+    try
+      sayFresh env (endSays name why)
+    catch err =>
+      -- the system stopping linger may have hung up this terminal too: the answer says it
+      unless why matches .ended (.saved _) do
+        throw err
+    return Linger.App.client.attachFound why
 
 /-- Whether a command that found the name of the session `s` held, with no daemon answering for it
 here, looks at it again: after 20 ms while it waits for the holder (`Paths.heldMove`), until
@@ -2245,7 +2307,7 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
       endBegan began
   let mut heldSince : Option Nat := none
   repeat
-    let attached : Except String (Except Found Client.Outcome) ←
+    let attached : Except String (Except Found Went) ←
       match ← attachSpoken env s mode cmd waiting spoke with
       | some attached =>
         pure attached
@@ -2254,8 +2316,8 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
           match ← visitOffline env s true with
           | .error why =>
             pure (.error why)
-          | .ok (.ok (some outcome)) =>
-            pure (.ok (.ok outcome))
+          | .ok (.ok (some went)) =>
+            pure (.ok (.ok went))
           | .ok (.ok none) =>
             -- a watcher's visit never resumes (`answers_true`)
             (.ok ∘ .error) <$> refused env s .notDone (← Resume.lookCkpt s.id)
@@ -2268,16 +2330,16 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
           match ← (visitOffline env s false).toBaseIO with
           | .ok (.error why) =>
             pure (.error why)
-          | .ok (.ok (.ok (some outcome))) =>
-            pure (.ok (.ok outcome))
+          | .ok (.ok (.ok (some went))) =>
+            pure (.ok (.ok went))
           | _ =>
             -- a daemon this attach began that ended without a word may have run its session to its
             -- end before the attach looked: the name is looked at once more; and once a daemon
             -- listens for the session, the attach meets it (`connectUpsert`)
-            let lookAgain : IO (Option Client.Outcome) := do
+            let lookAgain : IO (Option Went) := do
               match ← (visitOffline env s false).toBaseIO with
-              | .ok (.ok (.ok (some outcome))) =>
-                pure (some outcome)
+              | .ok (.ok (.ok (some went))) =>
+                pure (some went)
               | _ =>
                 pure none
             match ← connectUpsert env s cmd began lookAgain with
@@ -2550,23 +2612,22 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
   | .ok bridge =>
     let mode : Linger.Session.Mode := if readOnly then .readOnly else .writable
     -- the client lets its connection go whatever happens, which ends the bridge
-    let outcome ←
+    let went ←
       try
-        match env.tty with
-        | some tty =>
-          tty.attach target bridge.fd mode none
-        | none =>
-          -- nothing answers there once the bridge ended
-          Client.beginningWith bridge.fd (pure (.error .missing)) fun view =>
+        -- nothing answers there once the bridge ended
+        Client.beginningWith bridge.fd (pure (.error .missing)) fun view =>
+            match env.tty with
+            | some tty => Except.ok <$> tty.attach target { view } mode none none
+            | none =>
               Client.attach target { view } (attentionSample target) readOnly
                 (unsentSaid env target)
       catch err =>
         discard bridge.join
         throw err
     let asked ← bridge.join
-    let found ← attachEnded env target (.ok outcome)
-    match outcome, asked.heard with
-    | .stopped signal, _ =>
+    let found ← attachEnded env target (.ok went)
+    match went, asked.heard with
+    | .error signal, _ =>
       return .stopped signal
     | _, .answered answer shows =>
       return Linger.App.Serve.remote.found answer shows
@@ -2778,62 +2839,12 @@ private def requireLive (env : Env) (s : Names.Ref) (m : Msg) : IO Found := do
   | none =>
     noSession env s.name
 
-/-- **Open a line on the keyboard of the session `s`** for `send`, the transition `act`, asking its
-daemon nothing, and trying again while the keyboard's queue of connections is full. Of a session
-with no keyboard, as one that an older linger's daemon keeps has none, `send` first has this binary
-take the session up (`reachOn`). None, saying what `send` heard, when that leaves it none, or no
-session has the name. -/
-private def lineOn (env : Env) (s : Names.Ref) (act : Act) :
-    IO (Except Linger.App.Send.Heard UInt32) := do
-  let waiting ← env.waits s.name
-  let mut reached := false
-  repeat
-    match ← Client.openLine s.id with
-    | .ok fd =>
-      return .ok fd
-    | .error failure =>
-      if Client.queued failure then
-        unless ← waiting.again do
-          break
-      else if reached then
-        return .error (.refused (noKeyboard s.name))
-      else
-        match ← reachOn env s act waiting with
-        | .spoken fd fields =>
-          close fd
-          if endedIn fields then
-            break
-          reached := true
-        | .refused fields =>
-          return .error (.refused (Linger.App.client.refusal s.name fields))
-        | .unheard why =>
-          return .error
-              (.refused s!"session '{s.name}' did not say which wire level it speaks ({why})")
-        | .gone | .left =>
-          break
-  return .error .gone
-
-/-- **`send`**, the transition `act`: type `text`, or standard input when there is none, on a line
-of the session's keyboard (`lineOn`, `Client.typeOn`), byte for byte, and answer and say what
-linger's client does of how much of it the holder says that the program was given
-(`Linger.App.client.send`). A line that ends with no count was never taken by a holder whose session
-had ended, as its end record then says, and else is one whose holder was killed. -/
+/-- **`send`**, the transition `act`: type `text`, or standard input when there is none, into the
+session `s` (`typeAt`), and answer and say what linger's client does of how much of it the holder
+says that the program was given (`Linger.App.client.send`). -/
 private def cmdSend (env : Env) (s : Names.Ref) (act : Act) (text : Option ByteArray) : IO Found :=
   do
-  let (total, heard) ←
-    match ← lineOn env s act with
-    | .error heard =>
-      pure ((text.map (·.size)).getD 0, heard)
-    | .ok line =>
-      try
-        match ← Client.typeOn line text (← env.waits s.name (asked := true)) with
-        | (total, some count) =>
-          pure (total, .typed count)
-        | (total, none) =>
-          let ended := Linger.Session.Record.settled (← Record.load s.id) matches some (some _)
-          pure (total, if ended then .gone else .cut)
-      finally
-        close line
+  let (total, heard) ← typeAt env s act text
   for why in Linger.App.client.sendSays s.name total heard do
     say env why
   return Linger.App.client.send total heard

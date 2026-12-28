@@ -709,8 +709,8 @@ told, `said`, in order or a gap. -/
 def Held (key : Id) (prev : Option Terminal.Vt.Vt) (pending : Table.Passed)
     (copy : List (Option (List Table.Span))) (read : List (Option (Option Terminal.Mediation.Clip)))
     (said : List (Option Terminal.Mediation.Clip)) (s : State) : Prop :=
-  ∀ ro ver told latest P dec link,
-    s.watching key = some (.table ro ver told latest P dec link) →
+  ∀ ro ver told latest P link,
+    s.watching key = some (.table ro ver told latest P link) →
       P = pending ∧
         (∃ version, s.phase = .ready version) ∧
         Bounded pending ∧
@@ -725,24 +725,24 @@ def Held (key : Id) (prev : Option Terminal.Vt.Vt) (pending : Table.Passed)
 
 /-- A connection at its start holds no table. -/
 theorem Held.init (key : Id) : Held key none {} [] [] [] State.init := by
-  intro _ _ _ _ _ _ _ h
+  intro _ _ _ _ _ _ h
   cases h
 
 /-- **The table a connection holds after an event, it held before**, under the id `key`, with its
 latest grid and what passed. -/
 def TabledAt (key : Id) (s s' : State) : Prop :=
-  ∀ ro ver told latest P dec link,
-    s'.watching key = some (.table ro ver told latest P dec link) →
-      ∃ ro' ver' told' dec' link', s.watching key = some (.table ro' ver' told' latest P dec' link')
+  ∀ ro ver told latest P link,
+    s'.watching key = some (.table ro ver told latest P link) →
+      ∃ ro' ver' told' link', s.watching key = some (.table ro' ver' told' latest P link')
 
 /-- A connection whose watch under `key` is as it was holds the table it held. -/
 theorem TabledAt.of_eq {key : Id} {s s' : State} (same : s'.watching key = s.watching key) :
-    TabledAt key s s' := fun ro ver told _ _ dec link held =>
-  ⟨ro, ver, told, dec, link, same.symm.trans held⟩
+    TabledAt key s s' := fun ro ver told _ _ link held =>
+  ⟨ro, ver, told, link, same.symm.trans held⟩
 
 /-- A connection that keeps its tables holds, under `key`, the table it held. -/
 theorem TabledAt.of_tabled {key : Id} {s s' : State} (kept : Tabled s s') : TabledAt key s s' :=
-  fun ro ver told latest P dec link held => kept key ro ver told latest P dec link held
+  fun ro ver told latest P link held => kept key ro ver told latest P link held
 
 /-- An event that names no watch under `key` keeps the table it held. -/
 theorem TabledAt.of_unnamed (s : State) (ev : Event) (key : Id)
@@ -757,9 +757,9 @@ theorem Held.of_tabledAt {key : Id} {prev : Option Terminal.Vt.Vt} {pending : Ta
     (held : Held key prev pending copy read said s) (kept : TabledAt key s s')
     (ready : ∀ version, s.phase = .ready version → s'.phase = .ready version) :
     Held key prev pending copy read said s' := by
-  intro ro ver told latest P dec link after
-  obtain ⟨ro', ver', told', dec', link', before⟩ := kept ro ver told latest P dec link after
-  obtain ⟨same, ⟨version, phase⟩, rest⟩ := held ro' ver' told' latest P dec' link' before
+  intro ro ver told latest P link after
+  obtain ⟨ro', ver', told', link', before⟩ := kept ro ver told latest P link after
+  obtain ⟨same, ⟨version, phase⟩, rest⟩ := held ro' ver' told' latest P link' before
   exact ⟨same, ⟨version, ready version phase⟩, rest⟩
 
 /-- **A ready connection stays ready**, in its version, at every event. -/
@@ -790,9 +790,9 @@ theorem changed_update (key : Id) (f : Table.Frame) (closed : Option Result) (be
 holds, ready: at any other event it sends none. -/
 theorem changed_quiet (s : State) (ev : Event) (key : Id)
     (quiet :
-      ∀ version ro ver told latest P dec link,
+      ∀ version ro ver told latest P link,
         s.phase = .ready version →
-          s.watching key = some (.table ro ver told latest P dec link) →
+          s.watching key = some (.table ro ver told latest P link) →
           ev ≠ .flush key ∧ ∀ found said, ev ≠ .unwatched key found said) :
     Table.changed key (step s ev).2 = [] := by
   unfold Table.changed
@@ -813,10 +813,8 @@ theorem changed_quiet (s : State) (ev : Event) (key : Id)
       obtain ⟨id, names, kinds⟩ := notify_open s ev tick _ held _ params rfl
       have same : id = key := Id.value_inj (Option.some.inj (names.symm.trans sub))
       subst same
-      obtain ⟨ro, ver, told, latest, P, dec, link, tab⟩ :
-        ∃ ro ver told latest P dec link,
-          s.watching id = some (.table ro ver told latest P dec link) :=
-        by
+      obtain ⟨ro, ver, told, latest, P, link, tab⟩ :
+        ∃ ro ver told latest P link, s.watching id = some (.table ro ver told latest P link) := by
         rcases kinds with ⟨m, -⟩ | ⟨m, -⟩ | ⟨m, -⟩ | ⟨m, -⟩ | ⟨-, tab⟩
         · exact absurd m (by decide)
         · exact absurd m (by decide)
@@ -824,24 +822,20 @@ theorem changed_quiet (s : State) (ev : Event) (key : Id)
         · exact absurd m (by decide)
         · exact tab
       obtain ⟨-, -, other⟩ := (frame_step s ev).2 _ held
-      obtain ⟨id', names', ways⟩ := other (by decide) (by decide)
+      obtain ⟨id', names', heard, -⟩ := other (by decide) (by decide)
       have same' : id' = id := Id.value_inj (Option.some.inj (names'.symm.trans names))
       subst same'
-      rcases ways with ⟨heard, -⟩ | ⟨⟨bytes, said, rfl⟩, w, attached, attach⟩
-      · by_cases ready : ∃ version, s.phase = .ready version
-        · obtain ⟨version, ready⟩ := ready
-          obtain ⟨notFlush, notEnd⟩ := quiet version ro ver told latest P dec link ready tab
-          rcases heard with rfl | ⟨found, said, rfl⟩
-          · exact notFlush rfl
-          · exact notEnd found said rfl
-        · have none :=
-            others_unready s ev (fun version h => ready ⟨version, h⟩)
-              (by rcases heard with rfl | ⟨found, said, rfl⟩ <;> intro read h <;> cases h)
-          rw [none] at held
-          cases held
-      · rw [tab] at attached
-        cases attached
-        exact (attach : False).elim
+      by_cases ready : ∃ version, s.phase = .ready version
+      · obtain ⟨version, ready⟩ := ready
+        obtain ⟨notFlush, notEnd⟩ := quiet version ro ver told latest P link ready tab
+        rcases heard with rfl | ⟨found, said, rfl⟩
+        · exact notFlush rfl
+        · exact notEnd found said rfl
+      · have none :=
+          others_unready s ev (fun version h => ready ⟨version, h⟩)
+            (by rcases heard with rfl | ⟨found, said, rfl⟩ <;> intro read h <;> cases h)
+        rw [none] at held
+        cases held
     · rfl
   all_goals rfl
 
@@ -851,111 +845,89 @@ theorem changed_quiet (s : State) (ev : Event) (key : Id)
 hold. -/
 theorem watched_tabledAt (s : State) (id : Id) (screen : Screen) (left : Log Line) :
     TabledAt id s (watched s id screen left).1 := by
-  intro ro ver told latest P dec link h
+  intro ro ver told latest P link h
   unfold watched at h
   split at h
   all_goals
     first
     | (simp [setWatch_watching] at h; done)
-    | exact ⟨_, _, _, _, _, h⟩
+    | exact ⟨_, _, _, _, h⟩
 
 /-- A free writer's update of a watch that is no table holds no table under its id. -/
 theorem flushed_tabledAt (s : State) (id : Id)
     (untabled :
-      ∀ version ro ver told latest P dec link,
-        s.phase = .ready version → s.watching id ≠ some (.table ro ver told latest P dec link)) :
+      ∀ version ro ver told latest P link,
+        s.phase = .ready version → s.watching id ≠ some (.table ro ver told latest P link)) :
     TabledAt id s (flushed s id).1 := by
-  intro ro ver told latest P dec link h
+  intro ro ver told latest P link h
   unfold flushed at h
   split at h
   · simp [setWatch_watching] at h
   · simp [setWatch_watching] at h
   · simp [setWatch_watching] at h
-  · rename_i version ro' ver' told' latest' P' dec' link' ready tab
-    exact absurd tab (untabled version ro' ver' told' latest' P' dec' link' ready)
-  · exact ⟨_, _, _, _, _, h⟩
+  · rename_i version ro' ver' told' latest' P' link' ready tab
+    exact absurd tab (untabled version ro' ver' told' latest' P' link' ready)
+  · exact ⟨_, _, _, _, h⟩
 
 /-- A watch's end holds no watch under its id, or holds what it held. -/
 theorem unwatched_tabledAt (s : State) (id : Id) (found : Api.Found) (said : Log String) :
     TabledAt id s (unwatched s id found said).1 := by
-  intro ro ver told latest P dec link h
+  intro ro ver told latest P link h
   unfold unwatched at h
   split at h
   all_goals
     first
     | (simp [dropWatch_watching] at h; done)
-    | exact ⟨_, _, _, _, _, h⟩
+    | exact ⟨_, _, _, _, h⟩
 
-/-- A read of an attach's connection holds no table under its id. -/
-theorem streamed_untabled (s : State) (id : Id) (readOnly : Bool) (link : Link)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (said : Log String) (ro : Bool)
-    (ver : Nat) (told : Option Table.Grid) (latest : Table.Grid) (P : Table.Passed)
-    (d : Session.Wire.Decoder) (l : Link) :
-    (streamed s id readOnly link dec pending bytes said).1.watching id ≠
-      some (.table ro ver told latest P d l) := by
-  simp only [streamed]
-  split
-  · simp [dropWatch_watching]
-  · split
-    · simp [dropWatch_watching]
-    · simp [setWatch_watching]
-
-/-- A read of an attach's or a table's connection keeps the table it held under its id, with its
-latest grid and what passed, holding none it did not hold. -/
-theorem readAttach_tabledAt (s : State) (id : Id) (bytes : List UInt8) (said : Log String) :
-    TabledAt id s (readAttach s id bytes said).1 := by
-  intro ro ver told latest P dec link h
+/-- A read of an attach's session keeps the table it held under its id, with its latest grid and
+what passed, holding none it did not hold. -/
+theorem readAttach_tabledAt (s : State) (id : Id) (bytes : List UInt8) :
+    TabledAt id s (readAttach s id bytes).1 := by
+  intro ro ver told latest P link h
   unfold readAttach at h
   split at h
-  · dsimp only at h
-    exact (streamed_untabled _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h).elim
-  · exact (streamed_untabled _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h).elim
-  · simp [setWatch_watching] at h
-  · rename_i version ro' ver' told' latest' P' dec' link' ready tab
-    split at h
-    all_goals
-      simp only [setWatch_watching, ite_true, tab, Option.map_some, Option.some.injEq,
-        Watch.table.injEq] at h
-      obtain ⟨-, -, -, rfl, rfl, -, -⟩ := h
-      exact ⟨_, _, _, _, _, tab⟩
-  · exact ⟨_, _, _, _, _, h⟩
+  · simp [queueTurn_watching, setWatch_watching] at h
+  · simp [queueTurn_watching, setWatch_watching] at h
+  · exact ⟨_, _, _, _, h⟩
 
 /-- A parting that carries no look keeps the table it held under its id, with its latest grid and
 what passed, holding none it did not hold. -/
 theorem parted_tabledAt (s : State) (id : Id) : TabledAt id s (parted s id none).1 := by
-  intro ro ver told latest P dec link h
+  intro ro ver told latest P link h
   unfold parted at h
   split at h
   · simp [setWatch_watching] at h
-  · rename_i version ro' ver' told' latest' P' dec' link' ready tab
+  · rename_i version ro' ver' told' latest' P' link' ready tab
     simp only [queueTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
       Option.some.injEq, Watch.table.injEq] at h
-    obtain ⟨-, -, -, rfl, rfl, -, -⟩ := h
-    exact ⟨_, _, _, _, _, tab⟩
+    obtain ⟨-, -, -, rfl, rfl, -⟩ := h
+    exact ⟨_, _, _, _, tab⟩
   · simp [setWatch_watching] at h
   · simp [setWatch_watching] at h
-  · exact ⟨_, _, _, _, _, h⟩
+  · exact ⟨_, _, _, _, h⟩
 
-/-- A host's answer keeps the table it held under its id, with its latest grid and what passed. -/
-theorem replied_tabledAt (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
-    TabledAt id s (replied s id answer).1 := by
-  intro ro ver told latest P dec link h
+/-- A session's answer keeps the table it held under its id, with its latest grid and what passed.
+-/
+theorem replied_tabledAt (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value) :
+    TabledAt id s (replied s id asker answer).1 := by
+  intro ro ver told latest P link h
   unfold replied at h
   split at h
   · rename_i version w ready held
     split at h
-    · exact TabledAt.of_tabled (Tabled.withLink _ held) ro ver told latest P dec link h
-    · exact ⟨_, _, _, _, _, h⟩
-  · exact ⟨_, _, _, _, _, h⟩
+    · exact TabledAt.of_tabled (Tabled.withLink _ held) ro ver told latest P link h
+    · exact ⟨_, _, _, _, h⟩
+  · exact ⟨_, _, _, _, h⟩
 
 /-- **Every event that is no look of the table `key` and no flush of it, open at a ready
 connection, keeps the table it held**, with its latest grid and what passed, holding none it did
 not hold. -/
 theorem tabledAt_step (s : State) (ev : Event) (key : Id) (unlooked : ev.look? key = none)
     (notFlushed :
-      ∀ version ro ver told latest P dec link,
+      ∀ version ro ver told latest P link,
         s.phase = .ready version →
-          s.watching key = some (.table ro ver told latest P dec link) → ev ≠ .flush key) :
+          s.watching key = some (.table ro ver told latest P link) → ev ≠ .flush key) :
     TabledAt key s (step s ev).1 := by
   cases ev with
   | received read => exact TabledAt.of_tabled (received_tabled s read)
@@ -981,18 +953,18 @@ theorem tabledAt_step (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
     by_cases same : id = key
     · subst same
       exact
-        flushed_tabledAt s id fun version ro ver told latest P dec link ready tab =>
-          notFlushed version ro ver told latest P dec link ready tab rfl
+        flushed_tabledAt s id fun version ro ver told latest P link ready tab =>
+          notFlushed version ro ver told latest P link ready tab rfl
     · exact TabledAt.of_unnamed s _ key same
   | unwatched id found said =>
     by_cases same : id = key
     · subst same
       exact unwatched_tabledAt s id found said
     · exact TabledAt.of_unnamed s _ key same
-  | read id bytes said =>
+  | read id bytes =>
     by_cases same : id = key
     · subst same
-      exact readAttach_tabledAt s id bytes said
+      exact readAttach_tabledAt s id bytes
     · exact TabledAt.of_unnamed s _ key same
   | parted id last =>
     by_cases same : id = key
@@ -1004,10 +976,10 @@ theorem tabledAt_step (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
       subst none
       exact parted_tabledAt s id
     · exact TabledAt.of_unnamed s _ key same
-  | replied id answer =>
+  | replied id asker answer =>
     by_cases same : id = key
     · subst same
-      exact replied_tabledAt s id answer
+      exact replied_tabledAt s id asker answer
     · exact TabledAt.of_unnamed s _ key same
 
 /-! ## What a table holds across an event -/
@@ -1032,13 +1004,13 @@ theorem held_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
           Held key prev pending.flushed (Table.Edit.apply copy pending.history)
             (read ++ pending.clips.reads) said (step s ev).1 := by
   by_cases sends :
-    ∃ version ro ver told latest P dec link,
+    ∃ version ro ver told latest P link,
       s.phase = .ready version ∧
-        s.watching key = some (.table ro ver told latest P dec link) ∧
+        s.watching key = some (.table ro ver told latest P link) ∧
         (ev = .flush key ∨ ∃ found said', ev = .unwatched key found said')
-  · obtain ⟨version, ro, ver, told, latest, P, dec, link, ready, tab, heard⟩ := sends
+  · obtain ⟨version, ro, ver, told, latest, P, link, ready, tab, heard⟩ := sends
     obtain ⟨same, -, bounded, within, u, hprev, hu, hlatest, shown, seen⟩ :=
-      held ro ver told latest P dec link tab
+      held ro ver told latest P link tab
     rw [same, hlatest] at tab
     subst hprev
     rcases heard with rfl | ⟨found, said', rfl⟩
@@ -1053,7 +1025,7 @@ theorem held_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
           step s (.flush key) =
             ((s.setWatch key
                     (.table ro (ver + 1) (some (Table.render u)) (Table.render u) pending.flushed
-                      dec link)).dropTurn
+                      link)).dropTurn
                 (.watch key),
               [.notify "session/table/changed"
                   (Table.update key
@@ -1064,10 +1036,10 @@ theorem held_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
         refine
           ⟨_, none, changed_update key _ none [] (fun _ h => by cases h),
             Bounded.admits (Table.render_admits u hu (ver + 1) told) bounded, rfl, shown, seen, ?_⟩
-        intro ro' ver' told' latest' P' dec' link' after
+        intro ro' ver' told' latest' P' link' after
         simp only [dropTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
           Option.some.injEq, Watch.table.injEq] at after
-        obtain ⟨-, -, -, rfl, rfl, -, -⟩ := after
+        obtain ⟨-, -, -, rfl, rfl, -⟩ := after
         refine
           ⟨rfl, ⟨version, ready⟩, bounded.flushed,
             Nat.le_trans (Table.Edit.apply_length_le _ _) bounded.1.1, u, rfl, hu, rfl, ?_, ?_⟩
@@ -1088,23 +1060,23 @@ theorem held_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
       refine
         ⟨_, _, changed_update key _ _ _ (settle_replies link),
           Bounded.admits (Table.render_admits u hu (ver + 1) told) bounded, rfl, shown, seen, ?_⟩
-      intro _ _ _ _ _ _ _ after
+      intro _ _ _ _ _ _ after
       simp [dropWatch_watching] at after
   · left
     have quiet :
-      ∀ version ro ver told latest P dec link,
+      ∀ version ro ver told latest P link,
         s.phase = .ready version →
-          s.watching key = some (.table ro ver told latest P dec link) →
+          s.watching key = some (.table ro ver told latest P link) →
           ev ≠ .flush key ∧ ∀ found said, ev ≠ .unwatched key found said :=
-      fun version ro ver told latest P dec link ready tab =>
-      ⟨fun h => sends ⟨version, ro, ver, told, latest, P, dec, link, ready, tab, .inl h⟩,
+      fun version ro ver told latest P link ready tab =>
+      ⟨fun h => sends ⟨version, ro, ver, told, latest, P, link, ready, tab, .inl h⟩,
         fun found said h =>
-        sends ⟨version, ro, ver, told, latest, P, dec, link, ready, tab, .inr ⟨found, said, h⟩⟩⟩
+        sends ⟨version, ro, ver, told, latest, P, link, ready, tab, .inr ⟨found, said, h⟩⟩⟩
     exact
       ⟨changed_quiet s ev key quiet,
         Held.of_tabledAt held
-          (tabledAt_step s ev key unlooked fun version ro ver told latest P dec link ready tab =>
-            (quiet version ro ver told latest P dec link ready tab).1)
+          (tabledAt_step s ev key unlooked fun version ro ver told latest P link ready tab =>
+            (quiet version ro ver told latest P link ready tab).1)
           fun _ ready => phase_kept s ev ready⟩
 
 /-- **A look of the table `key`** is its look, or a parting's that carries one. -/
@@ -1174,19 +1146,19 @@ theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {par
         (if (s.watching key).any Watch.opened then read else [])
         (if (s.watching key).any Watch.opened then said ++ c else c) (step s ev).1 := by
   have form := look?_some looked
-  refine ⟨changed_quiet s ev key fun _ _ _ _ _ _ _ _ _ _ => ?_, ?_⟩
+  refine ⟨changed_quiet s ev key fun _ _ _ _ _ _ _ _ _ => ?_, ?_⟩
   · rcases form with ⟨rfl, -⟩ | ⟨rfl, -⟩
     · exact ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
     · exact ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
-  intro ro' ver' told' latest' P' dec' link' after
+  intro ro' ver' told' latest' P' link' after
   rcases form with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · change (tabled s key look).1.watching key = _ at after
     unfold tabled at after
     split at after
-    · rename_i version ro host dec ready tabling
+    · rename_i version ro host ready tabling
       simp only [queueTurn_watching, setWatch_watching, ite_true, tabling, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, rfl, rfl, -, -⟩ := after
+      obtain ⟨-, -, -, rfl, rfl, -⟩ := after
       have closed : (s.watching key).any Watch.opened = false := by
         rw [tabling]
         rfl
@@ -1197,12 +1169,12 @@ theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {par
       exact
         ⟨rfl, ⟨version, phase_kept s _ ready⟩, first.1, Nat.zero_le _, v, rfl, hv, grid, first.2.1,
           first.2.2⟩
-    · rename_i version ro ver told latest P dec link ready tab
+    · rename_i version ro ver told latest P link ready tab
       simp only [queueTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, rfl, rfl, -, -⟩ := after
+      obtain ⟨-, -, -, rfl, rfl, -⟩ := after
       obtain ⟨same, -, bounded, within, u, hprev, hu, -, shown, seen⟩ :=
-        held ro ver told latest P dec link tab
+        held ro ver told latest P link tab
       subst hprev
       have opened : (s.watching key).any Watch.opened = true := by
         rw [tab]
@@ -1215,15 +1187,15 @@ theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {par
           rfl, hv, grid, history_after copy pending.history hu (steps u rfl) within shown,
           clips_next seen c⟩
     · rename_i notTabling notTable
-      obtain ⟨-, ⟨version, ready⟩, -⟩ := held _ _ _ _ _ _ _ after
-      exact (notTable version _ _ _ _ _ _ _ ready after).elim
+      obtain ⟨-, ⟨version, ready⟩, -⟩ := held _ _ _ _ _ _ after
+      exact (notTable version _ _ _ _ _ _ ready after).elim
   · change (parted s key (some look)).1.watching key = _ at after
     unfold parted at after
     split at after
-    · rename_i version ro host dec ready tabling
+    · rename_i version ro host ready tabling
       simp only [queueTurn_watching, setWatch_watching, ite_true, tabling, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, rfl, rfl, -, -⟩ := after
+      obtain ⟨-, -, -, rfl, rfl, -⟩ := after
       have closed : (s.watching key).any Watch.opened = false := by
         rw [tabling]
         rfl
@@ -1233,12 +1205,11 @@ theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {par
       exact
         ⟨rfl, ⟨version, phase_kept s _ ready⟩, first.1, Nat.zero_le _, v, rfl, hv, grid, first.2.1,
           first.2.2⟩
-    · rename_i version ro ver told latest P dec link ready tab
+    · rename_i version ro ver told latest P link ready tab
       simp only [queueTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, rfl, rfl, -, -⟩ := after
-      obtain ⟨same, -, bounded, within, u, -, -, -, -, seen⟩ :=
-        held ro ver told latest P dec link tab
+      obtain ⟨-, -, -, rfl, rfl, -⟩ := after
+      obtain ⟨same, -, bounded, within, u, -, -, -, -, seen⟩ := held ro ver told latest P link tab
       have opened : (s.watching key).any Watch.opened = true := by
         rw [tab]
         rfl
@@ -1250,8 +1221,8 @@ theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {par
     · simp [setWatch_watching] at after
     · simp [setWatch_watching] at after
     · rename_i notTabling notTable notAttaching notStream
-      obtain ⟨-, ⟨version, ready⟩, -⟩ := held _ _ _ _ _ _ _ after
-      exact (notTable version _ _ _ _ _ _ _ ready after).elim
+      obtain ⟨-, ⟨version, ready⟩, -⟩ := held _ _ _ _ _ _ after
+      exact (notTable version _ _ _ _ _ _ ready after).elim
 
 /-! ## A table sends what passed, exactly -/
 
@@ -1448,13 +1419,13 @@ theorem relayed_passed {grid : Option Table.Grid} {f : Table.Frame} {look : Tabl
 /-- **What a remote table waits with**, at the connection `s`: the table `key`, when it is open,
 waits with what passed `pending`, at a ready connection. -/
 def Waits (key : Id) (pending : Table.Passed) (s : State) : Prop :=
-  ∀ ro ver told latest P dec link,
-    s.watching key = some (.table ro ver told latest P dec link) →
+  ∀ ro ver told latest P link,
+    s.watching key = some (.table ro ver told latest P link) →
       P = pending ∧ ∃ version, s.phase = .ready version
 
 /-- A connection at its start holds no table. -/
 theorem Waits.init (key : Id) : Waits key {} State.init := by
-  intro _ _ _ _ _ _ _ h
+  intro _ _ _ _ _ _ h
   cases h
 
 /-- What a table waits with, it waits with still, at a connection that holds the table it held and
@@ -1463,9 +1434,9 @@ theorem Waits.of_tabledAt {key : Id} {pending : Table.Passed} {s s' : State}
     (held : Waits key pending s) (kept : TabledAt key s s')
     (ready : ∀ version, s.phase = .ready version → s'.phase = .ready version) :
     Waits key pending s' := by
-  intro ro ver told latest P dec link after
-  obtain ⟨ro', ver', told', dec', link', before⟩ := kept ro ver told latest P dec link after
-  obtain ⟨same, version, phase⟩ := held ro' ver' told' latest P dec' link' before
+  intro ro ver told latest P link after
+  obtain ⟨ro', ver', told', link', before⟩ := kept ro ver told latest P link after
+  obtain ⟨same, version, phase⟩ := held ro' ver' told' latest P link' before
   exact ⟨same, version, ready version phase⟩
 
 /-- **What a table waits with across an event that is no look of it**: it sends no frame of the
@@ -1478,12 +1449,12 @@ theorem joined_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look?
         Table.changed key (step s ev).2 = [Table.update key f closed] ∧
           f.passed = pending ∧ Waits key pending.flushed (step s ev).1 := by
   by_cases sends :
-    ∃ version ro ver told latest P dec link,
+    ∃ version ro ver told latest P link,
       s.phase = .ready version ∧
-        s.watching key = some (.table ro ver told latest P dec link) ∧
+        s.watching key = some (.table ro ver told latest P link) ∧
         (ev = .flush key ∨ ∃ found said', ev = .unwatched key found said')
-  · obtain ⟨version, ro, ver, told, latest, P, dec, link, ready, tab, heard⟩ := sends
-    obtain ⟨same, -⟩ := held ro ver told latest P dec link tab
+  · obtain ⟨version, ro, ver, told, latest, P, link, ready, tab, heard⟩ := sends
+    obtain ⟨same, -⟩ := held ro ver told latest P link tab
     rw [same] at tab
     rcases heard with rfl | ⟨found, said', rfl⟩
     · by_cases quiet : (Table.Grid.held told latest && pending.isEmpty) = true
@@ -1496,7 +1467,7 @@ theorem joined_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look?
         have hs :
           step s (.flush key) =
             ((s.setWatch key
-                    (.table ro (ver + 1) (some latest) latest pending.flushed dec link)).dropTurn
+                    (.table ro (ver + 1) (some latest) latest pending.flushed link)).dropTurn
                 (.watch key),
               [.notify "session/table/changed"
                   (Table.update key { Table.changes (ver + 1) told latest with passed := pending }
@@ -1504,10 +1475,10 @@ theorem joined_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look?
           simp only [step, flushed, ready, tab, quiet, Bool.false_eq_true, ite_false]
         rw [hs]
         refine ⟨_, none, changed_update key _ none [] (fun _ h => by cases h), rfl, ?_⟩
-        intro ro' ver' told' latest' P' dec' link' after
+        intro ro' ver' told' latest' P' link' after
         simp only [dropTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
           Option.some.injEq, Watch.table.injEq] at after
-        obtain ⟨-, -, -, -, rfl, -, -⟩ := after
+        obtain ⟨-, -, -, -, rfl, -⟩ := after
         exact ⟨rfl, version, ready⟩
     · right
       have hs :
@@ -1520,23 +1491,23 @@ theorem joined_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look?
         simp only [step, unwatched, ready, tab]
       rw [hs]
       refine ⟨_, _, changed_update key _ _ _ (settle_replies link), rfl, ?_⟩
-      intro _ _ _ _ _ _ _ after
+      intro _ _ _ _ _ _ after
       simp [dropWatch_watching] at after
   · left
     have quiet :
-      ∀ version ro ver told latest P dec link,
+      ∀ version ro ver told latest P link,
         s.phase = .ready version →
-          s.watching key = some (.table ro ver told latest P dec link) →
+          s.watching key = some (.table ro ver told latest P link) →
           ev ≠ .flush key ∧ ∀ found said, ev ≠ .unwatched key found said :=
-      fun version ro ver told latest P dec link ready tab =>
-      ⟨fun h => sends ⟨version, ro, ver, told, latest, P, dec, link, ready, tab, .inl h⟩,
+      fun version ro ver told latest P link ready tab =>
+      ⟨fun h => sends ⟨version, ro, ver, told, latest, P, link, ready, tab, .inl h⟩,
         fun found said h =>
-        sends ⟨version, ro, ver, told, latest, P, dec, link, ready, tab, .inr ⟨found, said, h⟩⟩⟩
+        sends ⟨version, ro, ver, told, latest, P, link, ready, tab, .inr ⟨found, said, h⟩⟩⟩
     exact
       ⟨changed_quiet s ev key quiet,
         Waits.of_tabledAt held
-          (tabledAt_step s ev key unlooked fun version ro ver told latest P dec link ready tab =>
-            (quiet version ro ver told latest P dec link ready tab).1)
+          (tabledAt_step s ev key unlooked fun version ro ver told latest P link ready tab =>
+            (quiet version ro ver told latest P link ready tab).1)
           fun _ ready => phase_kept s ev ready⟩
 
 /-- **What a table waits with across a look of it**: it sends no frame of the table, and what
@@ -1548,30 +1519,30 @@ theorem joined_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {p
       Waits key ((if (s.watching key).any Watch.opened then pending else {}).join passed)
         (step s ev).1 := by
   have form := look?_some looked
-  refine ⟨changed_quiet s ev key fun _ _ _ _ _ _ _ _ _ _ => ?_, ?_⟩
+  refine ⟨changed_quiet s ev key fun _ _ _ _ _ _ _ _ _ => ?_, ?_⟩
   · rcases form with ⟨rfl, -⟩ | ⟨rfl, -⟩
     · exact ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
     · exact ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
-  intro ro' ver' told' latest' P' dec' link' after
+  intro ro' ver' told' latest' P' link' after
   rcases form with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · change (tabled s key look).1.watching key = _ at after
     unfold tabled at after
     split at after
-    · rename_i version ro host dec ready tabling
+    · rename_i version ro host ready tabling
       simp only [queueTurn_watching, setWatch_watching, ite_true, tabling, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, -, rfl, -, -⟩ := after
+      obtain ⟨-, -, -, -, rfl, -⟩ := after
       have closed : (s.watching key).any Watch.opened = false := by
         rw [tabling]
         rfl
       simp only [closed, Bool.false_eq_true, ite_false]
       rw [carried]
       exact ⟨rfl, version, phase_kept s _ ready⟩
-    · rename_i version ro ver told latest P dec link ready tab
+    · rename_i version ro ver told latest P link ready tab
       simp only [queueTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, -, rfl, -, -⟩ := after
-      obtain ⟨same, -⟩ := held ro ver told latest P dec link tab
+      obtain ⟨-, -, -, -, rfl, -⟩ := after
+      obtain ⟨same, -⟩ := held ro ver told latest P link tab
       have opened : (s.watching key).any Watch.opened = true := by
         rw [tab]
         rfl
@@ -1579,26 +1550,26 @@ theorem joined_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {p
       rw [same, carried]
       exact ⟨rfl, version, phase_kept s _ ready⟩
     · rename_i notTabling notTable
-      obtain ⟨-, version, ready⟩ := held _ _ _ _ _ _ _ after
-      exact (notTable version _ _ _ _ _ _ _ ready after).elim
+      obtain ⟨-, version, ready⟩ := held _ _ _ _ _ _ after
+      exact (notTable version _ _ _ _ _ _ ready after).elim
   · change (parted s key (some look)).1.watching key = _ at after
     unfold parted at after
     split at after
-    · rename_i version ro host dec ready tabling
+    · rename_i version ro host ready tabling
       simp only [queueTurn_watching, setWatch_watching, ite_true, tabling, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, -, rfl, -, -⟩ := after
+      obtain ⟨-, -, -, -, rfl, -⟩ := after
       have closed : (s.watching key).any Watch.opened = false := by
         rw [tabling]
         rfl
       simp only [closed, Bool.false_eq_true, ite_false]
       rw [carried]
       exact ⟨rfl, version, phase_kept s _ ready⟩
-    · rename_i version ro ver told latest P dec link ready tab
+    · rename_i version ro ver told latest P link ready tab
       simp only [queueTurn_watching, setWatch_watching, ite_true, tab, Option.map_some,
         Option.some.injEq, Watch.table.injEq] at after
-      obtain ⟨-, -, -, -, rfl, -, -⟩ := after
-      obtain ⟨same, -⟩ := held ro ver told latest P dec link tab
+      obtain ⟨-, -, -, -, rfl, -⟩ := after
+      obtain ⟨same, -⟩ := held ro ver told latest P link tab
       have opened : (s.watching key).any Watch.opened = true := by
         rw [tab]
         rfl
@@ -1608,8 +1579,8 @@ theorem joined_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {p
     · simp [setWatch_watching] at after
     · simp [setWatch_watching] at after
     · rename_i notTabling notTable notAttaching notStream
-      obtain ⟨-, version, ready⟩ := held _ _ _ _ _ _ _ after
-      exact (notTable version _ _ _ _ _ _ _ ready after).elim
+      obtain ⟨-, version, ready⟩ := held _ _ _ _ _ _ after
+      exact (notTable version _ _ _ _ _ _ ready after).elim
 
 /-- **A remote table sends its host's frames, joined**, from any state at which it waits with what
 passed (`Waits`): the induction of `remote_table_joined_holds` over the events. -/
