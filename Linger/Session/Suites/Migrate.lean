@@ -256,13 +256,13 @@ private def held (root : System.FilePath) : IO Unit := do
     let p ← placesIn (root / dir)
     session p.old alpha ["alpha"]
     let lock := p.old / ".locks" / s!"{alpha}{suffix}"
-    let fd ← Os.Shell.flock Linger.Os.Env.fileMode lock.toString
+    let fd ← holdLock Linger.Os.Env.fileMode lock.toString
     let told ←
       try
         migrate p
       finally
         if 0 ≤ fd then
-          Os.Shell.close fd.toUInt64.toUInt32
+          closeEverywhere fd.toUInt64.toUInt32
     let stayed :=
       0 ≤ fd && told == [heldTell "alpha" p.old.toString] && (← holds p.old alpha) &&
         (← holdsNone p.state alpha)
@@ -277,13 +277,13 @@ private def busy (root : System.FilePath) : IO Unit := do
   let p ← placesIn root
   session p.old alpha ["alpha"]
   let lock := p.old / "names" / ".lock"
-  let fd ← Os.Shell.flock Linger.Os.Env.fileMode lock.toString
+  let fd ← holdLock Linger.Os.Env.fileMode lock.toString
   let told ←
     try
       migrate p
     finally
       if 0 ≤ fd then
-        Os.Shell.close fd.toUInt64.toUInt32
+        closeEverywhere fd.toUInt64.toUInt32
   expect
       (0 ≤ fd && told == [busyTell p.old.toString] && (← holds p.old alpha) &&
         (← tableOf p.old) == [("alpha", alpha)] &&
@@ -423,9 +423,7 @@ private def copied (root : System.FilePath) : IO Unit := do
   let copies :=
     [lock, p.state / s!"{alpha}.ckpt", p.state / "logs" / s!"{alpha}.log"].map (·.toString)
   let whole ← holds p.state alpha
-  let fd ← Os.Shell.flock Linger.Os.Env.fileMode lock.toString
-  if 0 ≤ fd then
-    Os.Shell.close fd.toUInt64.toUInt32
+  let free ← lockFree lock.toString
   let left :=
     ((← Linger.Session.Shell.Migrate.contents p.state.toString).files.map (·.name)).filter
       (·.endsWith ".new")
@@ -433,7 +431,7 @@ private def copied (root : System.FilePath) : IO Unit := do
       (told == [movedTell 1 p.old.toString p.state.toString] && whole &&
         copies.all linked.contains &&
         (← tableOf p.state) == [("alpha", alpha)] &&
-        0 ≤ fd &&
+        free &&
         left.isEmpty &&
         !(← (p.top / "state").pathExists) &&
         (← p.top.isDir))

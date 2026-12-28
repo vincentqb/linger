@@ -77,10 +77,7 @@ def checkpointChecks (e : Env) : IO Unit := do
     expect (has title "saved" && has title "editor" && has title "~")
         "a saved view identifies the session, application and checkpoint in its title"
     for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
-      let fd ← Os.Shell.flock 0o600 lock
-      expect (fd ≥ 0) "saved viewing releases ownership after loading"
-      if fd ≥ 0 then
-        Os.Shell.close fd.toUInt64.toUInt32
+      expect (← lockFree lock) "saved viewing releases ownership after loading"
     viewer.type "echo unwanted-input\r"
     -- the viewer reads its input before it next looks at its terminal's size, which it redraws
     -- for, so what the input made it draw comes before the second redraw: the redraw for the
@@ -187,7 +184,7 @@ def checkpointChecks (e : Env) : IO Unit := do
   -- own (`together`)
   IO.FS.writeBinFile s!"{e.dir}/owned.ckpt" bytes
   let refused (name lock : String) : IO Unit := do
-    let fd ← Os.Shell.flock 0o600 lock
+    let fd ← holdLock 0o600 lock
     unless fd ≥ 0 do
       throw (IO.userError s!"fixture lock unavailable: {lock}")
     try
@@ -202,7 +199,7 @@ def checkpointChecks (e : Env) : IO Unit := do
       finally
         blocked.bye
     finally
-      Os.Shell.close fd.toUInt64.toUInt32
+      closeEverywhere fd.toUInt64.toUInt32
   IO.FS.createDirAll s!"{e.dir}/.locks"
   together [refused "saved" s!"{e.dir}/saved.lock", refused "owned" s!"{e.dir}/.locks/owned.lock"]
   e.killAll #["owned"]

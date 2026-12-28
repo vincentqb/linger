@@ -102,7 +102,7 @@ private def fishPromptChecks (e : Env) (home data : String) : IO Unit := do
   let fish := found.stdout.trimAscii.toString
   unless found.exitCode == 0 && !fish.isEmpty do
     throw (IO.userError "could not resolve fish for the native prompt checks")
-  IO.FS.writeFile (bin / "linger")
+  writeProgram (bin / "linger")
       r#"#!/bin/sh
 printf 'CALL\000' >> "$FISH_PROMPT_CALLS"
 printf '%s\000' "$@" >> "$FISH_PROMPT_CALLS"
@@ -111,7 +111,7 @@ printf '%s' "$FISH_PROMPT_STDOUT"
 printf '%s' "$FISH_PROMPT_STDERR" >&2
 exit "$FISH_PROMPT_RC"
 "#
-  Os.Shell.chmod (bin / "linger").toString 0o700
+      0o700
   let setup :=
     r#"function fish_prompt
     printf 'LEFT'
@@ -214,7 +214,7 @@ private def zshPromptChecks (e : Env) (home data : String) : IO Unit := do
   let zsh := found.stdout.trimAscii.toString
   unless found.exitCode == 0 && !zsh.isEmpty do
     throw (IO.userError "could not resolve zsh for the native prompt checks")
-  IO.FS.writeFile (bin / "linger")
+  writeProgram (bin / "linger")
       r#"#!/bin/sh
 printf 'CALL\000' >> "$ZSH_PROMPT_CALLS"
 printf '%s\000' "$@" >> "$ZSH_PROMPT_CALLS"
@@ -223,7 +223,7 @@ printf '%s' "$ZSH_PROMPT_STDOUT"
 printf '%s' "$ZSH_PROMPT_STDERR" >&2
 exit "$ZSH_PROMPT_RC"
 "#
-  Os.Shell.chmod (bin / "linger").toString 0o700
+      0o700
   let setup :=
     r#"PROMPT='LEFT'
 title_hook() {
@@ -332,7 +332,7 @@ def tmuxFixtureEnv (root : System.FilePath) : IO (Array (String × Option String
   IO.FS.createDirAll bin
   IO.FS.createDirAll sockets
   IO.FS.writeFile (root / "tmux-calls") ""
-  IO.FS.writeFile (bin / "tmux")
+  writeProgram (bin / "tmux")
       (r#"#!/bin/sh
 printf 'CALL\000' >> "$LINGER_TMUX_CALLS"
 printf '%s\000' "$@" >> "$LINGER_TMUX_CALLS"
@@ -353,7 +353,7 @@ if [ "$LINGER_TMUX_WAIT" = slow ]; then
 printf '%s\n' "$LINGER_TMUX_DIRECTORY"
 exit "$LINGER_TMUX_RC"
 "#)
-  Os.Shell.chmod (bin / "tmux").toString 0o700
+      0o700
   let path := (← IO.getEnv "PATH").getD "/usr/bin:/bin"
   return #[("PATH", some s!"{bin}:{path}"), ("TMUX", none), ("TMUX_TMPDIR", some sockets.toString),
       ("LINGER_TMUX_CALLS", some (root / "tmux-calls").toString),

@@ -570,10 +570,10 @@ it, and one that ends after does not (`Env.resumeKeeping`). -/
 private def typistChecks (e : Env) : IO Unit := do
   let line := "echo ran-$((40+2))"
   let shell := s!"{e.dir}/runs.sh"
-  IO.FS.writeFile shell
+  writeProgram shell
       "#!/bin/sh\nprintf 'up$ \\033[?2004h'\nwhile IFS= read -r line; do\nline=${line#*200~}\n\
         line=${line%?'['201~}\neval \"$line\"\nprintf '\\033[?2004l\\033[?2004hup$ '\ndone\n"
-  IO.setAccessRights shell { user := { read := true, write := true, execution := true } }
+      0o700
   let screen (name : String) : IO String := e.out #["capture", "--history", name]
   let atPrompt (name : String) (nth : Nat) : IO Bool :=
     await s!"{name} to be at prompt {nth}"
@@ -688,9 +688,8 @@ private def agentChecks (e : Env) : IO Unit := do
   -- the command `name`, whose other process, `$$`, does `does` and goes on
   let agent (name does : String) : IO String := do
     let path := s!"{home}/{name}"
-    IO.FS.writeFile path
-        s!"#!/bin/sh\nif [ \"$1\" != run ]; then \"$0\" run; exit; fi\n{does}\nsleep 7373\n"
-    IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+    writeProgram path
+        s!"#!/bin/sh\nif [ \"$1\" != run ]; then \"$0\" run; exit; fi\n{does}\nsleep 7373\n" 0o700
     return path
   let claude ←
     agent "claude"
@@ -731,14 +730,6 @@ private def agentChecks (e : Env) : IO Unit := do
   expect (told && held) s!"{what} (told {told}, held {held})"
   e.killAll (agents.map (·.1)).toArray
 
-/-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
-private def lockFree (path : String) : IO Bool := do
-  let fd ← Os.Shell.flock 0o600 path
-  if fd < 0 then
-    return false
-  Os.Shell.close fd.toUInt64.toUInt32
-  return true
-
 /-- The files of the name `name` beside its checkpoint, among the locks and among the logs, but its
 log. -/
 private def nameFiles (e : Env) (name : String) : IO (List String) := do
@@ -776,7 +767,6 @@ private def overFifo {α : Type} (e : Env) (source name : String) (command : IO 
     finally
       ended.set (← waitOrKill feed hangMs)
   let wrote := (← nameFiles e name).filter (!before.contains ·)
-  -- the lock's probe makes its file, so it comes once the files are listed
   let settled ← await s!"the lock of {name} to be free" (lockFree s!"{e.dir}/{name}.lock")
   let listened := (← e.dirNames ".sock").contains s!"{name}.sock"
   IO.FS.removeFile fifo
@@ -1136,7 +1126,7 @@ session runs (`runsRecorded`), with no checkpoint, and its log not saying that i
 private def stopCommitted (a : Env) (name : String) (daemon : Os.Shell.Pin) (fifo : String) :
     IO Bool := do
   IO.FS.createDirAll s!"{a.dir}/.locks"
-  let lock ← Os.Shell.flock 0o600 s!"{a.dir}/.locks/{name}.daemon"
+  let lock ← holdLock 0o600 s!"{a.dir}/.locks/{name}.daemon"
   try
     let landed ← readFifo fifo fifo
     let taken ←
@@ -1149,7 +1139,7 @@ private def stopCommitted (a : Env) (name : String) (daemon : Os.Shell.Pin) (fif
         !has (← a.log name) (Linger.Session.Shell.Daemon.daemonLockLine name)
   finally
     if lock ≥ 0 then
-      Os.Shell.close lock.toUInt64.toUInt32
+      closeEverywhere lock.toUInt64.toUInt32
 
 /-- Take the ticket of the request of the name `name` in `a` in its daemon's place, which its
 session's first write holds (`atFirstWrite`): the daemon takes it right past its commit point, so
@@ -1366,7 +1356,7 @@ private def endedFirstChecks (e : Env) : IO Unit := do
   let a ← e.apart "ended-first"
   let name := "endf"
   IO.FS.createDirAll s!"{a.dir}/.locks"
-  let lock ← Os.Shell.flock 0o600 s!"{a.dir}/.locks/{name}.lock"
+  let lock ← holdLock 0o600 s!"{a.dir}/.locks/{name}.lock"
   let held : Bool := lock ≥ 0
   let daemon ← IO.mkRef (none : Option UInt32)
   let planted ← IO.mkRef false
@@ -1390,7 +1380,7 @@ private def endedFirstChecks (e : Env) : IO Unit := do
       pure task
     finally
       if lock ≥ 0 then
-        Os.Shell.close lock.toUInt64.toUInt32
+        closeEverywhere lock.toUInt64.toUInt32
       if let some pid← daemon.get then
         discard <| a.signalOwn pid Os.Shell.sigkill
   let started ← IO.ofExcept (← IO.wait task)
@@ -1516,8 +1506,7 @@ private def killedResumeChecks (e : Env) : IO Unit := do
   for (ext, bytes) in kept do
     IO.FS.writeBinFile s!"{a.dir}/{name}.{ext}" bytes
   let shell := s!"{a.dir}/ran.sh"
-  IO.FS.writeFile shell s!"#!/bin/sh\n: > '{ran}'\nexec sleep 1000\n"
-  Os.Shell.chmod shell 0o755
+  writeProgram shell s!"#!/bin/sh\n: > '{ran}'\nexec sleep 1000\n"
   atFirstWrite a "__resume" name what (a.spawnEnv #[s!"SHELL={shell}"] #["resume", name])
       (·.bye (sendDetach := false)) fun client daemon fifo => do
       let sent ← Os.Shell.signalChild client.pid 9
@@ -1582,8 +1571,7 @@ private def attachEndedChecks (e : Env) : IO Unit := do
   IO.FS.writeBinFile source
       (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   -- the marker is an expansion, so only the program's output, not an echo, can show it
-  IO.FS.writeFile shell s!"#!/bin/sh\nprintf '{name}-%s' $((6*7))\nexit 3\n"
-  Os.Shell.chmod shell 0o755
+  writeProgram shell s!"#!/bin/sh\nprintf '{name}-%s' $((6*7))\nexit 3\n"
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let out ← IO.mkRef ByteArray.empty
   let client ← a.spawnEnv #[s!"SHELL={shell}"] #["attach", name]

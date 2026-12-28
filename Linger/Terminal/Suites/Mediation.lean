@@ -235,7 +235,7 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
     try
       await s!"the probe of {name} to be ready" (System.FilePath.pathExists ready)
     finally
-      close waiting
+      closeEverywhere waiting
   if !probing then
     c := { c with err := some "probe did not become ready" }
   else

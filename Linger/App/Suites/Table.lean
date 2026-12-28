@@ -1298,39 +1298,35 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     IO.FS.createDirAll dir
   makeClosed far.dir
   let query := transport / "query"
-  IO.FS.writeFile query
+  writeProgram query
       (Linger.Target.Suites.Remote.fakeTransport e.bin (transport / "query.log").toString far.dir)
-  Os.Shell.chmod query.toString 0o755
   -- a host whose `serve` is asked for the table read-only, whatever the bridge asked
   let readOnlyHost := transport / "readonly"
-  IO.FS.writeFile readOnlyHost
+  writeProgram readOnlyHost
       (filtered e.bin (transport / "readonly.log").toString far.dir
         ("      *'\"method\":\"session/table\"'*) printf '%s' " ++
           shellQuote (Linger.App.Serve.remote.tabling "denied" true) ++
           " ;;\n"))
-  Os.Shell.chmod readOnlyHost.toString 0o755
   -- a host whose `serve` hears nothing from the first `session/input` on, which it keeps
   let swallowed := transport / "cut.input"
   let cutHost := transport / "cut"
-  IO.FS.writeFile cutHost
+  writeProgram cutHost
       (filtered e.bin (transport / "cut.log").toString far.dir
         ("      *'\"method\":\"session/input\"'*) printf '%s\\n' \"$line\" > " ++
           shellQuote swallowed.toString ++
           "; break ;;\n"))
-  Os.Shell.chmod cutHost.toString 0o755
   -- a host whose `serve` hears each `session/input` as a request of id 99, which it answers so
   let strayHost := transport / "stray"
-  IO.FS.writeFile strayHost
+  writeProgram strayHost
       (filtered e.bin (transport / "stray.log").toString far.dir
         ("      *'\"method\":\"session/input\"'*) printf '%s\\n' \"$line\" | " ++
           "sed 's/\"id\":[0-9][0-9]*/\"id\":99/' ;;\n"))
-  Os.Shell.chmod strayHost.toString 0o755
   -- a host whose `serve` writes its answer of a `session/input` as a request by that request's id,
   -- which is no response: the id of each `session/input` the bridge writes is kept, and a line of
   -- the host's that starts with the latest id kept takes a method
   let asked := transport / "asking.id"
   let askingHost := transport / "asking"
-  IO.FS.writeFile askingHost
+  writeProgram askingHost
       (filtered e.bin (transport / "asking.log").toString far.dir
         ("      *'\"method\":\"session/input\"'*) printf '%s\\n' \"$line\" | " ++
           "sed 's/^{\"id\":\\([0-9]*\\),.*/\\1/' > " ++
@@ -1344,7 +1340,6 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
           "      *) printf '%s\\n' \"$out\" ;;\n" ++
           "    esac\n" ++
           "  done"))
-  Os.Shell.chmod askingHost.toString 0o755
   IO.FS.writeFile (home / ".config" / "linger" / "remotes")
       s!"far {query}\nreadonly {readOnlyHost}\ncut {cutHost}\nstray {strayHost}\nasking {askingHost}\n"
   let ready ←

@@ -2,6 +2,7 @@ module
 
 import Os.WorldCode
 import Std.Async.System
+import Std.Sync.Mutex
 
 public section
 
@@ -137,6 +138,110 @@ def processSettings (root : System.FilePath) : Array (String × String) :=
   homeVariables (root / "home").toString ++
     #[("XDG_RUNTIME_DIR", (root / "run").toString), ("TMUX_TMPDIR", (root / "tmux").toString)]
 
+/-- This process's sentinels (`retireSentinel`): files of its own directory, `sentinel.<n>`, whose
+locks it takes one after another (`Os.Shell.flock`, on a descriptor that closes on exec), holding
+one at every moment. A process it forks holds a copy of every descriptor it has open, the
+sentinel's of that moment among them, until the child's exec or its end, and a lock is free only
+once every copy of the descriptor that took it is closed: so a sentinel this process let go is
+free once each process forked while it held it has run its program or ended. -/
+private structure Sentinels where
+  /-- The directory their files are in. -/
+  dir : System.FilePath
+  /-- The number of the next one's file. -/
+  next : Nat
+  /-- The number of the sentinel of the moment. -/
+  number : Nat
+  /-- The descriptor that holds its lock. -/
+  held : UInt32
+  /-- The numbers of those this process let go and has not yet seen free, oldest first. -/
+  retired : List Nat
+
+/-- This process's sentinels: none before `onAllowlist` takes the first, nor in a process it does
+not run in, a probe. -/
+private initialize sentinels : Std.Mutex (Option Sentinels) ←
+  Std.Mutex.new none
+
+/-- The file of the sentinel `number` in `dir`. -/
+private def sentinelPath (dir : System.FilePath) (number : Nat) : String :=
+  (dir / s!"sentinel.{number}").toString
+
+/-- Take the lock of the sentinel `number` in `dir`, a file no process has opened: the descriptor
+that holds it. -/
+private def takeSentinel (dir : System.FilePath) (number : Nat) : IO UInt32 := do
+  let fd ← flock 0o600 (sentinelPath dir number)
+  if fd < 0 then
+    throw <| IO.userError s!"another process holds the lock of {sentinelPath dir number}"
+  return fd.toUInt64.toUInt32
+
+/-- Take the next sentinel, then let the one of the moment go, in that order, so that a process
+forked at any moment holds one this process holds or has let go since. -/
+private def Sentinels.renew (s : Sentinels) : IO Sentinels := do
+  let held ← takeSentinel s.dir s.next
+  close s.held
+  return { s with next := s.next + 1, number := s.next, held, retired := s.retired ++ [s.number] }
+
+/-- Take one sentinel more and keep, of it and the one of the moment, the one whose descriptor has
+the lower number: the other goes, the one of the moment as `renew` lets one go, the new one with
+its file, since a process that holds a copy of it holds one of the other too. -/
+private def Sentinels.lower (s : Sentinels) : IO Sentinels := do
+  let fd ← takeSentinel s.dir s.next
+  if fd < s.held then
+    close s.held
+    return {
+      s with next := s.next + 1, number := s.next, held := fd, retired := s.retired ++ [s.number] }
+  close fd
+  IO.FS.removeFile (sentinelPath s.dir s.next)
+  return { s with next := s.next + 1 }
+
+/-- Whether the sentinel `number` in `dir`, which this process let go, is free: a lock of it that
+this process takes at once, lets go and whose file it removes; one that a process still holds a
+copy of is not. -/
+private def sentinelFree (dir : System.FilePath) (number : Nat) : IO Bool := do
+  let fd ← flock 0o600 (sentinelPath dir number)
+  if fd < 0 then
+    return false
+  close fd.toUInt64.toUInt32
+  IO.FS.removeFile (sentinelPath dir number)
+  return true
+
+/-- Let the sentinel of the moment go, the next one taken first: its number, up to which each one
+let go must be free (`retiredFree`) for every process this one forked before the call to have run
+its program or ended, and so to hold no copy of a descriptor this process closed before it; `none`
+in a process that holds none, a probe. A child lets its copies go one by one, the highest number
+first, at its exec and at its end, as Linux since 4.3 and macOS do, so the call keeps the sentinel
+at the lowest number it can (`Sentinels.lower`), where one seen free shows every copy above it
+closed: one below it, or one a child closes itself before its exec, as `Os.Shell.spawnPty`'s does,
+may outlast it by the few system calls that takes. -/
+def retireSentinel : IO (Option Nat) :=
+  sentinels.atomically do
+    let some s ← get | return none
+    let renewed ← s.renew
+    set (some renewed)
+    if renewed.held > s.held then
+      set (some (← renewed.lower))
+    return some s.number
+
+/-- Whether each sentinel this process let go, up to the one numbered `upTo`, is free
+(`sentinelFree`): one look, which never waits, at what `retireSentinel` says a free one shows. -/
+def retiredFree (upTo : Nat) : IO Bool :=
+  sentinels.atomically do
+    let some s ← get | return true
+    let mut left := []
+    for number in s.retired do
+      unless number ≤ upTo && (← sentinelFree s.dir number) do
+        left := left ++ [number]
+    set (some { s with retired := left })
+    return left.all (· > upTo)
+
+/-- Run `act` with the descriptor that holds the sentinel of the moment, which no other thread lets
+go meanwhile (`retireSentinel`): `none`, running nothing, in a process that holds none. For the
+check of `Verify.Harness.settle`, which starts a program that keeps a copy of that descriptor past
+its exec while no other thread starts a process: one started meanwhile would keep it too. -/
+def withSentinel {α : Type} (act : UInt32 → IO α) : IO (Option α) :=
+  sentinels.atomically do
+    let some s ← get | return none
+    return some (← act s.held)
+
 /-- Run `act`, the whole of a verification executable's work, with this process's environment
 reduced to the variables `passedOn` and `suiteControls` name, and with its settings
 (`processSettings`) in its directory (`processRoot`), which it makes, readable by its user alone,
@@ -149,7 +254,9 @@ locale, and a shell's history, a prompt's configuration and caches, a linger's d
 `LINGER_DIR` and a tmux's servers are there, never in the developer's home or directories. It keeps
 the entries it was started with, the developer's (`startedEnviron`), and writes the environment
 before `act` starts any task, since a write races any read another thread makes;
-`Verify.Harness.withVariables` changes it later, while no checks run at once. -/
+`Verify.Harness.withVariables` changes it later, while no checks run at once. It takes this
+process's first sentinel there too (`retireSentinel`), before `act` starts any process, so that
+every process `act` forks holds one. -/
 def onAllowlist (act : IO UInt32) : IO UInt32 := do
   startedEntries.set (some (← Os.Shell.environ))
   started.set #[("HOME", ← IO.getEnv "HOME"), ("ELAN_HOME", ← IO.getEnv "ELAN_HOME")]
@@ -157,6 +264,9 @@ def onAllowlist (act : IO UInt32) : IO UInt32 := do
   for dir in ["home", "run", "tmux"] do
     IO.FS.createDir (root / dir)
   chmod (root / "run").toString 0o700
+  let first : Sentinels :=
+    { dir := root, next := 1, number := 0, held := ← takeSentinel root 0, retired := [] }
+  sentinels.atomically (set (some first))
   for name in ← unpassedNames suiteControls do
     Std.Async.System.unsetEnvVar name
   for (key, value) in processSettings root do

@@ -134,8 +134,7 @@ private def apiChecks (e : Env) : IO Unit := do
   let bins := s!"{e.dir}/bins"
   IO.FS.createDirAll bins
   let ran := s!"{e.dir}/ssh.ran"
-  IO.FS.writeFile s!"{bins}/ssh" s!"#!/bin/sh\n: > '{ran}'\nexit 0\n"
-  chmod s!"{bins}/ssh" 0o755
+  writeProgram s!"{bins}/ssh" s!"#!/bin/sh\n: > '{ran}'\nexit 0\n"
   let path := ((← IO.getEnv "PATH").getD "/usr/bin:/bin")
   let child ←
     spawnGuarded

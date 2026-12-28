@@ -36,8 +36,7 @@ def run : IO UInt32 :=
     let root := System.FilePath.mk s!"{e.dir}/shells"
     let bin := root / "bin"
     IO.FS.createDirAll bin
-    IO.FS.writeFile (bin / "linger") echoLinger
-    Os.Shell.chmod (bin / "linger").toString 0o755
+    writeProgram (bin / "linger") echoLinger
     let path := (← IO.getEnv "PATH").getD "/usr/bin:/bin"
     let shells ←
       Linger.Target.Checks.shells.filterMapM fun name => do
@@ -63,9 +62,8 @@ def run : IO UInt32 :=
     let real := root / "real"
     makeClosed far.toString
     IO.FS.createDirAll real
-    IO.FS.writeFile (real / "linger")
+    writeProgram (real / "linger")
         s!"#!/bin/sh\nLINGER_DIR={shellQuote far.toString} exec {shellQuote e.bin} \"$@\"\n"
-    Os.Shell.chmod (real / "linger").toString 0o755
     let (wrote, _) ←
       through root real ["sh", "-c", "linger serve"]
           (Linger.App.Serve.remote.lines "shells-suite" "sessions/list" (.tableOf [])).toUTF8.toList

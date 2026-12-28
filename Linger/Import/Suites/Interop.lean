@@ -1191,7 +1191,7 @@ private def heldStaleExport (f : Fixture) : IO Bool := do
   f.seed name dir.toString
   let socket := System.FilePath.mk f.env.dir / s!"{name}.sock"
   -- a socket nothing listens on, as a daemon that was killed leaves it
-  Os.Shell.close (← Os.Shell.unixListen socket.toString)
+  closeEverywhere (← Os.Shell.unixListen socket.toString)
   let (hold, release) ← nameHold f.env.dir name
   let held ← whileHeld hold release stopMs (f.cli #["ls", "--resurrect"])
   let (code, out, err) := held.result
@@ -1434,13 +1434,13 @@ private def Fixture.slowTar (f : Fixture) : IO String := do
   let some dir := found | throw (IO.userError "no tar on PATH")
   let bin := f.root / "slow-tar-bin"
   IO.FS.createDirAll bin
-  IO.FS.writeFile (bin / "tar")
+  writeProgram (bin / "tar")
       (r#"#!/bin/sh
 if [ "$1" = -xOzf ]; then
 "# ++
         s!"    /bin/sleep {slowTarMs / 1000}.{slowTarMs % 1000 / 100}\nfi\n" ++
         s!"exec '{System.FilePath.mk dir / "tar"}' \"$@\"\n")
-  Os.Shell.chmod (bin / "tar").toString 0o700
+      0o700
   let path := ((f.tmuxEnv.find? (·.1 == "PATH")).bind (·.2)).getD search
   return s!"{bin}:{path}"
 

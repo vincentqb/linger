@@ -37,7 +37,6 @@ deadline cannot pass first however slowly a loaded host starts the far linger or
 namespace Linger.Target.Suites.Remote
 
 open Verify.Harness
-open Os.Shell (chmod)
 
 private def devHost : String := "dev-a"
 
@@ -354,11 +353,7 @@ before it wrote `host.started`, and the kernel lets a lock go when its holder en
 def discoveryEnded (root host : String) : IO Bool := do
   unless ← System.FilePath.pathExists s!"{root}/{host}.started" do
     return false
-  let fd ← Os.Shell.flock 0o600 s!"{root}/{host}.lock"
-  if fd < 0 then
-    return false
-  Os.Shell.close fd.toUInt64.toUInt32
-  return true
+  lockFree s!"{root}/{host}.lock"
 
 /-- Re-entered through a minimal fake SSH executable. Each host holds its lock while it lives
 (`discoveryEnded`) and writes that it started, and whether the quick host had answered by then.
@@ -371,7 +366,7 @@ listing's deadline precedes. -/
 def discoverySsh (root : String) (args : List String) : IO UInt32 := do
   let some host := ((args.dropWhile (· != "--")).drop 1).head? | return 2
   -- held until this process ends, when the kernel lets it go
-  if (← Os.Shell.flock 0o600 s!"{root}/{host}.lock") < 0 then
+  if (← holdLock 0o600 s!"{root}/{host}.lock") < 0 then
     return 1
   let quickDone ← System.FilePath.pathExists s!"{root}/quick.done"
   IO.FS.writeFile s!"{root}/{host}.started" (if quickDone then "after quick" else "")
@@ -433,10 +428,9 @@ private def discoverySetup (e : Env) (slug : String) (hosts : List String)
   IO.FS.createDirAll s!"{root}/.config/linger"
   IO.FS.writeFile s!"{root}/.config/linger/remotes" (String.intercalate "\n" hosts ++ "\n")
   let self ← IO.appPath
-  IO.FS.writeFile s!"{bin}/ssh"
+  writeProgram s!"{bin}/ssh"
       s!"#!/bin/sh\n{first root}exec {shellQuote self.toString} --discovery-ssh {shellQuote root} \
         \"$@\"\n"
-  chmod s!"{bin}/ssh" 0o755
   return (state, root, s!"{bin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}")
 
 /-- The first lines of a transport that holds its listing (`discoverySetup`): it writes its pid to
@@ -1422,11 +1416,10 @@ private def offerChecks (e : Env) (h : Hosts) : IO Unit := do
     Linger.Session.Suites.Resume.saveWith h.far name [("ran", line)]
     h.far.resumeKeeping name
   let slow := s!"{e.dir}/paced"
-  IO.FS.writeFile slow
+  writeProgram slow
       (fakeTransport e.bin s!"{slow}.log" h.far.dir
         "while IFS= read -r line; do\n  printf '%s\\n' \"$line\"\n  sleep 0.5\n\
           done | answer \"$@\"\nexit\n")
-  chmod slow 0o755
   let env ← e.ptyEnvWith h.ptyPath
   let (rc, kept) ← resumed "entered"
   h.naming [s!"paced {slow}"] do
@@ -1581,10 +1574,9 @@ private def heldChecks (e : Env) (h : Hosts) : IO Unit := do
   let go := s!"{h.far.dir}/{name}.go"
   let stalled := s!"{e.dir}/stalled"
   let served := s!"{stalled}.pid"
-  IO.FS.writeFile stalled
+  writeProgram stalled
       (fakeTransport e.bin s!"{stalled}.log" h.far.dir
         s!"echo $$ > {shellQuote served}.tmp && mv {shellQuote served}.tmp {shellQuote served}\n")
-  chmod stalled 0o755
   -- more than the attach, its line, its bridge and the transport's pipe keep, in an order that
   -- shows a byte lost or moved
   let paste :=
@@ -1979,8 +1971,7 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.createDirAll root
   let script (name body : String) : IO String := do
     let path := root / name
-    IO.FS.writeFile path body
-    chmod path.toString 0o755
+    writeProgram path body
     return path.toString
   let file (name text : String) : IO String := do
     IO.FS.writeFile (root / name) text
@@ -2123,11 +2114,10 @@ private def waitingChecks (e : Env) (h : Hosts) : IO Unit := do
   let answer := root / "waiting.answer"
   IO.FS.writeFile answer (resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)]))
   let waiting := root / "waiting"
-  IO.FS.writeFile waiting
+  writeProgram waiting
       ("#!/bin/sh\n" ++ s!"cat {shellQuote lines.toString}\ncat > /dev/null\n" ++
         s!"until [ -e {shellQuote go.toString} ]; do sleep 0.05; done\n" ++
         s!"cat {shellQuote answer.toString}\n")
-  chmod waiting.toString 0o755
   h.naming [s!"waiting {waiting}"] do
       let kill ← e.beside #["kill", "x@waiting"] h.procPath
       let told ← kill.says (killWaits "x@waiting")
@@ -2198,12 +2188,11 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
   let transport (name answer : String) : IO String := do
     let path := root / name
     IO.FS.writeFile (root / s!"{name}.answer") answer
-    IO.FS.writeFile path
+    writeProgram path
         (transportFor "probe"
           (probeLines path.toString ++
             s!"  cat {shellQuote (root / s!"{name}.answer").toString}\n" ++
             "  cat > /dev/null\n"))
-    chmod path.toString 0o755
     return path.toString
   let listing ← transport "listing" (welcomeLine ++ listLine [[("name", "x"), ("state", "live")]])
   let command ←
@@ -2266,7 +2255,7 @@ private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
   let root := System.FilePath.mk e.dir / "pipe"
   IO.FS.createDirAll root
   let loud := root / "loud"
-  IO.FS.writeFile loud
+  writeProgram loud
       (transportFor "loud"
         ("  cat > /dev/null\n" ++ s!"  kib={"".pushn 'x' 1023}\n" ++ "  i=0\n" ++
           "  while [ \"$i\" -lt 1024 ]; do\n" ++
@@ -2275,7 +2264,6 @@ private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
           "    i=$((i + 1))\n" ++
           "  done\n" ++
           "  exit 2\n"))
-  chmod loud.toString 0o755
   let (killRc, _, killErr) ← h.naming [s!"loud {loud}"] (e.cliEnv h.procPath #["kill", "x@loud"])
   expect (killRc == 1 && has killErr s!"linger: loud {withoutServe}")
       s!"a transport that refuses serve once it has written 1 MiB to each of its outputs is refused, saying so: linger reads both to their end before its status ({killRc}, {killErr.length} bytes said)"
@@ -2407,9 +2395,8 @@ private def pidFile (root : System.FilePath) (name : String) : String :=
 private def scripted (root : System.FilePath) (name body : String) :
     IO Linger.Target.Remote.Transport := do
   let path := root / name
-  IO.FS.writeFile path
+  writeProgram path
       ("#!/bin/sh\n" ++ s!"printf '%s' \"$$\" > {shellQuote (pidFile root name)}\n" ++ body)
-  chmod path.toString 0o755
   return { command := [path.toString] }
 
 /-- Whether the fake host's transport `name`, under `root`, recorded its process id and is gone,
@@ -2598,8 +2585,7 @@ private def hostChecks (e : Env) : IO Unit := do
     IO.FS.createDirAll dir
   makeClosed far.dir
   let script (path : System.FilePath) (body : String) : IO String := do
-    IO.FS.writeFile path body
-    chmod path.toString 0o755
+    writeProgram path body
     return path.toString
   let sshLog := root / "ssh.log"
   let evil := root / "evil.json"

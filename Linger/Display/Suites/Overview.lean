@@ -296,7 +296,7 @@ def sweeps (e : Env) : IO Unit := do
     catch _ =>
       return none
   let hold := fun (file : String) => do
-    let fd ← Os.Shell.flock Linger.Os.Env.fileMode s!"{e.dir}/{file}"
+    let fd ← holdLock Linger.Os.Env.fileMode s!"{e.dir}/{file}"
     return if fd < 0 then none else some fd.toUInt64.toUInt32
   let held ← [s!".locks/{locked}.lock", s!"logs/{waited}.start-3-4.wait"].mapM hold
   let namesLock ← hold "names/.lock"
@@ -305,7 +305,7 @@ def sweeps (e : Env) : IO Unit := do
   let busyWritten ← present (written.map (·.1))
   if let some fd := namesLock then
     Os.Shell.unlinkHeld fd s!"{e.dir}/names/.lock"
-    Os.Shell.close fd
+    closeEverywhere fd
   let (rc, _, err) ← e.cli #["ls"]
   let socketLocks := [s!"{stray}.lock", s!".locks/{stray}.daemon", s!"{orphan}.lock"]
   let left ← present (gone ++ socketLocks)
@@ -314,7 +314,7 @@ def sweeps (e : Env) : IO Unit := do
   let wrong ← written.filterM fun (file, bytes) => return (← bytesOf file) != some bytes
   for fd in held do
     if let some fd := fd then
-      Os.Shell.close fd
+      closeEverywhere fd
   for file in gone ++ socketLocks ++ kept ++ written.map (·.1) do
     discard <| (IO.FS.removeFile s!"{e.dir}/{file}").toBaseIO
   expect
@@ -365,7 +365,7 @@ def prunes (e : Env) : IO Unit := do
   let present := fun (files : List String) =>
     files.filterM fun file => System.FilePath.pathExists s!"{e.dir}/{file}"
   let hold := fun (file : String) => do
-    let fd ← Os.Shell.flock Linger.Os.Env.fileMode s!"{e.dir}/{file}"
+    let fd ← holdLock Linger.Os.Env.fileMode s!"{e.dir}/{file}"
     return if fd < 0 then none else some fd.toUInt64.toUInt32
   let held ← [s!".locks/{claimed}.lock", s!"logs/{waited}.start-5-6.wait"].mapM hold
   let namesLock ← hold "names/.lock"
@@ -373,14 +373,14 @@ def prunes (e : Env) : IO Unit := do
   let busyLeft ← present (gone ++ named)
   if let some fd := namesLock then
     Os.Shell.unlinkHeld fd s!"{e.dir}/names/.lock"
-    Os.Shell.close fd
+    closeEverywhere fd
   let (rc, out, err) ← e.cli #["ls"]
   let left ← present gone
   let stays ← present named
   let lost := named.filter (!stays.contains ·)
   for fd in held do
     if let some fd := fd then
-      Os.Shell.close fd
+      closeEverywhere fd
   e.killAll #[live]
   -- the files made, and the lock files the listing's attempts made beside them
   let attempted :=

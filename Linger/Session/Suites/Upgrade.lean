@@ -255,7 +255,8 @@ def stampsIn (bytes : ByteArray) : List (Nat × Nat) :=
 stamp's digits rewritten as `build`'s, zeros before them to as many as there were, which
 `Linger.Session.Build.number` reads as `build` when the copy runs. macOS refuses to run a binary
 whose bytes no longer match its signature, so there the copy is signed again, ad hoc, as the
-linker signed it. Whether `src` held a stamp with room for `build`'s digits. -/
+linker signed it. The copy is a program a daemon then runs, so this returns once no process holds
+it open to write (`settle`). Whether `src` held a stamp with room for `build`'s digits. -/
 def copyAsBuild (src dst : String) (build : Nat) : IO Bool := do
   let bytes ← IO.FS.readBinFile src
   let places := stampsIn bytes
@@ -271,6 +272,7 @@ def copyAsBuild (src dst : String) (build : Nat) : IO Bool := do
   discard <| IO.Process.output { cmd := "chmod", args := #["+x", dst] }
   if System.Platform.isOSX then
     discard <| IO.Process.output { cmd := "codesign", args := #["--force", "--sign", "-", dst] }
+  settle
   return true
 
 /-- `linger <args>` run as the binary at `bin` on a pty of 80 by 24, in the home, on the
@@ -466,11 +468,9 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   expect ((← waitProcess waiter 0).isNone) "a waiter keeps waiting across the upgrade"
   -- targets that do not name this format leave the daemon serving, as it was
   let refuses := s!"{e.dir}/refuses"
-  IO.FS.writeFile refuses "#!/bin/sh\necho 99\n"
+  writeProgram refuses "#!/bin/sh\necho 99\n"
   let fails := s!"{e.dir}/fails"
-  IO.FS.writeFile fails "#!/bin/sh\nexit 1\n"
-  for script in [refuses, fails] do
-    discard <| IO.Process.output { cmd := "chmod", args := #["+x", script] }
+  writeProgram fails "#!/bin/sh\nexit 1\n"
   let socket := s!"{e.dir}/u.sock"
   let mut refusals : List (Option String) := []
   for target in [refuses, fails, s!"{e.dir}/missing"] do
@@ -494,11 +494,10 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   -- guard after that time
   let heldBy := s!"{e.dir}/holds.child"
   let holds := s!"{e.dir}/holds"
-  IO.FS.writeFile holds
+  writeProgram holds
       ("#!/bin/sh\ncase \" $* \" in\n" ++
         s!"*' __handoff-formats '*) '{next}' __handoff-formats; " ++
         s!"sleep 600 & echo $! > '{heldBy}' ;;\n*) exit 1 ;;\nesac\n")
-  discard <| IO.Process.output { cmd := "chmod", args := #["+x", holds] }
   let probeMs := Linger.Session.process.probeMs
   let askedAt ← monotonicMs
   let held ← askUpgrade socket holds (probeMs + hangMs)
@@ -536,11 +535,10 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   let cap := Linger.Session.process.answerCap
   let floodChild := s!"{e.dir}/floods.child"
   let floods := s!"{e.dir}/floods"
-  IO.FS.writeFile floods
+  writeProgram floods
       ("#!/bin/sh\ncase \" $* \" in\n" ++
         s!"*' __handoff-formats '*) sleep 600 & echo $! > '{floodChild}'; " ++
         s!"yes 4 | head -c {8 * cap}; wait ;;\n*) exit 1 ;;\nesac\n")
-  discard <| IO.Process.output { cmd := "chmod", args := #["+x", floods] }
   let askedAt ← monotonicMs
   let flooded ← askUpgrade socket floods (probeMs + hangMs)
   let tookMs := (← monotonicMs) - askedAt
@@ -917,8 +915,7 @@ def keepStart (kept next : String) (args : List String) : IO UInt32 := do
 and runs `next` (`keepStart`). -/
 private def keeping (e : Env) (name next kept : String) : IO String := do
   let target := s!"{e.dir}/{name}"
-  IO.FS.writeFile target s!"#!/bin/sh\nexec '{(← IO.appPath)}' --keeping '{kept}' '{next}' \"$@\"\n"
-  discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
+  writeProgram target s!"#!/bin/sh\nexec '{(← IO.appPath)}' --keeping '{kept}' '{next}' \"$@\"\n"
   return target
 
 /-- The session the last new image was handed (`keepStart`), none before the first. -/
@@ -1093,10 +1090,9 @@ given, and, as the image the upgrade starts, which is run with the word `verb`, 
 -/
 private def before (e : Env) (name next verb before : String) : IO String := do
   let script := s!"{e.dir}/{name}"
-  IO.FS.writeFile script
+  writeProgram script
       ("#!/bin/bash\ncase \" $* \" in\n" ++ s!"*' {verb} '*) {before} ;;\nesac\n" ++
         s!"exec '{next}' \"$@\"\n")
-  discard <| IO.Process.output { cmd := "chmod", args := #["+x", script] }
   return script
 
 /-- The bash commands that close every pipe past the standard three, a daemon's signal pipe among
@@ -1170,13 +1166,12 @@ private def failedImage (e : Env) (next : String) : IO Unit := do
   let name := "failed"
   try
     let target := s!"{e.dir}/exits"
-    IO.FS.writeFile target
+    writeProgram target
         ("#!/bin/sh\ncase \" $* \" in\n*' __work '*) exit 1 ;;\n*) held=; n=3; " ++
           "while [ \"$n\" -le 64 ]; do " ++
           "if [ -e \"/dev/fd/$n\" ]; then held=\"$held $n\"; fi; n=$((n + 1)); done; " ++
           s!"echo \"held:$held\" >> '{target}.held' ;;\nesac\n" ++
           s!"exec '{next}' \"$@\"\n")
-    discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
     let script := "n=0; while read -r l; do n=$((n + 1)); echo \"got-$n-$l\"; done"
     let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
     let (oneRc, _, _) ← e.cli #["send", name, "one\n"]
@@ -1296,7 +1291,7 @@ def handingDaemon (dir id : String) : IO UInt32 := do
   let P := Linger.Session.process
   let locks ←
     [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock", s!"{dir}/.locks/{id}.daemon"].mapM
-        (flock 0o600)
+        (holdLock 0o600)
   unless locks.all (· ≥ 0) do
     return 2
   let (sigRead, sigWrite) ← signalPipe
@@ -1568,8 +1563,7 @@ private def probedEnd (e : Env) : IO Unit := do
     let (startRc, _, _) ← e.cli #["start", "probed", "/bin/sh", "-c", "read line; exit 3"]
     let daemon ← e.daemonPid "probed"
     let fails := s!"{e.dir}/fails"
-    IO.FS.writeFile fails "#!/bin/sh\nexit 1\n"
-    discard <| IO.Process.output { cmd := "chmod", args := #["+x", fails] }
+    writeProgram fails "#!/bin/sh\nexit 1\n"
     let refused ← askUpgrade s!"{e.dir}/probed.sock" fails
     let (sendRc, _, _) ← e.cli #["send", "probed", "end\n"]
     let gone ← endedBy daemon "the daemon of probed to end"
@@ -1878,11 +1872,10 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
 private def telling (e : Env) (name next : String) : IO (String × String) := do
   let target := s!"{e.dir}/{name}-linger"
   let probed := s!"{e.dir}/{name}.probed"
-  IO.FS.writeFile target
+  writeProgram target
       ("#!/bin/bash\ncase \" $* \" in\n" ++
         s!"*' __handoff-formats '*) {shellQuote next} \"$@\" && echo answered >> {shellQuote probed}; exit ;;\n" ++
         s!"esac\nexec {shellQuote next} \"$@\"\n")
-  discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
   return (target, probed)
 
 /-- An upgrade waits for a write of the session's under way: the exec that replaces an image ends

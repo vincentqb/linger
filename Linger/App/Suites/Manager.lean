@@ -355,8 +355,7 @@ private def Fixture.make (e : Env) (slug : String) : IO Fixture := do
   let pickerExecutable := (← IO.getEnv "MANAGER_TEST_PICKER").getD self
   let executable := ((← IO.FS.realPath root) / "record command").toString
   let (stty, tty) ← observers
-  IO.FS.writeFile executable s!"#!/bin/sh\nexec {quote self} --manager-probe command \"$@\"\n"
-  chmod executable 0o755
+  writeProgram executable s!"#!/bin/sh\nexec {quote self} --manager-probe command \"$@\"\n"
   IO.FS.writeFile (root / "listing") (namesListing ["Alpha", "Beta", "Gamma"])
   IO.FS.writeFile (root / "listing-rc") "0"
   IO.FS.writeFile (root / "attach-rc") "7"
@@ -2844,9 +2843,8 @@ private def defaultChecks (e : Env) : IO Unit := do
     check e slug s!"picker probe uses its absolute executable for ls and attach ({slug})" fun f =>
         do
         let impostor := f.root / "bin" / "linger"
-        IO.FS.writeFile impostor
+        writeProgram impostor
             s!"#!/bin/sh\nprintf hit >{quote (f.root / "impostor-hit").toString}\nexit 97\n"
-        chmod impostor.toString 0o755
         let path := if empty then "" else (f.root / "bin").toString
         let f := { f with env := f.env.push ("PATH", some path) }
         withPrompt f.picker #[] fun s => do

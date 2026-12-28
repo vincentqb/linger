@@ -69,7 +69,7 @@ def ancientDaemon (socketPath readyPath socketLock stateLock mode : String) : IO
   if let some dir := (System.FilePath.mk stateLock).parent then
     IO.FS.createDirAll dir
   let locks ←
-    (if mode == "unlocked" then [socketLock] else [socketLock, stateLock]).mapM (flock 0o600)
+    (if mode == "unlocked" then [socketLock] else [socketLock, stateLock]).mapM (holdLock 0o600)
   unless locks.all (· ≥ 0) do
     return 2
   let (program, master) ←
@@ -340,7 +340,7 @@ answer and says the same words. -/
 private def unlockedChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
   let name := "unlocked"
   IO.FS.createDirAll s!"{e.dir}/.locks"
-  let lock ← flock 0o600 s!"{e.dir}/.locks/{name}.lock"
+  let lock ← holdLock 0o600 s!"{e.dir}/.locks/{name}.lock"
   try
     besideAncient e name "unlocked" fun ancient _ => do
         let sent ← sendTo e name "unlocked-probe"
@@ -371,7 +371,7 @@ private def unlockedChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
             the daemon running ({Serve.answerOf answer}: {said})"
   finally
     if lock ≥ 0 then
-      close lock.toUInt64.toUInt32
+      closeEverywhere lock.toUInt64.toUInt32
 
 /-- A takeover that fails as it readies itself, once it stopped the daemon and before it ends it
 (`Session.Takeover.Step.ready`), as at a directory where the name's daemon lock goes, or at a names

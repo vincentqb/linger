@@ -247,25 +247,22 @@ def run : IO UInt32 := do
       IO.FS.createDirAll tools
       let _ ← git repo #["init", "-q"]
       IO.FS.createDirAll (repo / "scripts")
-      IO.FS.writeFile (repo / "scripts" / "hygiene.sh") (← IO.FS.readFile script)
-      IO.FS.writeFile (repo / "scripts" / "lint.sh")
+      writeProgram (repo / "scripts" / "hygiene.sh") (← IO.FS.readFile script)
+      writeProgram (repo / "scripts" / "lint.sh")
           (← IO.FS.readFile s!"{root.trimAscii}/scripts/lint.sh")
       IO.FS.writeFile (repo / ".pre-commit-config.yaml")
           (← IO.FS.readFile s!"{root.trimAscii}/.pre-commit-config.yaml")
       -- Exercise the actual configuration without recursively running gates
       -- or linting this deliberately incomplete project.
-      IO.FS.writeFile (repo / "scripts" / "gates.sh")
+      writeProgram (repo / "scripts" / "gates.sh")
           "#!/bin/sh\nprintf 'source-gates:%s\\n' \"$*\" >> .git/hook-trace\n\
            if [ -f .git/reject-gates ]; then\n\
            printf '%s\\n' 'fixture: source gates rejected' >&2\nexit 42\nfi\n"
       for tool in ["actionlint", "lean-fmt"] do
-        IO.FS.writeFile (tools / tool)
+        writeProgram (tools / tool)
             s!"#!/bin/sh\nprintf '{tool}:%s\\n' \"$*\" >> .git/hook-trace\n\
                if [ -f \".git/reject-{tool}-$1\" ]; then\n\
                printf '%s\\n' 'fixture: {tool} rejected' >&2\nexit 43\nfi\n"
-        Os.Shell.chmod (tools / tool).toString 0o755
-      for name in ["hygiene.sh", "gates.sh", "lint.sh"] do
-        Os.Shell.chmod (repo / "scripts" / name).toString 0o755
       IO.FS.writeFile (repo / "staged.txt") "clean\n"
       let _ ← git repo #["add", "--", ".pre-commit-config.yaml", "scripts", "staged.txt"]
       let commitArgs :=

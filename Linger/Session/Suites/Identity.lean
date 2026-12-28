@@ -59,7 +59,7 @@ private def pathsHold (paths : List String) : IO (IO Bool × IO Bool) := do
     for path in paths do
       if let some dir := (System.FilePath.mk path).parent then
         IO.FS.createDirAll dir
-    let fds ← paths.mapM (flock 0o600)
+    let fds ← paths.mapM (holdLock 0o600)
     held.set fds
     return fds.all (· ≥ 0)
   let release : IO Bool := do
@@ -67,7 +67,7 @@ private def pathsHold (paths : List String) : IO (IO Bool × IO Bool) := do
     held.set []
     for fd in fds.reverse do
       if fd ≥ 0 then
-        close fd.toUInt64.toUInt32
+        closeEverywhere fd.toUInt64.toUInt32
     return !fds.isEmpty && fds.all (· ≥ 0)
   return (hold, release)
 
@@ -91,7 +91,7 @@ names does, and only once, however often it runs. Throws, holding nothing, when 
 private def holdLocks (e : Env) (name : String) : IO (IO Unit) := do
   IO.FS.createDirAll s!"{e.dir}/.locks"
   let paths := [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"]
-  let held ← paths.mapM (flock 0o600)
+  let held ← paths.mapM (holdLock 0o600)
   let released ← IO.mkRef false
   let release : IO Unit := do
     unless ← released.get do
@@ -101,7 +101,7 @@ private def holdLocks (e : Env) (name : String) : IO (IO Unit) := do
           try
             unlinkHeld fd.toUInt64.toUInt32 path
           finally
-            close fd.toUInt64.toUInt32
+            closeEverywhere fd.toUInt64.toUInt32
   unless held.all (· ≥ 0) do
     release
     throw (IO.userError s!"fixture locks unavailable: {name}")
@@ -619,7 +619,7 @@ private def lockChecks (e : Env) : IO Unit := do
   for name in ["stale", "held"] do
     IO.FS.writeFile s!"{e.dir}/{name}.lock" ""
     IO.FS.writeFile s!"{e.dir}/.locks/{name}.lock" ""
-  let fd ← flock 0o600 s!"{e.dir}/held.lock"
+  let fd ← holdLock 0o600 s!"{e.dir}/held.lock"
   unless fd ≥ 0 do
     throw (IO.userError "fixture lock unavailable: held")
   try
@@ -629,7 +629,7 @@ private def lockChecks (e : Env) : IO Unit := do
           (← System.FilePath.pathExists s!"{e.dir}/held.lock"))
         "a listing deletes the lock files of names nothing names, but not one another process holds"
   finally
-    close fd.toUInt64.toUInt32
+    closeEverywhere fd.toUInt64.toUInt32
   let _ ← e.cli #["ls", "--porcelain"]
   expect (← locksGone e "held") "a lock file nothing names goes once no process holds it"
   e.typeIn "renamed" #["true"]
@@ -678,14 +678,14 @@ private def lockChecks (e : Env) : IO Unit := do
 until its patience for a held name has passed, and then reads nothing. -/
 private def ownedChecks (e : Env) (name lock : String) : IO Unit := do
   IO.FS.createDirAll s!"{e.dir}/.locks"
-  let fd ← flock 0o600 lock
+  let fd ← holdLock 0o600 lock
   unless fd ≥ 0 do
     throw (IO.userError s!"fixture lock unavailable: {lock}")
   try
     let (rc, out, _) ← e.cli #["capture", "--history", name]
     expect (rc != 0 && out.isEmpty) s!"offline reads refuse an owned resource: {lock}"
   finally
-    close fd.toUInt64.toUInt32
+    closeEverywhere fd.toUInt64.toUInt32
 
 /-- Exact command targets: a command names a session only by its exact name, never by a prefix, a
 similar name or another case, and an offline read of a saved session reads its terminal exactly,

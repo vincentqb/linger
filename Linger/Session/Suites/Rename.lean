@@ -366,7 +366,7 @@ private def stoppedChecks (e : Env) : IO Unit := do
     let locked ←
       whileHeld
           (do
-            fd.set (← Os.Shell.flock 0o600 path)
+            fd.set (← holdLock 0o600 path)
             return (← fd.get) ≥ 0)
           (do
             let taken ← fd.get
@@ -374,7 +374,7 @@ private def stoppedChecks (e : Env) : IO Unit := do
               try
                 Os.Shell.unlinkHeld taken.toUInt64.toUInt32 path
               finally
-                Os.Shell.close taken.toUInt64.toUInt32
+                closeEverywhere taken.toUInt64.toUInt32
             return taken ≥ 0)
           stopMs (e.cli #["rename", "lock-a", "lock-b"])
     let (lockedRc, _, lockedErr) := locked.result

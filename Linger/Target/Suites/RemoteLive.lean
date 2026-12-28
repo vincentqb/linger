@@ -57,11 +57,9 @@ def run : IO UInt32 := do
         let bin := s!"{e.dir}/bin"
         IO.FS.createDirAll bin
         IO.FS.createDirAll far.dir
-        IO.FS.writeFile s!"{bin}/ssh" "#!/bin/sh\nexit 255\n"
-        IO.FS.writeFile s!"{e.dir}/transport"
+        writeProgram s!"{bin}/ssh" "#!/bin/sh\nexit 255\n"
+        writeProgram s!"{e.dir}/transport"
             (Linger.Target.Suites.Remote.fakeTransport e.bin s!"{e.dir}/transport.log" far.dir)
-        for script in [s!"{bin}/ssh", s!"{e.dir}/transport"] do
-          Os.Shell.chmod script 0o755
         IO.FS.writeFile remotes s!"far {e.dir}/transport\n"
         env := env.push ("PATH", some s!"{bin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}")
         for name in ["alpha", "beta"] do

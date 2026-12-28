@@ -459,7 +459,7 @@ def dependencyInstall (root : String) : IO Unit := do
       -- Private tools and fresh state isolate each availability/index case.
       let sudo := dir / "sudo"
       let brew := dir / "brew"
-      IO.FS.writeFile sudo
+      writeProgram sudo
           "#!/bin/sh\n\
          test \"$1\" = apt-get || exit 90\n\
          shift\n\
@@ -472,14 +472,14 @@ def dependencyInstall (root : String) : IO Unit := do
          elif [ \"$INSTALL_MODE\" != fresh ] && [ ! -e \"$INSTALL_READY\" ]; then\n\
          \x20 exit 92\n\
          fi\n"
-      IO.FS.writeFile brew
+          0o700
+      writeProgram brew
           "#!/bin/sh\n\
          printf '%s\\0' brew \"$@\" >> \"$INSTALL_LOG\"\n\
          [ \"$INSTALL_MODE\" != fail ]\n"
+          0o700
       for tool in present do
-        IO.FS.writeFile (dir / tool) "#!/bin/sh\nexit 0\n"
-      for file in [sudo, brew] ++ present.map (fun tool => dir / System.FilePath.mk tool) do
-        Os.Shell.chmod file.toString 0o700
+        writeProgram (dir / tool) "#!/bin/sh\nexit 0\n" 0o700
       let log := dir / "install.log"
       IO.FS.writeFile log ""
       let out ←
@@ -870,6 +870,57 @@ def refusesPlanted : IO Unit :=
       if let .ok _← planted.symlinkMetadata.toBaseIO then
         IO.FS.removeFile planted
 
+/-- `settle`, and what a check lets go or writes through it (`closeEverywhere`, `writeProgram`, the
+release of a name's locks, `nameHold`), returns only once each process forked before it has let go
+of what this one had open: each waits for as long as a program runs that keeps a copy of the
+sentinel of the moment past its exec (`withSentinel`, `Os.Shell.spawnKeeping`), as a child keeps
+every descriptor of its parent's until its own, and returns once the check has ended it
+(`whileHeld`). `lockFree` tells a lock this process holds from one it let go and makes no file
+where none is; all of it runs while no other check starts a process, which would keep the copy as
+well. -/
+def settleWaits : IO Unit := do
+  let waits (what : String) (act : IO Unit) : IO Unit := do
+    let keeper ← IO.mkRef (none : Option UInt32)
+    let held ←
+      whileHeld
+          (do
+            let some (pid, report) ←
+              withSentinel fun fd =>
+                  Os.Shell.spawnKeeping "/bin/sleep" #["600"] #[fd] | return false
+            Os.Shell.close report
+            keeper.set (some pid)
+            return true)
+          (do
+            let some pid ← keeper.get | return false
+            discard <| Os.Shell.signalChild pid Os.Shell.sigkill
+            return (← endingOf pid) == some (.signaled 9))
+          300 do
+          let begun ← Os.Shell.monotonicMs
+          act
+          return (← Os.Shell.monotonicMs) - begun
+    expect (held.taken && held.outlasted)
+        s!"{what} does not return while a process holds a copy of a descriptor this one had open"
+    expect (held.released && held.result < hangMs)
+        s!"{what} returns once that process has ended (after {held.result} ms)"
+  waits "settle" settle
+  IO.FS.withTempDir fun dir => do
+      let path := (dir / "lock").toString
+      let lock ← holdLock 0o600 path
+      let taken := !(← lockFree path)
+      waits "closeEverywhere" do
+          if lock ≥ 0 then
+            closeEverywhere lock.toUInt64.toUInt32
+      expect
+          (lock ≥ 0 && taken && (← lockFree path) && (← lockFree (dir / "none").toString) &&
+            !(← (dir / "none").pathExists))
+          "lockFree tells a lock a process holds from one let go, and makes no file where none is"
+      waits "writeProgram" (writeProgram (dir / "program") "#!/bin/sh\n")
+      let (hold, release) ← nameHold dir.toString "name"
+      let named ← hold
+      waits "the release of a name's locks" do
+          if named then
+            discard release
+
 def run : IO UInt32 := do
   -- No `Env`, following `Verify/Coverage.lean`: this is not a pty suite, so it has no
   -- sockets, logs or checkpoints and needs no state directory. Making one anyway
@@ -978,6 +1029,8 @@ def run : IO UInt32 := do
   refusesLeftRoot
   refusesPlanted
   guardsPlaces
+  -- alone, since a process another check started meanwhile would keep the sentinel's copy too
+  settleWaits
   -- the Lake probes, the runner's and the rest, each in directories of its own, run beside one
   -- another (`together`), so that the suite takes as long as the longest, not as long as all
   together

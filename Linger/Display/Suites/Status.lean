@@ -628,7 +628,7 @@ def checkRecordLast (e : Env) : IO Unit := do
   let notify ← Os.Shell.dgramBind s!"{e.dir}/s.notify"
   let listener ← IO.mkRef (none : Option UInt32)
   try
-    Os.Shell.close (← Os.Shell.unixListen socket)
+    closeEverywhere (← Os.Shell.unixListen socket)
     publish e.dir "s" true
     let held ←
       whileHeld hold
@@ -665,7 +665,7 @@ def checkRefused (e : Env) : IO Unit := do
   let gone ← e.letGo "s"
   let (hold, release) ← nameHold e.dir "s"
   try
-    Os.Shell.close (← Os.Shell.unixListen socket)
+    closeEverywhere (← Os.Shell.unixListen socket)
     let held ← whileHeld hold release stopMs (summaryWithin e)
     let (code, _, text) := held.result
     let removed := !(← System.FilePath.pathExists socket)

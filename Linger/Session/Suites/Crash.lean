@@ -244,11 +244,10 @@ private def briefImage (e : Env) : IO Unit := do
   let runs := s!"{e.dir}/brief.runs"
   let suites := (← IO.appPath).toString
   try
-    IO.FS.writeFile target
+    writeProgram target
         ("#!/bin/bash\ncase \" $* \" in\n" ++
           s!"*' __work '*) echo run >> {shellQuote runs}; exec {shellQuote suites} --brief-worker \"$0\" \"$@\" ;;\n" ++
           s!"esac\nexec {shellQuote e.bin} \"$@\"\n")
-    discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
     let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
     let (firstRc, _, _) ← e.cli #["send", name, "first\n"]
     let first ← e.awaitCapture name "first"
@@ -291,8 +290,7 @@ private def failedExec (e : Env) : IO Unit := do
     let mut answers : List (Option String) := []
     let mut gone := true
     for _ in [0:3] do
-      IO.FS.writeFile target ("#!/bin/bash\n" ++ s!"rm -- \"$0\"\nexec {shellQuote e.bin} \"$@\"\n")
-      discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
+      writeProgram target ("#!/bin/bash\n" ++ s!"rm -- \"$0\"\nexec {shellQuote e.bin} \"$@\"\n")
       answers := answers ++ [← Upgrade.askUpgrade s!"{e.dir}/{name}.sock" target]
       gone := gone && !(← System.FilePath.pathExists target)
     IO.FS.writeFile stop ""

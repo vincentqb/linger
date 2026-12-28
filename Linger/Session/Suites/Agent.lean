@@ -315,7 +315,7 @@ private def handed (e : Env) (report said socket : String) (entries : List (List
         Os.Shell.unlinkHeld wait s!"{report}.wait"
       catch _ =>
         pure ()
-      Os.Shell.close wait
+      closeEverywhere wait
   try
     let child ←
       launch <|

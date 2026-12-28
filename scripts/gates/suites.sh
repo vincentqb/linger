@@ -95,6 +95,60 @@ env_want="$(printf '%s\n' \
   printf '  want exactly the two of Verify.Harness.onAllowlist and the two of Verify.Harness.withVariables:\n%s\n' \
     "$(printf '%s\n' "$env_want" | sed 's/^/    /')" >&2
   fail "a suite changes its process's environment other than through Verify.Harness.onAllowlist, before any task, or Verify.Harness.withVariables, which throws while checks run at once"; }
+# A suite's checks run on threads and start processes all the time, and a process forked and not
+# yet run holds a copy of every descriptor this one had open, whichever check opened it: until its
+# exec, a lock a check let go is still held and a program it wrote is still open to write, which no
+# system runs, and linger, which looks once, finds it so, as three checks did on 2026-12-28, each
+# once. `Verify.Harness.settle` waits for those processes, and no check sees one that leaves it
+# out, so a suite takes a lock through `Verify.Harness.holdLock`, which `closeEverywhere` lets go,
+# asks whether one is held with `lockFree`, which takes none, and writes a program through
+# `writeProgram`. Each other line of the suites and the verifier that takes a lock or changes a
+# mode is read here:
+#   the harness's own: the sentinels' locks, the wrappers and the modes of its directories;
+#   Table's and Delivery's lock files, taken for the number of their descriptor, at which linger
+#   never looks;
+#   the mode of a directory, or of a file that no check runs, one that Git tracks among them;
+#   Upgrade's copy of linger's binary, bytes which it then signs, and `settle` follows.
+# The shim's smoke tests check the bindings themselves, one check after another, in a process whose
+# other threads fork nothing.
+held_re='(^|[^[:alnum:]_])(flock|chmod|fchmod|setAccessRights)([^[:alnum:]_]|$)'
+held_got="$(code_grep "$held_re" 'Verify/*.lean' 'Linger/*/Suites/*.lean' \
+  | awk '!/^Linger[/]Os[/]Suites[/]Shim[.]lean:/' | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
+held_want="$(printf '%s\n' \
+  'Linger/App/Suites/Api.lean: chmod d 0o700' \
+  'Linger/App/Suites/Table.lean: let got ← Os.Shell.flock 0o600 path' \
+  'Linger/Session/Suites/Agent.lean: { cmd := "/bin/sh", args := #["-c", "chmod 000 . && exec \"$0\" start stc true", e.bin],' \
+  'Linger/Session/Suites/Agent.lean: discard <| IO.Process.output { cmd := "chmod", args := #["755", locked] }' \
+  'Linger/Session/Suites/Attach.lean: let urLocked ← IO.Process.output { cmd := "chmod", args := #["000", urFinal] }' \
+  'Linger/Session/Suites/Delivery.lean: let got ← flock 0o600 path' \
+  'Linger/Session/Suites/Delivery.lean: let got ← flock 0o600 lockPath' \
+  'Linger/Session/Suites/Identity.lean: chmod d 0o700' \
+  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod path.toString mode' \
+  'Linger/Session/Suites/Migrate.lean: migrate p (thenChange (Os.Shell.chmod logs.toString 0o500))' \
+  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod logs.toString 0o700' \
+  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod p.old.toString 0o770' \
+  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod p.old.toString 0o500' \
+  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod p.old.toString 0o700' \
+  'Linger/Session/Suites/Paths.lean: Os.Shell.chmod path.toString mode' \
+  'Linger/Session/Suites/Paths.lean: Os.Shell.chmod named.toString 0o700' \
+  'Linger/Session/Suites/Sweep.lean: Os.Shell.chmod dir.toString 0o700' \
+  'Linger/Session/Suites/Upgrade.lean: discard <| IO.Process.output { cmd := "chmod", args := #["+x", dst] }' \
+  'Linger/Session/Suites/Upgrade.lean: let opens ← before e "opens" next "__work" s!"chmod 755 '\''{e.dir}'\''"' \
+  'Linger/Session/Suites/Upgrade.lean: chmod e.dir 0o700' \
+  'Verify/Ci.lean: Os.Shell.chmod input.toString 0o755' \
+  'Verify/Ci.lean: Os.Shell.chmod input.toString 0o644' \
+  'Verify/Environment.lean: let fd ← flock 0o600 (sentinelPath dir number)' \
+  'Verify/Environment.lean: let fd ← flock 0o600 (sentinelPath dir number)' \
+  'Verify/Environment.lean: chmod (root / "run").toString 0o700' \
+  'Verify/Harness.lean: def holdLock (mode : UInt32) (path : String) : IO Int64 := flock mode path' \
+  'Verify/Harness.lean: chmod path.toString mode' \
+  'Verify/Harness.lean: chmod dir 0o700' \
+  'Verify/Hygiene.lean: Os.Shell.chmod file.toString (if executable then 0o755 else 0o644)' \
+  'Verify/Hygiene.lean: Os.Shell.chmod (repo / "script.sh").toString 0o755' \
+  'Verify/Hygiene.lean: let _ ← git repo #["update-index", "--chmod=-x", "--", "script.sh"]')"
+[ "$held_got" = "$held_want" ] || {
+  printf '  lines that take a lock or change a mode:\n%s\n' "$(printf '%s\n' "$held_got" | sed 's/^/    /')" >&2
+  fail "a suite takes a lock or makes a program otherwise than through Verify.Harness.holdLock and closeEverywhere, lockFree or writeProgram, which wait until what a check closed is closed in every process it forked"; }
 # Every verification executable runs on the allowlist (`Verify.Harness.onAllowlist`), as every
 # program it starts then does: the suites (`Verify/Main.lean`), the checks of linger's world claims
 # (`Verify/Checks.lean`) and the shim's smoke tests (`Linger/Os/Suites/Shim.lean`). Two kinds of

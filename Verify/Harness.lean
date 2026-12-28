@@ -293,20 +293,72 @@ def awaitBy {α : Type} (what : String) (act : Nat → IO α) (ms : Nat := hangM
       hung what ms
     return none
 
-/-- Wait for a spawned process without letting a regression hang the suite. It looks at once, then
-after a millisecond and after twice as long each time, up to 50 ms, so that a command that ends
-soon is reaped soon after. -/
+/-- Whether `p` held within `ms`: it looks at once, then after a millisecond and after twice as long
+each time, up to 50 ms, so that what comes soon is seen soon after. It begins no wait of its
+thread's (`beginWait`), which its caller does where the checks after it read what it waited for. -/
+private def pollSoon (ms : Nat) (p : IO Bool) : IO Bool := do
+  let deadline := (← monotonicMs) + ms
+  let mut ok ← p
+  let mut pause : UInt32 := 1
+  while !ok && (← monotonicMs) < deadline do
+    IO.sleep pause
+    pause := min 50 (2 * pause)
+    ok ← p
+  return ok
+
+/-- Return once every process this one forked before the call has run its program or ended
+(`retireSentinel`, `retiredFree`), under the hang guard: until then such a process holds a copy of
+every descriptor this one had open, whichever check opened it, so a lock a check let go is still
+held, a program it wrote is still open to write, which no system runs (`Text file busy`), and a
+socket it closed still listens, and linger, which looks once, finds it so. A check calls it once it
+has closed a descriptor whose being open linger can observe and before it lets linger look,
+through `closeEverywhere`, `writeProgram` or the release of a name's locks (`nameHold`); it begins
+no wait of its thread's (`beginWait`), and a descriptor a starting process keeps past its exec is
+`launch`'s matter. -/
+def settle : IO Unit := do
+  let some upTo ← retireSentinel | return
+  unless ← pollSoon hangMs (retiredFree upTo) do
+    hung "each process forked before a descriptor was closed to run its program or end"
+
+/-- Close `fd`, a descriptor whose being open linger can observe, a lock's (`holdLock`), a
+listener's, a connection's or a FIFO's end, and return once no process holds a copy of it
+(`settle`): what a check does before it lets linger look at what the descriptor held. -/
+def closeEverywhere (fd : UInt32) : IO Unit := do
+  close fd
+  settle
+
+/-- Take the lock of the file at `path`, made with the mode `mode` if missing, for a check to hold
+as a process of linger's or an offline reader holds it (`Os.Shell.flock`): the descriptor that
+holds it, which the check lets go with `closeEverywhere`, never with `close` alone, or `-1` when a
+process holds it. A check that only asks whether one is held takes none (`lockFree`). -/
+def holdLock (mode : UInt32) (path : String) : IO Int64 := flock mode path
+
+/-- Whether no process holds the lock of the file at `path` (`Os.Shell.lockHeld`): a shared attempt
+this process gives up at once, of which a process forked meanwhile keeps nothing, and which makes
+no file, where taking the lock and letting it go would leave it held in such a process until its
+exec, for linger to find. A path that names nothing is free. -/
+def lockFree (path : String) : IO Bool := return !(← lockHeld path)
+
+/-- Write `text` to the file at `path`, a program a check or linger then runs, give it the mode
+`mode`, and return once no process holds it open to write (`settle`): a system refuses to run a
+file that is open to write (`Text file busy`), as this one is, until its exec, in a process forked
+while this wrote it. -/
+def writeProgram (path : System.FilePath) (text : String) (mode : UInt32 := 0o755) : IO Unit := do
+  IO.FS.writeFile path text
+  chmod path.toString mode
+  settle
+
+/-- Wait for a spawned process without letting a regression hang the suite, so that a command
+that ends soon is reaped soon after (`pollSoon`). -/
 def waitProcess {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (ms : Nat) :
     IO (Option UInt32) := do
   beginWait
-  let deadline := (← monotonicMs) + ms
-  let mut code ← child.tryWait
-  let mut pause : UInt32 := 1
-  while code.isNone && (← monotonicMs) < deadline do
-    IO.sleep pause
-    pause := min 50 (2 * pause)
-    code ← child.tryWait
-  return code
+  let code ← IO.mkRef none
+  discard <|
+      pollSoon ms do
+        code.set (← child.tryWait)
+        return (← code.get).isSome
+  code.get
 
 /-- Reap `child` whatever state it is in: wait up to `ms` for it to exit, then send it SIGKILL and
 wait up to `grace`, and then once more, so a signalled child is reaped rather than left a zombie.
@@ -556,7 +608,9 @@ def whileStopped {α : Type} (held : Pin) (ms : Nat) (action : IO α) : IO (Hold
 session's files (`Paths.withSessionLock`): the first action takes them once they are free, as the
 daemon of a session listed as ended frees them once its last write is over, and says whether it took
 both, and the second lets go of what the first took, as such a reader does once it has read, and
-says whether it held both. -/
+says whether it held both. What either lets go, the first after an attempt that took one lock of
+the two, it lets go everywhere (`settle`), so that neither its next attempt nor linger finds held a
+lock this process took and let go. -/
 def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
   let held ← IO.mkRef ([] : List Int64)
   let release : IO Bool := do
@@ -565,11 +619,13 @@ def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
     for fd in fds.reverse do
       if fd ≥ 0 then
         close fd.toUInt64.toUInt32
+    if fds.any (· ≥ 0) then
+      settle
     return !fds.isEmpty && fds.all (· ≥ 0)
   let hold : IO Bool := do
     IO.FS.createDirAll s!"{dir}/.locks"
     await s!"the locks of {id} to be free" do
-        held.set (← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (flock 0o600))
+        held.set (← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (holdLock 0o600))
         if (← held.get).all (· ≥ 0) then
           return true
         discard release
@@ -761,11 +817,11 @@ def freeFifo (fifo : String) : IO Unit := do
 /-- Stand for the command of the request at `report`, whose daemon a check begins by hand: hold the
 request's wait lock, `<report>.wait`, and make its ticket, `<report>.ticket`, as a command does
 before it begins its daemon, since a daemon starts nothing for a command that went before the daemon
-took the ticket. The descriptor that holds the lock, which the caller closes once it waits for that
-daemon no more. -/
+took the ticket. The descriptor that holds the lock, which the caller lets go once it waits for
+that daemon no more (`closeEverywhere`). -/
 def standFor (report : String) : IO UInt32 := do
   let lock := s!"{report}.wait"
-  let held ← flock Linger.Os.Env.fileMode lock
+  let held ← holdLock Linger.Os.Env.fileMode lock
   if held < 0 then
     throw (IO.userError s!"another process holds the wait lock {lock}")
   let wait := held.toUInt64.toUInt32
@@ -1832,10 +1888,10 @@ def Env.resumeKeeping (e : Env) (name : String) (waits : Bool := false) : IO (UI
   let shell := s!"{e.dir}/keeps.sh"
   let kept := s!"{e.dir}/keeps.{name}"
   unless ← System.FilePath.pathExists shell do
-    IO.FS.writeFile shell
+    writeProgram shell
         s!"#!/bin/sh\nstty raw -echo\n{whileExists "\"$KEEPS.gate\""}\n\
           printf 'up$ \\033[?2004h'\nexec tee \"$KEEPS\"\n"
-    IO.setAccessRights shell { user := { read := true, write := true, execution := true } }
+        0o700
   if waits then
     IO.FS.writeFile s!"{kept}.gate" ""
   let (rc, _, _) ← e.cliEnv #[("SHELL", some shell), ("KEEPS", some kept)] #["resume", name]
@@ -2597,17 +2653,13 @@ def printLogs (dir : System.FilePath) (keep : Nat := 20) : IO Unit := do
       IO.println s!"  log {path}: {line}"
 
 /-- The lock files below `dir` that a process holds: each `*.lock` file, a name's, a checkpoint's
-or the names directory's, whose lock this process cannot take at once (`Os.Shell.flock`), and
-lets go when it can. -/
+or the names directory's, whose lock is not free (`lockFree`). -/
 def heldLocks (dir : System.FilePath) : IO (List System.FilePath) := do
   let mut held := []
   for (path, type) in ← entriesBelow dir do
     if type == .file && path.extension == some "lock" then
-      let fd ← Os.Shell.flock 0o600 path.toString
-      if fd < 0 then
+      unless ← lockFree path.toString do
         held := path :: held
-      else
-        Os.Shell.close fd.toUInt64.toUInt32
   return held.reverse
 
 /-- End every session whose socket is in this state dir or a directory below it (`Env.endByForce`),

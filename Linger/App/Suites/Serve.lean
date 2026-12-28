@@ -2080,7 +2080,7 @@ private def swappedAnswers (e : Env) : IO Unit := do
   let late := "{\"error\":" ++ ExactJSON.Value.render own.value ++ ",\"id\":4,\"jsonrpc\":\"2.0\"}"
   makeClosed far.dir
   IO.FS.createDirAll s!"{home}/.config/linger"
-  IO.FS.writeFile transport
+  writeProgram transport
       (s!"#!/bin/sh\nshift\nLINGER_DIR={shellQuote far.dir} {shellQuote e.bin} \"$@\" |\n" ++
         "while IFS= read -r line; do\n" ++
         "  case \"$line\" in\n" ++
@@ -2091,7 +2091,6 @@ private def swappedAnswers (e : Env) : IO Unit := do
         "    *) printf '%s\\n' \"$line\" ;;\n" ++
         "  esac\n" ++
         "done\n")
-  chmod transport 0o755
   IO.FS.writeFile s!"{home}/.config/linger/remotes" s!"far {transport}\n"
   let done := some ("done", "0")
   let q ← Peer.start e (extra := #[("HOME", some home)])

@@ -206,7 +206,7 @@ def admissionPressure (e : Env) : IO Unit := do
       try
         await "the descriptor-pressure daemon to listen" listen
       finally
-        Os.Shell.close waiting
+        closeEverywhere waiting
     unless listens do
       throw (IO.userError "descriptor-pressure daemon did not listen")
     let control := (← owned.get)[0]!
@@ -712,15 +712,14 @@ def heldClaim (e : Env) : IO Unit := do
   try
     saveSession e name (longHistory ())
     IO.FS.createDirAll s!"{e.dir}/.locks"
-    let locks ←
-      [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"].mapM (Os.Shell.flock 0o600)
+    let locks ← [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"].mapM (holdLock 0o600)
     let released ← IO.mkRef false
     let release : IO Unit := do
       unless ← released.get do
         released.set true
         for fd in locks do
           if fd ≥ 0 then
-            Os.Shell.close fd.toUInt64.toUInt32
+            closeEverywhere fd.toUInt64.toUInt32
     let held ←
       try
         let starter ←
@@ -1225,18 +1224,12 @@ private def mainChecks (e : Env) : IO Unit := do
   expect (shells == 1) s!"exactly one shell (got {shells})"
   expect ((← e.cli #["resize", claim, "90", "25"]).1 == 0) "the surviving session is reachable"
   -- a lock file stays while a record names its name, as this session's checkpoint does,
-  -- so ours must be among them. Listed BEFORE
-  -- the flock probe, because `flock` opens the path with O_CREAT and would make
-  -- the presence half of this check true by having run it.
+  -- so ours must be among them.
   let locks ← e.dirNames ".lock"
-  -- …and present is not held: `flock` returns `-1` when another process holds it,
-  -- which is the property the file's existence only hints at. On the failing
-  -- branch it returns a held fd, which must be closed or THIS process would own
-  -- the name for the rest of the suite.
-  let lockFd ← Os.Shell.flock 0o600 s!"{e.dir}/{claim}.lock"
-  if lockFd ≥ 0 then
-    Os.Shell.close (UInt32.ofNat lockFd.toNatClampNeg)
-  expect (locks.contains s!"{claim}.lock" && lockFd == -1) s!"ownership lock file present ({locks})"
+  -- …and present is not held: the probe finds it held while another process holds it,
+  -- which is the property the file's existence only hints at.
+  let held := !(← lockFree s!"{e.dir}/{claim}.lock")
+  expect (locks.contains s!"{claim}.lock" && held) s!"ownership lock file present ({locks})"
   e.killAll #[claim]
   let _ ←
     await s!"{e.dir}/{claim}.sock to go"
@@ -1294,7 +1287,7 @@ private def mainChecks (e : Env) : IO Unit := do
   -- ── 4. a held ownership lock makes a failed connect non-stale ─────────────
   let heldName := "lock-held"
   let heldSocket := s!"{e.dir}/{heldName}.sock"
-  let heldLock ← Os.Shell.flock 0o600 s!"{e.dir}/{heldName}.lock"
+  let heldLock ← holdLock 0o600 s!"{e.dir}/{heldName}.lock"
   if heldLock < 0 then
     throw (IO.userError "could not acquire lock-held test lock")
   IO.FS.writeFile heldSocket "not-a-socket" -- failed connect while the name is owned
@@ -1302,7 +1295,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let heldSocks ← e.dirNames ".sock"
   expect (heldRc == 0 && heldSocks.contains s!"{heldName}.sock" && has heldOut heldName)
       s!"list preserves a failed-connect owned socket (rc={heldRc}, sockets={heldSocks}, out='{heldOut}', err='{heldErr}')"
-  Os.Shell.close heldLock.toUInt64.toUInt32
+  closeEverywhere heldLock.toUInt64.toUInt32
   try
     IO.FS.removeFile heldSocket
   catch _ =>
@@ -2227,21 +2220,10 @@ private def awaitWaiting (what path : String) : IO (Option Bool) := do
   let some _ ← waitingAt path | return none
   some <$> await what (return (← waitingAt path) == some true)
 
-/-- Whether another process holds the lock file at `path`, which this one cannot take at once
-(`Os.Shell.flock`) and lets go when it can; `false` for no such file, which this makes none of. -/
-private def lockedAt (path : String) : IO Bool := do
-  unless ← System.FilePath.pathExists path do
-    return false
-  let fd ← Os.Shell.flock 0o600 path
-  if fd < 0 then
-    return true
-  Os.Shell.close fd.toUInt64.toUInt32
-  return false
-
 /-- Whether a daemon holds both locks of the session `name`, whose ID is its name, in the directory
-of `e`: its lock beside its socket and its lock in `.locks` (`lockedAt`). -/
+of `e`: its lock beside its socket and its lock in `.locks` (`lockFree`). -/
 private def nameLocked (e : Env) (name : String) : IO Bool := do
-  return (← lockedAt s!"{e.dir}/{name}.lock") && (← lockedAt s!"{e.dir}/.locks/{name}.lock")
+  return !(← lockFree s!"{e.dir}/{name}.lock") && !(← lockFree s!"{e.dir}/.locks/{name}.lock")
 
 /-- A start of a name whose program ended unseen, while its daemon holds the name for its end record
 (`endUnseen`), waits for it and is told how the program ended: the daemon the start begins says that
@@ -2830,7 +2812,7 @@ private def claimed (e : Env) (name : String) (extra : Array (String × Option S
     discard <| awaitProcess daemon s!"the daemon a start of {name} began to end"
     return (said, took)
   finally
-    Os.Shell.close waiting
+    closeEverywhere waiting
     reapOrKill daemon 0
 
 /-- What a daemon that a start began reported (`claimed`), for a check to judge and to show: its
