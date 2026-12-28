@@ -68,11 +68,10 @@ that it goes on whatever becomes of its session's worker. What the client tells 
 the step as the bytes an attach client writes of it (`Event.read`), where they wait for the writer,
 whose taking them is the person's (`Attach.Event.showed`): the client reads its session no further
 while `Attach.showCap` of them wait, as its machine says (`Attach.Wants.hears`), so that a
-subscriber that does not read holds back the daemon, which never cuts the connection: past its own
-cap it drops the output it has not written and repaints the session as it then stands, as it does
-for any client that falls behind. The saved
-screen an attach shows, an ended session's or a read-only attach's of a saved one, is the stream's
-first read, its repaint (`showOn`).
+subscriber that does not read holds back the daemon, which never cuts the connection: it drops the
+output it has not written and repaints the session as it then stands, as it does for any client that
+falls behind. The saved screen an attach shows, an ended session's or a read-only attach's of a
+saved one, is the stream's first read, its repaint (`showOn`).
 
 What the subscriber sends, the step hands the session (`Effect.forward`), and the client does as a
 person's doing (`Here.becomes`): a size it says on its connection, answered once the session took

@@ -35,14 +35,17 @@ writes then under way (`Rt.replacing`).
 Each client owns one outbox, which the daemon keeps through linger's outbox alone,
 `Linger.Session.outbox`, the outbox `outbox_exact` states: the bytes it committed to write, then the
 messages and repaints it holds, in order, a repaint advancing by at most one new frame per flush. A
-client that falls behind is never cut: at the end of each pump the daemon marks every outbox with
-the session's terminal, and one that owes more than `outbufCap` drops the output it holds after its
-first mark, a restart taking its place, which it writes, once the session passes no string, as what
-its client missed of the history and a repaint of the terminal as it then stands. No reply or
-notice, how the session ended among them, is dropped. The worker gives the program only its
-terminal's answers and focus events, never what a client says (`program_hears_exactly`): it counts
-what the program was given of them and has yet to read, and drops those past `ptyInCap`
-(`queuePty`).
+client that falls behind is never cut: at the end of each round, once each client was written what
+its socket takes, the daemon marks every outbox with the session's terminal and the time (`settle`).
+One that then owes more than `outbufCap`, or more than its client takes to be drawn anew with some
+of it a second old (`Outbox.limits`), drops the output it holds after its first mark, a restart
+taking its place, which it writes, once the session passes no string, as what its client missed of
+the history and a repaint of the terminal as it then stands. So a client that is owed more than it
+takes to be drawn anew is owed nothing a second old, or a repaint (`shown_in_time`), and one that
+stops for less than a second is written all it is owed. No reply or notice, how the session ended
+among them, is dropped. The worker gives the program only its terminal's answers and focus events,
+never what a client says (`program_hears_exactly`): it counts what the program was given of them and
+has yet to read, and drops those past `ptyInCap` (`queuePty`).
 
 Each connection's reads pass through its framer (`Framer`), linger's codec's decoder, which holds
 the messages a read completes until the session steps them, and which the daemon keeps through
@@ -126,10 +129,11 @@ is full; or that the peer is gone; other errors throw. -/
 private def writeBox (fd : UInt32) (b : Outbox.Box) (sent : Nat) : IO Os.Write.Result :=
   write fd (Session.outbox.pending b) (USize.ofNat sent)
 
-/-- The cap of a client's outbox (`outbox_exact`): one that owes more at the end of a pump drops the
-output it holds after its first mark and repaints its client, and the daemon reads no request of a
+/-- The most a client's outbox owes as a round ends, however new it is (`Outbox.limits`): one that
+owes more drops the output it holds after its first mark and repaints its client, as one that owes
+more than a redraw takes does once some of it is a second old; and the daemon reads no request of a
 client while the replies and notices its outbox holds pass it. -/
-def outbufCap : Nat := 4194304
+def outbufCap : Nat := Session.Outbox.limits.cap
 
 /-- A program that stops reading cannot grow the daemon either: past this many bytes it was given
 of its terminal's answers and focus events and has yet to read, the newest of them is dropped whole,
@@ -213,7 +217,7 @@ structure Conn where
   /-- What the daemon owes the client, which it keeps through linger's outbox (`outbox`): the
   bytes it committed to write, then the messages and repaints it holds, in order. It starts owing
   nothing, its client shown no output, and is sealed: every state it reaches is one that
-  `outbox_exact` states, whose output stays within `outbufCap` and the output of one pump. -/
+  `outbox_exact` states, whose output stays within `outbufCap` and the output of one round. -/
   box : Outbox.Box := Session.outbox.owing .empty false
   /-- Logical removal has already been reported. Finish accepted bytes before
   this deadline; repeating a close never extends it. -/
@@ -640,10 +644,10 @@ private def collectAll (rt : Rt M) : IO (Rt M × List Event) := do
   let (rt, events) ← collectSave rt
   return (← collectFinal (← collectRecord rt), events)
 
-/-- Try to flush one connection's outbox; `none` = its transport is broken. Once the outbox wrote
-all it committed, it commits its next frame (`Outbox.fill`), a restart's with the session's terminal
-at `at?`, none while the session passes a string (`Rt.standing`), and a repaint's steps with the
-history's paints `paint`.
+/-- Try to flush one connection's outbox at `now`; `none` = its transport is broken. Once the outbox
+wrote all it committed, it commits its next frame (`Outbox.fill`), a restart's with the session's
+terminal at `at?`, none while the session passes a string (`Rt.standing`), and a repaint's steps
+with the history's paints `paint`.
 
 The write offset is a **local** `Nat`, and the outbox's `advance` is called once when the write loop
 stops. Each attempt's outcome is decided as `Os.Write.next` says: a gone peer is owed nothing more,
@@ -652,8 +656,8 @@ a client that left as it typed them are, and closes at the end of that (`pollRou
 socket waits for the POLLOUT that resumes it. A write that fails for any other reason means the
 caller must close the fd and feed `.closed` back into the machine, reported: a client's broken
 transport costs that client alone, never the session. -/
-def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : IO (Option Conn) :=
-  do
+def flushConn (paint : Replay.Cache) (now : Nat) (at? : Option Terminal.Vt.Vt) (c : Conn) :
+    IO (Option Conn) := do
   let mut c := c
   -- the bytes of the frames this call committed
   let mut fresh := 0
@@ -665,7 +669,8 @@ def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : 
       -- whose steps end.
       if fresh ≥ Linger.Session.outputChunk then
         break
-      match Session.outbox.fill at? (Replay.nextWith paint Linger.Session.outputChunk) c.box with
+      match
+        Session.outbox.fill now at? (Replay.nextWith paint Linger.Session.outputChunk) c.box with
       | none =>
         break
       | some box =>
@@ -852,13 +857,10 @@ private def noting (s : M.State × Array Event) (e : Event) :
 /-- Feed events through the machine until quiescent or exited. Events queued behind exit must not
 checkpoint a session whose recovery state was deleted. Effect feedback precedes the next queued
 event, in effect order: a close removes its client before the rest of what its framer released this
-round is stepped. Nothing it runs raises, since its executor answers every effect. At the end of the
-events, every connection's outbox marks the session's terminal as they left it, under `outbufCap`
-(`Outbox.mark`): one that then owes more drops the output it holds after its first mark, a restart
-taking its place, which a flush writes once the session passes no string (`Rt.standing`). The events
-it stepped are what the round has yet to say (`settle`), up to the session's ending: a worker that
-ends after that leaves the next one the session as it ended, and what it answered since changed
-nothing. -/
+round is stepped. Nothing it runs raises, since its executor answers every effect. The events it
+stepped are what the round has yet to say (`settle`), up to the session's ending: a worker that ends
+after that leaves the next one the session as it ended, and what it answered since changed nothing.
+Every caller settles after it, which marks what each client is owed of them. -/
 def pump (rt : Rt M) (evs : List Event) : BaseIO (Rt M) := do
   let notes := !rt.recorded
   let exiting := rt.exiting
@@ -872,9 +874,6 @@ def pump (rt : Rt M) (evs : List Event) : BaseIO (Rt M) := do
     Session.drive.run noting (fun s => executeEffect s.1) { st := begun, world, exiting } evs
   let paint := world.paint
   let world := { world with paint := Replay.Cache.empty }
-  let marked (c : Conn) : Conn :=
-    { c with box := Session.outbox.mark outbufCap c.box (M.screen st) }
-  let world := { world with conns := world.conns.map marked }
   return { world with
       st, exiting, stepped := if notes then stepped else #[], paint := paint.follow (M.screen st) }
 
@@ -1219,7 +1218,11 @@ round that lets the last one go is the last one a drain waits for (`drain`). A w
 before that word leaves the session as its last round did, and what it had taken is told to the next
 one. A client whose transport failed is the next round's event. A round in which it did nothing it
 says only as its first, and when its holder asked for one (`Hold.nudge`), which it answers at once,
-whatever it does with its clients and whether or not its session has ended. -/
+whatever it does with its clients and whether or not its session has ended. Each outbox then marks
+the session's terminal as the round left it, and when (`Outbox.mark`), so that a client is judged by
+what its socket did not take, in a round that only writes as well: one that is behind
+(`Outbox.limits`) drops the output it holds after its first mark, a restart taking its place, which
+a later round writes once the session passes no string (`Rt.standing`). -/
 def settle (rt : Rt M) : IO (Rt M) := do
   let note := if rt.stepped.isEmpty then .empty else Session.eventNotes.note rt.stepped.toList
   let round := { rt.round with note }
@@ -1242,7 +1245,7 @@ def settle (rt : Rt M) : IO (Rt M) := do
   let standing := rt.standing
   for c in rt.conns do
     if c.ready standing then
-      match ← flushConn rt.paint standing c with
+      match ← flushConn rt.paint now standing c with
       | none =>
         rt ← rt.closeConn c.fd
         if !c.closing then
@@ -1252,6 +1255,10 @@ def settle (rt : Rt M) : IO (Rt M) := do
     if let some c := rt.conn? c.fd then
       if c.closing && (!c.pending || c.closeBy.any (now ≥ ·)) then
         rt ← rt.closeConn c.fd
+  let screen := M.screen rt.st
+  let marked (c : Conn) : Conn :=
+    { c with box := Session.outbox.mark Session.Outbox.limits now c.box screen }
+  rt := { rt with conns := rt.conns.map marked }
   return rt
 
 /-- Give the holder a new base once its notes outgrow the last (`notedCap`): the session as it is
@@ -1287,19 +1294,19 @@ private def refuse (rt : Rt M) (id : Nat) (why : String) : IO (Rt M) := do
   let (rt, events) ← runEffect rt (.send id (.err why.toUTF8.toList))
   pump rt events
 
-/-- Every byte the daemon still owes connection `c`, in order and framed as it would send them: each
-frame its outbox commits in turn, a repaint's steps with the history's paints `paint` and a
-restart's with the terminal it repaints, `at?` (`Rt.standing`), until it holds nothing but marks;
-none while it holds a restart that waits for the end of a string the program is within, which no
-bytes stand for yet. -/
-private def owedOf (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) :
+/-- Every byte the daemon still owes connection `c`, in order and framed as it would send them at
+`now`: each frame its outbox commits in turn, a repaint's steps with the history's paints `paint`
+and a restart's with the terminal it repaints, `at?` (`Rt.standing`), until it holds nothing but
+marks; none while it holds a restart that waits for the end of a string the program is within, which
+no bytes stand for yet. -/
+private def owedOf (paint : Replay.Cache) (now : Nat) (at? : Option Terminal.Vt.Vt) (c : Conn) :
     IO (Option (List UInt8)) := do
   let mut chunks : Array (List UInt8) := #[]
   let mut box := c.box
   repeat
     chunks := chunks.push (Session.outbox.pending box).toList
     box := Session.outbox.advance box (Session.outbox.pending box).size
-    match Session.outbox.fill at? (Replay.nextWith paint Linger.Session.outputChunk) box with
+    match Session.outbox.fill now at? (Replay.nextWith paint Linger.Session.outputChunk) box with
     | none =>
       break
     | some next =>
@@ -1358,10 +1365,11 @@ private def upgradeTo (id : String) (rt : Rt M) (asker : Nat) (exe : String)
         the session keeps running"
     return (rt, why)
   let mut conns : List Linger.Session.Handoff.Conn := []
+  let now ← monotonicMs
   for c in rt.conns do
     let some owed :=
       ←
-        owedOf rt.paint rt.standing
+        owedOf rt.paint now rt.standing
             c | return (rt, "a client's repaint waits for the program to end a string; try again")
     conns := conns ++ [{ fd := c.fd.toNat, owed, closeBy := c.closeBy }]
   let signals :=
@@ -1579,11 +1587,11 @@ yet to offer (`offering`), lets go of the connections that only look past those 
 says what it did to the holder and then shows it (`settle`), carries out an upgrade the round asked
 for, gives the holder a new base once its notes outgrew the last (`rebase`), and asks the name's end
 record to say what the daemon sees. A round that heard nothing, as one that only writes what a
-client is owed, steps nothing. A round that fails goes on with what
-it read, and the loop naps after it and tells it (`Rounds.after`), never giving the session up for
-it. Once the session exits it gives the name up only once those its ending told have read it, its
-program has ended and the session's last writes are over, answering every request until then
-(`release`).
+client is owed, steps nothing, and still judges how far behind each client is as it settles. A round
+that fails goes on with what it read, and the loop naps after it and tells it (`Rounds.after`),
+never giving the session up for it. Once the session exits it gives the name up only once those its
+ending told have read it, its program has ended and the session's last writes are over, answering
+every request until then (`release`).
 
 An error the loop has no answer for ends the worker alone: it raises, and the holder starts another
 from the last round. A holder that is gone ends the session with this worker, which closes every

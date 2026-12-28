@@ -869,10 +869,10 @@ example : (let r := (sbRows hostileRing).toList.head!
 
 /-! #### The byte budget — a correctness requirement, not prudence
 
-`outbufCap = 4194304` **disconnects** a client on undrained bytes
-(`Linger/Session/WorldCode/Daemon.lean`), and a full `sbCap = 10000` ring of per-cell
-truecolour rows is 32–46 MB at 80 columns. So the trim is what stands between a
-reattach and an attach-then-instant-drop.
+A replay is sent whole to a client that attaches, and again to one that is drawn anew
+since it fell behind, and a full `sbCap = 10000` ring of per-cell truecolour rows is
+32–46 MB at 80 columns. So the trim is what keeps either from waiting for that much
+before it shows the screen.
 
 `sbTake_budget`/`sbLines_budget` bound the **counted** cost `sbRowCost`;
 `scrollbackAnsi_le_cost` now proves the whole emitted stage is bounded by

@@ -1881,10 +1881,10 @@ def untilExists (dir file : String) : String :=
 /-- How many bytes a flood writes in one run (`flooding`): the lines of `seq 1 20000`. -/
 def floodRun : Nat := 108894
 
-/-- As many runs of a flood (`flooding`) as hold twice `kept` bytes, what a session's worker keeps
-for a client that falls behind: once the program has written them at a client whose reader a check
-holds back, the client and all that lies between it and the worker hold what they hold, and the
-worker has dropped what it kept past its cap. -/
+/-- As many runs of a flood (`flooding`) as hold twice `kept` bytes, the most a session's worker
+keeps for a client that falls behind: once the program has written them at a client whose reader a
+check holds back, the client and all that lies between it and the worker hold what they hold, and
+the worker has dropped what it kept. -/
 def stallRuns (kept : Nat) : Nat := 2 * kept / floodRun + 1
 
 /-- A `/bin/sh` script, a session's program, that makes its terminal raw, makes the file

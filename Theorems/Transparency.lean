@@ -277,6 +277,11 @@ theorem outbox_exact_rejects_hoarding :
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
   Session.Outbox.outbox_exact_rejects_hoarding_holds
 
+theorem outbox_exact_rejects_hasty :
+    ¬Session.Outbox.Exact (Session.Outbox.hasty Session.outbox) Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_hasty_holds
+
 theorem outbox_exact_rejects_reading :
     ¬Session.Outbox.Exact (Session.Outbox.readsAll Session.outbox) Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
@@ -316,6 +321,12 @@ theorem outbox_exact_rejects_asking_only_fresh :
     ¬Session.Outbox.Exact (Session.Outbox.asksOnlyFresh Session.outbox) Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
   Session.Outbox.outbox_exact_rejects_asking_only_fresh_holds
+
+theorem shown_in_time : Session.Outbox.InTime Session.outbox := Session.Outbox.shown_in_time_holds
+
+theorem shown_in_time_rejects_patient :
+    ¬Session.Outbox.InTime (Session.Outbox.patient Session.outbox) :=
+  Session.Outbox.shown_in_time_rejects_patient_holds
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire :=
   Session.framing_exact_holds

@@ -2454,16 +2454,17 @@ end Linger.Session.Buf
 /-! ## What the daemon owes a client
 
 The daemon keeps what it owes each client in an outbox: the bytes it committed to write, then the
-messages, repaints and marks it holds, in order. A client that falls behind is never cut. At the
-end of the events at hand, the daemon marks each outbox whose client is shown output with the
-counts of the session's terminal as they left it. An outbox that then owes more than the cap drops
-the output it holds after its first mark, and a restart takes its place, which the outbox makes,
-once it comes to write it, a repaint of the session's terminal as it then stands, as an attach's
-repaint, after a message that tells the client what it missed of the history since the mark and
-one that tells it the terminal's size. A client that follows the session's terminal at its size,
+messages, repaints and marks it holds, in order. A client that falls behind is never cut. At the end
+of the events at hand, the daemon marks each outbox whose client is shown output with the counts of
+the session's terminal as they left it, and when they ended. An outbox that is then behind, as it
+owes more than the cap, or more than its client takes to be drawn anew with some of it a second old,
+drops the output it holds after its first mark, and a restart takes its place, which the outbox
+makes, once it comes to write it, a repaint of the session's terminal as it then stands, as an
+attach's repaint, after a message that tells the client what it missed of the history since the mark
+and one that tells it the terminal's size. A client that follows the session's terminal at its size,
 having no size of its own, is restarted as that size changes, after the output it was sent. A reply
-or a notice, how the session ended among them, is never dropped, and the daemon reads no request
-of a client while the replies and notices it holds for it pass the cap. -/
+or a notice, how the session ended among them, is never dropped, and the daemon reads no request of
+a client while the replies and notices it holds for it pass the cap. -/
 
 namespace Linger.Session
 
@@ -2477,10 +2478,10 @@ inductive Outbox.Held (Plan : Type) where
   output the outbox dropped, and the counts of the terminal its client was shown before it, as a
   mark holds them, none when it was shown none. -/
   | restart (since : Option (Nat × Nat))
-  /-- The end of the events at hand, and the counts of the session's terminal as they left it: the
-  rows that entered its history and those that left it back to its screen, which the output held
-  before the mark shows. -/
-  | mark (counts : Nat × Nat)
+  /-- The end of the events at hand, the counts of the session's terminal as they left it, the rows
+  that entered its history and those that left it back to its screen, which the output held before
+  the mark shows, and when they ended. -/
+  | mark (counts : Nat × Nat) (time : Nat)
 
 namespace Outbox.Held
 
@@ -2492,7 +2493,7 @@ not begun, a restart and a mark, each of which the restart's repaint shows anew.
 def drops : Held Plan → Bool
   | .frame _ shown => shown
   | .repaint _ begun => !begun
-  | .restart _ | .mark _ => true
+  | .restart _ | .mark _ _ => true
 
 /-- Whether a restart may take the held item's place: a repaint the outbox has not begun, a restart
 and a mark, up to which the client is shown the output held before it. -/
@@ -2500,7 +2501,7 @@ and a mark, up to which the client is shown the output held before it. -/
 def starts : Held Plan → Bool
   | .frame _ _ => false
   | .repaint _ begun => !begun
-  | .restart _ | .mark _ => true
+  | .restart _ | .mark _ _ => true
 
 /-- Whether the held item is a restart. -/
 @[expose]
@@ -2511,14 +2512,14 @@ def restarts : Held Plan → Bool
 /-- Whether the held item is a mark. -/
 @[expose]
 def marks : Held Plan → Bool
-  | .mark _ => true
+  | .mark _ _ => true
   | _ => false
 
 /-- The counts a restart in the held item's place starts from: a mark's and a restart's, and none
 of a repaint, which shows its client the session's terminal anew. -/
 @[expose]
 def since : Held Plan → Option (Nat × Nat)
-  | .mark counts => some counts
+  | .mark counts _ => some counts
   | .restart since => since
   | _ => none
 
@@ -2574,18 +2575,51 @@ def Outbox.restartAt {Plan : Type} (held : List (Outbox.Held Plan)) : List (Outb
     .restart ((held.dropWhile (!·.starts)).head?.bind Outbox.Held.since) ::
       (held.dropWhile (!·.starts)).filter (!·.drops)
 
-/-- What an outbox that owes `owed` bytes under the cap `cap` and holds `held` holds once the events
-at hand end with the session's terminal at the counts `counts`: what it holds while it holds a
-restart; past the cap, a restart in place of the first mark and what it drops after it
-(`Outbox.restartAt`), the mark of these events at the end first; and else that mark at the end,
-unless a mark ends what it holds already. -/
+/-- How far behind the daemon lets a client that is shown output fall. -/
+structure Outbox.Limits where
+  /-- The most bytes its outbox may owe as any events end. -/
+  cap : Nat
+  /-- The most bytes of history a client drawn anew is written: one owed more than that sees the
+  session's terminal sooner once it is drawn anew. -/
+  redraw : Nat
+  /-- How old, in milliseconds, what an outbox owes may grow while it owes more than that. -/
+  staleMs : Nat
+
+/-- **How far behind linger's daemon lets a client fall**: by 4 MiB at most, and by more than the
+256 KiB of history a repaint holds (`Render.sbReplayBytes`) only while nothing it owes is a second
+old. -/
 @[expose]
-def Outbox.marked {Plan : Type} (cap owed : Nat) (counts : Nat × Nat)
+def Outbox.limits : Outbox.Limits := { cap := 4194304, redraw := 262144, staleMs := 1000 }
+
+/-- When the events ended whose output is the oldest an outbox owes, that a repaint shows as well:
+the time of the first mark `held` holds after something owed, which bytes committed and not yet
+written are (`owes`); none when it owes nothing before a mark. -/
+@[expose]
+def Outbox.oldest {Plan : Type} (owes : Bool) : List (Outbox.Held Plan) → Option Nat
+  | [] => none
+  | .mark _ time :: rest => if owes then some time else Outbox.oldest false rest
+  | _ :: rest => Outbox.oldest true rest
+
+/-- Whether an outbox that owes `owed` bytes, the oldest of them since `oldest`, is behind its
+`limits` as the events at hand end at `now`: it owes more than the cap, or more than its client
+takes to be drawn anew, some of it since `staleMs` ago or longer. -/
+@[expose]
+def Outbox.behind (limits : Outbox.Limits) (now owed : Nat) (oldest : Option Nat) : Bool :=
+  decide (limits.cap < owed) ||
+    decide (limits.redraw < owed) && decide (oldest.getD now + limits.staleMs ≤ now)
+
+/-- What an outbox that holds `held` holds once the events at hand end at `now` with the session's
+terminal at the counts `counts`: what it holds while it holds a restart; when it is `behind`, a
+restart in place of the first mark and what it drops after it (`Outbox.restartAt`), the mark of
+these events at the end first; and else that mark at the end, unless a mark ends what it holds
+already. -/
+@[expose]
+def Outbox.marked {Plan : Type} (behind : Bool) (now : Nat) (counts : Nat × Nat)
     (held : List (Outbox.Held Plan)) : List (Outbox.Held Plan) :=
   if held.any Outbox.Held.restarts then held
   else
-    if cap < owed then Outbox.restartAt (held ++ [.mark counts])
-    else if held.getLast?.any Outbox.Held.marks then held else held ++ [.mark counts]
+    if behind then Outbox.restartAt (held ++ [.mark counts now])
+    else if held.getLast?.any Outbox.Held.marks then held else held ++ [.mark counts now]
 
 /-- What an outbox that holds `held` holds once its client, which follows the session's terminal at
 its size, is restarted as that size changes, from the counts `since` of the terminal as the output
@@ -2633,16 +2667,16 @@ message whole; past a mark, what follows it; of a repaint first, the next chunk 
 one output message, nothing of an empty chunk, and nothing once the repaint ends, which it then
 drops; of a restart first, once the session's terminal stands at `v`, what it tells the client it
 missed and the size of `v` (`Outbox.told`) with the first chunk of the repaint of `v` (`start`),
-which it then holds as begun, and the mark of `v` (`count`) after it; none when it holds nothing,
-or a restart first while the events at hand run. -/
+which it then holds as begun, and the mark of `v` (`count`), as it stands at `now`, after it; none
+when it holds nothing, or a restart first while the events at hand run. -/
 @[expose]
 def Outbox.commit {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (count : V → Nat × Nat)
     (sized : V → Wire.Msg) (missed : Nat × Nat → V → Wire.Msg)
-    (step : Plan → Option (List UInt8 × Plan)) (at? : Option V) :
+    (step : Plan → Option (List UInt8 × Plan)) (now : Nat) (at? : Option V) :
     List (Outbox.Held Plan) → Option (ByteArray × List (Outbox.Held Plan))
   | [] => none
   | .frame bytes _ :: rest => some (bytes, rest)
-  | .mark _ :: rest => Outbox.commit codec start count sized missed step at? rest
+  | .mark _ _ :: rest => Outbox.commit codec start count sized missed step now at? rest
   | .repaint plan _ :: rest =>
     match step plan with
     | none => some (.empty, rest)
@@ -2657,26 +2691,27 @@ def Outbox.commit {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (cou
       match step (start v) with
       | none =>
         some
-          (ByteArray.mk (Outbox.told codec sized missed since v).toArray, .mark (count v) :: rest)
+          (ByteArray.mk (Outbox.told codec sized missed since v).toArray,
+            .mark (count v) now :: rest)
       | some (chunk, next) =>
         some
           (ByteArray.mk
               (Outbox.told codec sized missed since v ++
                   if chunk.isEmpty then [] else codec.encode (.output chunk)).toArray,
-            .repaint next true :: .mark (count v) :: rest)
+            .repaint next true :: .mark (count v) now :: rest)
 
 /-- **A client's outbox**, as the daemon keeps what it owes a client: its states (`O`), one that
 owes a debt whole (`owing`), its client shown output or not; a message sent under a cap (`send`),
-none when it cuts the client; a repaint begun (`repaint`); the end of the events at hand, with the
-session's terminal as they left it, under a cap (`mark`); a restart of a client that follows the
-session's terminal at its size, as that size changes, from the counts of the terminal as the output
-it was sent leaves it (`restart`); the next frame committed to write (`fill`), with the session's
-terminal as it stands, none while the events at hand run, a repaint streamed as a step function
-streams it, none when it commits nothing; the bytes written dropped (`advance`); the bytes it
-committed to write (`pending`); whether it owes anything (`busy`); whether a write gets it
-somewhere, with the session's terminal as it stands (`ready`); whether the daemon reads the
-client's requests under a cap (`reads`); and, of each state, what it holds after what it
-committed, in order (`held`), and whether its client is shown output (`shows`). -/
+none when it cuts the client; a repaint begun (`repaint`); the end of the events at hand, at a time,
+with the session's terminal as they left it, under limits (`mark`); a restart of a client that
+follows the session's terminal at its size, as that size changes, from the counts of the terminal as
+the output it was sent leaves it (`restart`); the next frame committed to write (`fill`), at a time,
+with the session's terminal as it stands, none while the events at hand run, a repaint streamed as a
+step function streams it, none when it commits nothing; the bytes written dropped (`advance`); the
+bytes it committed to write (`pending`); whether it owes anything (`busy`); whether a write gets it
+somewhere, with the session's terminal as it stands (`ready`); whether the daemon reads the client's
+requests under a cap (`reads`); and, of each state, what it holds after what it committed, in order
+(`held`), and whether its client is shown output (`shows`). -/
 structure Outbox (V Plan : Type) where
   /-- The outbox's states. -/
   O : Type
@@ -2686,16 +2721,16 @@ structure Outbox (V Plan : Type) where
   send : Nat → O → Wire.Msg → Option O
   /-- The outbox once the repaint is begun. -/
   repaint : O → Plan → O
-  /-- The outbox once the events at hand ended, the session's terminal as they left it, under the
-  cap. -/
-  mark : Nat → O → V → O
+  /-- The outbox once the events at hand ended, at the time given, the session's terminal as they
+  left it, under the limits. -/
+  mark : Outbox.Limits → Nat → O → V → O
   /-- The outbox once its client, which follows the session's terminal at its size, is restarted as
   that size changes, from the counts of the terminal as the output it was sent leaves it. -/
   restart : O → Nat × Nat → O
-  /-- The outbox once it committed the next frame, with the session's terminal as it stands, none
-  while the events at hand run, a repaint streamed as the step function streams it; none when it
-  commits nothing. -/
-  fill : Option V → (Plan → Option (List UInt8 × Plan)) → O → Option O
+  /-- The outbox once it committed the next frame, at the time given, with the session's terminal as
+  it stands, none while the events at hand run, a repaint streamed as the step function streams it;
+  none when it commits nothing. -/
+  fill : Nat → Option V → (Plan → Option (List UInt8 × Plan)) → O → Option O
   /-- The outbox once the given number of bytes written are dropped. -/
   advance : O → Nat → O
   /-- The bytes the outbox committed to write. -/
@@ -2720,30 +2755,30 @@ inductive Outbox.Op (V Plan : Type) where
   | send (m : Wire.Msg)
   /-- A repaint begun. -/
   | repaint (plan : Plan)
-  /-- The end of the events at hand, the session's terminal as they left it. -/
-  | mark (v : V)
+  /-- The end of the events at hand, at `now`, the session's terminal as they left it. -/
+  | mark (now : Nat) (v : V)
   /-- A restart of a client that follows the session's terminal at its size, as that size changes,
   from the counts of the terminal as the output it was sent leaves it. -/
   | restart (since : Nat × Nat)
-  /-- The next frame committed, with the session's terminal as it stands, none while the events at
-  hand run, a repaint streamed as `step` streams it. -/
-  | fill (at? : Option V) (step : Plan → Option (List UInt8 × Plan))
+  /-- The next frame committed at `now`, with the session's terminal as it stands, none while the
+  events at hand run, a repaint streamed as `step` streams it. -/
+  | fill (now : Nat) (at? : Option V) (step : Plan → Option (List UInt8 × Plan))
   /-- The first `n` bytes committed written. -/
   | write (n : Nat)
 
-/-- **A client's outbox after operations** `ops` from `o` under the cap `cap`, while the daemon
-keeps it: a send it refuses cuts the client, whose outbox the daemon drops (none), and a fill that
-commits nothing leaves it as it is. -/
+/-- **A client's outbox after operations** `ops` from `o` under `limits`, while the daemon keeps it:
+a send it refuses cuts the client, whose outbox the daemon drops (none), and a fill that commits
+nothing leaves it as it is. -/
 @[expose]
-def Outbox.reach {V Plan : Type} (X : Outbox V Plan) (cap : Nat) :
+def Outbox.reach {V Plan : Type} (X : Outbox V Plan) (limits : Outbox.Limits) :
     X.O → List (Outbox.Op V Plan) → Option X.O
   | o, [] => some o
-  | o, .send m :: ops => (X.send cap o m).bind fun o' => Outbox.reach X cap o' ops
-  | o, .repaint plan :: ops => Outbox.reach X cap (X.repaint o plan) ops
-  | o, .mark v :: ops => Outbox.reach X cap (X.mark cap o v) ops
-  | o, .restart since :: ops => Outbox.reach X cap (X.restart o since) ops
-  | o, .fill at? step :: ops => Outbox.reach X cap ((X.fill at? step o).getD o) ops
-  | o, .write n :: ops => Outbox.reach X cap (X.advance o n) ops
+  | o, .send m :: ops => (X.send limits.cap o m).bind fun o' => Outbox.reach X limits o' ops
+  | o, .repaint plan :: ops => Outbox.reach X limits (X.repaint o plan) ops
+  | o, .mark now v :: ops => Outbox.reach X limits (X.mark limits now o v) ops
+  | o, .restart since :: ops => Outbox.reach X limits (X.restart o since) ops
+  | o, .fill now at? step :: ops => Outbox.reach X limits ((X.fill now at? step o).getD o) ops
+  | o, .write n :: ops => Outbox.reach X limits (X.advance o n) ops
 
 /-- How many bytes the outbox owes: those it committed and those of the messages it holds. -/
 @[expose]
@@ -2758,46 +2793,47 @@ def Outbox.burst {V Plan : Type} (codec : Wire.Codec) (run : Nat) : List (Outbox
   | [] => run
   | .send m :: ops =>
     Outbox.burst codec (run + if Outbox.output m then (codec.encode m).length else 0) ops
-  | .mark _ :: ops => max run (Outbox.burst codec 0 ops)
+  | .mark _ _ :: ops => max run (Outbox.burst codec 0 ops)
   | _ :: ops => Outbox.burst codec run ops
 
 /-- **A client that falls behind is never cut** (`outbox_exact`), of an outbox (`X`) that encodes
 messages as `codec` does, repaints a terminal as `start` captures it, whose size is `cols` columns
-by `rows` rows, and counts the rows that entered a terminal's history (`pushes`) and left it back
-to its screen (`takes`), whose replay holds `history` of it: an outbox that owes a debt holds it
-whole and nothing after it; and at every outbox the daemon keeps under a cap, from one that owes a
-debt, a send never cuts its client and holds the message after what it holds, but for output that
-comes while a restart is held, which it drops (`Outbox.hold`), so that no reply or notice, how the
-session ended among them, is ever dropped; a repaint takes the place of what a restart drops, and
-its client is shown output; at the end of the events at hand, an outbox whose client is shown
-output and that owes more than the cap drops the output it holds after its first mark, a restart
-taking their place, and else marks the counts of the session's terminal (`Outbox.marked`); a
-restart of a client that follows the session's terminal at its size, as that size changes, joins
-the end, from the counts of the terminal as the output the client was sent leaves it, while the
-outbox holds no restart (`Outbox.restarted`); once it wrote all it committed, a fill commits the
-next frame (`Outbox.commit`): the first message held, or the next chunk of the repaint first as
-one output message, or, of a restart first with the session's terminal as it stands, what its
-client missed of the history since the counts the restart holds (`Outbox.missed`), the terminal's
-size (`Outbox.sized`) and the first chunk of a repaint of the terminal (`start`), as an attach's,
-so that what the client is written after a restart is the session's replay (`Replay.Emits`), of
-which `replay_history` and `replay_trims` speak, at a size it is told; a write drops the bytes
-written; it owes something exactly when it committed or holds something but marks; a write gets it
-somewhere exactly when it committed or a fill commits a frame, so that the daemon, which asks to
-write a client only then, asks nothing while a restart waits for the events at hand to end; the
-daemon reads the client's requests exactly while the replies and notices it holds come to at most
-the cap; and the output it holds never passes the cap by more than what the events at hand send at
-most (`Outbox.burst`). -/
+by `rows` rows, and counts the rows that entered a terminal's history (`pushes`) and left it back to
+its screen (`takes`), whose replay holds `history` of it: an outbox that owes a debt holds it whole
+and nothing after it; and at every outbox the daemon keeps under limits, from one that owes a debt,
+a send never cuts its client and holds the message after what it holds, but for output that comes
+while a restart is held, which it drops (`Outbox.hold`), so that no reply or notice, how the session
+ended among them, is ever dropped; a repaint takes the place of what a restart drops, and its client
+is shown output; at the end of the events at hand, an outbox whose client is shown output and that
+is behind the limits (`Outbox.behind`), and no other, drops the output it holds after its first
+mark, a restart taking their place, and any other marks the counts of the session's terminal and the
+time (`Outbox.marked`); a restart of a client that follows the session's terminal at its size, as
+that size changes, joins the end, from the counts of the terminal as the output the client was sent
+leaves it, while the outbox holds no restart (`Outbox.restarted`); once it wrote all it committed, a
+fill commits the next frame (`Outbox.commit`): the first message held, or the next chunk of the
+repaint first as one output message, or, of a restart first with the session's terminal as it
+stands, what its client missed of the history since the counts the restart holds (`Outbox.missed`),
+the terminal's size (`Outbox.sized`) and the first chunk of a repaint of the terminal (`start`), as
+an attach's, so that what the client is written after a restart is the session's replay
+(`Replay.Emits`), of which `replay_history` and `replay_trims` speak, at a size it is told; a write
+drops the bytes written; it owes something exactly when it committed or holds something but marks; a
+write gets it somewhere exactly when it committed or a fill commits a frame, so that the daemon,
+which asks to write a client only then, asks nothing while a restart waits for the events at hand to
+end; the daemon reads the client's requests exactly while the replies and notices it holds come to
+at most the cap; and the output it holds never passes the cap by more than what the events at hand
+send at most (`Outbox.burst`). -/
 @[expose, reducible]
 def Outbox.Exact {V Plan R : Type} (X : Outbox V Plan) (codec : Wire.Codec) (start : V → Plan)
     (cols rows pushes takes : V → Nat) (history : V → Array R) : Prop :=
   (∀ (debt : ByteArray) (shows : Bool),
       X.pending (X.owing debt shows) = debt ∧
         X.held (X.owing debt shows) = [] ∧ X.shows (X.owing debt shows) = shows) ∧
-    ∀ (cap : Nat) (debt : ByteArray) (shows : Bool) (ops : List (Outbox.Op V Plan)) (o : X.O),
-      Outbox.reach X cap (X.owing debt shows) ops = some o →
+    ∀ (limits : Outbox.Limits) (debt : ByteArray) (shows : Bool) (ops : List (Outbox.Op V Plan))
+      (o : X.O),
+      Outbox.reach X limits (X.owing debt shows) ops = some o →
         (∀ m : Wire.Msg,
             ∃ o',
-              X.send cap o m = some o' ∧
+              X.send limits.cap o m = some o' ∧
                 X.pending o' = X.pending o ∧
                 X.shows o' = X.shows o ∧
                 X.held o' =
@@ -2807,33 +2843,53 @@ def Outbox.Exact {V Plan R : Type} (X : Outbox V Plan) (codec : Wire.Codec) (sta
             X.pending (X.repaint o plan) = X.pending o ∧
               X.shows (X.repaint o plan) = true ∧
               X.held (X.repaint o plan) = Outbox.Held.place (.repaint plan false) (X.held o)) ∧
-          (∀ v : V,
-            X.pending (X.mark cap o v) = X.pending o ∧
-              X.shows (X.mark cap o v) = X.shows o ∧
-              X.held (X.mark cap o v) =
+          (∀ (now : Nat) (v : V),
+            X.pending (X.mark limits now o v) = X.pending o ∧
+              X.shows (X.mark limits now o v) = X.shows o ∧
+              X.held (X.mark limits now o v) =
                 if X.shows o = true then
-                  Outbox.marked cap (Outbox.owed X o) (Outbox.count pushes takes v) (X.held o)
+                  Outbox.marked
+                    (Outbox.behind limits now (Outbox.owed X o)
+                      (Outbox.oldest (!(X.pending o).isEmpty) (X.held o)))
+                    now (Outbox.count pushes takes v) (X.held o)
                 else X.held o) ∧
           (∀ since : Nat × Nat,
             X.pending (X.restart o since) = X.pending o ∧
               X.shows (X.restart o since) = X.shows o ∧
               X.held (X.restart o since) =
                 if X.shows o = true then Outbox.restarted since (X.held o) else X.held o) ∧
-          (∀ (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
-            (X.fill at? step o).map (fun o' => (X.pending o', X.shows o', X.held o')) =
+          (∀ (now : Nat) (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
+            (X.fill now at? step o).map (fun o' => (X.pending o', X.shows o', X.held o')) =
               (if (X.pending o).isEmpty = true then
                     Outbox.commit codec start (Outbox.count pushes takes) (Outbox.sized cols rows)
-                      (Outbox.missed pushes takes history) step at? (X.held o)
+                      (Outbox.missed pushes takes history) step now at? (X.held o)
                   else none).map
                 fun c => (c.1, X.shows o, c.2)) ∧
           (∀ n : Nat,
             X.pending (X.advance o n) = (X.pending o).extract n (X.pending o).size ∧
               X.shows (X.advance o n) = X.shows o ∧ X.held (X.advance o n) = X.held o) ∧
           X.busy o = (!(X.pending o).isEmpty || (X.held o).any (!·.marks)) ∧
-          (∀ (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
-            X.ready at? o = (!(X.pending o).isEmpty || (X.fill at? step o).isSome)) ∧
-          X.reads cap o = decide (((X.held o).map Outbox.Held.keptWeight).sum ≤ cap) ∧
-          ((X.held o).map Outbox.Held.shownWeight).sum ≤ cap + Outbox.burst codec 0 ops
+          (∀ (now : Nat) (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
+            X.ready at? o = (!(X.pending o).isEmpty || (X.fill now at? step o).isSome)) ∧
+          X.reads limits.cap o = decide (((X.held o).map Outbox.Held.keptWeight).sum ≤ limits.cap) ∧
+          ((X.held o).map Outbox.Held.shownWeight).sum ≤ limits.cap + Outbox.burst codec 0 ops
+
+/-- **What a client is owed is never a second old, or it is drawn anew** (`shown_in_time`), of an
+outbox (`X`): as any events end, each outbox linger's daemon keeps under its limits
+(`Outbox.limits`) whose client is shown output holds a restart, which drops the output it held and
+draws its client the session's terminal as it stands once it is written; or owes no more than its
+client would take to be drawn anew; or owes nothing of events that ended `staleMs` ago or longer. -/
+@[expose, reducible]
+def Outbox.InTime {V Plan : Type} (X : Outbox V Plan) : Prop :=
+  ∀ (debt : ByteArray) (shows : Bool) (ops : List (Outbox.Op V Plan)) (o : X.O) (now : Nat) (v : V),
+    Outbox.reach X Outbox.limits (X.owing debt shows) ops = some o →
+      X.shows o = true →
+      (X.held (X.mark Outbox.limits now o v)).any Outbox.Held.restarts = true ∨
+        Outbox.owed X (X.mark Outbox.limits now o v) ≤ Outbox.limits.redraw ∨
+        ∀ time : Nat,
+          Outbox.oldest (!(X.pending o).isEmpty) (X.held (X.mark Outbox.limits now o v)) =
+              some time →
+            now < time + Outbox.limits.staleMs
 
 end Linger.Session
 

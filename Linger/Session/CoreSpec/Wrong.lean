@@ -1375,9 +1375,9 @@ shown to reject it. -/
 @[expose]
 def dropsHeld (X : Outbox V Plan) : Outbox V Plan :=
   { X with
-    mark := fun cap o v =>
-      if X.shows o && decide (cap < Outbox.owed X o) then X.owing (X.pending o) (X.shows o)
-      else X.mark cap o v }
+    mark := fun limits now o v =>
+      if X.shows o && decide (limits.cap < Outbox.owed X o) then X.owing (X.pending o) (X.shows o)
+      else X.mark limits now o v }
 
 /-- A wrong outbox: `X`, which drops output that would pass the cap and nothing else, and marks
 nothing at the end of the events at hand, so that it goes on with the output after what it
@@ -1392,14 +1392,34 @@ def resumes (codec : Wire.Codec) (X : Outbox V Plan) : Outbox V Plan :=
             decide (cap < Outbox.owed X o + (codec.encode m).length) then
         some o
       else X.send cap o m
-    mark := fun _ o _ => o }
+    mark := fun _ _ o _ => o }
 
-/-- A wrong outbox: `X`, which marks the end of the events at hand under a cap as large as what it
+/-- A wrong outbox: `X`, which marks the end of the events at hand under limits as large as what it
 owes, so that it drops no output and what it owes a client that does not read grows without bound.
 The headline that a client that falls behind is never cut is shown to reject it. -/
 @[expose]
 def hoards (X : Outbox V Plan) : Outbox V Plan :=
-  { X with mark := fun _ o v => X.mark (Outbox.owed X o) o v }
+  { X with
+    mark := fun limits now o v =>
+      X.mark
+        { limits with
+          cap := Outbox.owed X o, redraw := Outbox.owed X o }
+        now o v }
+
+/-- A wrong outbox: `X`, which draws its client anew as soon as it owes it more than that takes,
+however short a while it has, so that a terminal that stops reading for a moment as its program
+prints loses what its own history held. The headline that a client that falls behind is never cut is
+shown to reject it. -/
+@[expose]
+def hasty (X : Outbox V Plan) : Outbox V Plan :=
+  { X with mark := fun limits now o v => X.mark { limits with staleMs := 0 } now o v }
+
+/-- A wrong outbox: `X`, which waits for the cap however old what it owes is, as the daemon did
+before it looked at the time, so that a slow terminal shows what its program printed long before.
+The headline that what a client is owed is never a second old is shown to reject it. -/
+@[expose]
+def patient (X : Outbox V Plan) : Outbox V Plan :=
+  { X with mark := fun limits now o v => X.mark { limits with redraw := limits.cap } now o v }
 
 /-- A wrong outbox: `X`, under which the daemon reads a client's requests however many replies it
 holds for it, so that a client that writes requests and reads no reply has it hold replies without
@@ -1417,8 +1437,8 @@ is shown to reject it. -/
 def uncounted {R : Type} (codec : Wire.Codec) (pushes takes : V → Nat) (history : V → Array R)
     (X : Outbox V Plan) : Outbox V Plan :=
   { X with
-    fill := fun at? step o =>
-      (X.fill at? step o).map fun o' =>
+    fill := fun now at? step o =>
+      (X.fill now at? step o).map fun o' =>
         match at?, (X.held o).head? with
         | some v, some (.restart (some counts)) =>
           X.advance o' (codec.encode (Outbox.missed pushes takes history counts v)).length
@@ -1433,8 +1453,8 @@ reject it. -/
 @[expose]
 def unsized (codec : Wire.Codec) (cols rows : V → Nat) (X : Outbox V Plan) : Outbox V Plan :=
   { X with
-    fill := fun at? step o =>
-      (X.fill at? step o).map fun o' =>
+    fill := fun now at? step o =>
+      (X.fill now at? step o).map fun o' =>
         match at?, (X.held o).head? with
         | some v, some (.restart none) =>
           X.advance o' (codec.encode (Outbox.sized cols rows v)).length

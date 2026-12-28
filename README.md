@@ -14,10 +14,12 @@ linger attach work
 ```
 
 Press **Ctrl-\\** to detach; run the same command to reattach.
-An attached terminal that stops reading, one stopped or behind a slow link, is never cut off: once
-its daemon would owe it more than 4 MiB of output, the daemon drops the output it has not written,
-and when the terminal reads again repaints the session as it then stands, its history included, as
-an attach does; it never drops the session's ending.
+An attached terminal that stops reading or reads slowly, one stopped or behind a slow link, is never
+cut off: once its daemon owes it more than 256 KiB of output, some of it a second old, or more than
+4 MiB however new, the daemon drops the output it has not written, and when the terminal reads again
+repaints the session as it then stands, its history included, as an attach does, so that the
+terminal shows the session as it is rather than what it printed seconds before. One that stops for
+less is written all it is owed, and the session's ending is never dropped.
 A command that asks a session's daemon for something waits until it answers, however long the
 daemon is stopped, stuck or as full of clients as it can be, and asks again when it loses the
 connection before the answer. After a second it says so once: `no answer from session 'NAME' yet;
@@ -378,9 +380,9 @@ the numbers of the lines `removed` when the screen shrinks, and the `cursor` and
 changed, the latest when the client reads late, never a backlog. `session/history` (`name`) sends
 `session/history/changed` with the `lines` that scrolled off the top of the screen since its last
 update, in the same form, and how many it `dropped` before them, at most 1000 between two
-updates. A watch that falls behind its session, whose daemon then drops the output it would owe
-the watch past its cap, reports the lines that left meanwhile that the daemon's repaint still holds
-and counts the others in `dropped`, never a line twice. A watch follows its session's terminal at
+updates. A watch that falls behind its session, so that the daemon drops the output it owes the
+watch, reports the lines that left meanwhile that the daemon's repaint still holds and counts the
+others in `dropped`, never a line twice. A watch follows its session's terminal at
 its size: when that size changes, the daemon repaints the terminal to it at the new size, after the
 output it was sent, and a history's watch reports the rows the change pushed into the history,
 which it was never sent as output. A screen's watch goes on when its session's worker ends, as an
@@ -454,10 +456,10 @@ session streams from its host's `session/attach`. A writable attach or table of 
 session whose host's `serve` is of a build before 335, which answers a control once it wrote it, is
 refused, `HOST runs build N of linger, whose serve answers a key before its session's daemon takes
 it; upgrade it, or attach read-only`; a read-only one opens as before. A client that stops reading
-falls behind as an attach client does, and is never cut off:
-`serve` stops reading the daemon while 64 KiB wait for the client, the daemon drops the output it
-would owe the attach past its cap, and once the client reads again the stream carries a repaint of
-the session as it then stands, then its output as it comes.
+falls behind as an attached terminal does, and is never cut off:
+`serve` stops reading the daemon while 64 KiB wait for the client, the daemon then drops the output
+it owes the attach as it does a terminal's, and once the client reads again the stream carries a
+repaint of the session as it then stands, then its output as it comes.
 
 A client that draws a grid follows a session's terminal as serve-table 2's table, a protocol with
 no text of its own: the statements of `Linger/App/CoreSpec/Screen.lean` and

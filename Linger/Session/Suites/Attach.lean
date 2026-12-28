@@ -1800,8 +1800,9 @@ private def floods (e : Env) (name : String) (file : String → String) (mark re
   return (← e.cli #["start", name, "/bin/sh", "-c", flooding file mark reads]).1 == 0
 
 /-- Let the flood of the session `name` begin (`flooding`) and wait for it to write as many runs as
-hold twice what a session's worker keeps for a client that falls behind (`stallRuns`, `outbufCap`),
-so that an attach whose terminal a check reads nothing of holds all it holds: whether it did. -/
+hold twice the most a session's worker keeps for a client that falls behind (`stallRuns`,
+`outbufCap`), so that an attach whose terminal a check reads nothing of holds all it holds: whether
+it did. -/
 private def stalls (name : String) (file : String → String) : IO Bool := do
   discard <| (IO.FS.removeFile (file "hold")).toBaseIO
   await s!"the program of {name} to write more than a client that falls behind is kept" do

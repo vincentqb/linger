@@ -292,7 +292,7 @@ pty, the signal pipe, the locks and every connection, open at the numbers the ha
 (`Handoff.load`), with what the old image still owed the program and each connection. The
 handoff is read and removed, and the connection that asked hears `done`. Each connection's outbox
 owes its debt whole, its client shown output when the session holds it attached, and no
-connection is cut, whatever it owes: the first pump's end marks it, as every pump's end does.
+connection is cut, whatever it owes: the first round's end marks it, as every round's end does.
 Once the handoff loads, a failure before the daemon serves the listener closes it
 (`Os.Shell.holdThen`).
 

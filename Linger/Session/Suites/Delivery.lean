@@ -52,16 +52,19 @@ structure Received where
   and whether it says the last save failed and whether it says the one that runs is late. -/
   saving : List (Nat × Bool × Bool) := []
 
-/-- Decode the real wire stream, recording exit's position among output bytes. -/
-def receive (peer : UInt32) (r : Received) : IO Received := do
+/-- Decode the real wire stream, recording exit's position among output bytes: all that the peer's
+socket holds, or at most `most` bytes of it, as a client that reads slowly takes them. -/
+def receive (peer : UInt32) (r : Received) (most : Option Nat := none) : IO Received := do
   let mut r := r
-  while !r.eof do
-    match ← read peer 65536 with
+  let mut left := most
+  while !r.eof && left != some 0 do
+    match ← read peer (USize.ofNat (min 65536 (left.getD 65536))) with
     | none =>
       r := { r with eof := true }
     | some chunk =>
       if chunk.isEmpty then
         break
+      left := left.map (· - chunk.size)
       let (decoder, msgs) := r.decoder.feed chunk.toList
       r := { r with decoder }
       for msg in msgs do
@@ -91,6 +94,14 @@ def receive (peer : UInt32) (r : Received) : IO Received := do
           r := { r with bounded := false }
   return r
 
+/-- What came for the client at `fd` since `got`, a connection its daemon reset read as one that
+ended. -/
+private def taken (fd : UInt32) (got : Received) : IO Received := do
+  try
+    receive fd got
+  catch _ =>
+    pure { got with eof := true }
+
 /-- Fill the actual kernel send buffer without reading the peer. No sleep-based
 assumption about socket buffer sizes; writable readiness decides when to stop. -/
 def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
@@ -100,7 +111,7 @@ def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
     let ready ← poll #[fd] #[POLLOUT] 0
     if ready[0]! &&& POLLOUT == 0 then
       break
-    match ← flushConn rt.paint rt.standing c with
+    match ← flushConn rt.paint (← monotonicMs) rt.standing c with
     | none =>
       rt ← rt.closeConn fd
       break
@@ -154,6 +165,71 @@ def collect (rt : Rt Session.impl) (peer : UInt32) (size : Nat) (wantEof : Bool 
   unless came do
     hung s!"{size} bytes{if wantEof then " and their end" else ""} to reach the peer"
   return (rt, r)
+
+/-- One round of the worker's loop as the daemon runs it (`Daemon.run`), its poll sleeping `limitMs`
+at most, with the events it stepped: a round that heard nothing, with no tick of the session due,
+steps nothing, and its end writes what its clients are owed (`settle`). -/
+private def loopEvents (rt : Rt Session.impl) (limitMs : Nat) : IO (Rt Session.impl × List Event) :=
+  do
+  let (rt, heard) ← pollRound rt (some limitMs)
+  let now ← monotonicMs
+  if heard.isEmpty && (Session.impl.wake rt.st).all (now < ·) then
+    return (← settle rt, [])
+  else
+    let events := heard ++ [.tick now]
+    return (← turn rt events, events)
+
+/-- The worker after one round of its loop as the daemon runs it (`loopEvents`). -/
+private def loopRound (rt : Rt Session.impl) (limitMs : Nat) : IO (Rt Session.impl) :=
+  return (← loopEvents rt limitMs).1
+
+/-- How long a round of the worker's loop that waits for a client may sleep, in milliseconds. -/
+private def restRoundMs : Nat := 100
+
+/-- The worker `rt` after the rounds of its loop in which its client, at `peer`, read all that came
+as it came, after `got`, until `enough` said that it had read what the check waits for, `what`, or
+its connection ended, under the hang guard; and what the client had read then. -/
+private def readsOn (rt : Rt Session.impl) (peer : UInt32) (got : Received) (what : String)
+    (enough : Received → IO Bool) : IO (Rt Session.impl × Received) := do
+  let mut rt := rt
+  let mut got := got
+  let mut over := false
+  let deadline := (← IO.monoMsNow) + hangMs
+  while !over && (← IO.monoMsNow) < deadline do
+    -- a cut with bytes unread resets the connection, which ends it as the end of file does
+    got ← taken peer got
+    over := (← enough got) || got.eof
+    unless over do
+      rt ← loopRound rt restRoundMs
+  unless over do
+    hung what
+  return (rt, got)
+
+/-- A look whether a client's terminal, 80 columns by 24 rows, shows what the session's terminal
+`vt` shows, of what the client read so far: each look writes the terminal what came since the last,
+so that a client looked at as it reads costs what writing it once does. -/
+private def showsScreen (vt : Vt.Vt) : IO (Received → IO Bool) := do
+  let screen := Render.screenText vt
+  let client ← IO.mkRef (Vt.Vt.init 80 24, 0)
+  return fun got => do
+    client.modify fun (v, fed) =>
+        (v.feed (got.bytes.extract fed got.bytes.size).toList, got.bytes.size)
+    return Render.screenText (← client.get).1 == screen
+
+/-- What the worker `rt` owes its client `fd`, in bytes (`Outbox.owed`). -/
+private def owes (rt : Rt Session.impl) (fd : UInt32) : Nat :=
+  (rt.conn? fd).elim 0 fun c => Session.Outbox.owed Session.outbox c.box
+
+/-- Whether the worker `rt` is to draw its client `fd` anew: the client's outbox holds a restart. -/
+private def redraws (rt : Rt Session.impl) (fd : UInt32) : Bool :=
+  (rt.conn? fd).any fun c => (Session.outbox.held c.box).any (·.restarts)
+
+/-- Whether the worker `rt` still serves its client `fd`, whose peer read `got`: the client was
+neither cut nor told of an ending or an error, and every frame it read was whole and bounded. -/
+private def serves (rt : Rt Session.impl) (fd : UInt32) (got : Received) : Bool :=
+  (rt.conn? fd).any (!·.closing) && !got.eof && got.endings.isEmpty && got.errors.isEmpty &&
+    !got.decoder.errored &&
+    got.bounded
 
 /-- Run `f` over a worker of a session of one connection, over a socket pair: the client's end,
 `peer`, and the daemon's, `fd`. The cleanup closes the daemon's ends the runtime's record of its
@@ -322,21 +398,25 @@ def duplicateEffect (dir : String) : IO Unit := do
           "delivery/repeat/second-replay-follows"
 
 /-- A queued reply may precede the attach message; its short-write remainder
-must precede the captured replay, just as later PTY output must follow it. -/
+must precede the captured replay, just as later PTY output must follow it. The replies end with the
+first the socket cuts short, so that the client is owed less, as it attaches, than one is drawn anew
+for, however long it takes to read it (`Outbox.limits`). -/
 def prefixOrder (dir : String) : IO Unit := do
   let vt := Terminal.Vt.Vt.init 20 5
   withPair dir "prefix" vt fun rt peer fd => do
       let mut rt := rt
-      let preceding := ByteArray.mk (Array.replicate (8 * Session.outputChunk) 0x41)
-      for _ in [:8] do
+      let mut preceding := ByteArray.empty
+      while !(rt.conn? fd).any (·.pending) && preceding.size < outbufCap do
         let (rt', events) ←
           runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x41)))
         rt ← turn rt' events
+        preceding := preceding ++ ByteArray.mk (Array.replicate Session.outputChunk 0x41)
+      let short := (rt.conn? fd).any (·.pending)
       rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       rt ← turn rt [.ptyOut [0x5A]]
       let expected := preceding ++ ByteArray.mk (Render.synced vt).toArray ++ "Z".toUTF8
       let (_, got) ← collect rt peer expected.size
-      expect (got.bytes == expected && !got.eof && !got.decoder.errored)
+      expect (short && got.bytes == expected && !got.eof && !got.decoder.errored)
           "delivery/prefix/queued-reply-replay-live"
 
 /-- A title the door cuts between glyphs to `Vt.Ref.titleCap` bytes, with four-byte characters and
@@ -359,26 +439,32 @@ def titleChunks (dir : String) : IO Unit := do
           else "delivery/title: the fixture's loaded title lacks '\\n' or a four-byte character")
 
 /-- A repaint weighs nothing against the cap, and live output past it restarts a client that does
-not read rather than cutting it: at the end of every pump, its outbox owes at most `outbufCap`
-and the one output frame of the pump, and once it passed the cap it holds a restart, which drops
-the output after it. Check what it owes after every pump, through the restart. -/
+not read rather than cutting it: at the end of every round, its outbox owes at most `outbufCap`
+and the one output frame of the round, and once it passed the cap it holds a restart, which drops
+the output after it. Check what it owes after every round, through the restart, which only the cap
+gives it before what it owes is `Outbox.limits.staleMs` old: a play that takes longer than that to
+pass the cap checks nothing of it, and is played again (`inTime`). -/
 def liveBound (dir : String) : IO Unit := do
   let some vt := Linger.Session.Tests.Delivery.acceptedScreen false
     | throw (IO.userError "large delivery fixture was refused")
-  withPair dir "bound" vt fun rt _peer fd => do
-      let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
-      rt ← stall rt fd
-      let chunk := List.replicate Session.outputChunk 0x42
-      let frame := (Session.wire.encode (.output chunk)).length
-      let mut bounded := true
-      let mut restarted := false
-      for _ in [:outbufCap / Session.outputChunk + 2] do
-        let some c := rt.conn? fd | break
-        bounded := bounded && Session.Outbox.owed Session.outbox c.box ≤ outbufCap + frame
-        restarted := restarted || (Session.outbox.held c.box).any (·.restarts)
-        let (rt', feedback) ← runEffect rt (.send fd.toNat (.output chunk))
-        rt ← turn rt' feedback
-      expect (bounded && restarted && (rt.conn? fd).isSome) "delivery/bound/live-restarts"
+  let chunk := List.replicate Session.outputChunk 0x42
+  let frame := (Session.wire.encode (.output chunk)).length
+  inTime fun play tell =>
+      withPair dir s!"bound-{play}" vt fun rt _peer fd => do
+        let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+        rt ← stall rt fd
+        let began ← monotonicMs
+        let mut bounded := true
+        let mut restarted : Option Nat := none
+        for _ in [:outbufCap / Session.outputChunk + 2] do
+          bounded := bounded && owes rt fd ≤ outbufCap + frame
+          if restarted.isNone && redraws rt fd then
+            restarted := some ((← monotonicMs) - began)
+          let (rt', feedback) ← runEffect rt (.send fd.toNat (.output chunk))
+          rt ← turn rt' feedback
+        tell (restarted.all (· < Session.Outbox.limits.staleMs))
+            (bounded && restarted.isSome && (rt.conn? fd).isSome)
+            (expect · "delivery/bound/live-restarts")
 
 /-- The lines `stall`'s program prints, each of 63 `x`s and a newline: 6 MiB of them, half as
 much again as a client's cap, `outbufCap`. -/
@@ -434,44 +520,26 @@ private def stallRounds (rt : Rt Session.impl) (peer fd master : UInt32) (trigge
     hung "the daemon to read the stall's last line"
   let kept := (rt.conn? fd).any (!·.closing)
   -- the client reads again, until it shows what the session shows
-  let mut got : Received := {}
-  let mut client := Vt.Vt.init 80 24
-  let mut same := false
-  let readBy := (← IO.monoMsNow) + hangMs
-  while !got.eof && !same && (← IO.monoMsNow) < readBy do
-    let fed := got.bytes.size
-    -- a cut with bytes unread resets the connection, which ends it as the end of file does
-    got ←
-      try
-        receive peer got
-      catch _ =>
-        pure { got with eof := true }
-    client := client.feed (got.bytes.extract fed got.bytes.size).toList
-    same := marked rt.st.vt && Render.screenText client == Render.screenText rt.st.vt
-    if !same && !got.eof then
-      rt ← oneRound rt
-  unless same || got.eof do
-    hung "the stalled client to show the session's screen"
+  let shows ← showsScreen rt.st.vt
+  let (rt', got) ← readsOn rt peer {} "the stalled client to show the session's screen" shows
+  rt := rt'
+  let same := marked rt.st.vt && (← shows got)
   IO.println
       s!"delivery/stall: the program printed {total} bytes, at most {largest} in one round; \
       the client read {got.bytes.size} bytes of output and {got.missed.length} notices of \
       output dropped"
   expect (total > outbufCap) s!"delivery/stall/past-cap ({total} bytes)"
-  expect
-      (kept && (rt.conn? fd).any (!·.closing) && !got.eof && got.endings.isEmpty &&
-        got.errors.isEmpty)
-      "delivery/stall/still-attached"
+  expect (kept && serves rt fd got) "delivery/stall/still-attached"
   expect same "delivery/stall/current-screen"
-  expect
-      (!got.missed.isEmpty && !got.decoder.errored && got.bounded &&
-        got.saving == [((Render.synced boot).length, false, false)])
+  expect (!got.missed.isEmpty && got.saving == [((Render.synced boot).length, false, false)])
       "delivery/stall/told-dropped"
 
 /-- A client that stops reading while its session's program prints far past its cap, `outbufCap`, is
 never cut: once it reads again it is still attached and shows the session's screen, its daemon
-having dropped the output it owed it past its cap, said so (`Wire.Msg.missed`) and repainted the
-session as it then stood. It was told the session's saves once, as it attached, after the repaint of
-the screen it attached to, and not again at the restart, which changes none of them (`saves_shown`).
+having dropped output it owed it, as its cap or the age of that output had it (`Outbox.limits`),
+said so (`Wire.Msg.missed`) and repainted the session as it then stood. It was told the session's
+saves once, as it attached, after the repaint of the screen it attached to, and not again at the
+restart, which changes none of them (`saves_shown`).
 The program, `floodProbe`, prints under a real terminal, which the check reads as the session's
 holder does (`readAs`), and the rounds, driven by hand, report the most output one round took, which
 is the most a client is owed past its cap between two of its daemon's looks at it. -/
@@ -492,6 +560,176 @@ def stallFlood (dir : String) : IO Unit := do
         discard (reapNohang pid)
         close master
 
+/-- The `n`th `Session.outputChunk` bytes a program prints in the checks of a client a second
+behind: numbered lines of 64 bytes, no two alike, each a row of an 80-column screen. -/
+private def numbered (n : Nat) : List UInt8 :=
+  let lines := Session.outputChunk / 64
+  (List.range lines).flatMap fun i =>
+    let number := toString (n * lines + i)
+    (number.pushn 'x' (62 - number.length) ++ "\r\n").toUTF8.toList
+
+/-- The worker `rt` once its client `fd` attached, with no size of its own, and read at `peer` the
+repaint it is shown; and what it read. -/
+private def attached (rt : Rt Session.impl) (peer fd : UInt32) : IO (Rt Session.impl × Received) :=
+  do
+  let repaint := Render.synced rt.st.vt
+  collect (← deliver rt fd (Wire.encode (.attach .readOnly 0 0))) peer repaint.length
+
+/-- The worker `rt` once its session's program printed for as long as its client `fd`, which reads
+none of it, is owed at most `most` bytes and is not to be drawn anew: the chunks `numbered` gives, a
+round each; and how many. -/
+private def printsPast (rt : Rt Session.impl) (fd : UInt32) (most : Nat) :
+    IO (Rt Session.impl × Nat) := do
+  let mut rt := rt
+  let mut printed := 0
+  while owes rt fd ≤ most && !redraws rt fd && printed * Session.outputChunk ≤ outbufCap do
+    rt ← turn rt [.ptyOut (numbered printed)]
+    printed := printed + 1
+  return (rt, printed)
+
+/-- Whether a client that read `got`, `boot` bytes of it before its session's program printed
+`printed` chunks (`numbered`), was told once that it missed output, and exactly how much: of the
+lines the program printed, those it was sent before it was told, and those it was told entered the
+history since. -/
+private def toldMissed (got : Received) (boot printed : Nat) : Bool :=
+  match got.missed with
+  | [(since, entered, _)] => since - boot + 64 * entered == printed * Session.outputChunk
+  | _ => false
+
+/-- A client that takes nothing is drawn anew once some of what it is owed is a second old, and no
+sooner, though that is far less than its cap: its program prints until it is owed twice what a
+client is drawn anew for (`Outbox.limits.redraw`), and goes quiet; the worker's rounds, which then
+step nothing, leave it a restart `Outbox.limits.staleMs` after that began at the soonest. Once it
+reads again it is told once that it missed output, and how much (`toldMissed`), shows the session's
+screen and stays attached. -/
+def staleClient (dir : String) : IO Unit :=
+  withPair dir "stale" (Vt.Vt.init 80 24) fun rt peer fd => do
+    let (rt, got) ← attached rt peer fd
+    let boot := got.bytes.size
+    let began ← monotonicMs
+    let (behind, printed) ← printsPast rt fd (2 * Session.Outbox.limits.redraw)
+    let mut rt := behind
+    let deadline := began + hangMs
+    while !redraws rt fd && (← monotonicMs) < deadline do
+      rt ← loopRound rt restRoundMs
+    let took := (← monotonicMs) - began
+    unless redraws rt fd do
+      hung "the client that takes nothing to be left a restart"
+    expect
+        (redraws rt fd && printed * Session.outputChunk < outbufCap &&
+          Session.Outbox.limits.staleMs ≤ took)
+        s!"delivery/stale/in-time ({printed * Session.outputChunk} bytes printed, a restart after \
+          {took} ms)"
+    let shows ← showsScreen rt.st.vt
+    let (current, got) ←
+      readsOn rt peer got "the client drawn anew to show the session's screen" fun got => do
+          return (← shows got) && !got.missed.isEmpty
+    expect ((← shows got) && toldMissed got boot printed && serves current fd got)
+        s!"delivery/stale/drawn-anew ({got.bytes.size - boot} bytes read)"
+
+/-- A client that stops reading for less than a second is sent every byte once it reads again, owed
+as much as the one `staleClient` sees drawn anew, and is not drawn anew. A host under load may take
+that second by itself, which says nothing of the client: it is then played again (`inTime`). -/
+def briefStop (dir : String) : IO Unit :=
+  inTime fun play tell =>
+    withPair dir s!"brief-{play}" (Vt.Vt.init 80 24) fun rt peer fd => do
+      let (rt, got) ← attached rt peer fd
+      let began ← monotonicMs
+      let (rt, printed) ← printsPast rt fd (2 * Session.Outbox.limits.redraw)
+      let fell := 2 * Session.Outbox.limits.redraw < owes rt fd
+      let expected := got.bytes ++ ByteArray.mk ((List.range printed).flatMap numbered).toArray
+      let (rt, got) ←
+        readsOn rt peer got "the client that stopped for a moment to read every byte" fun got =>
+            return got.bytes.size ≥ expected.size || !got.missed.isEmpty
+      let took := (← monotonicMs) - began
+      let soon := took < Session.Outbox.limits.staleMs
+      tell soon (!soon || fell && got.bytes == expected && got.missed.isEmpty && serves rt fd got)
+          (expect ·
+            s!"delivery/brief/every-byte ({printed * Session.outputChunk} bytes in {took} ms)")
+
+/-- A client owed no more than one is drawn anew for (`Outbox.limits.redraw`) is owed it however old
+it is: its program prints until one chunk more would pass that, the client reads nothing for longer
+than `Outbox.limits.staleMs`, and is sent every byte once it reads again. -/
+def smallDebt (dir : String) : IO Unit :=
+  withPair dir "small" (Vt.Vt.init 80 24) fun rt peer fd => do
+    let (rt, got) ← attached rt peer fd
+    let frame := (Session.wire.encode (.output (numbered 0))).length
+    let (behind, printed) ← printsPast rt fd (Session.Outbox.limits.redraw - frame)
+    let mut rt := behind
+    let owed := owes rt fd
+    -- kept, a claim about time: that no age draws the client anew, which only time passing shows
+    let stale := (← monotonicMs) + Session.Outbox.limits.staleMs
+    while (← monotonicMs) < stale do
+      rt ← loopRound rt restRoundMs
+    rt ← loopRound rt 0
+    let kept := owed ≤ Session.Outbox.limits.redraw && 0 < owes rt fd && !redraws rt fd
+    let expected := got.bytes ++ ByteArray.mk ((List.range printed).flatMap numbered).toArray
+    let (current, got) ←
+      readsOn rt peer got "the client owed little to read every byte" fun got =>
+          return got.bytes.size ≥ expected.size || !got.missed.isEmpty
+    expect (kept && got.bytes == expected && got.missed.isEmpty && serves current fd got)
+        s!"delivery/small/every-byte ({owed} bytes owed for a second)"
+
+/-- How many bytes a millisecond the client of `slowClient` reads: half a megabyte a second. -/
+private def slowPace : Nat := 512
+
+/-- How many chunks (`numbered`) the program of `slowClient` prints: 2 MiB, which take its client
+four seconds. -/
+private def slowChunks : Nat := 8 * Session.Outbox.limits.redraw / Session.outputChunk
+
+/-- A client that reads slowly and never stops, of a program that printed 2 MiB and went quiet, is
+drawn anew in a round that only writes: with no output of the program left to step, what wakes the
+worker is the client's socket, which takes more as the client reads (`slowPace`), and such a round,
+which steps nothing, leaves the client the restart. It is told once that it missed output, and how
+much (`toldMissed`), shows the session's screen having read less than the program printed, and stays
+attached. A host under load may take a second to print, whose rounds then leave the restart: the
+check is then played again (`inTime`). -/
+def slowClient (dir : String) : IO Unit :=
+  inTime fun play tell =>
+    withPair dir s!"slow-client-{play}" (Vt.Vt.init 80 24) fun rt peer fd => do
+      -- the session's first save is over before, so that no round after the program's last steps a
+      -- tick or that save's end
+      let (rt, saved) ←
+        collectSave (← turn rt [.ptyOut "before\r\n".toUTF8.toList, .tick (← monotonicMs)]) true
+      let (rt', got') ← attached (← turn rt saved) peer fd
+      let mut rt := rt'
+      let mut got := got'
+      let boot := got.bytes.size
+      let printed := slowChunks * Session.outputChunk
+      let began ← monotonicMs
+      let reads (got : Received) : IO Received := do
+        let due := boot + ((← monotonicMs) - began) * slowPace
+        receive peer got (some (due - got.bytes.size))
+      for n in [:slowChunks] do
+        rt ← turn rt [.ptyOut (numbered n)]
+        got ← reads got
+      let soon := (← monotonicMs) - began < Session.Outbox.limits.staleMs
+      -- the program is quiet: the worker's poll wakes for the client's socket alone
+      let shows ← showsScreen rt.st.vt
+      let mut stepped : Option Nat := none
+      let mut same := false
+      let deadline := (← monotonicMs) + hangMs
+      while
+        !same && !got.eof && (!got.missed.isEmpty || got.bytes.size < boot + printed) &&
+          (← monotonicMs) < deadline do
+        let asks := if (rt.conn? fd).any (·.ready rt.standing) then POLLOUT else 0
+        if (← poll #[fd] #[asks] 10)[0]! != 0 then
+          let (next, events) ← loopEvents rt 0
+          if stepped.isNone && redraws next fd then
+            stepped := some events.length
+          rt := next
+        got ← reads got
+        same := (← shows got) && !got.missed.isEmpty
+      let read := got.bytes.size - boot
+      let took := (← monotonicMs) - began
+      tell soon
+          (!soon ||
+            stepped == some 0 && same && toldMissed got boot slowChunks && read < printed &&
+              serves rt fd got)
+          (expect ·
+            s!"delivery/slow-client/drawn-anew ({read} bytes read of {printed} printed, in {took} \
+              ms)")
+
 /-- The start of a string a program writes that passes through to its clients, a graphics
 command's, which the session's scanner then passes (`Output.passes`) until `stringEnd`. -/
 private def stringStart : List UInt8 := "\x1b_Gabc".toUTF8.toList
@@ -502,22 +740,6 @@ private def stringEnd : List UInt8 := "\x1b\\".toUTF8.toList
 /-- What a program prints once it ended its string, on a row of its own. -/
 private def stringMark : String := "after-the-string"
 
-/-- One round of the worker's loop as the daemon runs it (`Daemon.run`), its poll sleeping `limitMs`
-at most, with the events it heard: a round that heard nothing, with no tick of the session due,
-steps nothing, and its end writes what its clients are owed (`settle`). -/
-private def loopEvents (rt : Rt Session.impl) (limitMs : Nat) : IO (Rt Session.impl × List Event) :=
-  do
-  let (rt, events) ← pollRound rt (some limitMs)
-  let now ← monotonicMs
-  if events.isEmpty && (Session.impl.wake rt.st).all (now < ·) then
-    return (← settle rt, events)
-  else
-    return (← turn rt (events ++ [.tick now]), events)
-
-/-- The worker after one round of its loop as the daemon runs it (`loopEvents`). -/
-private def loopRound (rt : Rt Session.impl) (limitMs : Nat) : IO (Rt Session.impl) :=
-  return (← loopEvents rt limitMs).1
-
 /-- How many chunks of output, each of `Session.outputChunk` bytes, a client that falls behind is
 sent while it reads nothing: half as much again as its cap, `outbufCap`, of which its socket takes
 little. -/
@@ -527,7 +749,7 @@ private def behindChunks : Nat := 3 * outbufCap / (2 * Session.outputChunk)
 session's, the program began a string that passes through (`stringStart`), and the client was left
 a restart: when `resized`, as a client that sizes the session attached at another size, which the
 check plants in the session only, and else as the output it was sent (`behindChunks`), which it does
-not read, passed its cap. -/
+not read, passed its cap or was a second old before that (`Outbox.limits`). -/
 private def restartIn (rt : Rt Session.impl) (fd : UInt32) (resized : Bool) :
     IO (Rt Session.impl) := do
   let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
@@ -565,9 +787,6 @@ private def readUp (rt : Rt Session.impl) (peer fd : UInt32) : IO (Rt Session.im
 /-- How long the checks of a restart that waits watch the worker's rounds, in milliseconds. -/
 private def restMs : Nat := 600
 
-/-- How long each of those rounds may sleep, in milliseconds. -/
-private def restRoundMs : Nat := 100
-
 /-- The most rounds the worker makes in `restMs` while the restart waits: five times what its
 sleeps come to, `restMs / restRoundMs`, which leaves room for the rounds a save's end or a tick
 wakes. A loop that asks the client's socket whether it takes bytes makes thousands. -/
@@ -576,9 +795,9 @@ private def restRounds : Nat := 30
 /-- A client that is owed only a restart that waits for the end of a string costs its daemon no
 round: the worker asks its socket for nothing, so its loop sleeps until an event or a deadline,
 though the socket would take bytes, since a write gets the outbox nowhere while the session passes
-the string (`Outbox.ready`, `outbox_exact`). The restart is the one a client that falls more than
-`outbufCap` behind is left, or, when `resized`, the one a client that follows the session's size is
-left as that size changes. Once the string ends, the round that steps its end writes the restart:
+the string (`Outbox.ready`, `outbox_exact`). The restart is the one a client that falls behind is
+left (`Outbox.limits`), or, when `resized`, the one a client that follows the session's size is left
+as that size changes. Once the string ends, the round that steps its end writes the restart:
 the client is told once that it missed output, then the size, and is repainted the session's
 terminal as it then stands, where what the program printed after the string shows. -/
 def waitingRestart (dir : String) (resized : Bool) : IO Unit := do
@@ -865,6 +1084,11 @@ def closingBound (dir : String) : IO Unit := do
         for peer in ← peers.get do
           close peer
 
+/-- How many chunks `childProbe` prints, each of `Session.outputChunk` bytes: more than a socket
+holds, and once it holds some of them no more than a client is owed whatever their age
+(`Outbox.limits.redraw`), so that one that reads none of them is still sent them all. -/
+private def tailChunks : Nat := Session.Outbox.limits.redraw / Session.outputChunk
+
 /-- Child under the daemon's real PTY. File handshake lets the parent stop
 reading the socket before output starts; no guessed scheduling delay. The parent writes the
 trigger once its own wait for the repaint, under the hang guard, has ended, which began after this
@@ -874,7 +1098,7 @@ def childProbe (trigger : String) : IO UInt32 := do
   if !(← waitFor outlastMs (System.FilePath.pathExists trigger)) then
     return 2
   let stdout ← IO.getStdout
-  for _ in [:16] do
+  for _ in [:tailChunks] do
     stdout.write (ByteArray.mk (Array.replicate Session.outputChunk (0x51 : UInt8)))
   stdout.flush
   return 7
@@ -899,9 +1123,9 @@ def floodProbe (trigger stop : String) : IO UInt32 := do
 
 /-- An attached client of a real session that reads nothing as its program prints and ends gets the
 program's output whole once it reads, then its exit status, then its end of file, and the session's
-daemon then ends: the program, `childProbe`, prints what fits the client's cap but exceeds the
-socket's buffer once `go` exists, and the session's end record says how it ended while the client
-reads no byte. -/
+daemon then ends: the program, `childProbe`, prints more than the socket holds once `go` exists, but
+no more than its daemon owes a client however long it reads nothing (`tailChunks`), and the
+session's end record says how it ended while the client reads no byte. -/
 private def serveTail (e : Env) : IO Unit := do
   let e ← e.apart "serve"
   let go := s!"{e.dir}/go"
@@ -926,8 +1150,8 @@ private def serveTail (e : Env) : IO Unit := do
       if !got.eof then
         hung "the served session's initial repaint"
       throw (IO.userError "the served session did not finish its attach")
-    -- The child's output fits the cap, but exceeds the kernel send buffer. Wait for the daemon to
-    -- hear its end while the client reads no bytes.
+    -- The child's output exceeds the kernel send buffer, but its daemon owes it however old it is.
+    -- Wait for the daemon to hear its end while the client reads no bytes.
     IO.FS.writeFile go ""
     let ended : IO Bool := do
       let .ok record ← (IO.FS.readBinFile s!"{e.dir}/tail.end").toBaseIO | return false
@@ -941,7 +1165,8 @@ private def serveTail (e : Env) : IO Unit := do
         IO.sleep 1
     unless got.eof do
       hung "the served session's stream to end"
-    let expected := repaint ++ ByteArray.mk (Array.replicate (16 * Session.outputChunk) 0x51)
+    let expected :=
+      repaint ++ ByteArray.mk (Array.replicate (tailChunks * Session.outputChunk) 0x51)
     expect (got.bytes == expected) "delivery/serve/exact-tail"
     expect
         (got.exits == [(expected.size, 7)] && got.eof && !got.decoder.errored &&
@@ -958,14 +1183,6 @@ private def serveTail (e : Env) : IO Unit := do
     if let some fd := ← peer.get then
       close fd
     e.killAll #["tail"]
-
-/-- What came for the client at `fd` since `got`, a connection its daemon reset read as one that
-ended. -/
-private def taken (fd : UInt32) (got : Received) : IO Received := do
-  try
-    receive fd got
-  catch _ =>
-    pure { got with eof := true }
 
 /-- A client of the session `name` over a connection of its own, which `peers` keeps for the
 check's cleanup: it attaches in `mode` at `cols` by `rows` and reads until it is told the session's
@@ -1997,11 +2214,12 @@ def signalAfter (dir : String) : IO Unit := do
   expect (status == some 0) "delivery/signal-after/pipe-only"
 
 /-- The checks of the delivery suite that wait out a grace, a slow reader, an ending, naps, a
-holder's patience or a window of a worker's CPU time, which run beside the rest (`together`): each
-runs its own daemon at a socket of its own. -/
+holder's patience, a client's second behind or a window of a worker's CPU time, which run beside the
+rest (`together`): each runs its own daemon at a socket of its own. -/
 private def waiting : List String :=
   ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "failed-workers", "failed-nap",
-    "stalled-workers", "behind", "serve", "closing-restart", "behind-string", "resized-string"]
+    "stalled-workers", "behind", "serve", "closing-restart", "behind-string", "resized-string",
+    "stale", "small", "slow-client"]
 
 /-- The delivery suite, or only the check named `only`. -/
 def run (only : Option String := none) : IO UInt32 := do
@@ -2010,7 +2228,8 @@ def run (only : Option String := none) : IO UInt32 := do
             ("exit", exitTail), ("snapshot", snapshotOrder), ("pending-wrap", pendingWrap),
             ("repeat", repeatedAttach), ("duplicate", duplicateEffect), ("prefix", prefixOrder),
             ("title", titleChunks), ("live-bound", liveBound), ("stall", stallFlood),
-            ("behind-restart", fun dir => waitingRestart dir false),
+            ("stale", staleClient), ("brief", briefStop), ("small", smallDebt),
+            ("slow-client", slowClient), ("behind-restart", fun dir => waitingRestart dir false),
             ("resized-restart", fun dir => waitingRestart dir true),
             ("closing-restart", closingRestart), ("hung-up-unread", hungUpUnread),
             ("info-flood", infoFlood), ("close-grace", fun dir => closeGrace dir false),

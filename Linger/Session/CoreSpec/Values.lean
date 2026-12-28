@@ -493,7 +493,7 @@ refuses the other's attach; level 4 also says when a signal stopped the daemon, 
 session (`Msg.saved`, tag 19), where an older client would hear only that its connection was
 lost; levels 5 and 6 also said how many typed bytes the daemon dropped (tag 22) and carried key
 events (tag 23), as long as what a person types went over this wire; level 7
-never cuts a client that falls behind: it drops the output it would owe past its cap, repaints the
+never cuts a client that falls behind: it drops the output it has not written, repaints the
 session's terminal as it then stands, and tells the client first how many rows entered the
 history meanwhile and how many of them the repaint holds (`Msg.missed`, tag 24), and it refuses a
 capture from an attached connection, whose output frames are then the session's alone; level 8
