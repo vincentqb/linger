@@ -141,7 +141,7 @@ abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 
 /-- At the attach open, a size as a notification is handed to its session once. -/
 theorem relays_once :
     (step (reach State.init step attachRun) (sizingNote (.integer 2) 1 1)).2 =
-      [.forward (.integer 2) none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
+      [.forward (.integer 2) none [.size (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
   rw [reach_stream]
   exact
     congrArg Prod.snd
@@ -284,8 +284,8 @@ theorem SubscriptionsExact.rejects_relaysTwice :
   obtain ⟨nodup, -⟩ := counted
   have effects :
     (twice relayedAlone step (reach State.init step attachRun) (sizingNote (.integer 2) 1 1)).2 =
-      [.forward (.integer 2) none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32],
-        .forward (.integer 2) none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
+      [.forward (.integer 2) none [.size (1 : Nat).toUInt32 (1 : Nat).toUInt32],
+        .forward (.integer 2) none [.size (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
     rw [twice_snd relayedAlone _ _ relays_once]
     rfl
   rw [effects] at nodup

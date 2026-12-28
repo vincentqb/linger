@@ -1464,10 +1464,10 @@ inductive Effect where
   |
   perform (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
     (client : String)
-  /-- Hand these messages, in order, to the session of the attach or the table with this id, for the
-  control with the id `asker`, each of which the session answers (`Event.replied`), or for a
-  control with no id, which nothing answers. -/
-  | forward (id : Id) (asker : Option Id) (messages : List Session.Wire.Msg)
+  /-- Hand the session of the attach or the table with this id each of these, in order, for the
+  control with the id `asker`, each of which is answered (`Event.replied`), or for a control with no
+  id, which nothing answers. -/
+  | forward (id : Id) (asker : Option Id) (handed : List Handed)
   /-- Write the response to the control with this id, which its session's answers gave. -/
   | reply (id : Id) (answer : Except ExactJSON.RPC.Error Value)
 
@@ -1755,7 +1755,7 @@ its handshake; until it is ready it writes nothing but responses whose only resu
 notification of its own, after `initialize` was answered; `initialize`'s result goes only to
 `initialize`, a request of its own, with the version the client asked for, one it speaks; it
 answers or performs every request of its own; each notification names a subscription open, of its
-kind, but `serve/pending`, which only its clock's tick writes (`Event.ticked`); it hands messages
+kind, but `serve/pending`, which only its clock's tick writes (`Event.ticked`); it hands anything
 only to the session of an attach or a table open and writable, so that a read-only one types
 nothing; the sessions table opens only by its `sessions/subscribe`, a request of its own, which
 opens it in a ready connection that holds no subscription and no watch under its id, and a watch
@@ -1805,8 +1805,8 @@ def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ �
                     ∃ readOnly version told latest pending link,
                       watching s id = some (.table readOnly version told latest pending link))) ∧
     (∀ e ∈ (step s ev).2,
-      ∀ id asker messages,
-        e = .forward id asker messages →
+      ∀ id asker handed,
+        e = .forward id asker handed →
           (∃ pending link, watching s id = some (.stream false pending link)) ∨
             ∃ version told latest pending link,
               watching s id = some (.table false version told latest pending link)) ∧
@@ -1898,12 +1898,10 @@ def notBase64 : String := "data is no base64"
 
 /-- Why `serve` refuses `session/keys` of an event it does not read: a key's name, or a mouse
 event's action or button, that names none, or a mouse event that carries one of its position's
-pixels alone (`Stroke.event?`), or an event other than a paste that a message cannot carry alone
-(`Wire.weight`). -/
+pixels alone (`Stroke.event?`). -/
 @[expose]
 def unreadStroke : String :=
-  "each event names a key, or a mouse event's action and button, with both of its pixels or \
-    neither, and each but a paste fits a message"
+  "each event names a key, or a mouse event's action and button, with both of its pixels or neither"
 
 /-- Why `serve` refuses `session/keys` for a host's session of an event whose line to the host
 would take more than the host's `lineCap` bytes (`Link.fits`). -/
@@ -2423,17 +2421,10 @@ notification, alone on its line. -/
 def keyingNote (key : Id) (events : List Stroke) : Event :=
   .received (.ok (notification "session/keys" (Strokes.json { events, subscription := key })))
 
-/-- **The events key events name**, when each names one (`Stroke.event?`) that is a paste or fits
-a message alone (`Wire.weight`); none when one does not. -/
+/-- **The events key events name**, when each names one (`Stroke.event?`); none when one does
+not. -/
 @[expose]
-def Stroke.events? (strokes : List Stroke) : Option (List Input.Event) :=
-  (strokes.mapM Stroke.event?).bind fun events =>
-    if
-        events.all fun
-          | .paste _ => true
-          | e => decide (Session.Wire.weight e ≤ Session.Wire.maxPayload) then
-      some events
-    else none
+def Stroke.events? (strokes : List Stroke) : Option (List Input.Event) := strokes.mapM Stroke.event?
 
 open ExactJSON (write) in
 /-- The bytes of the `session/keys` notification of the events `events`, as linger writes it a
@@ -2444,10 +2435,10 @@ def Link.keysLine (events : List Input.Event) : Nat :=
   (Remote.notification write "session/keys"
       (Strokes.json { events := events.map Stroke.of, subscription := .integer 2 })).utf8ByteSize
 
-/-- **Whether the key events `events` go to the session of `link` in one message**: any do to a
-session of this host, whose program is typed them as bytes, and to a host's `serve` those whose
-line fits its `lineCap`, as a request (`asks`) with room for an id of at most 20 digits and its
-member, 26 bytes, and as a notification as it is. -/
+/-- **Whether the key events `events` go to the session of `link` at once**: any do to a session of
+this host, whose program is typed them as bytes, and to a host's `serve` those whose line fits its
+`lineCap`, as a request (`asks`) with room for an id of at most 20 digits and its member, 26 bytes,
+and as a notification as it is. -/
 @[expose]
 def Link.fits (link : Link) (asks : Bool) (events : List Input.Event) : Bool :=
   link.host.isNone || decide (Link.keysLine events + (if asks then 26 else 0) ≤ lineCap)
@@ -2472,44 +2463,43 @@ def Watch.converses : Watch → Option Bool
   | .table readOnly _ _ _ _ _ => some readOnly
   | _ => none
 
-/-- **What a control of a writable attach or table does once it carries a message**, of the
+/-- **What a control of a writable attach or table does once it hands its session anything**, of the
 connection whose states read as `watching`, for the request `n` of the attach or the table `key`,
-the watch `w` with the link `link`, the control's messages and the step that took it, `after`: when
-the answers the link awaits and its own number at most `awaitCap`, its messages are handed to its
-session, in order (`Effect.forward`), and it awaits the answer to each; past that it is refused
-(`Link.full`), handing its session nothing. -/
+the watch `w` with the link `link`, what the control hands and the step that took it, `after`: when
+the answers the link awaits and its own number at most `awaitCap`, its session is handed each, in
+order (`Effect.forward`), and it awaits the answer to each; past that it is refused (`Link.full`),
+handing its session nothing. -/
 @[expose]
 def Forwards.Sent {σ : Type} (watching : σ → Id → Option Watch) (key n : Id) (w : Watch)
-    (link : Link) (messages : List Session.Wire.Msg) (after : σ × List Effect) : Prop :=
-  (messages ≠ [] →
-      (link.awaiting.map (·.owed)).sum + messages.length ≤ awaitCap →
-      after.2 = [.forward key (some n) messages] ∧
+    (link : Link) (handed : List Handed) (after : σ × List Effect) : Prop :=
+  (handed ≠ [] →
+      (link.awaiting.map (·.owed)).sum + handed.length ≤ awaitCap →
+      after.2 = [.forward key (some n) handed] ∧
         watching after.1 key =
           some
             (w.withLink
-              { link with
-                awaiting := link.awaiting ++ [{ asker := n, owed := messages.length }] })) ∧
-    (messages ≠ [] →
-      awaitCap < (link.awaiting.map (·.owed)).sum + messages.length →
+              { link with awaiting := link.awaiting ++ [{ asker := n, owed := handed.length }] })) ∧
+    (handed ≠ [] →
+      awaitCap < (link.awaiting.map (·.owed)).sum + handed.length →
       after.2 = [.respond (ExactJSON.RPC.response n (.error link.full))])
 
 /-- **What a control of a writable attach or table does**, of the connection whose states read as
 `watching` and whose results are `result`, for the request `n` of the attach or the table `key`,
-the watch `w` with the link `link`, the control's messages and the step that took it, `after`: one
-of no message is answered `done` at once, and any other does as `Forwards.Sent` says. -/
+the watch `w` with the link `link`, what the control hands and the step that took it, `after`: one
+that hands nothing is answered `done` at once, and any other does as `Forwards.Sent` says. -/
 @[expose]
 def Forwards {σ : Type} (watching : σ → Id → Option Watch) (result : Api.Found → Shows → Value)
-    (key n : Id) (w : Watch) (link : Link) (messages : List Session.Wire.Msg)
-    (after : σ × List Effect) : Prop :=
-  (messages = [] → after.2 = [.respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
-    Forwards.Sent watching key n w link messages after
+    (key n : Id) (w : Watch) (link : Link) (handed : List Handed) (after : σ × List Effect) :
+    Prop :=
+  (handed = [] → after.2 = [.respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
+    Forwards.Sent watching key n w link handed after
 
 /-- **A control's answer means what happened**, of the connection whose states read as `watching`,
 whose transition is `step` and whose results are `result`, at `s`, for every attach or table `key`
 names and every request `n` alone on its line: `session/input` of base64 that decodes to `bytes`,
 and `session/resize` of a size from 1 to 1000 each way, of an attach or a table that converses
-writable (`Watch.converses`), are handed to its session, the keys exactly, in one message to a
-session of this host, or the size, and answered once the session answered every message they became,
+writable (`Watch.converses`), are handed to its session, the keys exactly, at once to a session of
+this host, or the size, and answered once each it was handed was answered,
 in whatever order it answers its controls (`Forwards`, of a size `Forwards.Sent`, `Link.hear`):
 `done` only when it answered `done` to every one, and else the first error it answered; a read-only
 one refuses them (`readOnlyRefused`), and one that does not converse, not answered yet or none,
@@ -2545,10 +2535,10 @@ def ControlsReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ
               ∃ chunks : List (List UInt8),
                 chunks.flatten = bytes ∧
                   (link.host = none → chunks.length ≤ 1) ∧
-                  Forwards watching result key n w link (chunks.map Session.Wire.Msg.input)
+                  Forwards watching result key n w link (chunks.map Handed.type)
                     (step s (typing n key data)) ∧
                   step s (typingNote key data) =
-                    (s, [.forward key none (chunks.map Session.Wire.Msg.input)])) ∧
+                    (s, [.forward key none (chunks.map Handed.type)])) ∧
           ((watching s key).bind Watch.converses = some true →
             (step s (typing n key data)).2 =
               [.respond (ExactJSON.RPC.response n (.error readOnlyRefused))]) ∧
@@ -2560,10 +2550,10 @@ def ControlsReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ
             watching s key = some w →
               w.converses = some false →
               w.link? = some link →
-              Forwards.Sent watching key n w link [.resize cols.toUInt32 rows.toUInt32]
+              Forwards.Sent watching key n w link [.size cols.toUInt32 rows.toUInt32]
                   (step s (sizing n key cols rows)) ∧
                 step s (sizingNote key cols rows) =
-                  (s, [.forward key none [.resize cols.toUInt32 rows.toUInt32]])) ∧
+                  (s, [.forward key none [.size cols.toUInt32 rows.toUInt32]])) ∧
           ((watching s key).bind Watch.converses = some true →
             (step s (sizing n key cols rows)).2 =
               [.respond (ExactJSON.RPC.response n (.error readOnlyRefused))]) ∧
@@ -2643,8 +2633,8 @@ def ControlsReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ
 /-- **Key events reach their session**, of the connection whose states read as `watching`, whose
 transition is `step` and whose results are `result`, at `s`: `session/keys` (`keying`) of the
 events `Stroke.events?` reads, of a writable attach or table, is handed to its session as those
-events, in order, in one message to a session of this host and to a host's in messages whose lines
-each fit its `lineCap` (`Link.fits`), and is answered as a control of keys is (`Forwards`); it is
+events, in order, at once to a session of this host and to a host's in groups whose lines each fit
+its `lineCap` (`Link.fits`), and is answered as a control of keys is (`Forwards`); it is
 refused as invalid params when the line of one of its events alone would not fit (`keysTooLong`),
 and when `Stroke.events?` reads none (`unreadStroke`); it is refused when the attach or table is
 read-only or not open; and a notification (`keyingNote`) is handed on so too, awaiting nothing, and
@@ -2664,8 +2654,7 @@ def KeysReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ →
                       groups.flatten = events ∧
                         (link.host = none → groups.length ≤ 1) ∧
                         (∀ g ∈ groups, link.fits true g = true) ∧
-                        Forwards watching result key n w link
-                          (groups.map fun g => Session.Wire.Msg.keys (g.map .event))
+                        Forwards watching result key n w link (groups.map Handed.keys)
                           (step s (keying n key strokes))) ∧
                   ((events.all fun e => link.fits true [e]) = false →
                     (step s (keying n key strokes)).2 =
@@ -2678,9 +2667,7 @@ def KeysReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ →
                         (link.host = none → groups.length ≤ 1) ∧
                         (∀ g ∈ groups, link.fits false g = true) ∧
                         step s (keyingNote key strokes) =
-                          (s,
-                            [.forward key none
-                                (groups.map fun g => Session.Wire.Msg.keys (g.map .event))])) ∧
+                          (s, [.forward key none (groups.map Handed.keys)])) ∧
                   ((events.all fun e => link.fits false [e]) = false →
                     step s (keyingNote key strokes) = (s, []))) ∧
             ((watching s key).bind Watch.converses = some true →
@@ -2773,28 +2760,27 @@ def AttachStream {σ : Type} (watching : σ → Id → Option Watch) (step : σ 
 to (`Effect.forward`), and what answers it (`Event.replied`). linger's is `Linger.App.Serve.here`.
 -/
 structure Here where
-  /-- What becomes of the session's client, whose terminal holds these modes and has this size, at
-  a message a control became (`Here.becomes`). -/
-  becomes : Terminal.Vt.Modes → Nat × Nat → Session.Wire.Msg → List Session.Attach.Event
+  /-- What becomes of the session's client, whose terminal holds these modes and has this size, as a
+  control hands it this. -/
+  becomes : Terminal.Vt.Modes → Nat × Nat → Handed → List Session.Attach.Event
   /-- What answers a control that types this many bytes in the session of a name, of what `serve`
   heard of the session's keyboard (`Here.answers`). -/
   answers : String → Nat → Send.Heard → Except ExactJSON.RPC.Error Value
 
 /-- **A control types as a person does, and is answered as `send` is** (`controls_here`), of
-linger's part `H`, its client `K` and the result of `done`: a control's keys are typed as they are,
-and its key events as the bytes a terminal of the session's modes and size writes of them
-(`Hears.keys`), at once and on the session's keyboard, as an attach's person types
+linger's part `H`, its client `K` and the result of `done`: a control's bytes are typed as they
+are, and its key events as the bytes a terminal of the session's modes and size writes of them, in
+order (`Hears.enc`), at once and on the session's keyboard, as an attach's person types
 (`Session.Attach.GoesOn`); its size becomes the terminal's, and the client asks to be told once the
 session took it; and a control that typed is answered `done` when `send` would be, and else fails,
 -32803, LSP's RequestFailed, in the words `send` says. -/
 @[expose, reducible]
 def Here.TypesAlike {V : Type} (H : Here) (K : Client.Policy V) (done : Value) : Prop :=
-  (∀ modes size bytes, H.becomes modes size (.input bytes) = [.typed bytes]) ∧
-    (∀ modes size keys,
-      H.becomes modes size (.keys keys) =
-        [.typed (Session.Hears.keys (Session.Hears.enc modes size) "" keys)]) ∧
-    (∀ modes size cols rows,
-      H.becomes modes size (.resize cols rows) = [.sized cols rows, .asked]) ∧
+  (∀ modes size bytes, H.becomes modes size (.type bytes) = [.typed bytes]) ∧
+    (∀ modes size events,
+      H.becomes modes size (.keys events) =
+        [.typed (events.flatMap (Session.Hears.enc modes size))]) ∧
+    (∀ modes size cols rows, H.becomes modes size (.size cols rows) = [.sized cols rows, .asked]) ∧
     ∀ name total heard,
       H.answers name total heard =
         if K.send total heard = .done then .ok done

@@ -68,14 +68,36 @@ example :
 /-- An ended session is refused: no daemon hands one over. -/
 example : refused (Linger.Session.run attached [.childExited .unknown]).1 = true := by native_decide
 
+/-- What a connection's record ends with: a count of dropped input, its mark of a string it joined
+during and a part of a paste, each none. -/
+def ends : List UInt8 := Checkpoint.wNat 0 ++ Checkpoint.wBool false ++ Checkpoint.wStr ""
+
+/-- Where the last connection's record ends in the handoff of `s`. -/
+def recorded (s : State) : Nat :=
+  (Handoff.header Handoff.version ++ Handoff.wTerminal s.vt ++ Handoff.wScan s.scan ++
+      Checkpoint.wList Handoff.wClient s.clients).length
+
+/-- The handoff of `s` with a count of dropped input and a part of a paste in its last connection's
+record, as a linger that typed what its clients sent wrote them. -/
+def withPaste (s : State) : List UInt8 :=
+  let e := Handoff.encode s world
+  e.take (recorded s - ends.length) ++
+    (Checkpoint.wNat 7 ++ Checkpoint.wBool false ++ Checkpoint.wStr "ab") ++
+    e.drop (recorded s)
+
+/-- A handoff an older linger wrote with a part of a paste unread loads as the session without it:
+its count and its text are read as nothing. -/
+example :
+    (withPaste attached != Handoff.encode attached world &&
+        (Handoff.load (withPaste attached)).map (fun r => Handoff.encode r.1 r.2) ==
+          some (Handoff.encode attached world)) =
+      true := by
+  native_decide
+
 /-- The handoff of `s` with the decoder `d` in place of the empty one its last connection's record
-holds before its count of dropped input, its mark of a string it joined during and its part of a
-paste, each none. -/
+holds before what it ends with (`ends`). -/
 def withDecoder (s : State) (d : Wire.Decoder) : List UInt8 :=
-  let n :=
-    (Handoff.header Handoff.version ++ Handoff.wTerminal s.vt ++ Handoff.wScan s.scan ++
-          Checkpoint.wList Handoff.wClient s.clients).length -
-      (Checkpoint.wNat 0 ++ Checkpoint.wBool false ++ Checkpoint.wStr "").length
+  let n := recorded s - ends.length
   let e := Handoff.encode s world
   e.take (n - (Handoff.wDecoder {}).length) ++ Handoff.wDecoder d ++ e.drop n
 
@@ -140,8 +162,8 @@ def withZeros (l : List UInt8) (start : Nat) : List Nat → List UInt8
 
 /-- A handoff of format 4, `old`, with what this version writes beside it, each none: three bytes,
 0, after its terminal, which ends at the offset `terminal`, for a sequence or a character begun, and
-three after each connection's record, each ending at an offset of `ends`, in order, for its count of
-dropped input, its mark of a string it joined during and its part of a paste. -/
+three after each connection's record, each ending at an offset of `ends`, in order, for a count of
+dropped input, its mark of a string it joined during and a part of a paste. -/
 def withNone (old : List UInt8) (terminal : Nat) (ends : List Nat) : List UInt8 :=
   Handoff.header 5 ++ withZeros old 5 ((terminal :: ends).flatMap (List.replicate 3))
 
@@ -217,14 +239,12 @@ example :
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
-24, and connection 19, which asked for the upgrade and which the new image answers, each with a
-count of dropped input of 0, which a handoff of format 4 holds none of. -/
+24, and connection 19, which asked for the upgrade and which the new image answers. -/
 example :
     (((Handoff.load build257).map fun r =>
-          (r.1.clients.map fun c =>
-              (c.id, c.attached, c.mode == .writable, c.cols, c.rows, c.dropped),
+          (r.1.clients.map fun c => (c.id, c.attached, c.mode == .writable, c.cols, c.rows),
             r.2.asker)) ==
-        some ([(18, true, true, 80, 24, 0), (19, false, true, 80, 24, 0)], 19)) =
+        some ([(18, true, true, 80, 24), (19, false, true, 80, 24)], 19)) =
       true := by
   native_decide
 
@@ -289,14 +309,12 @@ example :
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by
-24, and connection 20, which asked for the upgrade and which the new image answers, each with a
-count of dropped input of 0. -/
+24, and connection 20, which asked for the upgrade and which the new image answers. -/
 example :
     (((Handoff.load build321).map fun r =>
-          (r.1.clients.map fun c =>
-              (c.id, c.attached, c.mode == .writable, c.cols, c.rows, c.dropped),
+          (r.1.clients.map fun c => (c.id, c.attached, c.mode == .writable, c.cols, c.rows),
             r.2.asker)) ==
-        some ([(18, true, true, 80, 24, 0), (20, false, true, 80, 24, 0)], 20)) =
+        some ([(18, true, true, 80, 24), (20, false, true, 80, 24)], 20)) =
       true := by
   native_decide
 

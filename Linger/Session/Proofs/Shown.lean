@@ -69,8 +69,7 @@ theorem onMsg_no_saving (s : State) (c : Peer) (m : Msg)
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
-      focusEffects
+    unfold onMsg freshen controlResize resizeOwned resize infoMsgs outputMsgs focusEffects
     dsimp only
     repeat' split
   all_goals simp [told_no_saving]

@@ -125,7 +125,7 @@ def queued (waits : List Msg) (message : Msg) : List Msg :=
         | .resize _ _ => .resize cols rows
         | m => m
     else waits ++ [message]
-  | .input _ => if waits.any fun m => size m || m == .input [] then waits else waits ++ [.input []]
+  | .typed => if waits.any fun m => size m || m == .typed then waits else waits ++ [message]
   | _ => waits ++ [message]
 
 /-! ## What it came to -/
@@ -261,8 +261,7 @@ def Ledger.says (W : Wire.Codec) (mode : Mode) (l : Ledger) : Event → List Msg
       queued l.waits (.resize cols rows)
     else l.waits
   | .asked => if l.reads.isSome then queued l.waits .info else l.waits
-  | e =>
-    if l.reads.isSome && !(l.types W mode e).isEmpty then queued l.waits (.input []) else l.waits
+  | e => if l.reads.isSome && !(l.types W mode e).isEmpty then queued l.waits .typed else l.waits
 
 /-- What an attach came to after one more event. -/
 @[expose]
@@ -410,7 +409,7 @@ def keepsSize {P : Type} (M : Machine P) : Machine P :=
 /-- A wrong client: `M`, which never says that it typed. -/
 @[expose]
 def typesUnsaid {P : Type} (M : Machine P) : Machine P :=
-  { M with waits := fun s => (M.waits s).filter (· != .input []) }
+  { M with waits := fun s => (M.waits s).filter (· != .typed) }
 
 /-- A wrong client: `M`, which says every size it had, so that a worker that reads nothing fills
 it. -/

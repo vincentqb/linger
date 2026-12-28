@@ -75,9 +75,9 @@ theorem attachLine_isOn (o : Watch.Occasion) : Event.isOn o attachLine = false :
 theorem unsizable_zero : ¬Sizable 0 1 := by
   unfold Sizable; decide
 
-/-- Keys of some byte go as some message. -/
+/-- Keys of some byte are handed on. -/
 theorem inputs_ne_nil {chunks : List (List UInt8)} {b : UInt8} {bytes : List UInt8}
-    (flat : chunks.flatten = b :: bytes) : chunks.map Session.Wire.Msg.input ≠ [] := by
+    (flat : chunks.flatten = b :: bytes) : chunks.map Handed.type ≠ [] := by
   cases chunks with
   | nil => simp at flat
   | cons chunk chunks => simp

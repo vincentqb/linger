@@ -40,16 +40,19 @@ theorem readU32_writeU32 (n : UInt32) : readU32 (writeU32 n) = n := by
 
 /-! ## Single-message round-trip -/
 
-/-- An unassigned tag decodes to `unknown`, carrying its bytes forward untouched:
-the skip-don't-fail half of the round trip, naming the predicate that defines it. The retired tag 3
-is one: the attach of levels 1 and 2 reads as a message this version does not know, as do the
-retired label requests, tags 11 to 13. -/
-theorem decodeMsg_unknown_of_not_knownTag (t : UInt8) (p : List UInt8) (h : knownTag t = false) :
+/-- What `Msg.WF` lets an `unknown` carry decodes to it, its bytes carried forward untouched: the
+skip-don't-fail half of the round trip, naming the predicate that defines it. An unassigned tag is
+one, the retired tag 3 among them: the attach of levels 1 and 2 reads as a message this version
+does not know, as do the retired label requests, tags 11 to 13. So are bytes under tag 0, `typed`'s,
+which carries none. -/
+theorem decodeMsg_unknown (t : UInt8) (p : List UInt8) (h : knownTag t = false ∨ t = 0 ∧ p ≠ []) :
     decodeMsg t p = .unknown t p := by
-  fun_cases decodeMsg t p <;>
-    first
-    | rfl
-    | (exfalso; subst_vars; revert h; decide)
+  rcases h with h | ⟨rfl, bytes⟩
+  · fun_cases decodeMsg t p <;>
+      first
+      | rfl
+      | (exfalso; subst_vars; revert h; decide)
+  · simp [decodeMsg, bytes]
 
 /-- A mode's byte reads back as the same mode. -/
 @[simp]
@@ -80,7 +83,7 @@ theorem readOutcome_outcomeBytes (o : Outcome) : readOutcome (outcomeBytes o) = 
 @[simp]
 theorem outcomeBytes_length (o : Outcome) : (outcomeBytes o).length = 2 := by cases o <;> rfl
 
-/-! ## Key events -/
+/-! ## Counts -/
 
 /-- A text's bytes count its UTF-8 encoding: `ByteArray.toList` keeps every byte. -/
 theorem toUTF8_length (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := by
@@ -144,124 +147,6 @@ theorem readNatFrom_natBytes (n scale acc : Nat) (rest : List UInt8) :
 theorem readNat_natBytes (n : Nat) (rest : List UInt8) :
     readNat (natBytes n ++ rest) = some (n, rest) := by simp [readNat, readNatFrom_natBytes]
 
-theorem readMods_modsByte (m : Input.Mods) : readMods (modsByte m) = some m := by
-  cases m with
-  | mk s a c => cases s <;> cases a <;> cases c <;> rfl
-
-theorem namedOf_f : ∀ n : Fin 12, namedOf (UInt8.ofNat (15 + n.val)) = some (.f n)
-  | ⟨0, _⟩ => rfl
-  | ⟨1, _⟩ => rfl
-  | ⟨2, _⟩ => rfl
-  | ⟨3, _⟩ => rfl
-  | ⟨4, _⟩ => rfl
-  | ⟨5, _⟩ => rfl
-  | ⟨6, _⟩ => rfl
-  | ⟨7, _⟩ => rfl
-  | ⟨8, _⟩ => rfl
-  | ⟨9, _⟩ => rfl
-  | ⟨10, _⟩ => rfl
-  | ⟨11, _⟩ => rfl
-  | ⟨n + 12, h⟩ => absurd h (by omega)
-
-theorem f_code_ne_zero : ∀ n : Fin 12, UInt8.ofNat (15 + n.val) ≠ 0 := by decide
-
-theorem readNamed_namedBytes (k : Input.Named) (rest : List UInt8) :
-    readNamed (namedBytes k ++ rest) = some (k, rest) := by
-  cases k with
-  | char
-    c =>
-    simp only [namedBytes, List.cons_append, readNamed, ↓reduceIte, readNat_natBytes,
-      Option.bind_some]
-    have hv : c.toNat.isValidChar := c.valid
-    rw [dite_eq_left hv]
-    exact congrArg (fun x => some (Input.Named.char x, rest)) (Char.ext rfl)
-  | f n =>
-    simp only [namedBytes, List.cons_append, List.nil_append, readNamed]
-    rw [ite_eq_right (f_code_ne_zero n), namedOf_f]
-    rfl
-  | _ => rfl
-
-theorem actionOf_actionByte (a : Input.Action) : actionOf (actionByte a) = some a := by
-  cases a <;> rfl
-
-theorem buttonOf_buttonByte (b : Input.Button) : buttonOf (buttonByte b) = some b := by
-  cases b <;> rfl
-
-theorem readText_textBytes (text : String) (rest : List UInt8) :
-    readText (textBytes text ++ rest) = some (text, rest) := by
-  have hl := toUTF8_length text
-  simp only [readText, textBytes, List.append_assoc, readNat_natBytes, Option.bind_some]
-  rw [← hl, List.take_left, List.drop_left, fromUTF8_toUTF8]
-  simp
-
-theorem readPixels_pixelsBytes (p : Option (Nat × Nat)) (rest : List UInt8) :
-    readPixels (pixelsBytes p ++ rest) = some (p, rest) := by
-  cases p with
-  | none => rfl
-  | some
-    p =>
-    simp only [pixelsBytes, List.cons_append, readPixels, List.append_assoc, readNat_natBytes,
-      Option.bind_some, Option.map_some]
-    rfl
-
-theorem readMouse_mouseBytes (e : Input.Mouse) (rest : List UInt8) :
-    readMouse (mouseBytes e ++ rest) = some (e, rest) := by
-  simp only [mouseBytes, List.cons_append, readMouse, actionOf_actionByte, buttonOf_buttonByte,
-    readMods_modsByte, List.append_assoc, readNat_natBytes, readPixels_pixelsBytes,
-    Option.bind_some, Option.map_some]
-
-theorem readKey_keyBytes (k : Key) (rest : List UInt8) :
-    readKey (keyBytes k ++ rest) = some (k, rest) := by
-  cases k with
-  | event e =>
-    cases e with
-    | key k mods =>
-      simp only [keyBytes, List.cons_append, readKey, ↓reduceIte, List.append_assoc,
-        readNamed_namedBytes, Option.bind_some, List.nil_append, readMods_modsByte, Option.map_some]
-    | paste
-      text =>
-      simp only [keyBytes, List.cons_append, readKey, readText_textBytes, Option.map_some]
-      rfl
-    | mouse
-      e =>
-      simp only [keyBytes, List.cons_append, readKey, readMouse_mouseBytes, Option.map_some]
-      rfl
-  | piece
-    text =>
-    simp only [keyBytes, List.cons_append, readKey, readText_textBytes, Option.map_some]
-    rfl
-
-theorem keyBytes_ne_nil (k : Key) : keyBytes k ≠ [] := by
-  cases k with
-  | event e => cases e <;> simp [keyBytes]
-  | piece => simp [keyBytes]
-
-theorem readKeysFrom_keysBytes (acc ks : List Key) :
-    readKeysFrom acc (keysBytes ks) = some (acc.reverse ++ ks) := by
-  induction ks generalizing acc with
-  | nil =>
-    rw [readKeysFrom]
-    simp [keysBytes]
-  | cons k ks
-    ih =>
-    have e : readKey (keysBytes (k :: ks)) = some (k, keysBytes ks) := by
-      simpa [keysBytes] using readKey_keyBytes k (keysBytes ks)
-    rw [readKeysFrom]
-    split
-    · rename_i h
-      simp [keysBytes, keyBytes_ne_nil] at h
-    · split
-      · rename_i h
-        rw [e] at h
-        cases h
-      · rename_i r h
-        rw [e] at h
-        cases h
-        simp [ih]
-
-theorem readKeys_keysBytes (ks : List Key) : readKeys (keysBytes ks) = some ks := by
-  simp [readKeys, readKeysFrom_keysBytes]
-
 theorem toDigits_mono {a b : Nat} (h : a ≤ b) :
     (Nat.toDigits 10 a).length ≤ (Nat.toDigits 10 b).length := by
   have hb :=
@@ -282,96 +167,6 @@ theorem natBytes_length_le (n : Nat) : (natBytes n).length ≤ (Nat.toDigits 10 
       ite_eq_right (by omega : ¬n < 10), List.length_append, List.length_singleton]
     have := toDigits_mono (by omega : n / 128 ≤ n / 10)
     omega
-
-theorem natBytes_length_small {n k : Nat} (h : n < 10 ^ k) (hk : 0 < k) : (natBytes n).length ≤ k :=
-  Nat.le_trans (natBytes_length_le n) ((Nat.length_toDigits_le_iff (by omega) hk).mpr h)
-
-theorem namedBytes_length (k : Input.Named) : (namedBytes k).length ≤ 8 := by
-  cases k with
-  | char
-    c =>
-    have : c.toNat < 10 ^ 7 := by
-      have hv : c.toNat.isValidChar := c.valid
-      unfold Nat.isValidChar at hv
-      omega
-    simp only [namedBytes, List.length_cons]
-    have := natBytes_length_small this (by omega)
-    omega
-  | _ => simp [namedBytes]
-
-theorem pixelsBytes_length (p : Option (Nat × Nat)) :
-    (pixelsBytes p).length ≤
-      1 + p.elim 0 fun p => (Nat.toDigits 10 p.1).length + (Nat.toDigits 10 p.2).length := by
-  cases p with
-  | none => simp [pixelsBytes]
-  | some p =>
-    simp only [pixelsBytes, List.length_cons, List.length_append, Option.elim_some]
-    have := natBytes_length_le p.1
-    have := natBytes_length_le p.2
-    omega
-
-theorem textBytes_length (text : String) (h : text.utf8ByteSize < 10 ^ 6) :
-    (textBytes text).length ≤ 6 + text.utf8ByteSize := by
-  simp only [textBytes, List.length_append, toUTF8_length]
-  have := natBytes_length_small h (by omega)
-  omega
-
-theorem keyBytes_length (k : Key) (h : k.weight ≤ maxPayload) : (keyBytes k).length ≤ k.weight := by
-  cases k with
-  | event e =>
-    cases e with
-    | key n
-      m =>
-      simp only [keyBytes, List.length_cons, List.length_append, List.length_nil, Key.weight,
-        weight]
-      have := namedBytes_length n
-      omega
-    | paste text =>
-      simp only [Key.weight, weight, maxPayload] at h
-      simp only [keyBytes, List.length_cons, Key.weight, weight]
-      have := textBytes_length text (by omega)
-      omega
-    | mouse
-      e =>
-      simp only [keyBytes, mouseBytes, List.length_cons, List.length_append, Key.weight, weight]
-      have := natBytes_length_le e.column
-      have := natBytes_length_le e.row
-      have := pixelsBytes_length e.pixels
-      omega
-  | piece text =>
-    simp only [Key.weight, maxPayload] at h
-    simp only [keyBytes, List.length_cons, Key.weight]
-    have := textBytes_length text (by omega)
-    omega
-
-/-- A `keys` message's payload is no longer than its keys weigh, when they weigh at most a
-payload. -/
-theorem keysBytes_length (ks : List Key) (h : (ks.map Key.weight).sum ≤ maxPayload) :
-    (keysBytes ks).length ≤ (ks.map Key.weight).sum := by
-  induction ks with
-  | nil => simp [keysBytes]
-  | cons k ks ih =>
-    simp only [List.map_cons, List.sum_cons] at h ⊢
-    simp only [keysBytes, List.flatMap_cons, List.length_append] at ih ⊢
-    have := keyBytes_length k (by omega)
-    have := ih (by omega)
-    omega
-
-/-- A `keys` message whose keys weigh at most a payload reads back from its payload. -/
-theorem decodeKeys_keysBytes (ks : List Key) (h : (ks.map Key.weight).sum ≤ maxPayload) :
-    decodeKeys (keysBytes ks) = .keys ks := by simp [decodeKeys, readKeys_keysBytes, h]
-
-/-- What a tag-23 payload reads as carries at most a payload. -/
-theorem decodeKeys_payload_le (p : List UInt8) (hp : p.length ≤ maxPayload) :
-    (decodeKeys p).payload.length ≤ maxPayload := by
-  unfold decodeKeys
-  split
-  · rename_i ks _
-    split
-    · rename_i w
-      exact Nat.le_trans (keysBytes_length ks w) w
-    · exact hp
-  · exact hp
 
 /-- A `missed` message reads back from its payload. -/
 theorem decodeMissed_natBytes (entered kept : Nat) :
@@ -398,8 +193,7 @@ the message back. `WF` is load-bearing in the `unknown` case: an
 is why `WF` forbids constructing one. -/
 theorem decodeMsg_roundtrip (m : Msg) (hm : m.WF) : decodeMsg m.tag m.payload = m := by
   cases m with
-  | unknown t p => exact decodeMsg_unknown_of_not_knownTag t p hm.2
-  | keys ks => simp [decodeMsg, Msg.tag, Msg.payload, decodeKeys_keysBytes ks hm.2]
+  | unknown t p => exact decodeMsg_unknown t p hm.2
   | missed entered kept => simp [decodeMsg, Msg.tag, Msg.payload, decodeMissed_natBytes]
   | saving failed late =>
     cases failed <;> cases late <;> simp [decodeMsg, Msg.tag, Msg.payload, readFlag, flagByte]
@@ -567,14 +361,12 @@ theorem decodeMsg_payload_le (t : UInt8) (p : List UInt8) (hp : p.length ≤ max
     unfold decodeAttach
     split <;> simp only [Msg.payload, List.length_cons, List.length_append, writeU32_length] <;>
       omega
-  have keys := decodeKeys_payload_le p hp
   have missed : (decodeMissed p).payload.length ≤ maxPayload := by
     rw [decodeMissed_payload]
     exact hp
   fun_cases decodeMsg t p <;>
     first
     | exact attach
-    | exact keys
     | exact missed
     |
       (simp only [Msg.payload, List.length_append, writeU32_length, outcomeBytes_length,
@@ -793,27 +585,32 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
   | unknown t p =>
     obtain ⟨short, unassigned⟩ := h
     refine ⟨short, ?_⟩
-    rcases unassigned with rfl | ⟨low, high⟩ | retired | above
-    · exact (by decide : knownTag 3 = false)
+    rcases unassigned with ⟨rfl, bytes⟩ | rfl | ⟨low, high⟩ | ⟨low, high⟩ | above
+    · exact .inr ⟨rfl, bytes⟩
+    · exact .inl (by decide : knownTag 3 = false)
     · have inside : ¬(t < 11 ∨ 13 < t) := by
         simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, not_or, Nat.not_lt]
         omega
+      left
       simp only [knownTag, Bool.and_eq_false_iff]
       right
       simpa using inside
-    · have twentyOne : t.toNat = (21 : UInt8).toNat := by
-        rw [retired]
-        rfl
-      obtain rfl : t = 21 := UInt8.toNat_inj.mp twentyOne
-      exact (by decide : knownTag 21 = false)
+    · have past : ¬t ≤ 20 := by
+        simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
+        omega
+      have before : ¬24 ≤ t := by
+        simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
+        omega
+      left
+      simp [knownTag, past, before]
     · have high : ¬t ≤ 20 := by
         simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
         omega
       have past : ¬t ≤ 28 := by
         simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
         omega
+      left
       simp [knownTag, high, past]
-  | keys ks => exact ⟨Nat.le_trans (keysBytes_length ks h) h, h⟩
   | missed entered kept =>
     refine ⟨?_, trivial⟩
     have e := natBytes_length_le entered
@@ -821,7 +618,6 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
     simp only [Msg.Fits] at h
     simp only [Msg.payload, List.length_append]
     omega
-  | input
   | output
   | infoReply
   | err
@@ -829,8 +625,7 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
   | offer => exact ⟨h, trivial⟩
   | resize
   | attach
-  | exited
-  | dropped => exact ⟨by simp [Msg.payload, writeU32, maxPayload], trivial⟩
+  | exited => exact ⟨by simp [Msg.payload, writeU32, maxPayload], trivial⟩
   | ended o => exact ⟨by cases o <;> simp [Msg.payload, outcomeBytes, maxPayload], trivial⟩
   | _ => exact ⟨by simp [Msg.payload, maxPayload], trivial⟩
 
@@ -841,7 +636,7 @@ theorem feedAll_feed (d : Decoder) (chunks : List (List UInt8)) :
   | nil => rfl
   | cons c cs ih => simp [feedAll, Decoder.feedAll, ih]
 
-/-! ## Input frames -/
+/-! ## Runs of bytes -/
 
 /-- The runs `inputChunks` cuts are the bytes, in order. -/
 theorem inputChunks_flatten (bytes : List UInt8) : (inputChunks bytes).flatten = bytes := by
@@ -860,267 +655,6 @@ theorem inputChunks_length_le (bytes : List UInt8) :
     rcases member with rfl | later
     · exact List.length_take_le _ _
     · exact ih chunk later
-
-/-- **Typed bytes of any length.** The frames that carry `bytes` are `.input` frames whose payloads,
-in order, are the bytes, and each fits the decoder's cap. -/
-theorem inputFrames_exact (bytes : List UInt8) :
-    ∃ chunks : List (List UInt8),
-      inputFrames bytes = chunks.map Msg.input ∧
-        chunks.flatten = bytes ∧ ∀ m ∈ inputFrames bytes, m.Fits := by
-  refine ⟨inputChunks bytes, rfl, inputChunks_flatten bytes, ?_⟩
-  intro m member
-  simp only [inputFrames, List.mem_map] at member
-  obtain ⟨chunk, inChunks, rfl⟩ := member
-  have short := inputChunks_length_le bytes chunk inChunks
-  simp only [Msg.Fits, maxPayload]
-  simp only [inputChunk] at short
-  omega
-
-/-! ## Key frames -/
-
-theorem packKeys_flatten (ks : List Key) : ((packKeys ks).map Prod.snd).flatten = ks := by
-  induction ks with
-  | nil => rfl
-  | cons k ks ih =>
-    rw [packKeys]
-    split
-    · rename_i h
-      rw [h] at ih
-      simp only [List.map_nil, List.flatten_nil] at ih
-      simp [ih]
-    · rename_i w g gs h
-      rw [h] at ih
-      split <;> simp_all
-
-theorem packKeys_weights (ks : List Key) : ∀ g ∈ packKeys ks, g.1 = (g.2.map Key.weight).sum := by
-  induction ks with
-  | nil => simp [packKeys]
-  | cons k ks ih =>
-    rw [packKeys]
-    split
-    · simp
-    · rename_i w g gs h
-      rw [h] at ih
-      have hg := ih (w, g) (by simp)
-      split
-      · intro x hx
-        simp only [List.mem_cons] at hx
-        rcases hx with rfl | hx
-        · simp only [List.map_cons, List.sum_cons]
-          simp only at hg
-          omega
-        · exact ih x (List.mem_cons_of_mem _ hx)
-      · intro x hx
-        simp only [List.mem_cons] at hx
-        rcases hx with rfl | hx
-        · simp
-        · exact ih x (List.mem_cons.mpr hx)
-
-theorem packKeys_fits (ks : List Key) (hk : ∀ k ∈ ks, k.weight ≤ maxPayload) :
-    ∀ g ∈ packKeys ks, g.1 ≤ maxPayload := by
-  induction ks with
-  | nil => simp [packKeys]
-  | cons k ks ih =>
-    have ih := ih fun k' hk' => hk k' (List.mem_cons_of_mem _ hk')
-    have hk0 := hk k (by simp)
-    rw [packKeys]
-    split
-    · simp [hk0]
-    · rename_i w g gs h
-      rw [h] at ih
-      split
-      · rename_i le
-        intro x hx
-        simp only [List.mem_cons] at hx
-        rcases hx with rfl | hx
-        · exact le
-        · exact ih x (List.mem_cons_of_mem _ hx)
-      · intro x hx
-        simp only [List.mem_cons] at hx
-        rcases hx with rfl | hx
-        · exact hk0
-        · exact ih x (List.mem_cons.mpr hx)
-
-theorem joinFrom_pasteKeys (held : String) (cs : List Char) (rest : List Key) :
-    Key.joinFrom held (pasteKeys cs ++ rest) =
-      .paste (held ++ String.ofList cs) :: Key.joinFrom "" rest := by
-  induction cs using pasteKeys.induct generalizing held with
-  | case1 cs h =>
-    rw [pasteKeys, ite_eq_left h]
-    rfl
-  | case2 cs h ih =>
-    rw [pasteKeys, ite_eq_right h, List.cons_append, Key.joinFrom, ih, String.append_assoc, ←
-      String.ofList_append, List.take_append_drop]
-
-theorem joinFrom_eventKeys (e : Input.Event) (rest : List Key) :
-    Key.joinFrom "" (eventKeys e ++ rest) = e :: Key.joinFrom "" rest := by
-  cases e with
-  | paste text => rw [eventKeys, joinFrom_pasteKeys, String.ofList_toList, String.empty_append]
-  | key k m => rfl
-  | mouse m => rfl
-
-theorem joinFrom_flatMap (events : List Input.Event) :
-    Key.joinFrom "" (events.flatMap eventKeys) = events := by
-  induction events with
-  | nil => rfl
-  | cons e es ih => rw [List.flatMap_cons, joinFrom_eventKeys, ih]
-
-theorem pasteKeys_ne_nil (cs : List Char) : pasteKeys cs ≠ [] := by
-  rw [pasteKeys]
-  split <;> simp
-
-theorem pasteKeys_last (cs : List Char) : (pasteKeys cs).getLast?.all (!·.isPiece) = true := by
-  induction cs using pasteKeys.induct with
-  | case1 cs h =>
-    rw [pasteKeys, ite_eq_left h]
-    rfl
-  | case2 cs h ih =>
-    rw [pasteKeys, ite_eq_right h, List.getLast?_cons]
-    cases e : (pasteKeys (cs.drop pieceChars)).getLast? with
-    | none => exact absurd (List.getLast?_eq_none_iff.mp e) (pasteKeys_ne_nil _)
-    | some k =>
-      rw [e] at ih
-      simpa using ih
-
-theorem eventKeys_last (e : Input.Event) : (eventKeys e).getLast?.all (!·.isPiece) = true := by
-  cases e with
-  | paste text => exact pasteKeys_last text.toList
-  | key => rfl
-  | mouse => rfl
-
-theorem flatMap_eventKeys_last (events : List Input.Event) :
-    (events.flatMap eventKeys).getLast?.all (!·.isPiece) = true := by
-  induction events with
-  | nil => rfl
-  | cons e es ih =>
-    rw [List.flatMap_cons, List.getLast?_append]
-    cases h : (es.flatMap eventKeys).getLast? with
-    | none => simpa using eventKeys_last e
-    | some k =>
-      rw [h] at ih
-      simpa using ih
-
-theorem utf8ByteSize_ofList (cs : List Char) : (String.ofList cs).utf8ByteSize ≤ 4 * cs.length := by
-  rw [← String.size_toByteArray, String.toByteArray_ofList]
-  induction cs with
-  | nil => simp
-  | cons c cs
-    ih =>
-    rw [List.utf8Encode_cons, ByteArray.size_append, List.utf8Encode_singleton,
-      List.size_toByteArray, String.length_utf8EncodeChar, List.length_cons]
-    have := c.utf8Size_le_four
-    omega
-
-theorem pasteKeys_weight (cs : List Char) : ∀ k ∈ pasteKeys cs, k.weight ≤ maxPayload := by
-  induction cs using pasteKeys.induct with
-  | case1 cs h =>
-    rw [pasteKeys, ite_eq_left h]
-    intro k hk
-    simp only [List.mem_singleton] at hk
-    subst hk
-    have := utf8ByteSize_ofList cs
-    simp only [Key.weight, weight, maxPayload]
-    simp only [pieceChars] at h
-    omega
-  | case2 cs h ih =>
-    rw [pasteKeys, ite_eq_right h]
-    intro k hk
-    simp only [List.mem_cons] at hk
-    rcases hk with rfl | hk
-    · have := utf8ByteSize_ofList (cs.take pieceChars)
-      have := List.length_take_le pieceChars cs
-      simp only [Key.weight, maxPayload]
-      simp only [pieceChars] at *
-      omega
-    · exact ih k hk
-
-theorem eventKeys_weight (e : Input.Event) (fit : weight e ≤ maxPayload ∨ ∃ text, e = .paste text) :
-    ∀ k ∈ eventKeys e, k.weight ≤ maxPayload := by
-  cases e with
-  | paste text => exact pasteKeys_weight text.toList
-  | key n m =>
-    intro k hk
-    rw [show eventKeys (.key n m) = [.event (.key n m)] from rfl, List.mem_singleton] at hk
-    subst hk
-    rcases fit with fit | ⟨_, no⟩
-    · exact fit
-    · cases no
-  | mouse m =>
-    intro k hk
-    rw [show eventKeys (.mouse m) = [.event (.mouse m)] from rfl, List.mem_singleton] at hk
-    subst hk
-    rcases fit with fit | ⟨_, no⟩
-    · exact fit
-    · cases no
-
-/-- **Key events of any length.** The frames that carry events, each of which weighs at most a
-payload or is a paste of any length, are `keys` frames that fit, whose keys mean the events in
-order and end in no piece of a paste. -/
-theorem keyFrames_fit (events : List Input.Event)
-    (fit : ∀ e ∈ events, weight e ≤ maxPayload ∨ ∃ text, e = .paste text) :
-    ∃ groups : List (List Key),
-      keyFrames events = groups.map Msg.keys ∧
-        Key.joinFrom "" groups.flatten = events ∧
-        groups.flatten.getLast?.all (!·.isPiece) = true ∧ ∀ m ∈ keyFrames events, m.Fits := by
-  have weights : ∀ k ∈ events.flatMap eventKeys, k.weight ≤ maxPayload := by
-    intro k hk
-    obtain ⟨e, he, hk⟩ := List.mem_flatMap.mp hk
-    exact eventKeys_weight e (fit e he) k hk
-  refine ⟨(packKeys (events.flatMap eventKeys)).map Prod.snd, ?_, ?_, ?_, ?_⟩
-  · rw [keyFrames, List.map_map]
-    rfl
-  · rw [packKeys_flatten]
-    exact joinFrom_flatMap events
-  · rw [packKeys_flatten]
-    exact flatMap_eventKeys_last events
-  · intro m hm
-    simp only [keyFrames, List.mem_map] at hm
-    obtain ⟨g, hg, rfl⟩ := hm
-    show (g.2.map Key.weight).sum ≤ maxPayload
-    rw [← packKeys_weights _ g hg]
-    exact packKeys_fits _ weights g hg
-
-/-- **Key events of any length.** The frames that carry events, each of which weighs at most a
-payload or is a paste of at most `pasteCap` bytes, are `keys` frames that fit, whose keys mean the
-events in order and end in no piece of a paste. -/
-theorem keyFrames_exact (events : List Input.Event)
-    (fit :
-      ∀ e ∈ events,
-        weight e ≤ maxPayload ∨ ∃ text, e = .paste text ∧ text.utf8ByteSize ≤ pasteCap) :
-    ∃ groups : List (List Key),
-      keyFrames events = groups.map Msg.keys ∧
-        Key.joinFrom "" groups.flatten = events ∧
-        groups.flatten.getLast?.all (!·.isPiece) = true ∧ ∀ m ∈ keyFrames events, m.Fits :=
-  keyFrames_fit events fun e he => (fit e he).imp id fun ⟨text, paste, _⟩ => ⟨text, paste⟩
-
-theorem packKeys_eq_nil (ks : List Key) : packKeys ks = [] ↔ ks = [] := by
-  cases ks with
-  | nil => exact iff_of_true rfl rfl
-  | cons k rest =>
-    refine iff_of_false ?_ (List.cons_ne_nil k rest)
-    rw [packKeys]
-    split
-    · exact List.cons_ne_nil _ _
-    · split
-      · exact List.cons_ne_nil _ _
-      · exact List.cons_ne_nil _ _
-
-theorem eventKeys_ne_nil (e : Input.Event) : eventKeys e ≠ [] := by
-  cases e with
-  | paste text => exact pasteKeys_ne_nil text.toList
-  | key n m => exact List.cons_ne_nil _ _
-  | mouse m => exact List.cons_ne_nil _ _
-
-/-- Key events go in no frame exactly when they are none. -/
-theorem keyFrames_eq_nil (events : List Input.Event) : keyFrames events = [] ↔ events = [] := by
-  rw [keyFrames, List.map_eq_nil_iff, packKeys_eq_nil, List.flatMap_eq_nil_iff]
-  constructor
-  · intro h
-    cases events with
-    | nil => rfl
-    | cons e rest => exact absurd (h e List.mem_cons_self) (eventKeys_ne_nil e)
-  · rintro rfl x hx
-    cases hx
 
 /-! ## Protocol levels -/
 
@@ -1447,14 +981,6 @@ theorem wire_failed : wire.failed = Wire.Decoder.errored := rfl
 @[simp]
 theorem wire_feed : wire.feed = Wire.Decoder.feed := rfl
 
-/-- linger's codec carries typed bytes as `Wire.inputFrames` does. -/
-@[simp]
-theorem wire_inputFrames : wire.inputFrames = Wire.inputFrames := rfl
-
-/-- linger's codec carries key events as `Wire.keyFrames` does. -/
-@[simp]
-theorem wire_keyFrames : wire.keyFrames = Wire.keyFrames := rfl
-
 /-- linger's codec admits the protocol levels `Wire.admits` admits. -/
 @[simp]
 theorem wire_admits : wire.admits = Wire.admits := rfl
@@ -1491,84 +1017,39 @@ theorem Framer.holds_iff (f : Framer) (id : Nat) : f.holds = true ↔ f.pending 
   rcases f with ⟨⟨buf, errored⟩, held, told⟩
   cases held <;> cases errored <;> cases told <;> simp [Framer.holds, Framer.pending]
 
-/-- Messages that are all input are typed bytes, each a `.msg` from the connection. -/
-theorem Framer.inputs_typed (id : Nat) :
-    ∀ l : List Wire.Msg,
-      (∀ m ∈ l, m.isInput = true) →
-        ∃ typed : List (List UInt8), l.map (Event.msg id) = typed.map fun b => .msg id (.input b)
-  | [], _ => ⟨[], rfl⟩
-  | m :: l, h => by
-    obtain ⟨typed, ht⟩ := Framer.inputs_typed id l fun x hx => h x (List.mem_cons_of_mem _ hx)
-    cases m with
-    | input b => exact ⟨b :: typed, by simp [ht]⟩
-    | _ => exact absurd (h _ List.mem_cons_self) (by simp [Wire.Msg.isInput])
-
-/-- What a framer holds up to its first message that is not input, and from it on, is what it
-holds. -/
-theorem Framer.held_split (f : Framer) :
-    f.held.takeWhile (·.isInput) ++ f.held.dropWhile (·.isInput) = f.held :=
-  List.takeWhile_append_dropWhile
-
-/-- **A release gives input and at most one other event**: typed bytes, each a `.msg` from the
-connection, then at most one event, so that a round steps at most one request of a connection,
-however many its read carried, and all the input before it. -/
-theorem Framer.release_shape (f : Framer) (id : Nat) :
-    ∃ typed : List (List UInt8),
-      ∃ last : Option Event,
-        (f.release id).2 = typed.map (fun b => .msg id (.input b)) ++ last.toList := by
-  have inputs : ∀ m ∈ f.held.takeWhile (·.isInput), m.isInput = true :=
-    List.all_eq_true.mp List.all_takeWhile
-  obtain ⟨typed, ht⟩ := Framer.inputs_typed id _ inputs
+/-- **A release gives at most one event**, so that a round steps at most one message of a
+connection, however many its read carried. -/
+theorem Framer.release_length (f : Framer) (id : Nat) : (f.release id).2.length ≤ 1 := by
   unfold Framer.release
   split
-  · next m rest _ => exact ⟨typed, some (.msg id m), by simp [ht]⟩
-  · next hd =>
-      have hall := Framer.held_split f
-      rw [hd, List.append_nil] at hall
-      rw [hall] at ht
-      split
-      · exact ⟨typed, some (.malformed id), by simp [ht]⟩
-      · exact ⟨typed, none, by simp [ht]⟩
+  · simp
+  · split <;> simp
 
 /-- **A release gives the first events a framer holds**: what it gives, then what the framer it
 leaves holds, is what the framer held, in order. -/
 theorem Framer.release_pending (f : Framer) (id : Nat) :
     (f.release id).2 ++ (f.release id).1.pending id = f.pending id := by
-  have hsplit := Framer.held_split f
   unfold Framer.release Framer.pending
   split
-  · next m rest hd =>
-      rw [hd] at hsplit
-      conv =>
-        rhs; rw [← hsplit]
-      simp
+  · next m rest hd => simp [hd]
   · next hd =>
-      rw [hd, List.append_nil] at hsplit
       split
       · next h =>
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-          simp [h]
-      · simp
+          simp [hd, h]
+      · next => simp [hd]
 
 /-- **A release gives an event while the framer holds one**, so that the session hears every
 event a connection's framer holds, one release a round. -/
 theorem Framer.release_ne_nil (f : Framer) (id : Nat) (h : f.holds = true) :
     (f.release id).2 ≠ [] := by
-  have hsplit := Framer.held_split f
   unfold Framer.release
   split
   · simp
   · next hd =>
-      rw [hd, List.append_nil] at hsplit
       split
       · simp
-      · next
-          hm =>
-          have hheld : f.held ≠ [] := by
-            intro he
-            apply hm
-            simpa [Framer.holds, he] using h
-          simpa using hheld
+      · next hm => exact absurd (by simpa [Framer.holds, hd] using h) hm
 
 /-- A release keeps the framer's decoder. -/
 theorem Framer.release_decoder (f : Framer) (id : Nat) : (f.release id).1.decoder = f.decoder := by
@@ -1580,14 +1061,9 @@ theorem Framer.release_decoder (f : Framer) (id : Nat) : (f.release id).1.decode
 /-- A release leaves a framer at most the messages it held. -/
 theorem Framer.release_held_le (f : Framer) (id : Nat) :
     (f.release id).1.held.length ≤ f.held.length := by
-  have hsplit := congrArg List.length (Framer.held_split f)
   unfold Framer.release
   split
-  · next m rest hd =>
-      rw [hd] at hsplit
-      simp only [List.length_append, List.length_cons] at hsplit
-      simp only
-      omega
+  · next m rest hd => simp [hd]
   · split <;> simp
 
 /-- A run of a connection's framer from `f`, for the connection `id`: each `some chunk` a read of
@@ -1751,47 +1227,28 @@ theorem Framer.Read.take {f : Framer} {B : List UInt8} {n : Nat} (h : Framer.Rea
 events that release gave. -/
 theorem Framer.Read.release {f : Framer} {B : List UInt8} {n : Nat} (h : Framer.Read f B n)
     (id : Nat) : Framer.Read (f.release id).1 B (n + (f.release id).2.length) := by
-  have hsplit := Framer.held_split f
   have hlen : f.held.length = (Wire.Decoder.feed {} B).2.length - n := by
     rw [h.held, List.length_drop]
   unfold Framer.release
   split
   · next m rest hd =>
-      rw [hd] at hsplit
-      have nonempty : f.held ≠ [] := by
-        rw [← hsplit]; simp
-      have short : n < (Wire.Decoder.feed {} B).2.length := by
-        rcases Nat.lt_or_ge n (Wire.Decoder.feed {} B).2.length with lt | ge
-        · exact lt
-        · exact
-            absurd
-              (by
-                rw [h.held]; exact List.drop_eq_nil_of_le ge)
-              nonempty
-      have count := congrArg List.length hsplit
-      simp only [List.length_append, List.length_cons] at count
+      rw [hd, List.length_cons] at hlen
       exact
         { decoder := h.decoder
           held := by
             show rest = _
-            have drop : f.held.drop ((f.held.takeWhile (·.isInput)).length + 1) = rest := by
-              conv =>
-                lhs; arg 2; rw [← hsplit]
-              simp
-            simp only [List.length_map, List.length_append, List.length_cons, List.length_nil]
-            rw [← List.drop_drop, ← h.held, drop]
+            rw [List.length_singleton, ← List.drop_drop, ← h.held, hd, List.drop_one,
+              List.tail_cons]
           told := by
             show f.told = _
             rw [h.told]
-            simp only [List.length_map, List.length_append, List.length_cons, List.length_nil,
-              decide_eq_decide]
+            simp only [List.length_singleton, decide_eq_decide]
             omega
           le := by
-            simp only [List.length_map, List.length_append, List.length_cons, List.length_nil]
+            simp only [List.length_singleton]
             omega
           errs := fun over => by
-            simp only [List.length_map, List.length_append, List.length_cons,
-              List.length_nil] at over
+            simp only [List.length_singleton] at over
             omega }
   · next hd =>
       split
@@ -1802,68 +1259,24 @@ theorem Framer.Read.release {f : Framer} {B : List UInt8} {n : Nat} (h : Framer.
             rw [fails.2] at this
             simp only [false_eq_decide_iff, Nat.not_lt] at this
             exact this
+          rw [hd, List.length_nil] at hlen
           exact
             { decoder := h.decoder
               held := by
-                show [] = _
-                simp only [List.length_append, List.length_map, List.length_cons, List.length_nil]
-                rw [List.drop_eq_nil_of_le]
+                show f.held = _
+                rw [hd, List.drop_eq_nil_of_le]
+                simp only [List.length_singleton]
                 omega
               told := by
                 show true = _
-                simp only [List.length_append, List.length_map, List.length_cons, List.length_nil]
-                simp only [true_eq_decide_iff]
+                simp only [List.length_singleton, true_eq_decide_iff]
                 omega
               le := by
-                simp only [List.length_append, List.length_map, List.length_cons, List.length_nil]
+                simp only [List.length_singleton]
                 omega
               errs := fun _ => by
                 rw [← h.decoder]; exact fails.1 }
-      · next quiet =>
-          by_cases told : f.told = true
-          · have past : (Wire.Decoder.feed {} B).2.length < n := by
-              have := h.told
-              rw [told] at this
-              simpa using this
-            have empty : f.held = [] := by
-              rw [h.held]; exact List.drop_eq_nil_of_le (by omega)
-            exact
-              { decoder := h.decoder
-                held := by
-                  show [] = _
-                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]
-                  rw [← empty, h.held]
-                told := by
-                  show f.told = _
-                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]
-                  exact h.told
-                le := by
-                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]; exact h.le
-                errs := by
-                  simp only [List.length_map, empty, List.length_nil, Nat.add_zero]
-                  exact h.errs }
-          · have told' : f.told = false := by simpa using told
-            have le' : n ≤ (Wire.Decoder.feed {} B).2.length := by
-              have := h.told
-              rw [told'] at this
-              simp only [false_eq_decide_iff, Nat.not_lt] at this
-              exact this
-            exact
-              { decoder := h.decoder
-                held := by
-                  show [] = _
-                  simp only [List.length_map]
-                  rw [List.drop_eq_nil_of_le]
-                  omega
-                told := by
-                  show f.told = _
-                  rw [told']
-                  simp only [List.length_map, false_eq_decide_iff, Nat.not_lt]
-                  omega
-                le := by
-                  simp only [List.length_map]; omega
-                errs := fun over => by
-                  simp only [List.length_map] at over; omega }
+      · exact h
 
 /-- A run from a framer that read `B` and released `n` events leaves one that read `B` and the
 run's reads, and released `n` and the run's events. -/
@@ -1912,7 +1325,7 @@ theorem Framer.run_after (id : Nat) (ops : List (Option (List UInt8))) :
   · rw [ite_eq_left past]
     have empty : (Wire.Decoder.feed {} B).2.drop n = [] := List.drop_eq_nil_of_le (by omega)
     simp only [Framer.run, Framer.take, wire_feed, fed, List.nil_append, empty, Framer.release,
-      List.dropWhile_nil, he past, Bool.not_false, Bool.and_self, ↓reduceIte, decide_eq_true past]
+      he past, Bool.not_false, Bool.and_self, ↓reduceIte, decide_eq_true past]
   · rw [ite_eq_right past]
     simp only [Framer.run, Framer.take, wire_feed, fed, List.nil_append, decide_eq_false past]
 
@@ -1991,8 +1404,8 @@ theorem takeWhile_fences (id : Nat) (l : List Wire.Msg) (T : List Event)
 
 /-- **The ending releases exactly the leading fences**: what a framer's ending gives, of the reads
 its connection's socket would give, is the `info`s ahead of every other event it holds once it
-took the first of them, so that a fence behind input the session did not step, or behind any
-other request, goes unanswered. -/
+took the first of them, so that a fence behind any other message, which the session did not step,
+goes unanswered. -/
 theorem Framer.fences_takeWhile (f : Framer) (id : Nat) (reads : List (List UInt8)) :
     (f.fences id reads).2 =
       ((f.take (reads.headD [])).pending id).takeWhile (Event.fenceOf id) := by
@@ -2104,15 +1517,15 @@ theorem framer_paced (id n : Nat) (f : framer.F) (ops : List (Option (List UInt8
 /-- **The session hears a connection's messages as its bytes carry them, a request a round**, of
 linger's framing and codec: the framer's releases are the decoded stream (`Framer.run_stream`) and
 leave the framer that read only the bytes past the frames whose events they gave
-(`Framer.run_after`), each input and at most one other event (`Framer.release_shape`), the first
-events it holds (`Framer.release_pending`), one while it holds one (`Framer.holds_iff`,
+(`Framer.run_after`), each at most one event (`Framer.release_length`), the first
+one it holds (`Framer.release_pending`), one while it holds one (`Framer.holds_iff`,
 `Framer.release_ne_nil`), and a paced run leaves it at most one read's messages
 (`Framer.paced_held_le`) and `.malformed` once; the session's ending releases exactly the fences
 ahead of every other event it holds after one more read (`Framer.fences_takeWhile`,
 `Framer.fences_pending`), at most one read's answers more (`Framer.paced_fences_le`). -/
 theorem framing_exact_holds : FramingExact framer wire := by
   refine
-    ⟨fun id ops => ?_, fun f id => Framer.release_shape f id, fun f id =>
+    ⟨fun id ops => ?_, fun f id => Framer.release_length f id, fun f id =>
       Framer.release_pending f id, fun f id => Framer.holds_iff f id, fun f id h =>
       Framer.release_ne_nil f id h, fun id n ops paced => ?_, fun f id reads =>
       Framer.fences_takeWhile f id reads, fun f id reads => Framer.fences_pending f id reads,
@@ -2129,29 +1542,19 @@ theorem framing_exact_holds : FramingExact framer wire := by
     rw [framer_run]
     exact Framer.paced_fences_le id n ops reads paced hread
 
-/-- A framing whose release gives its request ahead of the input before it gives, of a framer that
-holds an input and then `info`, the `info` first, not what the framer held in order. -/
-theorem framing_exact_rejects_reordered_holds : ¬FramingExact (Framing.reordered framer) wire := by
-  intro h
-  have := h.2.2.1 ({ held := [.input [0], .info] } : Framer) 0
-  simp [Framing.reordered, Framer.release, Framer.pending, Wire.Msg.isInput] at this
-
 /-- A framing that starts again after each release gives, of a framer that holds two `info`
 requests, the first and then nothing, the second lost. -/
 theorem framing_exact_rejects_forgetful_holds : ¬FramingExact (Framing.forgetful framer) wire := by
   intro h
   have := h.2.2.1 ({ held := [.info, .info] } : Framer) 0
-  simp [Framing.forgetful, Framer.release, Framer.pending, Wire.Msg.isInput] at this
+  simp [Framing.forgetful, Framer.release, Framer.pending] at this
 
 /-- A framing whose release gives what two would gives, of a framer that holds two `info` requests,
-both in one release, which is no input and at most one other event. -/
+both in one release, two events. -/
 theorem framing_exact_rejects_batched_holds : ¬FramingExact (Framing.batched framer) wire := by
   intro h
-  obtain ⟨typed, last, shape⟩ := h.2.1 ({ held := [.info, .info] } : Framer) 0
-  simp only [Framing.batched, framer_release, Framer.release, Wire.Msg.isInput] at shape
-  cases typed with
-  | nil => cases last <;> simp at shape
-  | cons b bs => simp at shape
+  have := h.2.1 ({ held := [.info, .info] } : Framer) 0
+  simp [Framing.batched, Framer.release] at this
 
 /-- A framing that never says that it holds an event says so of a framer that holds `info`. -/
 theorem framing_exact_rejects_quiet_holds : ¬FramingExact (Framing.quiet framer) wire := by
@@ -2189,13 +1592,13 @@ theorem framing_exact_rejects_greedy_holds : ¬FramingExact (Framing.greedy fram
   have := h.2.2.2.2.2.2.2.2 0 0 [] [[], Wire.encode .info, Wire.encode .info] trivial (by simp)
   simp [Framing.greedy, Framing.run, Framer.fences, Framer.take, hd2] at this
 
-/-- A framing whose ending releases as a round does gives, of a framer that holds input and then
-`info`, both, the input the session did not step and the fence behind it. -/
+/-- A framing whose ending releases as a round does gives, of a framer that holds `kill`, the
+request, which is no fence. -/
 theorem framing_exact_rejects_hasty_holds : ¬FramingExact (Framing.hasty framer) wire := by
   intro h
-  have := h.2.2.2.2.2.2.1 ({ held := [.input [0], .info] } : Framer) 0 []
-  simp [Framing.hasty, Framer.release, Framer.take, Framer.pending, Wire.Msg.isInput,
-    Wire.Decoder.feed_start_nil, Event.fenceOf] at this
+  have := h.2.2.2.2.2.2.1 ({ held := [.kill] } : Framer) 0 []
+  simp [Framing.hasty, Framer.release, Framer.take, Framer.pending, Wire.Decoder.feed_start_nil,
+    Event.fenceOf] at this
 
 /-- A framing whose ending answers no fence drops, of a new framer whose socket would give one
 `info` request, the request its one read took. -/
@@ -2221,8 +1624,7 @@ theorem framing_exact_rejects_hoarding_holds : ¬FramingExact (Framing.hoarding 
     simpa [Wire.frames_short [] (by simp)] using
       Wire.frames_encode .info (Wire.fits_wf .info trivial) []
   have := congrArg Prod.snd (h.1 0 [some (Wire.encode .info), none]).2
-  simp [Framing.run, Framing.hoarding, Framer.take, Framer.release, Wire.Msg.isInput, hd, whole,
-    Wire.after] at this
+  simp [Framing.run, Framing.hoarding, Framer.take, Framer.release, hd, whole, Wire.after] at this
   simp [Wire.encode] at this
 
 end Linger.Session

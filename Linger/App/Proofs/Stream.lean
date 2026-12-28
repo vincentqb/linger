@@ -113,10 +113,6 @@ theorem Base64.decode_encode (bytes : List UInt8) :
   rw [Base64.encode, Base64.encodeTo_toList]
   simpa using Base64.decode_chars bytes
 
-/-- **One byte's input frames**: one frame, of that byte. -/
-theorem inputFrames_single (b : UInt8) : Session.Wire.inputFrames [b] = [.input [b]] := by
-  simp [Session.Wire.inputFrames, Session.Wire.inputChunks, Session.Wire.inputChunk]
-
 /-! ## The stream -/
 
 /-- An update of an attach's stream is the spec's object of it. -/

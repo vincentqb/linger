@@ -73,12 +73,6 @@ def renewed {V : Type} (T : Terminal.Ops V) (v : V) : V :=
 
 /-! ## What reaches the screen and the program -/
 
-/-- Whether an effect writes the program's terminal the input of the connection `id`. -/
-@[expose]
-def Effect.types {Plan : Type} (id : Nat) : Effect Plan → Bool
-  | .typePty i _ => i == id
-  | _ => false
-
 /-- Whether the writes to the program's terminal among effects lead them: none follows an effect
 of another kind. -/
 @[expose]
@@ -133,158 +127,61 @@ when it was the last that could. -/
 def Hears.left (events others : Bool) (c : Peer) : List (List UInt8) :=
   if events && !others && c.attached && c.mode == .writable then [focusOut] else []
 
-/-- The text of a paste's pieces the daemon holds after keys, from the text `held` before them, as
-`Hears.keys` writes them: a piece's text added to the text held, while the two take at most
-`Wire.pasteCap` bytes, and none after any other key. -/
+/-- **The focus report a message owes**, from a connection with the rights `r`, to a program that
+asked for focus reports (`events`), when `others` says whether another connection can type:
+`focusIn` when an attach of a connection not yet attached, asking to write, makes it the first that
+can, and `focusOut` when a writer's `detachAll` detaches every connection that can. -/
 @[expose]
-def Hears.kept : String → List Wire.Key → String
-  | held, [] => held
-  | held, .piece text :: rest =>
-    Hears.kept (if held.utf8ByteSize + text.utf8ByteSize ≤ Wire.pasteCap then held ++ text else "")
-      rest
-  | _, .event _ :: rest => Hears.kept "" rest
+def Hears.said (events others : Bool) (r : Rights) : Wire.Msg → List (List UInt8)
+  | .attach asked _ _ =>
+    if events && !others && !r.attached && asked == .writable then [focusIn] else []
+  | .detachAll => if events && r.mode == .writable && (others || r.attached) then [focusOut] else []
+  | _ => []
 
-/-- The text of a paste's pieces the daemon holds of a connection after a message from it, from the
-text `held` before it, with the rights `r` the connection sends it with: what its keys leave held
-(`Hears.kept`), and none after its input, when it is no watcher; and `held` after any other
-message. -/
-@[expose]
-def Hears.held (r : Rights) (held : String) : Wire.Msg → String
-  | .input _ => if r.mode == .readOnly then held else ""
-  | .keys ks => if r.mode == .readOnly then held else Hears.kept held ks
-  | _ => held
-
-/-- The text of a paste's pieces the daemon holds of the connection `id`, whose record is `c`, after
-an event: what a message from it leaves held (`Hears.held`), and what its record held at any other
-event. -/
-@[expose]
-def Hears.heldAt (id : Nat) (c : Peer) : Event → String
-  | .msg i m => if i = id then Hears.held (Rights.of c) c.held m else c.held
-  | _ => c.held
-
-/-- **What messages write the program**, read in order from the rights `r` of the connection that
-sent them and the text `held` of a paste's pieces the daemon holds of it, to a program whose
-terminal holds the modes `modes` and whose size is `size`, when `others` says whether another
-connection can type: in one write, of each input message from a connection that is no watcher, the
-text held, as a paste of its own when any was held (`Hears.enc`), then its bytes, and of each
-`keys` message from one that writes anything (`Hears.writes`), the bytes of its keys
-(`Hears.keys`); `focusIn` when an attach of a connection not yet attached, asking to write, makes
-it the first that can, and `focusOut` when a writer's `detachAll` detaches every connection that
-can, to a program that asked for focus reports; and nothing after a message that ends what the
-connection does, a kill from a connection that is no watcher or a `detachAll` from an attached one
-(`Rights.read`). -/
-@[expose]
-def Hears.msgs (modes : Terminal.Vt.Modes) (size : Nat × Nat) (others : Bool) :
-    Rights → String → List Wire.Msg → List (List UInt8)
-  | _, _, [] => []
-  | r, held, .input bytes :: rest =>
-    if r.mode == .readOnly then Hears.msgs modes size others r held rest
-    else
-      ((if held.isEmpty then [] else Hears.enc modes size (.paste held)) ++ bytes) ::
-        Hears.msgs modes size others r "" rest
-  | r, held, .keys keys :: rest =>
-    if r.mode == .readOnly then Hears.msgs modes size others r held rest
-    else
-      (if Hears.writes (Hears.enc modes size) held keys then
-          [Hears.keys (Hears.enc modes size) held keys]
-        else []) ++
-        Hears.msgs modes size others r (Hears.kept held keys) rest
-  | r, held, .attach asked _ _ :: rest =>
-    if r.attached then Hears.msgs modes size others r held rest
-    else
-      (if modes.focusEvents && !others && asked == .writable then [focusIn] else []) ++
-        Hears.msgs modes size others ⟨true, asked⟩ held rest
-  | r, held, .kill :: rest =>
-    if r.mode == .readOnly then Hears.msgs modes size others r held rest else []
-  | r, held, .detachAll :: rest =>
-    if r.mode == .readOnly then Hears.msgs modes size others r held rest
-    else
-      (if modes.focusEvents && (others || r.attached) then [focusOut] else []) ++
-        if r.attached then [] else Hears.msgs modes size false r held rest
-  | r, held, _ :: rest => Hears.msgs modes size others r held rest
-
-/-- **What the program is owed at an event**, in order, at a state whose records `client?` finds
-and whose connections are `roster`, whose terminal holds the modes `modes` and has the size `size`
-as the program reads the event, and whose screen and scanner are `m`: at a message from a
-connection the state holds a record of, what `Hears.msgs` gives that message from the rights of its
-record and the text its record holds; at bytes from it its framer cannot read, which
-the session closes, and at its close, the report it owes as it leaves (`Hears.left`), to a program
-that asked for focus reports; at a chunk of output, in one write, the answers the mediation
-`mediate` gives to the queries in it, if any; and nothing at any other event. -/
+/-- **What the session writes the program at an event**, in order, at a state whose records
+`client?` finds and whose connections are `roster`, whose program asked for focus reports or not
+(`events`), and whose screen and scanner are `m`: at a message from a connection the state holds a
+record of, the focus report it owes (`Hears.said`); at bytes from it its framer cannot read, which
+the session closes, and at its close, the report it owes as it leaves (`Hears.left`); at a chunk of
+output, in one write, the answers the mediation `mediate` gives to the queries in it, if any; and
+nothing at any other event. -/
 @[expose]
 def Hears.owed {V : Type}
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (modes : Terminal.Vt.Modes) (size : Nat × Nat) (client? : Nat → Option Peer)
-    (roster : List Peer) (m : V × Terminal.Mediation.Scan) : Event → List (List UInt8)
+    (events : Bool) (client? : Nat → Option Peer) (roster : List Peer)
+    (m : V × Terminal.Mediation.Scan) : Event → List (List UInt8)
   | .msg id m =>
-    (client? id).elim [] fun c =>
-      Hears.msgs modes size (Hears.others roster id) (Rights.of c) c.held [m]
-  | .malformed id | .closed id =>
-    (client? id).elim [] (Hears.left modes.focusEvents (Hears.others roster id))
+    (client? id).elim [] fun c => Hears.said events (Hears.others roster id) (Rights.of c) m
+  | .malformed id | .closed id => (client? id).elim [] (Hears.left events (Hears.others roster id))
   | .ptyOut chunk =>
     if (mediate m.1 m.2 chunk).replies.isEmpty then [] else [(mediate m.1 m.2 chunk).replies]
   | _ => []
 
-/-- **The program hears exactly its input, its focus reports and its answers**
+/-- **The session writes the program its focus reports and its answers, and nothing else**
 (`program_hears_exactly`), of a machine, how it boots, how it loads a handoff and its transition,
-whose records `client?` finds and whose connections are `roster`, and whose screen, scanner,
-terminal modes and terminal size `screen`, `scanner`, `modes` and `size` observe, with the mediation
-`mediate`: at every state the machine reaches, each event writes the program's terminal exactly
-what `Hears.owed` gives, under the modes the screen holds as the event comes and at the size the
-size rule leaves it (`Size.after`), and nothing once an event ended the session
-(`Trace.unended`); a chunk of output asks those writes before any other effect
-(`Effect.ptyLeads`); before the session ended, an input or `keys` message asks nothing but the
-pty's resize the size rule owes it, first, then the restarts that resize owes the connections that
-follow the session's size (`Effect.restarts`), and writes to the program's terminal of its
-connection's input (`Effect.types`), and each event leaves a connection the text of a paste's
-pieces `Hears.heldAt` gives it, and a new connection none; and no connection's record holds more
-than `Wire.pasteCap` bytes of it. -/
+whose records `client?` finds and whose connections are `roster`, and whose screen, scanner and
+terminal modes `screen`, `scanner` and `modes` observe, with the mediation `mediate`: at every state
+the machine reaches, each event writes the program's terminal exactly what `Hears.owed` gives, under
+the modes the screen holds as the event comes, and nothing once an event ended the session
+(`Trace.unended`); and a chunk of output asks those writes before any other effect
+(`Effect.ptyLeads`). What a person types never comes here: the session's holder gives it to the
+program (`Hold.HolderExact`), whatever becomes of the machine. -/
 @[expose, reducible]
 def HearsExactly {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (client? : S → Nat → Option Peer) (roster : S → List Peer) (screen : S → V)
-    (scanner : S → Terminal.Mediation.Scan) (modes : V → Terminal.Vt.Modes) (size : S → Nat × Nat)
+    (scanner : S → Terminal.Mediation.Scan) (modes : V → Terminal.Vt.Modes)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
-  ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
-    (keys : List Wire.Key),
-    (reach boot load step o pre).map (fun s => (step s ev).2.filterMap Effect.pty?) =
-        (reach boot load step o pre).map
-          (fun s =>
-            bif Trace.unended pre then
-              Hears.owed mediate (modes (screen s))
-                (Size.after (modes (screen s)) (client? s) (roster s) (size s) ev) (client? s)
-                (roster s) (screen s, scanner s) ev
+  ∀ (o : Origin V) (pre : List Event) (s : S),
+    reach boot load step o pre = some s →
+      (∀ ev : Event,
+          (step s ev).2.filterMap Effect.pty? =
+            if Trace.unended pre then
+              Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s)
+                (screen s, scanner s) ev
             else []) ∧
-      (reach boot load step o pre).all
-          (fun s =>
-            Effect.ptyLeads (step s (.ptyOut chunk)).2 &&
-              (!Trace.unended pre ||
-                ((((step s (.msg id (.input chunk))).2.dropWhile (·.resizes)).dropWhile
-                        (·.restarts)).all
-                    (·.types id) &&
-                  (((step s (.msg id (.keys keys))).2.dropWhile (·.resizes)).dropWhile
-                        (·.restarts)).all
-                    (·.types id))) &&
-              (!Trace.unended pre ||
-                (client? (step s ev).1 id).all fun c' =>
-                  c'.held == (client? s id).elim "" fun c => Hears.heldAt id c ev) &&
-              (roster s).all fun c => decide (c.held.utf8ByteSize ≤ Wire.pasteCap)) =
-        true
-
-/-- The bytes of the connection `id`'s input an event says the daemon dropped: a drop's frame, of
-that connection, and none at any other event. -/
-@[expose]
-def Event.droppedOf (id : Nat) : Event → Nat
-  | .dropped i bytes => if i = id then bytes else 0
-  | _ => 0
-
-/-- What an `info` answer to the connection `id` tells first of the bytes of its input the daemon
-dropped, `bytes`: nothing when it dropped none, and else a `dropped` message that counts them, as
-many as `Peer.droppedCap` at most, so that the count it tells is never 0. -/
-@[expose]
-def Effect.dropsTold {Plan : Type} (id bytes : Nat) : List (Effect Plan) :=
-  if bytes = 0 then [] else [.send id (.dropped (UInt32.ofNat (min bytes Peer.droppedCap)))]
+        ∀ chunk : List UInt8, Effect.ptyLeads (step s (.ptyOut chunk)).2 = true
 
 /-- The line an `info` answer's text gives a field of the session's record, as characters: its key,
 a tab, its value and a newline, each character of the key and the value a terminal would not
@@ -306,85 +203,69 @@ handoffs it writes and that it renames sessions. -/
 @[expose]
 def Info.built : List String := ["wire", "version", "build", "handoff", "renames"]
 
-/-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
-session's record** (`drops_counted`), of a machine, how it boots, how it loads a handoff and its
-transition, whose records of connections `client?` finds, whose record its `info` answers list
-(`record`) and whose `info` answers carry the text `infoText`: from every origin, once a trace
-admits the connection `id`, of which no record was held before, and goes on with events none of
-which admits another connection under it, while the session holds its record, the answer to an
-`info` it asks for tells first, as `Effect.dropsTold` does, the bytes of every frame of its input
-the trace says the daemon dropped since its admission, as many as `Peer.droppedCap` at most, and
-tells no other count; and when the state's text is at most `Wire.infoCap` bytes, the rest of the
-answer is its record frames, sent to the connection, none empty, whose payloads joined in order
-are the text, then `done`, and nothing else, since a client reads an answer up to its `done`; and
-when the text is longer, the rest is the refusal `Wire.infoRefusal` alone, so that no answer
-carries a record cut short; and at every state the text is the record's, a line of each field in
-order (`Info.text`). A daemon feeds the drop of a frame back before it steps the connection's next
-message (`Driver.settle`), so the `info` after a connection's frames counts every byte of them it
-dropped. -/
+/-- **A connection's `info` carries the session's record, whole or not at all** (`info_whole`), of a
+machine, how it boots, how it loads a handoff and its transition, whose records of connections
+`client?` finds, whose record its `info` answers list (`record`) and whose `info` answers carry the
+text `infoText`: at every state the machine reaches, the answer to a connection it holds a record of
+is its record frames, none empty, whose payloads joined in order are the text, then `done`, and
+nothing else, since a client reads an answer up to its `done`; and of a text longer than
+`Wire.infoCap` bytes, the refusal `Wire.infoRefusal` alone, so that no answer carries a record cut
+short; and at every state the text is the record's, a line of each field in order
+(`Info.text`). -/
 @[expose, reducible]
-def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
+def InfoWhole {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (client? : S → Nat → Option Peer) (record : S → List (String × String))
     (infoText : S → List UInt8) : Prop :=
-  (∀ (o : Origin V) (pre post : List Event) (id : Nat) (s : S),
-      (reach boot load step o pre).bind (client? · id) = none →
-        Event.connected id ∉ post →
-        reach boot load step o (pre ++ Event.connected id :: post) = some s →
+  (∀ (o : Origin V) (pre : List Event) (id : Nat) (s : S),
+      reach boot load step o pre = some s →
         (client? s id).isSome = true →
-        ∃ rest : List (Effect Plan),
-          (step s (.msg id .info)).2 =
-              Effect.dropsTold id (min (post.map (Event.droppedOf id)).sum Peer.droppedCap) ++
-                rest ∧
-            (∀ bytes, Effect.send id (.dropped bytes) ∉ rest) ∧
-            ((infoText s).length ≤ Wire.infoCap →
-              ∃ frames : List (List UInt8),
-                rest =
-                    frames.map (fun p => Effect.send id (.infoReply p)) ++ [Effect.send id .done] ∧
-                  frames.flatten = infoText s ∧ ∀ p ∈ frames, p ≠ []) ∧
-            (Wire.infoCap < (infoText s).length →
-              rest = [Effect.send id (.err Wire.infoRefusal)])) ∧
+        if (infoText s).length ≤ Wire.infoCap then
+          ∃ frames : List (List UInt8),
+            (step s (.msg id .info)).2 =
+                frames.map (fun p => Effect.send id (.infoReply p)) ++ [Effect.send id .done] ∧
+              frames.flatten = infoText s ∧ ∀ p ∈ frames, p ≠ []
+        else (step s (.msg id .info)).2 = [Effect.send id (.err Wire.infoRefusal)]) ∧
     ∀ (s : S), infoText s = Info.text (record s)
 
 /-! ## What clients see of the screen -/
 
 /-- **The pty's resizes and the repaints messages ask**, in order, read from the record `c` of the
 connection `id` that sent them, among the records `roster` the session held before them, with
-`fresh` whether the connection attached in them, `modes` the modes the terminal holds, and `size`
-and `v` the terminal's size and screen: at each message, the new size the size rule gives it, if
-any (`Size.ask`), as a resize of the pty, then, at the message that attaches the connection, the
-repaint (`start`) of the screen as that size leaves it (`resize`), to that connection; and nothing
-after a message that ends what the connection does. -/
+`fresh` whether the connection attached in them, and `size` and `v` the terminal's size and screen:
+at each message, the new size the size rule gives it, if any (`Size.ask`), as a resize of the pty,
+then, at the message that attaches the connection, the repaint (`start`) of the screen as that size
+leaves it (`resize`), to that connection; and nothing after a message that ends what the connection
+does. -/
 @[expose]
 def Repaint.msgs {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
-    (modes : Terminal.Vt.Modes) (roster : List Peer) (id : Nat) :
+    (roster : List Peer) (id : Nat) :
     Peer → Bool → Nat × Nat → V → List Wire.Msg → List (Effect Plan)
   | _, _, _, _, [] => []
   | c, fresh, size, v, m :: rest =>
-    match Size.ask modes roster c fresh size m with
+    match Size.ask roster c fresh size m with
     | none => []
     | some (next, c', fresh') =>
       next.toList.map (fun size => Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)) ++
         (if !c.attached && c'.attached then
           [Effect.replay id (start (next.elim v fun size => resize v size.1 size.2))]
         else []) ++
-        Repaint.msgs resize start modes roster id c' fresh' (next.getD size)
+        Repaint.msgs resize start roster id c' fresh' (next.getD size)
           (next.elim v fun size => resize v size.1 size.2) rest
 
 /-- **The pty's resizes and the repaints owed at an event**, in order, at a state whose records
-`client?` finds and whose connections are `roster`, with a terminal that holds the modes `modes`,
-whose size is `size` and whose screen is `v`: at a message from a connection the state holds a
-record of, what that message asks (`Repaint.msgs`), from its record; as a connection leaves, closed
-or for bytes its framer cannot read, the pty's resize its leaving owes (`Size.heir`); none at any
-other event. -/
+`client?` finds and whose connections are `roster`, with a terminal whose size is `size` and whose
+screen is `v`: at a message from a connection the state holds a record of, what that message asks
+(`Repaint.msgs`), from its record; as a connection leaves, closed or for bytes its framer cannot
+read, the pty's resize its leaving owes (`Size.heir`); none at any other event. -/
 @[expose]
 def Repaint.owed {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
-    (modes : Terminal.Vt.Modes) (client? : Nat → Option Peer) (roster : List Peer)
-    (size : Nat × Nat) (v : V) : Event → List (Effect Plan)
+    (client? : Nat → Option Peer) (roster : List Peer) (size : Nat × Nat) (v : V) :
+    Event → List (Effect Plan)
   | .msg id m =>
     match client? id with
     | none => []
-    | some c => Repaint.msgs resize start modes roster id c false size v [m]
+    | some c => Repaint.msgs resize start roster id c false size v [m]
   | .malformed id | .closed id =>
     (Size.heir roster id size).map fun size =>
       Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)
@@ -520,9 +401,9 @@ def Output.Sent {Plan : Type} (roster : List Peer) (bytes after : List UInt8)
 
 /-- **Clients see the screen** (`clients_see_screen`), of a machine, how it boots, how it loads a
 handoff and its transition, whose records `client?` finds and whose connections are `roster`,
-whose screen and scanner `screen` and `scanner` observe, with a terminal that holds the modes
-`modes`, of `cols` columns and `rows` rows, that `resize` resizes, the mediation `mediate`, which
-`finish` ends, the repaint `start` of a screen, the text `screenText` a capture of a screen shows
+whose screen and scanner `screen` and `scanner` observe, with a terminal of `cols` columns and
+`rows` rows, that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
+`start` of a screen, the text `screenText` a capture of a screen shows
 and the text `historyText` a capture of its history shows: at every state the machine reaches, each
 event asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
 answered by a repaint of the screen as its size leaves it, to its connection alone, and, once an
@@ -551,8 +432,7 @@ def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (client? : S → Nat → Option Peer) (roster : S → List Peer) (screen : S → V)
-    (scanner : S → Terminal.Mediation.Scan) (modes : V → Terminal.Vt.Modes) (cols rows : V → Nat)
-    (resize : V → Nat → Nat → V)
+    (scanner : S → Terminal.Mediation.Scan) (cols rows : V → Nat) (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
     (screenText historyText : V → List UInt8) : Prop :=
@@ -561,10 +441,10 @@ def ClientsSeeScreen {V S W Plan : Type}
       ∀ (ev : Event) (id : Nat) (m : Wire.Msg) (chunk : List UInt8),
         (step s ev).2.filter (fun e => e.resizes || e.replays) =
             (bif Trace.unended pre then
-              Repaint.owed resize start (modes (screen s)) (client? s) (roster s)
-                (cols (screen s), rows (screen s)) (screen s) ev
+              Repaint.owed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
+                (screen s) ev
             else
-              (Repaint.owed (fun v _ _ => v) start (modes (screen s)) (client? s) (roster s)
+              (Repaint.owed (fun v _ _ => v) start (client? s) (roster s)
                     (cols (screen s), rows (screen s)) (screen s) ev).filter
                 (·.replays)) ∧
           (Repaint.first (client? s id) m = true → Repaint.leads (step s (.msg id m)).2 = true) ∧
@@ -997,19 +877,19 @@ end Linger.Session.Start
 
 namespace Linger.Session.Driver
 
-/-- A transport operation reports whether its target disconnected, and a write of a connection's
-input whether it was dropped. Other effects cannot enqueue feedback: a stop asks the program to end
+/-- A transport operation reports whether its target disconnected. Other effects cannot enqueue
+feedback: a stop asks the program to end
 and waits for nothing, and the program's end is a later round's event (`Event.stopped`); a
 checkpoint is handed to the disk's writer, which tells the session how its save ended in a later
 round (`Event.checkpointSaved`, `Event.checkpointFailed`), never as its reply. -/
 abbrev Reply {Plan : Type} : Effect Plan → Type
-  | .send .. | .replay .. | .close .. | .typePty .. => Bool
+  | .send .. | .replay .. | .close .. => Bool
   | _ => Unit
 
-/-- The reply of an effect that succeeded: its target stayed connected, or its input was kept. -/
+/-- The reply of an effect that succeeded: its target stayed connected. -/
 @[expose]
 def success {Plan : Type} : (eff : Effect Plan) → Reply eff
-  | .send .. | .replay .. | .close .. | .typePty .. => false
+  | .send .. | .replay .. | .close .. => false
   | .restart .. | .writePty .. | .resizePty .. | .stopProgram | .hangUp | .checkpoint |
     .dropCheckpoint | .finalScreen | .dropFinalScreen | .record _ | .exit | .upgrade .. => ()
 
@@ -1047,30 +927,27 @@ structure Result (S World : Type) where
   exiting : Bool := false
 
 /-- The events an effect's reply feeds back to the session: a transport effect whose connection
-went away feeds back its close, and a write of a connection's input that was dropped the drop. -/
+went away feeds back its close. -/
 @[expose]
 def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
   | .send id _, gone => if gone then [.closed id] else []
   | .replay id _, gone => if gone then [.closed id] else []
   | .close id, gone => if gone then [.closed id] else []
-  | .typePty id bytes, dropped => if dropped then [.dropped id bytes.length] else []
   | .restart .., _ | .writePty _, _ | .resizePty .., _ | .stopProgram, _ | .hangUp, _ | .checkpoint,
     _ | .dropCheckpoint, _ | .finalScreen, _ | .dropFinalScreen, _ | .record _, _ | .exit, _ |
     .upgrade .., _ => []
 
 /-- How deep an event is in the chain of feedback: an event from outside, the program's end and how
-a save ended among them; a connection's close; a dropped input. -/
+a save ended among them; a connection's close. -/
 @[expose]
 def eventDepth : Event → Nat
-  | .dropped .. => 0
-  | .closed _ => 1
-  | _ => 2
+  | .closed _ => 0
+  | _ => 1
 
 /-- A strict upper bound on the depth of the events an effect's reply feeds back. -/
 @[expose]
 def effectDepth {Plan : Type} : Effect Plan → Nat
-  | .send .. | .replay .. | .close .. => 2
-  | .typePty .. => 1
+  | .send .. | .replay .. | .close .. => 1
   | _ => 0
 
 /-- How the driver performs one event's effects: it asks `execute` for each in turn, with the
@@ -1417,7 +1294,7 @@ def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length
 with (`Machine.loaded`): its connections, as the protocol shows them, its snapshot, as the store
 saves it, its scanner, its status, what its owners told it, the tick it asks for, its record but
 the fields the build that answers gives of itself (`Info.built`), and its metadata; the text its
-`info` answers carry is its record's (`CountsDrops`). -/
+`info` answers carry is its record's (`InfoWhole`). -/
 structure Loaded where
   /-- The connections, as the protocol shows them, in admission order. -/
   peers : List Peer
@@ -1466,9 +1343,9 @@ def references : List Reference :=
        {
          peers :=
            [{ id := 17, cols := 11, rows := 3, attached := true, mode := .writable, seq := 0,
-              waiting := false, dropped := 0 },
+              waiting := false },
              { id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
          snapshot := Frozen.snapshot1, scan := .ground,
          status :=
            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1512,9 +1389,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 17, cols := 7, rows := 3, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot2, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1557,9 +1434,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 18, cols := 12, rows := 3, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot3, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1603,9 +1480,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 18, cols := 9, rows := 4, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot4, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1651,9 +1528,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 10, rows := 4, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot5, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1698,9 +1575,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 11, rows := 4, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot6, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1745,9 +1622,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 12, rows := 4, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot7, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1791,9 +1668,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 8, rows := 4, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot8, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1840,9 +1717,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 7, rows := 4, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot9, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1891,9 +1768,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 9, rows := 5, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 20, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot10, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1940,9 +1817,9 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 20, cols := 8, rows := 5, attached := true, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 },
+               waiting := false },
               { id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-                waiting := false, dropped := 0 }],
+                waiting := false }],
           snapshot := Frozen.snapshot11, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -1990,7 +1867,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot12, scan := .ground,
           status :=
             { progress := none, running := false, unseen := true, asks := false, askedAt := none },
@@ -2041,7 +1918,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot13, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -2083,7 +1960,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot14, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -2126,7 +2003,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot15, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -2170,7 +2047,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot16, scan := .csi [0x33, 0x5B, 0x1B],
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -2214,7 +2091,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot16Ended, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -2258,7 +2135,7 @@ def references : List Reference :=
         {
           peers :=
             [{ id := 16, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
-               waiting := false, dropped := 0 }],
+               waiting := false }],
           snapshot := Frozen.snapshot17, scan := .ground,
           status :=
             { progress := none, running := false, unseen := false, asks := false, askedAt := none },
@@ -2426,11 +2303,11 @@ connection, then `malformed` when those bytes do not decode, so that no message 
 twice or comes ahead of one before it, and the bytes alone decide it, however the system splits
 them into reads; the framing such a run leaves is the one a new framing leaves that read only the
 bytes past the frames whose events the releases gave (`Wire.after`), then released `malformed`
-when they gave it, so that it keeps nothing of a frame whose event it gave; a release gives input
-and at most one other event, so that a round steps at most one request of a connection, after all
-the input before it; what a release gives, then what the framing it leaves holds, is what the
-framing held; a framing says that it holds an event exactly when it holds one, and a release gives
-one while it does, so that the daemon, which reads nothing from a connection while its framing
+when they gave it, so that it keeps nothing of a frame whose event it gave; a release gives at most
+one event, so that a round steps at most one message of a connection; what a release gives, then
+what the framing it leaves holds, is what the framing held; a framing says that it holds an event
+exactly when it holds one, and a release gives one while it does, so that the daemon, which reads
+nothing from a connection while its framing
 holds an event and does not wait in its poll, steps every one; over any run that reads only while
 the framing holds nothing, each read at most `perRead` bytes, five times the events the framing
 holds is at most `perRead + 9`: a read completes at most a fifth of its bytes in messages, rounded
@@ -2440,8 +2317,8 @@ ending, the framing takes the first of the reads its connection's socket would g
 so that a client that keeps writing does not keep the ending reading, and releases exactly the
 fences it then holds ahead of any other event: the connection's `info` requests before its first
 event of another kind, so that the session answers every fence ahead of that event and none behind
-it, neither behind input the session did not step, which its program, ended, would never read, nor
-behind a resize or any other request it did not step; what it releases, then what the framing it
+it, as behind a resize or any other request it did not step; what it releases, then what the
+framing it
 leaves holds, is what it held after that read; and over any
 paced run, then the ending with a first read of at most `perRead` bytes, five times the fences the
 ending releases is at most `2 * perRead + 8`, a fifth of the bytes of what the framing held and
@@ -2464,10 +2341,7 @@ def FramingExact (P : Framing) (codec : Wire.Codec) : Prop :=
                       (P.run id P.start ops).2.length then
                   [none]
                 else [])).1) ∧
-    (∀ (f : P.F) (id : Nat),
-      ∃ typed : List (List UInt8),
-        ∃ last : Option Event,
-          (P.release f id).2 = typed.map (fun b => Event.msg id (.input b)) ++ last.toList) ∧
+    (∀ (f : P.F) (id : Nat), (P.release f id).2.length ≤ 1) ∧
     (∀ (f : P.F) (id : Nat),
       (P.release f id).2 ++ P.pending (P.release f id).1 id = P.pending f id) ∧
     (∀ (f : P.F) (id : Nat), P.holds f = true ↔ P.pending f id ≠ []) ∧
@@ -4044,8 +3918,6 @@ structure Machine (V Plan : Type) where
   step : State → Event → State × List (Effect Plan)
   /-- The connections a state holds as the protocol shows them, in admission order. -/
   peers : State → List Peer
-  /-- The state with no text of a paste held of any connection. -/
-  unheld : State → State
   /-- What a checkpoint of a state saves, and a program's end leaves as its final screen: the
   session's terminal, the directory it started in and its own record fields. -/
   snapshot : State → Checkpoint.Ckpt V
@@ -4179,34 +4051,31 @@ def ScreenIsOutput.of {V Plan : Type} (M : Machine V Plan) (feed : V → List UI
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
   ScreenIsOutput M.boot M.load M.step M.screen M.scan feed resize mediate
 
-/-- **The program hears exactly its input, its focus reports and its answers** (`HearsExactly`),
-of a session machine `M`: its connections, its screen, the terminal its snapshot holds, and its
-scanner. -/
+/-- **The session writes the program its focus reports and its answers, and nothing else**
+(`HearsExactly`), of a session machine `M`: its connections, its screen, the terminal its snapshot
+holds, and its scanner. -/
 @[expose, reducible]
 def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal.Vt.Modes)
-    (cols rows : V → Nat)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
-  HearsExactly M.boot M.load M.step M.client? M.peers M.screen M.scan modes
-    (fun s => (cols (M.screen s), rows (M.screen s))) mediate
+  HearsExactly M.boot M.load M.step M.client? M.peers M.screen M.scan modes mediate
 
-/-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
-session's record** (`CountsDrops`), of a session machine `M`: its records of connections, its
-record, which its `info` answer lists, and the text its `info` answers carry. -/
+/-- **A connection's `info` carries the session's record, whole or not at all** (`InfoWhole`), of a
+session machine `M`: its records of connections, its record, which its `info` answer lists, and the
+text its `info` answers carry. -/
 @[expose, reducible]
-def CountsDrops.of {V Plan : Type} (M : Machine V Plan) : Prop :=
-  CountsDrops M.boot M.load M.step M.client? M.record M.infoText
+def InfoWhole.of {V Plan : Type} (M : Machine V Plan) : Prop :=
+  InfoWhole M.boot M.load M.step M.client? M.record M.infoText
 
-/-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M` whose terminal holds
-the modes `modes`: its connections, its screen, the terminal its snapshot holds, and its
-scanner. -/
+/-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
+screen, the terminal its snapshot holds, and its scanner. -/
 @[expose, reducible]
-def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal.Vt.Modes)
-    (cols rows : V → Nat) (resize : V → Nat → Nat → V)
+def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → Nat)
+    (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
     (screenText historyText : V → List UInt8) : Prop :=
-  ClientsSeeScreen M.boot M.load M.step M.client? M.peers M.screen M.scan modes cols rows resize
-    mediate finish start screenText historyText
+  ClientsSeeScreen M.boot M.load M.step M.client? M.peers M.screen M.scan cols rows resize mediate
+    finish start screenText historyText
 
 /-- **A client with no size of its own follows the session's terminal at its size**
 (`ClientsFollowSize`), of a session machine `M` whose terminal has `cols` columns and `rows` rows
@@ -4216,25 +4085,18 @@ its connections and its screen. -/
 def ClientsFollowSize.of {V Plan : Type} (M : Machine V Plan) (cols rows pushes takes : V → Nat) :
     Prop := ClientsFollowSize M.boot M.load M.step M.peers M.screen cols rows pushes takes
 
-/-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal holds the
-modes `modes` and has `cols` columns and `rows` rows: the record an identifier finds among its
-connections, its connections, its screen, the screen's size and its modes, the tick it asks for,
-and the terminals a live session can hold (`Terminal.Vt.Live`), of the terminal's operations
-`init`, `feed`, `resize`, `quiesce` and `decodable`. -/
+/-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal has `cols`
+columns and `rows` rows: the record an identifier finds among its connections, its connections, its
+screen, the screen's size, the tick it asks for, and the terminals a live session can hold
+(`Terminal.Vt.Live`), of the terminal's operations `init`, `feed`, `resize`, `quiesce` and
+`decodable`. -/
 @[expose, reducible]
-def WritersOnly.of {V Plan : Type} [DecidableEq Plan] (M : Machine V Plan)
-    (modes : V → Terminal.Vt.Modes) (cols rows : V → Nat) (init : Nat → Nat → V)
-    (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
-    (decodable : V → Prop) : Prop :=
+def WritersOnly.of {V Plan : Type} [DecidableEq Plan] (M : Machine V Plan) (cols rows : V → Nat)
+    (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (quiesce : V → V) (decodable : V → Prop) : Prop :=
   WritersOnly M.boot M.load M.step M.client? M.peers M.screen
-    (fun s => (cols (M.screen s), rows (M.screen s))) (fun s => modes (M.screen s)) M.wake
+    (fun s => (cols (M.screen s), rows (M.screen s))) M.wake
     (Terminal.Vt.Live init feed resize quiesce decodable)
-
-/-- **Typed input is never recorded** (`InputUnrecorded`), of a session machine `M`: how it boots,
-loads a handoff and steps, its connections and its state with no text of a paste held. -/
-@[expose, reducible]
-def InputUnrecorded.of {V Plan : Type} (M : Machine V Plan) : Prop :=
-  InputUnrecorded M.boot M.load M.step M.peers M.unheld
 
 /-- **The ending protocol** (`EndingProtocol`), of a session machine `M`: its connections and its
 screen. -/

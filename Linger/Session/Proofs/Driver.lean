@@ -278,19 +278,18 @@ theorem run_safe (execute : Interpreter World) (r : Result State World) (events 
     (fun st ev h => ⟨Session.step_wf st ev h.1, Session.step_vt_live st ev h.2⟩)
     ⟨hwf, hlive⟩
 
-theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 2) :
+theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 1) :
     .exit ∉ (step st ev).2 := by
   cases ev with
   | closed id =>
     intro hexit
     rcases Session.closed_effects st id .exit hexit with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | dropped id bytes => simp [Session.dropped_effects]
   | _ => simp [eventDepth] at h
 
 /-- Transport and persistence failure feedback cannot request daemon exit,
 even when its own effects fail as well. -/
 theorem handle_feedback_keeps_alive (execute : Interpreter World) (r : Result State World)
-    (ev : Event) (hactive : r.exiting = false) (hdepth : eventDepth ev < 2) :
+    (ev : Event) (hactive : r.exiting = false) (hdepth : eventDepth ev < 1) :
     (handle step (m := Id) execute r ev).exiting = false := by
   induction ev using (measure eventDepth).wf.induction generalizing r with
   | h ev ih =>
@@ -319,7 +318,7 @@ theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State
     simpa [batch] using quiet
   have deep : ∀ eff ∈ (step r.st ev).2, effectDepth eff ≤ eventDepth ev := fun eff mem => by
     obtain ⟨-, _, -, -, rfl⟩ := sends eff mem
-    rcases save with rfl | ⟨_, rfl⟩ | rfl <;> exact Nat.le_refl 2
+    rcases save with rfl | ⟨_, rfl⟩ | rfl <;> exact Nat.le_refl 1
   have fed :
       (batch execute r ev).2 =
         ((step r.st ev).2.foldl
@@ -329,12 +328,12 @@ theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State
             (r.world, [])).2 :=
     congrArg Prod.snd
       (effects_in_order execute (step r.st ev).1 r.world (eventDepth ev) (step r.st ev).2 deep)
-  have shallow : ∀ follow ∈ (batch execute r ev).2, eventDepth follow < 2 := by
+  have shallow : ∀ follow ∈ (batch execute r ev).2, eventDepth follow < 1 := by
     rw [fed]
-    refine foldl_feedback_shallow execute (step r.st ev).1 2 (step r.st ev).2 ?_ _ (by simp)
+    refine foldl_feedback_shallow execute (step r.st ev).1 1 (step r.st ev).2 ?_ _ (by simp)
     intro eff mem
     obtain ⟨-, _, -, -, rfl⟩ := sends eff mem
-    exact Nat.le_refl 2
+    exact Nat.le_refl 1
   rw [handle_eq]
   simp only [hactive, Bool.false_eq_true, ↓reduceIte, hnext]
   apply List.foldlRecOn (motive := fun out : Result State World => out.exiting = false) _ _ hnext
@@ -518,7 +517,7 @@ theorem run_feedback_alive (execute : Interpreter World) (r : Result State World
     have hnext : (handle step (m := Id) execute r ev).exiting = false := by
       rcases failures ev (by simp) with rfl | ⟨id, rfl⟩
       · exact handle_saves_keeps_alive execute r _ running (.inl rfl)
-      · exact handle_feedback_keeps_alive execute r _ running (Nat.lt_succ_self 1)
+      · exact handle_feedback_keeps_alive execute r _ running Nat.zero_lt_one
     have hrest :=
       ih (handle step (m := Id) execute r ev) hnext (fun e he => failures e (List.mem_cons_of_mem ev he))
     simp only [runBatch, running, Bool.false_eq_true, ↓reduceIte]

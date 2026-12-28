@@ -16,7 +16,7 @@ public section
 The resume, robust, title, status, remote and attach suites check what their largest workloads,
 remote discovery, a summary among stalled peers and a session's ending produce, whatever the host's
 speed (`Linger.Session.Suites.Resume.scaleRun`, `Linger.Session.Suites.Robust.hostileRun`,
-`Linger.Session.Suites.Robust.burstRun`, `Linger.Display.Suites.Title.idleRun`,
+`Linger.Display.Suites.Title.idleRun`,
 `Linger.Display.Suites.Status.deadlineRun`, `Linger.Target.Suites.Remote`'s `barrierRun`,
 `deadlineRun` and `cancelRun`, `Linger.Session.Suites.Attach`'s `stubbornKillRun` and `sigkillRun`,
 and `Linger.Session.Suites.Resume.readFailRun`); this suite runs the same workloads and reports what
@@ -52,10 +52,6 @@ def scaleBudgetMs : Nat × Nat × Nat × Nat := (5500, 3000, 1200, 1300)
 were set (write 0.33 s, info 0.15 s): the counted CSI write and the `info` answer after the
 history flood. -/
 def hostileBudgetMs : Nat × Nat := (1700, 800)
-
-/-- Budget for `Robust.burstRun` in milliseconds, about five times the 0.44 s measured when it
-was set: eight reads of one-byte input frames and the `info` answer after them. -/
-def inputBurstBudgetMs : Nat := 2200
 
 /-- Budget for `Title.idleRun`: the attached client's own CPU over `Title.idleWindowMs`, in
 milliseconds, about five times the cost measured when it was set. It took 70 ms at a load of
@@ -137,9 +133,6 @@ def run (strict : Bool) : IO UInt32 :=
     let (write, info) := hostileBudgetMs
     cost strict "write hostile counts and tab runs at 1000x1000" h.written h.writeMs write
     cost strict "answer info after a history flood" h.answered h.infoMs info
-    let b ← Linger.Session.Suites.Robust.burstRun e
-    cost strict "answer info after eight reads of one-byte input frames" (b.reading && b.answered)
-        b.burstMs inputBurstBudgetMs
     let (attached, cpu) ← Linger.Display.Suites.Title.idleRun e
     cost strict
         s!"an idle attached client's own CPU over {Linger.Display.Suites.Title.idleWindowMs} ms"

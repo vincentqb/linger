@@ -228,9 +228,9 @@ private def bindAt (path lack : String) (make : IO UInt32) : IO (Option UInt32) 
     return none
 
 /-- The session's keyboard, which listens at `path`, nonblocking, and on which each client that
-types opens a line of its own. Without it what people type goes through the session's worker. -/
+types opens a line of its own. Without it nothing can be typed at the session. -/
 private def bindKeys (path : String) : IO (Option UInt32) :=
-  bindAt path "what is typed goes through the session's worker" do
+  bindAt path "nothing can be typed at the session" do
     return (← listenThen path setNonblock).1
 
 /-- The session's notification socket, bound at `path`, the path its program's `NOTIFY_SOCKET`

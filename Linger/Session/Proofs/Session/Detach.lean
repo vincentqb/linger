@@ -401,10 +401,6 @@ theorem freshen_attachSeq (s : State) (c : Peer) : (freshen s c).1.attachSeq = s
   · split <;> rfl
   · rfl
 
-/-- Making a connection the one active last gives its record the next place in the activity
-order. -/
-theorem freshen_peer (s : State) (c : Peer) : (freshen s c).2.1 = { c with seq := s.nextSeq } := rfl
-
 /-- Making a connection the one active last finds every connection as rewriting its record alone
 finds it. -/
 theorem freshen_client? (s : State) (c : Peer) (id : Nat) :
@@ -442,8 +438,7 @@ theorem onMsg_ended (s : State) (c : Peer) (m : Msg) :
   | none =>
     cases m
     all_goals
-      unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
-        outputMsgs
+      unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
       dsimp only
       repeat' split
     all_goals
@@ -457,7 +452,7 @@ theorem onMsg_ended (s : State) (c : Peer) (m : Msg) :
       dsimp only
       split <;> simp [he, any_never, Effect.drops, show (detachEvery s).ended = s.ended from rfl]
     all_goals
-      unfold onMsg infoMsgs Effect.dropsTold outputMsgs
+      unfold onMsg infoMsgs outputMsgs
       dsimp only
       try simp only [setClient_ended, he]
       repeat' split
@@ -478,8 +473,8 @@ theorem closeClient_ended (s : State) (id : Nat) : (closeClient s id).1.ended = 
 /-- One connection's messages, answered in order through `onMsg` from its record as each finds
 it, threading state and effects, until one asks the connection's close or the daemon's exit,
 after which none acts: the fold over a connection's messages that the models' functions of a list
-of messages read (`Rights.read`, `Size.asks`, `Hears.msgs`, `Repaint.msgs`, `Kill.reached`), at
-which a message steps as the fold of it alone (`step_msg`). -/
+of messages read (`Rights.read`, `Size.asks`, `Repaint.msgs`, `Kill.reached`), at which a message
+steps as the fold of it alone (`step_msg`). -/
 def feedMsgs (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
     State × List (Effect Plan) :=
   msgs.foldl
@@ -1028,20 +1023,22 @@ theorem onMsg_attach_snapshot (s : State) (c : Peer) (mode : Mode) (cols rows : 
   repeat' split
   all_goals simp
 
-/-- Keystrokes from a writable connection not attached that holds no text of a paste, before the
-session ended, go to the pty as that connection's, not the emulator: echo is the shell's job, so
-the machine's screen cannot drift. -/
-theorem onMsg_input (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .writable)
-    (unattached : c.attached = false) (unheld : c.held = "") (unended : s.ended = none) :
-    onMsg s c (.input bs) = (s.setClient { c with held := "" }, [.typePty c.id bs]) := by
-  unfold onMsg
-  simp [h, unattached, unheld, unended]
+/-- A person's typing, before the session ended, makes an attached writer's connection the one
+active last and asks at most the resize that owes: nothing of it reaches the program, whose holder
+reads the keyboard. -/
+theorem onMsg_typed_writer (s : State) (c : Peer) (h : c.mode = .writable)
+    (attached : c.attached = true) (unended : s.ended = none) :
+    onMsg s c .typed = ((freshen s c).1, (freshen s c).2.2) := by simp [onMsg, h, attached, unended]
 
-/-- A watcher's keyboard goes nowhere, whatever its terminal's size, before the session ended:
-neither state nor pty sees it. -/
-theorem onMsg_input_readonly (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .readOnly)
-    (unended : s.ended = none) : onMsg s c (.input bs) = (s, []) := by
-  unfold onMsg freshen
-  simp [h, unended]
+/-- A watcher's typing, or a control connection's, changes nothing and asks nothing, as does
+everyone's once the session ended. -/
+theorem onMsg_typed_idle (s : State) (c : Peer)
+    (h : c.mode = .readOnly ∨ c.attached = false ∨ s.ended.isSome = true) :
+    onMsg s c .typed = (s, []) := by
+  unfold onMsg
+  rcases h with h | h | h
+  · simp [h]
+  · simp [h]
+  · simp [Option.isSome_iff_ne_none.mp h]
 
 end Linger.Session

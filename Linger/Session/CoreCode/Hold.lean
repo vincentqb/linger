@@ -57,7 +57,8 @@ def rBytesB : RB ByteArray := fun b i => do
 
 /-! ## The notes -/
 
-/-- An event as a frame's tag and bytes. -/
+/-- An event as a frame's tag and bytes. Tag 14, how many bytes of a connection's input a daemon
+dropped while what a person types went over the wire, is no event's any more (`eventsOf`). -/
 def eventParts : Session.Event → UInt8 × ByteArray
   | .connected id => (0, natB .empty id)
   | .msg id m => (1, natB .empty id ++ (Wire.encode m).toByteArray)
@@ -73,7 +74,6 @@ def eventParts : Session.Event → UInt8 × ByteArray
   | .checkpointSaved wallS => (11, natB .empty wallS)
   | .checkpointLate => (12, .empty)
   | .notified datagram => (13, datagram.toByteArray)
-  | .dropped id bytes => (14, natB (natB .empty id) bytes)
 
 /-- The number bytes hold, and nothing after it. -/
 def natOf (b : ByteArray) : Option Nat :=
@@ -113,20 +113,17 @@ def eventOf (tag : UInt8) (b : ByteArray) : Option Session.Event :=
   | 11 => (natOf b).map .checkpointSaved
   | 12 => some .checkpointLate
   | 13 => some (.notified b.data.toList)
-  | 14 => do
-    let (id, i) ← rNatB b 0
-    let bytes ← natOf (b.extract i b.size)
-    some (.dropped id bytes)
   | _ => none
 
 /-- The events' frames, one after another. -/
 def note (events : List Session.Event) : ByteArray :=
   events.foldl (fun acc e => acc ++ frame (eventParts e).1 (eventParts e).2) .empty
 
-/-- The events a note's frames hold. -/
+/-- The events a note's frames hold: none of a frame of tag 14, whose events are gone. -/
 def eventsOf (b : ByteArray) : Option (List Session.Event) :=
   match frames b with
-  | (whole, rest) => if rest.isEmpty then whole.mapM fun f => eventOf f.1 f.2 else none
+  | (whole, rest) =>
+    if rest.isEmpty then (whole.filter (·.1 != 14)).mapM fun f => eventOf f.1 f.2 else none
 
 /-! ## The words -/
 

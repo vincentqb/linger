@@ -107,99 +107,99 @@ def Linger.Import.impl : Import.Importer Vt.Vt := sorry
 namespace Linger
 
 theorem clients_see_screen :
-    ClientsSeeScreen.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-      Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+    ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+      Mediation.finish Replay.start Render.screenText Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_blank :
-    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText Render.history := by
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_drop :
-    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText Render.history := by
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_told :
-    ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_writes_first :
-    ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_broadcast :
-    ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText Render.history := by
+    ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_notice :
-    ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_bare :
-    ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_bare_history :
-    ¬ClientsSeeScreen.of (Session.Machine.historyBare Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.historyBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_even :
-    ¬ClientsSeeScreen.of (Session.Machine.cutsEvenly Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.cutsEvenly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_ungated :
-    ¬ClientsSeeScreen.of (Session.Machine.ungated Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.ungated Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_raw :
-    ¬ClientsSeeScreen.of (Session.Machine.joinersRaw Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.joinersRaw Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_redraw :
     ¬ClientsSeeScreen.of (Session.Machine.redrawsResizes Render.screenText Session.impl)
-        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText Render.history := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_attached_capture :
     ¬ClientsSeeScreen.of (Session.Machine.capturesAttached Render.screenText Session.impl)
-        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText Render.history := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText Render.history := by
   sorry
 
 theorem clients_follow_size :
@@ -251,83 +251,49 @@ theorem screen_is_output_rejects_escaped :
         Mediation.feed := by
   sorry
 
-theorem program_hears_exactly :
-    HearsExactly.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed := by
+theorem program_hears_exactly : HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_raw :
-    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
+    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_unanswered :
-    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
+    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed := by
+  sorry
+
+@[kills program_hears_exactly]
+theorem program_hears_exactly_rejects_unfocused :
+    ¬HearsExactly.of (Session.Machine.without Effect.focuses Session.impl) Vt.Vt.getModes
+        Mediation.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_recorded :
-    ¬HearsExactly.of (Session.Machine.recordsAlways Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
+    ¬HearsExactly.of (Session.Machine.recordsAlways Session.impl) Vt.Vt.getModes
+        Mediation.feed := by
   sorry
 
-@[kills program_hears_exactly]
-theorem program_hears_exactly_rejects_told :
-    ¬HearsExactly.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
-  sorry
+theorem info_whole : InfoWhole.of Session.impl := by sorry
 
-@[kills program_hears_exactly]
-theorem program_hears_exactly_rejects_unmoded :
-    ¬HearsExactly.of (Session.Machine.keysUnmoded Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
-  sorry
+@[kills info_whole]
+theorem info_whole_rejects_bare : ¬InfoWhole.of (Session.Machine.infoBare Session.impl) := by sorry
 
-@[kills program_hears_exactly]
-theorem program_hears_exactly_rejects_unclamped :
-    ¬HearsExactly.of (Session.Machine.keysUnclamped Vt.Vt.getModes Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed := by
-  sorry
+@[kills info_whole]
+theorem info_whole_rejects_none : ¬InfoWhole.of (Session.Machine.infoNone Session.impl) := by sorry
 
-@[kills program_hears_exactly]
-theorem program_hears_exactly_rejects_unheld :
-    ¬HearsExactly.of (Session.Machine.piecesUnheld Vt.Vt.getModes Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed := by
-  sorry
+@[kills info_whole]
+theorem info_whole_rejects_cut : ¬InfoWhole.of (Session.Machine.infoCut Session.impl) := by sorry
 
-@[kills program_hears_exactly]
-theorem program_hears_exactly_rejects_writes_first :
-    ¬HearsExactly.of (Session.Machine.writesFirst Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
-  sorry
+@[kills info_whole]
+theorem info_whole_rejects_done_first :
+    ¬InfoWhole.of (Session.Machine.infoDoneFirst Session.impl) := by sorry
 
-theorem drops_counted : CountsDrops.of Session.impl := by sorry
-
-@[kills drops_counted]
-theorem drops_counted_rejects_blind : ¬CountsDrops.of (Session.Machine.dropBlind Session.impl) := by
-  sorry
-
-@[kills drops_counted]
-theorem drops_counted_rejects_bare : ¬CountsDrops.of (Session.Machine.infoBare Session.impl) := by
-  sorry
-
-@[kills drops_counted]
-theorem drops_counted_rejects_none : ¬CountsDrops.of (Session.Machine.infoNone Session.impl) := by
-  sorry
-
-@[kills drops_counted]
-theorem drops_counted_rejects_info_cut :
-    ¬CountsDrops.of (Session.Machine.infoCut Session.impl) := by sorry
-
-@[kills drops_counted]
-theorem drops_counted_rejects_done_first :
-    ¬CountsDrops.of (Session.Machine.infoDoneFirst Session.impl) := by sorry
-
-@[kills drops_counted]
-theorem drops_counted_rejects_elsewhere :
-    ¬CountsDrops.of (Session.Machine.infoElsewhere Session.impl) := by sorry
+@[kills info_whole]
+theorem info_whole_rejects_elsewhere :
+    ¬InfoWhole.of (Session.Machine.infoElsewhere Session.impl) := by sorry
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := by sorry
@@ -433,10 +399,6 @@ theorem outbox_exact_rejects_asking_only_fresh :
   sorry
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry
-
-@[kills framing_exact]
-theorem framing_exact_rejects_reordered :
-    ¬Session.FramingExact (Session.Framing.reordered Session.framer) Session.wire := by sorry
 
 @[kills framing_exact]
 theorem framing_exact_rejects_forgetful :
@@ -671,19 +633,6 @@ theorem fields_from_owners_rejects_detach_owns :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of (App.Cli.detachOwnsClients App.cli) Session.impl
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
-  sorry
-
-@[kills fields_from_owners]
-theorem fields_from_owners_rejects_kept :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
-        Pty.Foreground reportedFg seenFg →
-          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
-            Pty.Echo reportedEcho setEcho →
-              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
-                Os.Dgram.Whole received →
-                  App.FieldsFromOwners.of App.cli (Session.Machine.keepsInput Session.impl)
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
   sorry
@@ -959,130 +908,112 @@ theorem fields_from_owners_rejects_texts_scrubbed :
   sorry
 
 theorem writers_only :
-    WritersOnly.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
-  sorry
-
-@[kills writers_only]
-theorem writers_only_rejects_kept :
-    ¬WritersOnly.of (Session.Machine.keepsInput Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_watched :
-    ¬WritersOnly.of (Session.Machine.watcherSizes Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.watcherSizes Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_unsized :
-    ¬WritersOnly.of (Session.Machine.without Effect.resizes Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.without Effect.resizes Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_moded :
-    ¬WritersOnly.of (Session.Machine.watchesUnsized Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.watchesUnsized Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_silent :
-    ¬WritersOnly.of (Session.Machine.without Effect.refuses Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.without Effect.refuses Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_stopped_on_malformed :
-    ¬WritersOnly.of (Session.Machine.stopsOnMalformed Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.stopsOnMalformed Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_all_writable :
-    ¬WritersOnly.of (Session.Machine.writesAll Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.writesAll Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_pty_only :
-    ¬WritersOnly.of (Session.Machine.resizesPtyOnly Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.resizesPtyOnly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_noted_unknown :
-    ¬WritersOnly.of (Session.Machine.notesUnknown Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.notesUnknown Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_noted_close :
-    ¬WritersOnly.of (Session.Machine.notesClose Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.notesClose Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_deaf_detach :
-    ¬WritersOnly.of (Session.Machine.detachDeaf Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.detachDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_tick_save :
-    ¬WritersOnly.of (Session.Machine.tickSaves Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.tickSaves Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_deaf_upgrade :
-    ¬WritersOnly.of (Session.Machine.upgradeDeaf Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.upgradeDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_typing_unsized :
-    ¬WritersOnly.of (Session.Machine.typingUnsized Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.typingUnsized Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_owner_only :
-    ¬WritersOnly.of (Session.Machine.resizesOwnerOnly Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.resizesOwnerOnly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_size_kept :
-    ¬WritersOnly.of (Session.Machine.sizeKept Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.sizeKept Session.impl) Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_heir_first :
     ¬WritersOnly.of (Session.Machine.heirFirst Vt.Vt.colCount Vt.Vt.rowCount Session.impl)
-        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_turned_away :
-    ¬WritersOnly.of (Session.Machine.turnsAway Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.turnsAway Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
-
-theorem input_unrecorded : InputUnrecorded.of Session.impl := by sorry
-
-@[kills input_unrecorded]
-theorem input_unrecorded_rejects_kept :
-    ¬InputUnrecorded.of (Session.Machine.keepsInput Session.impl) := by sorry
-
-@[kills input_unrecorded]
-theorem input_unrecorded_rejects_echoed :
-    ¬InputUnrecorded.of (Session.Machine.echoesInput Session.impl) := by sorry
 
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
@@ -3825,26 +3756,6 @@ theorem formats_round_trip_rejects_silence :
   sorry
 
 @[kills formats_round_trip]
-theorem formats_round_trip_rejects_one :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
-            Vt.Vt.erases afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_keys_uncut :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.keysUncut Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
-            Vt.Vt.erases afterSave := by
-  sorry
-
-@[kills formats_round_trip]
 theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -5411,7 +5322,7 @@ theorem ended_answers_rejects_ended_twice :
 
 @[kills ended_answers]
 theorem ended_answers_rejects_typed :
-    ¬Session.EndedAnswers.of (Session.Machine.typesAfterEnd Session.impl) := by sorry
+    ¬Session.EndedAnswers.of (Session.Machine.answersTyped Session.impl) := by sorry
 
 @[kills ended_answers]
 theorem ended_answers_rejects_focused :

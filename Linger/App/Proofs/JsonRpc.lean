@@ -68,8 +68,8 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
         Effect.perform (.stream id) method request input client ∉
           (M.step (reach M.init M.step evs) (.received read)).2)
     (forwards :
-      ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.forward key (some asker) messages ∉
+      ∀ (key asker : Id) (handed : List Handed),
+        Effect.forward key (some asker) handed ∉
           (M.step (reach M.init M.step evs) (.received read)).2)
     (answering : order.Perm (tickets (M.step (reach M.init M.step evs) (.received read)).2)) :
     ∃ answers : List (Except ExactJSON.RPC.Error Value),

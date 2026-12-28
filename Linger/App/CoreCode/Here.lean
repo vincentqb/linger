@@ -17,21 +17,19 @@ as the client's `send` is. -/
 namespace Linger.App.Serve
 
 /-- **What a control is to a session of this host**, over the policy `K` of the session's client:
-its keys are typed as they are, its key events as the bytes a terminal of the session's modes and
+its bytes are typed as they are, its key events as the bytes a terminal of the session's modes and
 size writes of them, by the input package's encoder, and its size is the terminal's, after which the
 client asks to be told once the session took it. A control that typed is answered `done` when `send`
 would be (`K.send`), and else fails, -32803, LSP's RequestFailed, in the words `send` says
 (`K.sendSays`). -/
 def Here.of {V : Type} (K : Client.Policy V) : Here where
   becomes modes size
-    | .input bytes => [.typed bytes]
-    | .keys keys =>
+    | .type bytes => [.typed bytes]
+    | .keys events =>
       [.typed
-          (Session.Hears.keys
-            (fun e => Input.encode (Session.keyModes modes) (Session.Hears.onScreen size e)) ""
-            keys)]
-    | .resize cols rows => [.sized cols rows, .asked]
-    | _ => []
+          (events.flatMap fun e =>
+            Input.encode (Session.keyModes modes) (Session.Hears.onScreen size e))]
+    | .size cols rows => [.sized cols rows, .asked]
   answers name total heard :=
     if K.send total heard = .done then .ok (result .done {})
     else .error { code := -32803, message := String.intercalate "\n" (K.sendSays name total heard) }

@@ -57,27 +57,19 @@ theorem outputMsgs_fits (id : Nat) (bs : List UInt8) : ∀ e ∈ outputMsgs id b
   exact Nat.le_trans (Frames.frames_le bs c hc) (by decide)
 
 /-- An `info` reply's frames and its refusal are at most `outputChunk` bytes. -/
-theorem infoMsgs_fits (id : Nat) (bs : List UInt8) (dropped : Nat) :
-    ∀ e ∈ infoMsgs id bs dropped, e.Fits := by
+theorem infoMsgs_fits (id : Nat) (bs : List UInt8) : ∀ e ∈ infoMsgs id bs, e.Fits := by
   intro e he
   unfold infoMsgs at he
-  rcases List.mem_append.mp he with he | he
-  · unfold Effect.dropsTold at he
-    split at he
-    · simp at he
+  split at he
+  · simp only [List.mem_singleton] at he
+    subst he
+    exact Nat.le_trans infoRefusal_length (by decide)
+  · rcases List.mem_append.mp he with he | he
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he
+      exact Nat.le_trans (chunksOf_le outputChunk (by decide) bs c hc) (by decide)
     · simp only [List.mem_singleton] at he
       subst he
       trivial
-  · split at he
-    · simp only [List.mem_singleton] at he
-      subst he
-      exact Nat.le_trans infoRefusal_length (by decide)
-    · rcases List.mem_append.mp he with he | he
-      · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he
-        exact Nat.le_trans (chunksOf_le outputChunk (by decide) bs c hc) (by decide)
-      · simp only [List.mem_singleton] at he
-        subst he
-        trivial
 
 /-- The frames presentation bytes are sent in are at most `outputChunk` bytes. -/
 theorem outFrames_le (bs : List UInt8) : ∀ frame ∈ outFrames bs, frame.length ≤ outputChunk := by
@@ -175,35 +167,11 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
           · rw [List.mem_singleton] at he
             subst he
             trivial
-  | input bytes =>
+  | typed =>
     simp only [onMsg]
     split
-    · split
-      · exact fits_nil
-      · exact told_fits _ _
-    · split
-      · exact fits_nil
-      · refine fits_append ?_ (fits_single trivial)
-        split
-        · exact freshen_fits _ _
-        · exact fits_nil
-  | keys groups =>
-    simp only [onMsg]
-    split
-    · split
-      · exact fits_nil
-      · exact told_fits _ _
-    · split
-      · exact fits_nil
-      · refine fits_append ?_ ?_
-        · split
-          · exact freshen_fits _ _
-          · exact fits_nil
-        · split <;> split
-          · exact fits_nil
-          · exact fits_single trivial
-          · exact fits_nil
-          · exact fits_single trivial
+    · exact freshen_fits _ _
+    · exact fits_nil
   | resize cols rows =>
     simp only [onMsg]
     split
@@ -252,7 +220,7 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
         rcases he with rfl | rfl <;> trivial
   | info =>
     simp only [onMsg]
-    exact infoMsgs_fits _ _ _
+    exact infoMsgs_fits _ _
   | history =>
     simp only [onMsg]
     split
@@ -287,7 +255,6 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | infoReply _
   | done
   | err _
-  | dropped _
   | missed _ _
   | sized _ _
   | saving _ _
@@ -381,7 +348,6 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
     obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (by simp) e he
     trivial
   | notified datagram => exact fits_nil
-  | dropped id bytes => exact fits_nil
 
 /-! ## Every state a daemon runs keeps the bounds -/
 

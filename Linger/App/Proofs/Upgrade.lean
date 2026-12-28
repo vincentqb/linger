@@ -9,7 +9,6 @@ import all Linger.App.Proofs.Client
 import Linger.App.Proofs.Handover
 import Linger.Session.Proofs.Process
 import all Linger.Session.Proofs.Handoff
-import all Linger.Session.Proofs.Program
 
 /-! # What an upgrade carries over
 
@@ -31,19 +30,13 @@ namespace Linger.App
 open Linger.Session
 
 /-- **A handoff a daemon saves loads back as the very state it saved** (`Handoff.saveAt_load`), and
-the world it saved it with: no connection of a state it runs holds more of a paste than a paste's
-bytes (`reach_held_bounded`). -/
+the world it saved it with. -/
 theorem saveAt_loads {o : Origin Terminal.Vt.Vt} {pre : List Event} {w : Handoff.World}
     {b : List UInt8}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Terminal.Vt.LiveReachableVt vt)
     (saved : saveAt State.boot Handoff.load step Handoff.save o pre w = some b) :
     Handoff.load b = (reach State.boot Handoff.load step o pre).map fun s => (s, w) := by
-  obtain ⟨s, reached, loaded⟩ :=
-    Handoff.saveAt_load live
-      (fun _ reached =>
-        reach_held_bounded (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)
-          (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.2) reached)
-      saved
+  obtain ⟨s, reached, loaded⟩ := Handoff.saveAt_load live saved
   rw [reached, loaded]
   rfl
 

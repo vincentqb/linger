@@ -22,11 +22,11 @@ what follows the checkpoint (`Vt.recall_begun`).
 
 What a new image takes is `load`: `decode`, then a refusal of a session no daemon hands over
 (`valid`), whose checks are twins of the invariants every state a daemon runs keeps (`bounded_iff`,
-`held_iff`, `piecesFit_iff`). A loaded session keeps them (`load_valid`, `load_wf`), so its trace
-does (`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). A daemon writes
-one only through `save`, exactly when the session has not ended (`saveAt_isSome`); the new image
-loads it as that very state (`saveAt_load`), and so goes on as the old one would on every later
-trace. A worker packs and unpacks in byte arrays what `save` and `load` say of the bytes (`pack_eq`,
+`held_iff`). A loaded session keeps them (`load_valid`, `load_wf`), so its trace does
+(`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). A daemon writes one
+only through `save`, exactly when the session has not ended (`saveAt_isSome`); the new image loads
+it as that very state (`saveAt_load`), and so goes on as the old one would on every later trace. A
+worker packs and unpacks in byte arrays what `save` and `load` say of the bytes (`pack_eq`,
 `unpack_eq`). -/
 
 namespace Linger.Session.Handoff
@@ -312,26 +312,19 @@ theorem held_iff (s : State) : held s = true ↔ Held s := by
   · have := h c mem
     cases e : c.attached <;> simp_all
 
-/-- The paste check is `Wire.pasteCap`'s bound on each record. -/
-theorem piecesFit_iff (s : State) :
-    piecesFit s = true ↔ ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap := by
-  simp only [piecesFit, List.all_eq_true, decide_eq_true_eq]
-
 /-- What `load` takes is what `decode` takes, less the sessions `valid` refuses. -/
 theorem load_eq_some {l : List UInt8} {s : State} {w : World} :
     load l = some (s, w) ↔ decode l = some (s, w) ∧ valid s = true := by simp [load]
 
 /-- **A loaded session is one a daemon hands over**: within the bounds every state keeps, unended,
-holding its connections as a boot's trace holds them, its terminal one a live session can hold, and
-no more of a paste with any connection than a paste's bytes. -/
+holding its connections as a boot's trace holds them, and its terminal one a live session can
+hold. -/
 theorem load_valid {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
-    Bounded s ∧
-      s.ended = none ∧
-      Held s ∧ Vt.LiveReachableVt s.vt ∧ ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap := by
+    Bounded s ∧ s.ended = none ∧ Held s ∧ Vt.LiveReachableVt s.vt := by
   obtain ⟨decoded, ok⟩ := load_eq_some.mp h
   simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none] at ok
-  obtain ⟨⟨⟨b, e⟩, c⟩, p⟩ := ok
-  exact ⟨(bounded_iff s).mp b, e, (held_iff s).mp c, decode_live decoded, (piecesFit_iff s).mp p⟩
+  obtain ⟨⟨b, e⟩, c⟩ := ok
+  exact ⟨(bounded_iff s).mp b, e, (held_iff s).mp c, decode_live decoded⟩
 
 /-- A loaded session has not ended. -/
 theorem load_unended {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
@@ -339,18 +332,15 @@ theorem load_unended {l : List UInt8} {s : State} {w : World} (h : load l = some
 
 /-- A loaded session keeps the daemon's composite invariant. -/
 theorem load_wf {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) : WF s :=
-  ⟨(load_valid h).1, Vt.good_of_liveReachable (load_valid h).2.2.2.1⟩
+  ⟨(load_valid h).1, Vt.good_of_liveReachable (load_valid h).2.2.2⟩
 
 /-- **Taken whole**: the handoff of a session a daemon hands over loads as that session and what
 the daemon kept for it. -/
 theorem load_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt) (bounded : Bounded s)
-    (held : Held s) (unended : s.ended = none)
-    (pieces : ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap) :
-    load (encode s w) = some (s, w) := by
+    (held : Held s) (unended : s.ended = none) : load (encode s w) = some (s, w) := by
   refine load_eq_some.mpr ⟨decode_encode s w live, ?_⟩
   simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none]
-  exact
-    ⟨⟨⟨(bounded_iff s).mpr bounded, unended⟩, (held_iff s).mpr held⟩, (piecesFit_iff s).mpr pieces⟩
+  exact ⟨⟨(bounded_iff s).mpr bounded, unended⟩, (held_iff s).mpr held⟩
 
 /-- The start of every trace a daemon runs keeps the bounds, the screen invariant and the
 connections a boot's trace holds, and its terminal is one a live session can hold: a boot's
@@ -368,7 +358,7 @@ theorem start_kept {o : Origin Vt.Vt} {s : State}
   | handed bytes =>
     simp only [Origin.start, Option.map_eq_some_iff] at started
     obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
-    exact ⟨(load_valid loaded).1, (load_valid loaded).2.2.1, (load_valid loaded).2.2.2.1⟩
+    exact ⟨(load_valid loaded).1, (load_valid loaded).2.2.1, (load_valid loaded).2.2.2⟩
 
 /-- **Every state a daemon runs keeps the bounds and the connections a boot's trace holds**, from
 a boot whose terminal a live session can hold or from a handoff it loaded, and its terminal is
@@ -385,16 +375,14 @@ theorem reach_kept {o : Origin Vt.Vt} {pre : List Event} {s : State}
       run_vt_live s0 pre alive⟩
 
 /-- **`load` takes every handoff a daemon writes.** A state a daemon reaches from a boot whose
-terminal a live session can hold, or from a handoff it loaded, that has not ended and holds no more
-of a paste with any connection than a paste's bytes hands its session over as itself: its handoff
-loads as that state and what the daemon kept for it. -/
+terminal a live session can hold, or from a handoff it loaded, that has not ended hands its session
+over as itself: its handoff loads as that state and what the daemon kept for it. -/
 theorem reach_load_encode {o : Origin Vt.Vt} {pre : List Event} {s : State}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
-    (reached : reach State.boot load step o pre = some s) (unended : s.ended = none)
-    (pieces : ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap) (w : World) :
+    (reached : reach State.boot load step o pre = some s) (unended : s.ended = none) (w : World) :
     load (encode s w) = some (s, w) := by
   obtain ⟨bounded, held, alive⟩ := reach_kept live reached
-  exact load_encode s w alive bounded held unended pieces
+  exact load_encode s w alive bounded held unended
 
 /-- A daemon saves a handoff exactly when the session has not ended. -/
 theorem save_isSome (s : State) (w : World) : (save s w).isSome = s.ended.isNone := by
@@ -440,20 +428,15 @@ theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
 
 /-- **A handoff a daemon saves loads back as the very state it saved**: from a boot whose terminal a
 live session can hold, or from a handoff, the bytes the state a trace reached saves load as that
-state and what the daemon kept for it, when no connection holds more of a paste than a paste's
-bytes, as none does (`reach_held_bounded`). -/
+state and what the daemon kept for it. -/
 theorem saveAt_load {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List UInt8}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
-    (pieces :
-      ∀ s,
-        reach State.boot load step o pre = some s →
-          ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap)
     (saved : saveAt State.boot load step save o pre w = some b) :
     ∃ s, reach State.boot load step o pre = some s ∧ load b = some (s, w) := by
   unfold saveAt at saved
   obtain ⟨s, reached, saves⟩ := Option.bind_eq_some_iff.mp saved
   obtain ⟨rfl, unended⟩ := save_eq_some saves
-  exact ⟨s, reached, reach_load_encode live reached unended (pieces s reached) w⟩
+  exact ⟨s, reached, reach_load_encode live reached unended w⟩
 
 /-- A world a daemon could hand over, each field zero or empty: the one the kills of
 `upgrade_continues` and `formats_round_trip` hand over. -/
@@ -481,12 +464,7 @@ theorem ended_after_load :
     reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := [.connected 1])
       (fun _ _ _ h => by
         cases h; exact .init 1 1)
-      rfl rfl
-      (fun c mem => by
-        change c ∈ [({ id := 1 } : Peer)] at mem
-        rw [List.mem_singleton.mp mem]
-        simp)
-      w
+      rfl rfl w
   refine ⟨s, w, loaded, ?_⟩
   show (step e (.msg 1 .wait)).2.any (·.tells) = true
   rw [step_msg_some hc]

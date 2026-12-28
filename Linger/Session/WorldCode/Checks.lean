@@ -675,11 +675,11 @@ def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
 /-- A worker's effect executor answers every effect, the world it acts on failing: each kind of
 effect, run through `Daemon.runEffect` against clients that hung up, a terminal descriptor that is
 no terminal, checkpoint hooks that raise and a holder that is gone, returns its reply and the events
-the driver feeds back for it: a client closed, nothing, or the drop of a frame of input the program
-left no room for. It covers each kind of effect in one failing world, and a connection's input both
-with room for it beside what the program has yet to read and with none; the claim is of every state,
-world and effect. What the effects ask of the program and give it joins the round, in order, which
-the worker's holder does once the worker says it. -/
+the driver feeds back for it: a client closed, or nothing. It covers each kind of effect in one
+failing world, and what the program is given both with room for it beside what the program has yet
+to read and with none, when it is dropped whole; the claim is of every state, world and effect. What
+the effects ask of the program and give it joins the round, in order, which the worker's holder does
+once the worker says it. -/
 @[tests Driver.Responds]
 public def checkDriverResponds : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -717,20 +717,18 @@ public def checkDriverResponds : IO Unit := do
               | _ => false
         let rt ← expect (.send gone.toNat (.output [66])) rt (·.isEmpty)
         let rt ← expect (.writePty [1, 2, 3]) rt (·.isEmpty)
-        let rt ← expect (.typePty 7 [4, 5, 6]) rt (·.isEmpty)
+        let rt ← expect (.writePty [4, 5, 6]) rt (·.isEmpty)
         unless rt.round.input == ⟨#[1, 2, 3, 4, 5, 6]⟩ do
           refute "the round does not hold what the program is given, in order"
-        -- the round holds the six bytes above, which nothing here says: it keeps as many frames of
-        -- the largest size as fit beside them, as of a paste, and drops the next whole, which is
-        -- fed back as the drop of its bytes
-        let frame := List.replicate Wire.maxPayload (0 : UInt8)
+        -- the round holds the six bytes above, which nothing here says: it keeps as many runs of
+        -- the largest frame's size as fit beside them, and drops the next whole
+        let run := List.replicate Wire.maxPayload (0 : UInt8)
         let mut kept := rt
         for _ in List.range ((Shell.Daemon.ptyInCap - 6) / Wire.maxPayload) do
-          kept ← expect (.typePty 7 frame) kept (·.isEmpty)
-        let rt ←
-          expect (.typePty 7 frame) kept fun
-              | [.dropped 7 bytes] => bytes == Wire.maxPayload
-              | _ => false
+          kept ← expect (.writePty run) kept (·.isEmpty)
+        let rt ← expect (.writePty run) kept (·.isEmpty)
+        unless rt.round.input.size == kept.round.input.size do
+          refute "the round holds what the program had no room for"
         let rt ← expect (.resizePty 100 30) rt (·.isEmpty)
         let rt ← expect .checkpoint rt (·.isEmpty)
         let rt ← expect .dropCheckpoint rt (·.isEmpty)

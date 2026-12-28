@@ -39,32 +39,31 @@ client that falls behind is never cut: at the end of each pump the daemon marks 
 the session's terminal, and one that owes more than `outbufCap` drops the output it holds after its
 first mark, a restart taking its place, which it writes, once the session passes no string, as what
 its client missed of the history and a repaint of the terminal as it then stands. No reply or
-notice, how the session ended among them, is dropped. The worker counts what the program was given
-and has yet to read, and drops new input at `ptyInCap` (`queuePty`), and the session counts each
-frame it drops for the connection that typed it, whose next `info` answer tells the count
-(`drops_counted`).
+notice, how the session ended among them, is dropped. The worker gives the program only its
+terminal's answers and focus events, never what a client says (`program_hears_exactly`): it counts
+what the program was given of them and has yet to read, and drops those past `ptyInCap`
+(`queuePty`).
 
 Each connection's reads pass through its framer (`Framer`), linger's codec's decoder, which holds
 the messages a read completes until the session steps them, and which the daemon keeps through
 linger's framing alone, `Linger.Session.framer`, the framing `framing_exact` states. The daemon
 reads from a connection only while its framer holds nothing, and each round steps one release of
-it: the input it holds up to its first request, and that request, so that a round does the work of
-at most one request a connection, however many a read carried, and its poll does not wait while a
-framer holds one. The releases give the session every message the connection's bytes decode, in
-order, each stepped once the effects of the one before have run, so that every request is
-answered, one reply each (`Session.Bounds`); a framer holds at most a fifth of one read's bytes in
-messages, and one more (`framing_exact`); and the daemon neither reads nor releases a connection's
-messages while the replies and notices its outbox holds pass `outbufCap` (`Outbox.reads`), so that
-a client that writes many requests without reading its replies waits for its own replies, and is
-never cut for it.
+it, at most one message, so that a round does the work of at most one request a connection, however
+many a read carried, and its poll does not wait while a framer holds one. The releases give the
+session every message the connection's bytes decode, in order, each stepped once the effects of the
+one before have run, so that every request is answered, one reply each (`Session.Bounds`); a framer
+holds at most a fifth of one read's bytes in messages, and one more (`framing_exact`); and the
+daemon neither reads nor releases a connection's messages while the replies and notices its outbox
+holds pass `outbufCap` (`Outbox.reads`), so that a client that writes many requests without reading
+its replies waits for its own replies, and is never cut for it.
 
 The round that raises the session's ending, its program's end or a stop signal, reads each open
 connection once more, at most 64 KiB, without waiting, and gives the session, ahead of the
 ending's events, the `info` requests its framer then holds ahead of any other message, which the
-session answers before it ends: the fences `serve` writes after a control's keys, and an older
-linger's `send` after its text, so that a client whose frames the session stepped hears so
-(`framing_exact`). A client that keeps writing gets that one
-read more, and a fence behind input or any other request the session did not step goes unanswered.
+session answers before it ends: the fences a client writes after its frames, so that one whose
+frames the session stepped hears so (`framing_exact`). A client that keeps writing gets that one
+read more, and a fence behind a resize or any other request the session did not step goes
+unanswered.
 
 Active and retired client transports share the places a daemon has (`Process.admits`), of which
 those that only look keep half at most: at a round's end the daemon lets go of the others
@@ -133,9 +132,8 @@ client while the replies and notices its outbox holds pass it. -/
 def outbufCap : Nat := 4194304
 
 /-- A program that stops reading cannot grow the daemon either: past this many bytes it was given
-and has yet to read the newest whole `.input` frame is dropped, as a tty drops input when its own
-buffer fills (`IMAXBEL`). One frame is one read of the keyboard, so no UTF-8 sequence or escape is
-split. -/
+of its terminal's answers and focus events and has yet to read, the newest of them is dropped whole,
+as a tty drops input when its own buffer fills (`IMAXBEL`), so that no escape is split. -/
 def ptyInCap : Nat := outbufCap
 
 /-- Writes of one kind that the daemon does off its loop (`Session.Offloop`), each with the call
@@ -695,26 +693,23 @@ def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : 
       break
   return some c
 
-/-- Give the program `bytes`, with the round at hand, unless it would then have more than `ptyInCap`
-to read, as linger's queue says of what its holder's owes (`Queue.admits`), and whether they were
-dropped: the newest frame is dropped whole, as a tty drops input, and the transition is logged once
-— the daemon cannot make the program read faster, and holding the input unboundedly only trades a
-wedged program for a wedged daemon. The flooder is usually the human's own paste into a program that
-stopped reading: a `.typePty`'s drop is fed back to the session, which counts it for the connection
-that typed it, whose next `info` answer tells it, and the terminal mediator's own query replies, a
-`.writePty`, are dropped the same way. -/
-def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M × Bool) := do
+/-- Give the program `bytes`, an answer of its terminal's or a focus event (`.writePty`), with the
+round at hand, unless it would then have more than `ptyInCap` to read, as linger's queue says of
+what its holder's owes (`Queue.admits`): they are then dropped whole, as a tty drops input, and the
+transition is logged once — the daemon cannot make the program read faster, and holding what it
+is given unboundedly only trades a wedged program for a wedged daemon. What is typed never comes
+here: it waits on its line of the holder's keyboard. -/
+def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M) := do
   let more := bytes.toByteArray
   if Session.queue.admits ptyInCap rt.owed more.size then
     let round := { rt.round with input := rt.round.input ++ more }
-    return ({ rt with
-          round, owed := rt.owed + more.size },
-        false)
+    return { rt with
+        round, owed := rt.owed + more.size }
   if !rt.ptyInFull then
     report
         s!"linger: pty input buffer full ({rt.owed} B, cap {ptyInCap}); \
-      the child is not reading — dropping input until it does"
-  return ({ rt with ptyInFull := true }, true)
+      the child is not reading — dropping its terminal's answers until it does"
+  return { rt with ptyInFull := true }
 
 /-- Ask the holder for `ask`, with the round at hand. -/
 private def Rt.asks (rt : Rt M) (ask : Hold.Ask) : Rt M :=
@@ -761,9 +756,7 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
             closeBy := some deadline, framer := Session.framer.start },
         true)
   | .writePty bytes => do
-    return ((← queuePty rt bytes).1, ())
-  | .typePty _ bytes => do
-    queuePty rt bytes
+    return (← queuePty rt bytes, ())
   | .resizePty cols rows => do
     try
       winsizeSet rt.ptyFd cols rows
@@ -829,9 +822,6 @@ private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.
       return ({ rt with conns := rt.conns.filter (·.fd != fd) }, true)
   | .checkpoint => do
     return ({ rt with saveRaised := true }, ())
-  -- input whose write raised may not have reached the queue: it counts as dropped
-  | .typePty .. => do
-    return (rt, true)
   | .stopProgram | .writePty _ | .resizePty .. | .restart .. | .hangUp | .dropCheckpoint |
     .finalScreen | .dropFinalScreen | .record _ | .exit | .upgrade .. => do
     return (rt, ())
@@ -1058,8 +1048,8 @@ worker itself hears is the session's event as well (`Session.process.stopOf`, `e
 round that raises the session's ending reads each open connection once more, at most 64 KiB, without
 waiting, since its socket is nonblocking, and gives the session, ahead of the ending's events, the
 fences its framer then holds ahead of any other message, which the session answers before it ends
-(`framing_exact`): a client that keeps writing gets one read more, and a fence behind input or any
-other request the session did not step goes unanswered. -/
+(`framing_exact`): a client that keeps writing gets one read more, and a fence behind a resize or
+any other request the session did not step goes unanswered. -/
 def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let P := Linger.Session.process
   let now ← monotonicMs
@@ -1185,9 +1175,8 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       | none =>
         rt ← rt.closeConn c.fd
         events := events ++ [.closed c.fd.toNat]
-    -- one release a round: the input before the framer's first request, and that request, while
-    -- the daemon reads the connection, whose replies and notices its outbox holds come to at most
-    -- `outbufCap`
+    -- one release a round, at most one message, while the daemon reads the connection, whose
+    -- replies and notices its outbox holds come to at most `outbufCap`
     if let some current := (rt.conn? c.fd).filter (·.reads) then
       let (framer, released) := Session.framer.release current.framer c.fd.toNat
       rt := rt.setConn { current with framer }

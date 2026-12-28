@@ -137,8 +137,8 @@ private structure Control where
   number : Nat
   /-- The request that awaits its session's answers; none for a notification. -/
   asker : Option Id
-  /-- What it is to its session, in order. -/
-  messages : List Linger.Session.Wire.Msg
+  /-- What it hands its session, in order. -/
+  handed : List Handed
 
 /-- Bytes that wait for a session's keyboard, as the typist of an attach or a table types them. -/
 private structure Typing where
@@ -348,8 +348,8 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
   let controls : List Control :=
     effects.filterMap fun (effect : Effect) =>
       match effect with
-      | .forward key asker messages =>
-        (shared.followed.lookup key).map fun number => { number, asker, messages }
+      | .forward key asker handed =>
+        (shared.followed.lookup key).map fun number => { number, asker, handed }
       | _ => none
   modify fun s => { s with state }
   reroom wake (·.queue sent controls)
@@ -669,7 +669,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
               ({ · with
                 painting := true, matched := 0, scan := .ground, restart := none, repaint := #[] })
         return connected
-      awaits := fun _ => do
+      awaits := do
         let f ← following.get
         return { fds := #[(woken, POLLIN)], ms := if f.dirty && !f.painting then some 0 else none }
       did := fun _ say => do
@@ -686,6 +686,8 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
                 else (false, f)
           if asks then
             say .asked
+      -- a watch types nothing: it says no size, so that its session offers it no line
+      type := fun _ => pure ()
       tell := fun messages _ => do
         for message in messages do
           if message == .done then
@@ -694,7 +696,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
               look false
           else
             following.modify (·.hear kind message) }
-  let (why, _) ← Linger.Session.Shell.Client.run watched.mode 0 0 person
+  let why ← Linger.Session.Shell.Client.run watched.mode 0 0 person
   match why with
   -- the daemon sends its last output before it tells the ending: the last look is at the screen
   -- that output left
@@ -875,20 +877,20 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
       return none
     let typable := (← terminal.get).modes.isSome
     return ((← get).room.controls.find? (·.number == number)).filter fun control =>
-        typable || !control.messages.any (· matches .keys _)
+        typable || !control.handed.any (· matches .keys _)
   let hand (control : Control) (say : Linger.Session.Attach.Event → IO Unit) : IO Unit := do
     saying.set control.asker
-    for message in control.messages do
+    for handed in control.handed do
       let { modes, size, .. } ← terminal.get
-      let events := Linger.App.Serve.here.becomes (modes.getD {}) size message
+      let events := Linger.App.Serve.here.becomes (modes.getD {}) size handed
       for event in events do
         -- a size that no request awaits asks for no word of it
         unless control.asker.isNone && event == .asked do
           say event
-      match message, control.asker with
-      | .resize cols rows, some asker =>
+      match handed, control.asker with
+      | .size cols rows, some asker =>
         sizes.modify (· ++ [(asker, cols.toNat, rows.toNat)])
-      | .resize cols rows, none =>
+      | .size cols rows, none =>
         terminal.modify ({ · with size := (cols.toNat, rows.toNat) })
       | _, asker =>
         -- key events that the terminal's modes give no bytes type nothing
@@ -898,7 +900,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
     conn.atomically (reroom wake (·.said number))
   let person : Linger.Session.Shell.Client.Person :=
     { connect
-      awaits := fun _ =>
+      awaits :=
         conn.atomically do
           let held := (← get).state.holdsBack id attachHold
           if held then
@@ -918,7 +920,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
             if closed then
               say .left
             break
-      type := types.map fun _ => type
+      type
       tell := fun messages parser => do
         terminal.modify (·.told messages parser)
         told messages
@@ -943,7 +945,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
       if let .error err← (Os.Shell.dedicated "serve's typist" typing).toBaseIO then
         conn.atomically (modify fun s => { s with typists := s.typists.filter (·.1 != number) })
         throw err
-    let (why, _) ← Linger.Session.Shell.Client.run mode 0 0 person
+    let why ← Linger.Session.Shell.Client.run mode 0 0 person
     let ended := why matches .ended _ | .status _
     if ended then
       repeat
@@ -1028,7 +1030,7 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
                   let waits ←
                     conn.atomically (return (← get).room.controls.find? (·.number == number))
                   let some control := waits | break
-                  write control.asker control.messages
+                  write control.asker control.handed
                   conn.atomically (reroom wake (·.said number))
               replied := fun asker answer => do
                 conn.atomically do

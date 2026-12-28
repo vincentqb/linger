@@ -1359,18 +1359,18 @@ def endingSocket (dir : String) : IO Unit :=
           told'.endings.length == 1)
         "delivery/ending-socket/every-fence-first"
 
-/-- The session's ending answers no fence behind a message it did not step: an `info`, input and an
-`info` in one read, to a session whose program has ended, get the first answered, and the input,
-which no program reads, is given to none, so that the second, which would say it was, goes
+/-- The session's ending answers no fence behind a message it did not step: an `info`, a resize and
+an `info` in one read, to a session whose program has ended, get the first answered, and the resize,
+which sizes no program's terminal, is not stepped, so that the second, which would say it was, goes
 unanswered. -/
-def endingInput (dir : String) : IO Unit :=
-  withWaiter dir "ending-input" fun rt peer _ watch => do
-    writeAll peer (ByteArray.mk ([Wire.Msg.info, .input [0x78], .info].flatMap Wire.encode).toArray)
+def endingResize (dir : String) : IO Unit :=
+  withWaiter dir "ending-resize" fun rt peer _ watch => do
+    writeAll peer (ByteArray.mk ([Wire.Msg.info, .resize 30 9, .info].flatMap Wire.encode).toArray)
     let (rt, events) ← pollRound (endedNow rt) (limitMs := some 100)
     let (rt, before, _) ← pumpEnding rt events peer watch
     let heard ← receive peer before
-    IO.println s!"delivery/ending-input: {heard.dones} of 2 fences answered"
-    expect (rt.exiting && heard.dones == 1 && rt.owed == 0) "delivery/ending-input/stops-at-input"
+    IO.println s!"delivery/ending-resize: {heard.dones} of 2 fences answered"
+    expect (rt.exiting && heard.dones == 1) "delivery/ending-resize/stops-at-resize"
 
 /-- The session's ending reads a connection once, whatever it keeps writing: a socket that holds
 more `info`s than two reads take, to a session whose program has ended, gives the round that hears
@@ -1796,7 +1796,7 @@ def run (only : Option String := none) : IO UInt32 := do
             ("closing-bound", closingBound), ("close-order", closeOrder),
             ("large-batch", largeBatch), ("failure-feedback", failureFeedback),
             ("unwritable", unwritable), ("ending-held", endingHeld), ("ending-saves", endingSaves),
-            ("ending-socket", endingSocket), ("ending-input", endingInput),
+            ("ending-socket", endingSocket), ("ending-resize", endingResize),
             ("ending-bound", endingBound), ("terminal-close", terminalClose),
             ("closed-once", closedOnce), ("failed-round", failedRound),
             ("failed-workers", failedWorkers), ("behind", fun _ => behindWorker),

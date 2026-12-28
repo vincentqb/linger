@@ -83,7 +83,7 @@ def psTable : IO (List (Nat × Nat × String)) := do
 regex engine, and this needs none):
 
   `linger: pty input buffer full (<pending> B, cap <cap>); the child is not
-   reading — dropping input until it does` -/
+   reading — dropping its terminal's answers until it does` -/
 def fullMarker : String := "pty input buffer full ("
 
 /-- `(pending, cap)` from the first occurrence. -/
@@ -300,8 +300,11 @@ def admissionPressure (e : Env) : IO Unit := do
     let usable ←
       try
         let current ← infoOn control ((← Os.Shell.monotonicMs) + hangMs)
-        Linger.Session.Shell.Client.sendMsg control
-            (.input s!"printf alive > {shellQuote marker}\n".toUTF8.toList)
+        let line ← pressure.line "pressure"
+        try
+          Os.Shell.writeAll line s!"printf alive > {shellQuote marker}\n".toUTF8
+        finally
+          Os.Shell.close line
         let ran ← await s!"{marker} to exist" (System.FilePath.pathExists marker)
         pure (ran && current.contains ("pid", pidText) && (← server.tryWait).isNone)
       catch _ =>
@@ -347,7 +350,7 @@ structure Hostile where
 1000×1000, and one write carries 1,000 history requests, each of which renders the whole screen.
 The theorems bound the iterations (`repeatAtMost_eq_repeat`), the replies per request
 (`step_msg_one_reply`) and the requests a connection's framer releases a round, one
-(`Framer.release_shape`), so that a round steps at most one of them before another connection's
+(`Framer.release_length`), so that a round steps at most one of them before another connection's
 request; the robust suite checks that the running daemon keeps up and
 `Linger.Session.Suites.Perf` reports what that costs. The write also carries 200 CHT/CBT
 pairs of 999 steps each; a tab step that scans every column would make each pair O(cols²).
@@ -405,63 +408,6 @@ private def hostileInput (e : Env) : IO Unit := do
       "hostile counts and a history flood at 1000x1000 leave the daemon writing and answering"
   expectMeasured h.peak.isSome (h.answered && h.peak.all (· ≤ hostileBudgetKb))
       s!"after hostile input at 1000x1000 the daemon's peak resident set stays within {hostileBudgetKb} KiB ({h.peak} KiB)"
-
-/-- Bound on the daemon's write(2) calls during `burstRun`'s eight reads, where `/proc` counts
-them: 15 to 21 when it was set, with the pty queue flushed once per poll round. A write
-per input frame would make about 87,000. -/
-def inputBurstWriteBudget : Nat := 1000
-
-/-- What `burstRun` saw: whether the daemon answered, how long it took and how often it wrote. -/
-structure Burst where
-  /-- Whether the session's program was reading its input before the burst. -/
-  reading : Bool
-  /-- Whether the daemon answered the `info` sent after the burst on the same connection. -/
-  answered : Bool
-  /-- Milliseconds from the burst's first byte to that answer. -/
-  burstMs : Nat
-  /-- The daemon's write(2) calls meanwhile, where `/proc` counts them. -/
-  writes : Option Nat
-
-/-- Eight reads' worth of one-byte input frames: each 64 KiB read holds 10,922, which
-the connection's framer releases in one round, all of them input, each a `.msg` event
-the session steps. An `info` sent after the burst on the same connection is answered
-after every frame before it, and the daemon makes fewer than
-`inputBurstWriteBudget` write(2) calls meanwhile. The answer's deadline is `hangMs`,
-which only a hang outlasts; `Linger.Session.Suites.Perf` reports how long it took. -/
-def burstRun (e : Env) : IO Burst := do
-  let name := "input-burst"
-  try
-    e.typeIn name #["stty raw -echo; echo BURST-$((40+2)); exec cat > /dev/null"]
-    let reading ←
-      await s!"capture of {name} to show BURST-42"
-          (return has (← e.out #["capture", name]) "BURST-42")
-    let fd ← connectedOr "input burst" (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
-    let before ← e.daemonWrites name
-    let frame := Linger.Session.Wire.encode (.input [0x61])
-    -- The daemon reads a connection 64 KiB at a time.
-    let burst := ByteArray.mk (List.replicate (8 * (65536 / frame.length)) frame).flatten.toArray
-    let (answered, burstMs) ←
-      try
-        let start ← Os.Shell.monotonicMs
-        Os.Shell.writeAll fd burst
-        let answered ←
-          awaitBy s!"{name} to answer info after the burst" fun deadline => infoOn fd deadline
-        pure (answered.isSome, (← Os.Shell.monotonicMs) - start)
-      finally
-        Os.Shell.close fd
-    let after ← e.daemonWrites name
-    return { reading, answered, burstMs, writes := before.bind fun b => after.map (· - b) }
-  finally
-    e.killAll #[name]
-
-/-- What `burstRun` produced, whatever it cost: an answer after every frame, with fewer than
-`inputBurstWriteBudget` write(2) calls where `/proc` counts them. -/
-private def inputBurst (e : Env) : IO Unit := do
-  let b ← burstRun e
-  expect (b.reading && b.answered)
-      "an info sent after eight reads of 10,922 input frames each is answered after them"
-  expectMeasured b.writes.isSome (b.answered && b.writes.all (· < inputBurstWriteBudget))
-      s!"eight reads of 10,922 input frames each cost the daemon fewer than {inputBurstWriteBudget} writes ({b.writes} writes)"
 
 /-- The daemon's peak resident set after `floodRun`'s output, in KiB: about four times the
 49,084 KiB measured when it was set, where a feed that kept every state of a read alive, and
@@ -592,6 +538,55 @@ private def pipelined (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
+/-- The words a client said what its person typed in, while that went over this wire, are words
+linger does not know: bytes under tag 0, which now carries none, and tags 22 and 23, each framed as
+the versions that said it framed it (`Wire.frame`), get a client that attached to type the refusal
+of a message the daemon does not know, each, and nothing of them reaches the program: the session
+goes on with its client, and what is typed at its keyboard after them runs. -/
+private def retiredWords (e : Env) : IO Unit := do
+  let name := "retired"
+  try
+    e.typeIn name #["echo RETIRED-$((40+2))"]
+    let up ← e.awaitCapture name "RETIRED-42"
+    let fd ← connectedOr "the retired words" (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
+    try
+      Linger.Session.Shell.Client.sendMsg fd (.attach .writable 80 24)
+      let attached ← e.awaitClients name 1
+      -- everything the connection receives, decoded from its first byte
+      let stream ← IO.mkRef ByteArray.empty
+      let refusals : IO Nat := do
+        let msgs := (({} : Linger.Session.Wire.Decoder).feed (← stream.get).toList).2
+        return (msgs.filter (· == .err "unknown message".toUTF8.toList)).length
+      -- a line the program would run, had the daemon typed it: the check reads its expansion
+      let line := "echo retired-$((6*7))\r".toUTF8.toList
+      let mut refused := true
+      for (tag, payload) in [((0 : UInt8), line), (22, "5".toUTF8.toList), (23, line)] do
+        let before ← refusals
+        Os.Shell.writeAll fd (ByteArray.mk (Linger.Session.Wire.frame tag payload).toArray)
+        let heard ←
+          await s!"the daemon of {name} to refuse a message of tag {tag}" do
+              let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] 100
+              if ready[0]! &&& Os.Shell.POLLIN != 0 then
+                if let some bytes← Os.Shell.read fd 65536 then
+                  stream.modify (· ++ bytes)
+              return (← refusals) == before + 1
+        refused := refused && heard
+      -- a line typed at the keyboard once the refusals were heard runs, so one of the words,
+      -- before it, would have
+      let (sendRc, _, _) ← e.cli #["send", name, "echo after-$((1+1))\n"]
+      let ran ← e.awaitCapture name "after-2"
+      let unheard := !has (← e.out #["capture", "--history", name]) "retired-42"
+      let kept := (← e.info name "clients") == some "1"
+      expect (up && attached && refused && sendRc == 0 && ran && unheard && kept)
+          s!"a client that says tag 0 with a payload, tag 22 or tag 23, the words that what a \
+            person typed went over the wire in, is refused, each as a message the daemon does not \
+            know, types nothing at the program, and the session goes on with it ({up}, {attached}, \
+            {refused}, {sendRc}, {ran}, {unheard}, {kept})"
+    finally
+      Os.Shell.close fd
+  finally
+    e.killAll #[name]
+
 /-- Diagnostic output can fail along with the operation it reports, such as
 when checkpoints and logs share a full filesystem. Exercise each recovery path. -/
 def failedDiagnostics : IO Unit := do
@@ -618,8 +613,8 @@ def failedDiagnostics : IO Unit := do
         let (_, later) ← Linger.Session.Shell.Daemon.collectSave started true
         pure (now.isEmpty && later.isEmpty)),
       ("input backpressure", do
-        let (next, dropped) ← Linger.Session.Shell.Daemon.queuePty { rt with owed := ptyInCap } [0]
-        pure (dropped && next.ptyInFull && next.owed == ptyInCap && next.round.input.isEmpty))]
+        let next ← Linger.Session.Shell.Daemon.queuePty { rt with owed := ptyInCap } [0]
+        pure (next.ptyInFull && next.owed == ptyInCap && next.round.input.isEmpty))]
   let stderr ← IO.getStderr
   for (label, check) in cases do
     let attempts ← IO.mkRef (0 : Nat)
@@ -1255,36 +1250,25 @@ private def mainChecks (e : Env) : IO Unit := do
       "name is re-claimable after the owner exits (no stale lock)"
   e.killAll #[claim]
   -- ── 3. a child that stops reading cannot grow the daemon ──────────────────
-  -- `sleep` never reads its stdin, so the pty master's input buffer fills and
-  -- `flushPty` stops draining; every `.input` frame after that would append
-  -- forever without the `ptyInCap` cap. Input goes in over a raw control
-  -- connection (no `.attach`), which `Session.onMsg .input` routes to `.typePty`,
-  -- whose drop the session counts for the connection.
+  -- The program asks its terminal what it is a million times, `ESC Z`, and reads no answer: its
+  -- terminal takes what the system holds for it, the session's holder keeps the rest, and the
+  -- worker counts what it gave of them that the program has yet to read, which would grow
+  -- forever without the `ptyInCap` cap, since 7 MB of answers are more than the cap and what the
+  -- system holds. What is typed never comes this way: it waits on its line of the holder's
+  -- keyboard.
   --
-  -- The payload is newline-terminated lines, not one long run of 'x', and that is
-  -- load-bearing on macOS: there a nonblocking write of an unterminated blob to a
-  -- pty master whose slave is not reading *succeeds* forever (measured: 98 MB in
-  -- 3 s), because the BSD tty layer discards an over-long canonical line instead
-  -- of pushing back, so `ptyIn` never grew and the cap never tripped. With lines
-  -- it is EAGAIN after ~1 KB, as on Linux.
-  e.typeIn "stall" #["echo STALL-$((40+2)); exec sleep 600"]
+  -- The program's terminal is raw, and that is load-bearing: a terminal that reads lines
+  -- discards a line too long for it instead of pushing back, and an answer ends no line, so
+  -- that the holder would write every answer and the cap never trip.
+  e.typeIn "stall"
+      #["stty raw -echo; echo STALL-$((40+2));",
+        "yes \"$(printf '\\033Z')\" | tr -d '\\n' | head -c 2000000; exec sleep 600"]
   let _ ←
     await "capture of stall to show STALL-42"
         (return has (← e.out #["capture", "stall"]) "STALL-42")
   -- only whether a daemon answers matters here, not its pid
   let sp ← e.daemonPid "stall"
   if sp.isSome then
-    let sock ← connectedOr "the stall flood" (← Os.Shell.unixConnect s!"{e.dir}/stall.sock")
-    -- the frame is built by the implementation's own codec: `.input` is
-    -- `Wire.Msg.tag 0` and the length is `Wire.writeU32`, so a tag renumbering is
-    -- a compile-time fact here instead of a silently-ignored frame. 262144 B is
-    -- `Wire.maxPayload` exactly — the largest legal frame, which is what makes 64
-    -- of them ~4x the cap.
-    let payload := (List.replicate 4096 (List.replicate 63 (0x78 : UInt8) ++ [0x0A])).flatten
-    let frame := ByteArray.mk (Linger.Session.Wire.encode (.input payload)).toArray
-    for _ in List.range 64 do -- 16 MiB, ~4x the cap
-      Os.Shell.writeAll sock frame
-    Os.Shell.close sock
     -- the daemon logs the cap once on the transition into backpressure; its stderr
     -- is an O_APPEND file, so give the write a moment to land. The reported
     -- pending count is the bounded-buffer property itself — a full buffer that
@@ -1489,9 +1473,9 @@ private def mainChecks (e : Env) : IO Unit := do
   -- ── 11. a write that finds its pipe full waits for the reader ─────────────
   nonblockingReader e
   hostileInput e
-  inputBurst e
   outputFlood e
   pipelined e
+  retiredWords e
   failedDiagnostics
   slowSave e
 

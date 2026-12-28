@@ -20,7 +20,7 @@ namespace Linger.App.Serve
 (`controls_here`), over any client's policy. -/
 theorem Here.of_typesAlike {V : Type} (K : Client.Policy V) :
     (Here.of K).TypesAlike K (json.result .done {}) :=
-  ⟨fun _ _ _ => rfl, fun modes size keys => by
+  ⟨fun _ _ _ => rfl, fun modes size events => by
     simp only [Here.of]
     rw [show
         (fun e => Input.encode (Session.keyModes modes) (Session.Hears.onScreen size e)) =
@@ -39,15 +39,15 @@ session whose program set DECCKM as the bytes it does not read. -/
 theorem Here.rejects_freshKeys {V : Type} {H : Here} {K : Client.Policy V} {done : ExactJSON.Value}
     (alike : H.TypesAlike K done) : ¬H.freshKeys.TypesAlike K done := fun h => by
   have fresh :=
-    (alike.2.1 {} (1, 1) [.event (.key .up {})]).symm.trans
-      (h.2.1 { appCursor := true } (1, 1) [.event (.key .up {})])
+    (alike.2.1 {} (1, 1) [.key .up {}]).symm.trans
+      (h.2.1 { appCursor := true } (1, 1) [.key .up {}])
   simp only [List.cons.injEq, Session.Attach.Event.typed.injEq, and_true] at fresh
   exact absurd fresh (by decide +kernel)
 
 /-- **A part that never asks whether the session took a size** asks nothing after a size. -/
 theorem Here.rejects_unasked {V : Type} (H : Here) (K : Client.Policy V) (done : ExactJSON.Value) :
     ¬H.unasked.TypesAlike K done := fun h => by
-  have asked : Session.Attach.Event.asked ∈ H.unasked.becomes {} (1, 1) (.resize 1 1) := by
+  have asked : Session.Attach.Event.asked ∈ H.unasked.becomes {} (1, 1) (.size 1 1) := by
     rw [h.2.2.1]
     simp
   simp [Here.unasked] at asked

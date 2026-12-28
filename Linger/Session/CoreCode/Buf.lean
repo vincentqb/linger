@@ -76,15 +76,14 @@ def owedLen (b : Buf) : Nat := b.bytes.size
 private def bufSize (b : Buf) : Nat := b.bytes.size
 
 /-- Whether a queue that owes `owed` bytes takes a frame of `size` under `cap`: a session's worker,
-which counts what its holder's queue owes, asks it before it hands the holder a frame, so that it
-tells its client of a frame dropped. -/
+which counts what its holder's queue owes, asks it before it hands the holder a frame. -/
 def admits (cap owed size : Nat) : Bool := decide (owed + size ≤ cap)
 
 /-- Offer bytes, dropping the whole frame if it would breach the cap — the
 **child-input** discipline (`.writePty`). Measures *before* appending, so the bound
-is unconditional and no partial frame is ever queued: one `.input` frame is one
-read of the user's keyboard, so refusing at that boundary splits no UTF-8 sequence
-and no escape. Reports whether the frame was dropped.
+is unconditional and no partial frame is ever queued: one frame is the terminal's
+answers to one read of the program's output, or a focus report, so refusing at that
+boundary splits no escape. Reports whether the frame was dropped.
 
 Dropping the newest is what a tty does when its own input buffer fills
 (`IMAXBEL`); there is nothing to disconnect, because the child *is* the session. -/

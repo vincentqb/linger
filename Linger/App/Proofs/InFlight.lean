@@ -1082,8 +1082,8 @@ theorem responds_amid (s : State) (w : Waiting s) (read : Except ExactJSON.ReadE
       ∀ (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String),
         Effect.perform (.stream id) method request input client ∉ (step s (.received read)).2)
     (forwards :
-      ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
+      ∀ (key asker : Id) (handed : List Handed),
+        Effect.forward key (some asker) handed ∉ (step s (.received read)).2)
     (answering : order.Perm (tickets (step s (.received read)).2))
     (untouched :
       ∀ ticket,
@@ -1397,10 +1397,10 @@ theorem IsJsonRpc.rejects_forgetsAmid :
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
   have noForward :
-    ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-      Effect.forward key (some asker) messages ∉
+    ∀ (key asker : Id) (handed : List Handed),
+      Effect.forward key (some asker) handed ∉
         (step (reach State.init step cleanHandshake) killLine).2 := by
-    intro key asker messages held
+    intro key asker handed held
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
   have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by
@@ -1476,10 +1476,10 @@ theorem IsJsonRpc.rejects_unpipelined :
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
   have noForward :
-    ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-      Effect.forward key (some asker) messages ∉
+    ∀ (key asker : Id) (handed : List Handed),
+      Effect.forward key (some asker) handed ∉
         (step (reach State.init step cleanHandshake) killLine).2 := by
-    intro key asker messages held
+    intro key asker handed held
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
   have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by
@@ -1565,10 +1565,10 @@ theorem IsJsonRpc.rejects_exitsAtEnd :
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
   have noForward :
-    ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-      Effect.forward key (some asker) messages ∉
+    ∀ (key asker : Id) (handed : List Handed),
+      Effect.forward key (some asker) handed ∉
         (step (reach State.init step cleanHandshake) killLine).2 := by
-    intro key asker messages held
+    intro key asker handed held
     obtain ⟨_, _, _, _, _, same⟩ := performs _ held
     cases same
   have perm : [0].Perm (tickets (step (reach State.init step cleanHandshake) killLine).2) := by

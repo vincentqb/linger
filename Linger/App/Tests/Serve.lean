@@ -427,11 +427,11 @@ def resizing (n : Nat) : String :=
 /-- What a connection at `s` comes to when it reads `text` as a line. -/
 def after (s : State) (text : String) : State := (step s (.received (json.readLine text.toUTF8))).1
 
-/-- What a connection at `s` hands the session of the attach 1 when it reads `text` as a line: each
-control's messages, after whether a request awaits its answer to them. -/
-def handed (s : State) (text : String) : List (Bool × List Session.Wire.Msg) :=
+/-- What a connection at `s` hands the session of the attach 1 when it reads `text` as a line: what
+each control hands it, after whether a request awaits its answer to it. -/
+def handed (s : State) (text : String) : List (Bool × List Handed) :=
   (step s (.received (json.readLine text.toUTF8))).2.filterMap fun
-    | .forward _ asker messages => some (asker.isSome, messages)
+    | .forward _ asker handed => some (asker.isSome, handed)
     | _ => none
 
 /-- `session/input` of the attach 1 of the key `x`, as the request `n`. -/
@@ -444,7 +444,7 @@ def awaited (s : State) : Option (List (Id × Nat)) :=
   ((s.watching (.integer 1)).bind Watch.link?).map fun link =>
     link.awaiting.map fun a => (a.asker, a.owed)
 
-/-- The control of the request `n`, of one message, which its session has yet to answer. -/
+/-- The control of the request `n`, of one thing handed, which its session has yet to answer. -/
 def owing (n : Nat) : Awaiting := { asker := .integer n, owed := 1 }
 
 /-- What a connection at `s` does with its session's answer `answer` to the control `n` of the
@@ -471,17 +471,17 @@ example (m : Terminal.Vt.Modes) : Session.keyModes m.ofKeys = Session.keyModes m
 -- a control of a writable attach goes to its session, and is not answered yet
 #guard answers (attachAt []) (resizing 3) == []
 
-#guard handed (attachAt []) (resizing 3) == [(true, [.resize 80 24])]
+#guard handed (attachAt []) (resizing 3) == [(true, [.size 80 24])]
 
 #guard awaited (after (attachAt []) (resizing 3)) == some [(.integer 3, 1)]
 
 -- keys go as they were typed, one answer to await
-#guard handed (attachAt []) (keying 3) == [(true, [.input [120]])]
+#guard handed (attachAt []) (keying 3) == [(true, [.type [120]])]
 
 #guard awaited (after (attachAt []) (keying 3)) == some [(.integer 3, 1)]
 
 -- while a control awaits its answer, the next goes to the session too, and awaits its own
-#guard handed (attachAt [owing 3]) (resizing 4) == [(true, [.resize 80 24])]
+#guard handed (attachAt [owing 3]) (resizing 4) == [(true, [.size 80 24])]
 
 #guard awaited (after (attachAt [owing 3]) (resizing 4)) == some [(.integer 3, 1), (.integer 4, 1)]
 
@@ -497,8 +497,8 @@ example (m : Terminal.Vt.Modes) : Session.keyModes m.ofKeys = Session.keyModes m
   written (replying (attachAt [owing 3]) 3 (.error readOnlyRefused)).2 ==
     [errorLine 3 readOnlyRefused]
 
-/-- The lines a connection writes as its attach 1's session answers the control `3`, which became
-`owed` messages, with each of `answers` in turn. -/
+/-- The lines a connection writes as its attach 1's session answers the control `3`, which handed it
+`owed` things, with each of `answers` in turn. -/
 def heard (owed : Nat) (answers : List (Except ExactJSON.RPC.Error ExactJSON.Value)) :
     List String :=
   written
@@ -508,8 +508,9 @@ def heard (owed : Nat) (answers : List (Except ExactJSON.RPC.Error ExactJSON.Val
           (next.1, acc.2 ++ next.2))
         (attachAt [{ asker := .integer 3, owed }], [])).2
 
--- a control of several messages is answered once its session answered each of them: `done` when
--- each answer is, and else the first error; and a result that is not `done`'s is no answer
+-- a control that handed its session several things is answered once the session answered each:
+-- `done` when each answer is, and else the first error; and a result that is not `done`'s is no
+-- answer
 #guard heard 2 [.ok (result .done {})] == []
 
 #guard heard 2 [.ok (result .done {}), .ok (result .done {})] == [doneLine 3]
@@ -545,7 +546,7 @@ def heard (owed : Nat) (answers : List (Except ExactJSON.RPC.Error ExactJSON.Val
   handed (attachAt [])
       ("{\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":" ++
         "{\"cols\":80,\"rows\":24,\"subscription\":1}}") ==
-    [(false, [.resize 80 24])]
+    [(false, [.size 80 24])]
 
 /-- `sessions/subscribe`, as the request `n`. -/
 def subscribing (n : Nat) : String :=
@@ -887,5 +888,10 @@ run_cmd
         throwError m!"{n}, which a table's comparisons call, has no compiled code"
     unless reached.contains ``Table.Pen.same && reached.contains ``Table.sameScalars do
       throwError m!"no compiled code of a table's comparisons: {reached.toList}"
+
+-- an older host's answer to keys confirms nothing, and its answer to a size does
+#guard [Handed.type [0x61], .keys [.key (.char 'a') {}], .keys [.paste "c"]].all Remote.carriesKeys
+
+#guard !Remote.carriesKeys (.size 80 24)
 
 end Linger.App.Tests.Serve

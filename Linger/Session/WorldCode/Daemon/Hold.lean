@@ -220,7 +220,7 @@ structure Holding where
   or `none` when it could not be made and once the session ended (`Holding.hush`). -/
   notifyFd : Option UInt32 := none
   /-- The session's keyboard, the nonblocking socket on which each client that types opens a line of
-  its own, or `none` when it could not be made: what people type then comes through the worker. -/
+  its own, or `none` when it could not be made: nothing can be typed at the session then. -/
   keysFd : Option UInt32 := none
   /-- The open lines, each the nonblocking descriptor of its connection, whose number names it to
   the holder's machine. -/

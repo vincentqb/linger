@@ -673,18 +673,18 @@ def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : Stri
     else (s, [], .now (.error (refused tooMany)))
 
 /-- **What a control of an attach or a table is to the session of a link**, as a request (`true`)
-or as a notification: the messages it becomes, in order, or none when its keys do not go to that
+or as a notification: what it hands it, in order, or none when its keys do not go to that
 session. -/
-abbrev Control := Link → Bool → Option (List Session.Wire.Msg)
+abbrev Control := Link → Bool → Option (List Handed)
 
 /-- **A control of a writable attach or table**, the watch `w` under `key`, whose link is `link`,
 the control a request alone with its id, a notification of its own, or in a batch, as `ctx` says:
-a request whose messages do not go to its session is refused as invalid params (`keysTooLong`),
-and one of no message is answered `done` at once; any other, when the answers the link awaits and
+a request whose keys do not go to its session is refused as invalid params (`keysTooLong`), and one
+that hands it nothing is answered `done` at once; any other, when the answers the link awaits and
 its own number at most `awaitCap`, is handed to its session, the link awaiting it last, and is
-answered once its session answered each of its messages (`Link.hear`); past that it is refused
+answered once its session answered each thing it was handed (`Link.hear`); past that it is refused
 (`Link.full`) and its session is handed nothing, so that a session that does not answer holds back
-no attach or table but its own; a notification is handed to its session too, when its messages go
+no attach or table but its own; a notification is handed to its session too, when its keys go
 there, and awaits nothing; and a control in a batch is refused (`controlAlone`), since the batch's
 response would wait on its session's answers. -/
 def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch) (link : Link)
@@ -694,12 +694,12 @@ def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch) (link 
     match control link true with
     | none => (s, [], .now (.error (ExactJSON.RPC.invalidParams keysTooLong)))
     | some [] => (s, [], .now (.ok (.done, {})))
-    | some messages =>
-      if (link.awaiting.map (·.owed)).sum + messages.length ≤ awaitCap then
+    | some handed =>
+      if (link.awaiting.map (·.owed)).sum + handed.length ≤ awaitCap then
         (s.setWatch key
             (w.withLink
-              { link with awaiting := link.awaiting ++ [{ asker := n, owed := messages.length }] }),
-          [.forward key (some n) messages], .stream)
+              { link with awaiting := link.awaiting ++ [{ asker := n, owed := handed.length }] }),
+          [.forward key (some n) handed], .stream)
       else (s, [], .now (.error link.full))
   | some none =>
     (s, (control link false).toList.map (Effect.forward key none), .now (.ok (.done, {})))
@@ -731,33 +731,31 @@ def converse (s : State) (ctx : Option (Option Id)) (key : Id) (detach : Bool)
       | _, _ => (s, [], .now (.error noSuchSubscription))
     | none => (s, [], .now (.error noSuchSubscription))
 
-/-- The keys `session/input`'s `data` encodes in base64, or why not: one message to a session of
-this host, none when there are no keys, and to a host's the input frames they are cut into
-(`Wire.inputFrames`), whose lines each fit the host's `lineCap`. -/
+/-- The keys `session/input`'s `data` encodes in base64, or why not: at once to a session of this
+host, nothing when there are no keys, and to a host's in the runs they are cut into
+(`Wire.inputChunks`), whose lines each fit the host's `lineCap`. -/
 def keyControl (data : String) : Except String Control :=
   match Base64.decode data.toList with
   | some bytes =>
     .ok fun link _ =>
       some
-        (if link.host.isSome then Session.Wire.inputFrames bytes
-        else if bytes.isEmpty then [] else [.input bytes])
+        (if link.host.isSome then (Session.Wire.inputChunks bytes).map .type
+        else if bytes.isEmpty then [] else [.type bytes])
   | none => .error notBase64
 
-/-- The groups of key events a control hands the session of `link`, each in a message of its own,
-as a request (`asks`) or a notification: the events as they came, when they are any and go in one
-message (`Link.fits`), and else each alone. -/
+/-- The groups of key events a control hands the session of `link`, one after another, as a request
+(`asks`) or a notification: the events as they came, when they are any and go at once
+(`Link.fits`), and else each alone. -/
 def Link.groups (link : Link) (asks : Bool) (events : List Input.Event) : List (List Input.Event) :=
   if !events.isEmpty && link.fits asks events then [events] else events.map fun e => [e]
 
-/-- The key events `session/keys` names (`Stroke.events?`), or why not (`unreadStroke`): the keys
-messages of their groups (`Link.groups`), when each event alone goes in one message to the session
-of the link (`Link.fits`). -/
+/-- The key events `session/keys` names (`Stroke.events?`), or why not (`unreadStroke`): their
+groups (`Link.groups`), when each event alone goes to the session of the link (`Link.fits`). -/
 def strokeControl (strokes : List Stroke) : Except String Control :=
   match Stroke.events? strokes with
   | some events =>
     .ok fun link asks =>
-      if events.all fun e => link.fits asks [e] then
-        some ((link.groups asks events).map fun g => .keys (g.map .event))
+      if events.all fun e => link.fits asks [e] then some ((link.groups asks events).map .keys)
       else none
   | none => .error unreadStroke
 
@@ -765,7 +763,7 @@ def strokeControl (strokes : List Stroke) : Except String Control :=
 takes it, or why not. -/
 def sizeControl (cols rows : Nat) : Except String Control :=
   if Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows then
-    .ok fun _ _ => some [.resize cols.toUInt32 rows.toUInt32]
+    .ok fun _ _ => some [.size cols.toUInt32 rows.toUInt32]
   else .error sizeRange
 
 /-- What a ready connection does with a call: `sessions/unsubscribe`, the requests of an attach's
@@ -1121,7 +1119,7 @@ def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : St
   | _, _ => (s, [])
 
 /-- What a connection does with the answer of the session of the attach or the table `id` to one of
-the messages the control `asker` became: its link takes it for that control, which it answers once
+the things the control `asker` handed it: its link takes it for that control, which it answers once
 the session answered every one of them (`Link.hear`); a watch with no link takes nothing. -/
 def replied (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
     State × List Effect :=
@@ -1226,10 +1224,10 @@ members of its result; a host that refused `serve` with a usage answer, as a lin
 does, is refused. A send's answer of a host whose `send` answers `done` whatever its session's
 daemon dropped is no confirmation (`Remote.sendUncounted`), nor are the answers of a control's keys
 of a host whose `serve` answers them so (`Remote.keysUncounted`, `Remote.taken`). A remote attach
-relays the host's stream to an attach client as frames (`Remote.relay`) and the client's keys and
-size as the attach's conversation, notifications, which await no answer, to a host of
-`Remote.fencedBuild` or later (`Remote.fenced`) and requests to an older one (`Remote.up`), and its
-leaving as a request. -/
+relays the host's stream to an attach client as frames (`Remote.relay`) and the client's size as
+the attach's conversation, a notification, which awaits no answer, to a host of
+`Remote.fencedBuild` or later (`Remote.fenced`) and a request to an older one (`Remote.up`), what
+its person types so too, as they type it (`Remote.forwarded`), and its leaving as a request. -/
 
 /-- **A host's reply read exactly as a type writes it**: what the type's codec reads of the value,
 when writing that writes the value back; none otherwise, as for a member the type does not see, so

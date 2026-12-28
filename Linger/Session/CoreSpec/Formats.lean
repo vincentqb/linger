@@ -27,9 +27,9 @@ def Record.ReadsBack (encode : Record → List UInt8)
   ∀ (r : Record), (afterSave (encode r)).bind Record.decode = some r
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**, given a codec
-(`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how typed
-bytes are framed (`inputFrames`) and key events (`keyFrames`), which protocol levels an attach
-admits (`admits`) and how the fields of an older daemon's `info` answer read (`named`); how a
+(`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), which
+protocol levels an attach admits (`admits`) and how the fields of an older daemon's `info` answer
+read (`named`); how a
 session boots, loads a handoff and steps and the fields its `info` answer lists (`infoFields`); how
 a state's handoff is saved (`handoffSave`), also in a byte array (`handoffPack`), and read from one
 (`handoffUnpack`), and the state's terminal (`screen`); what linger keeps on disk (`store`): how a
@@ -43,10 +43,7 @@ written, where `afterSave` is what a reader finds once linger saved one. Message
 frames read back exactly, however the stream is cut into chunks, from a decoder that read nothing
 (`start`), which has not failed (`failed`), and leave it as it started; a decoder that read any
 chunks is the one that read only what a decoder holds of their bytes (`Wire.held`), so that it keeps
-nothing of a frame it read; typed bytes go as `input` messages that fit, carrying them exactly and
-in order, and key events, each of which weighs at most a payload or is a paste of at most
-`Wire.pasteCap` bytes, go as `keys` messages that fit, whose keys mean them in order
-(`Wire.Key.joinFrom`) and end in no piece of a paste (`Wire.Key.isPiece`); an attach admits exactly
+nothing of a frame it read; an attach admits exactly
 this version's protocol; an older daemon's fields read under this version's names, its `protocol` as
 `wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
 wire's protocol, and a handoff it saves begins with this version's header; it packs a state in a
@@ -101,19 +98,6 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
       ∀ (chunks : List (List UInt8)),
         (Wire.feedAll codec.feed codec.start chunks).1 =
           (codec.feed codec.start (Wire.held chunks.flatten)).1) ∧
-    (∀ (bytes : List UInt8),
-      ∃ chunks : List (List UInt8),
-        codec.inputFrames bytes = chunks.map Wire.Msg.input ∧
-          chunks.flatten = bytes ∧ ∀ m ∈ codec.inputFrames bytes, m.Fits) ∧
-    (∀ (events : List Input.Event),
-      (∀ e ∈ events,
-          Wire.weight e ≤ Wire.maxPayload ∨
-            ∃ text, e = .paste text ∧ text.utf8ByteSize ≤ Wire.pasteCap) →
-        ∃ groups : List (List Wire.Key),
-          codec.keyFrames events = groups.map Wire.Msg.keys ∧
-            Wire.Key.joinFrom "" groups.flatten = events ∧
-            groups.flatten.getLast?.all (!·.isPiece) = true ∧
-            ∀ m ∈ codec.keyFrames events, m.Fits) ∧
     (∀ (level : Option Nat), codec.admits level = true ↔ level = some Wire.protocol) ∧
     (∀ (fields : List (String × String)),
       (codec.named fields).lookup "protocol" = none ∧

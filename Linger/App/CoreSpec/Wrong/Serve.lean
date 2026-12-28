@@ -628,22 +628,22 @@ def typesAlways {σ : Type} (step : σ → Event → σ × List Effect) (s : σ)
         match Base64.decode data.toList with
         | some bytes =>
           ((step s (.received (.ok v))).1,
-            .forward key none [.input bytes] :: (step s (.received (.ok v))).2)
+            .forward key none [.type bytes] :: (step s (.received (.ok v))).2)
         | none => step s (.received (.ok v))
       | _, _ => step s (.received (.ok v))
     | _ => step s (.received (.ok v))
   | ev => step s ev
 
 /-- A wrong part: a step that answers a control `done`, its results `result`, as it hands its
-session the control's messages, before the session answered any, taking nothing the session answers
-then, and otherwise steps as `step` does. -/
+session what the control hands it, before the session answered any, taking nothing the session
+answers then, and otherwise steps as `step` does. -/
 @[expose]
 def hasty {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
     (s : σ) (ev : Event) : σ × List Effect :=
   ((step s ev).1,
     (step s ev).2.flatMap fun
-      | .forward key asker messages =>
-        .forward key none messages ::
+      | .forward key asker handed =>
+        .forward key none handed ::
           (asker.map fun n =>
               Effect.respond (ExactJSON.RPC.response n (.ok (result .done {})))).toList
       | .reply .. => []
@@ -851,7 +851,7 @@ def misasked {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (e
     σ × List Effect :=
   ((step s ev).1,
     (step s ev).2.map fun
-      | .forward key (some _) messages => .forward key (some key) messages
+      | .forward key (some _) handed => .forward key (some key) handed
       | e => e)
 
 /-- A wrong part: a connection that performs no request under a ticket: a line whose step would
@@ -986,7 +986,7 @@ def unopened {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : 
   | .opened _ _ => (s, [])
   | ev => step s ev
 
-/-- Whether an effect hands a session no message that nothing answers. -/
+/-- Whether an effect hands a session nothing that nothing answers. -/
 @[expose]
 def Effect.prompted : Effect → Bool
   | .forward _ none _ => false
@@ -1686,7 +1686,7 @@ the writer is free. -/
 def relaysFree {σ : Type} (watching : σ → Id → Option Watch) (s : σ) : Event → List Effect
   | .writable =>
     if (watching s (.integer 2)).bind Watch.converses = some false then
-      [.forward (.integer 2) none [.resize 80 24]]
+      [.forward (.integer 2) none [.size 80 24]]
     else []
   | _ => []
 
@@ -3067,27 +3067,27 @@ the session or what answers it. -/
 @[expose]
 def Here.mute (H : Here) : Here :=
   { H with
-    becomes := fun modes size msg =>
-      match msg with
-      | .input _ => []
-      | msg => H.becomes modes size msg }
+    becomes := fun modes size handed =>
+      match handed with
+      | .type _ => []
+      | handed => H.becomes modes size handed }
 
 /-- A wrong part: one that types key events as a terminal just started writes them, whatever modes
 the session's program set. -/
 @[expose]
 def Here.freshKeys (H : Here) : Here :=
   { H with
-    becomes := fun modes size msg =>
-      match msg with
-      | .keys keys => H.becomes {} size (.keys keys)
-      | msg => H.becomes modes size msg }
+    becomes := fun modes size handed =>
+      match handed with
+      | .keys events => H.becomes {} size (.keys events)
+      | handed => H.becomes modes size handed }
 
 /-- A wrong part: one that never asks to be told once the session took a size. -/
 @[expose]
 def Here.unasked (H : Here) : Here :=
   { H with
-    becomes := fun modes size msg =>
-      (H.becomes modes size msg).filter fun
+    becomes := fun modes size handed =>
+      (H.becomes modes size handed).filter fun
         | .asked => false
         | _ => true }
 
@@ -3437,18 +3437,16 @@ def RemoteClient.sizeless (R : RemoteClient) : RemoteClient :=
     up := fun id name command fenced next message =>
       (R.up id name command fenced next message).take 1 }
 
-/-- A wrong remote client: one that writes nothing of the keys typed into a remote table. -/
+/-- A wrong remote client: one that writes a host nothing of the size of a remote table's
+terminal. -/
 @[expose]
-def RemoteClient.deaf (R : RemoteClient) : RemoteClient :=
-  { R with
-    noted := fun id fenced next message =>
-      if message matches .input _ then [] else R.noted id fenced next message }
+def RemoteClient.deaf (R : RemoteClient) : RemoteClient := { R with noted := fun _ _ _ _ => [] }
 
-/-- A wrong remote client: one that forwards to its host no key and no size of `serve`'s attach or
-table. -/
+/-- A wrong remote client: one that writes its host nothing a person types there, and no size of
+`serve`'s attach or table. -/
 @[expose]
 def RemoteClient.dropping (R : RemoteClient) : RemoteClient :=
-  { R with forwarded := fun _ _ _ _ => none }
+  { R with forwarded := fun _ _ _ _ => "" }
 
 /-- A wrong remote client: one that writes no `session/detach` when an attach's client leaves. -/
 @[expose]
@@ -4338,14 +4336,14 @@ def RemoteClient.passless (R : RemoteClient) : RemoteClient :=
         (R.tableRelay id grid message).2) }
 
 /-- A wrong remote client: one that writes a host's `serve` nothing of the key events a control
-forwards to it. -/
+hands it. -/
 @[expose]
 def RemoteClient.keysUnforwarded (R : RemoteClient) : RemoteClient :=
   { R with
-    forwarded := fun id asks next message =>
-      match message with
-      | .keys _ => none
-      | m => R.forwarded id asks next m }
+    forwarded := fun id asks next handed =>
+      match handed with
+      | .keys _ => ""
+      | handed => R.forwarded id asks next handed }
 
 /-- A wrong screener: one with a second renderer of a terminal's screen, of the rows `rows` reads
 from it, which writes each cell's character as it is, keeping trailing blanks, and draws no pens

@@ -1643,10 +1643,10 @@ def takeoverUnsupported (name why : String) : String :=
     this system: {why}"
 
 /-- Why `send` types nothing at the session `name`, whose daemon answers and keeps no keyboard for it
-(`lineOn`). -/
+(`lineOn`), and why an attach that types is refused there (`attachSpoken`). -/
 def noKeyboard (name : String) : String :=
-  s!"session '{name}' has no keyboard, as one that an older linger began may have none: attach to \
-    it to type there"
+  s!"session '{name}' has no keyboard, as one that an older linger began may have none: nothing \
+    can be typed there; attach --read-only shows it"
 
 /-- The daemon whose `info` answer on `fd` gave `fields`, once any handover or takeover is over:
 spoken to when it says that it speaks this version's wire level, and otherwise refused, `fd`
@@ -2199,20 +2199,25 @@ would start `command` in a new session, once `reachOn` reached the daemon for th
 (`upgrade_continues`): a hand-over the daemon refuses says on one line why, and the attach goes on
 with the daemon that answers. It attaches on the terminal `Env.tty` gives, which types into the
 session as `send` does (`typeAt`), or else on this process's, where one that types attaches at once
-to a session that has a keyboard, before the daemon answers (`attachAtOnce`); on either, the client
-connects to the session once more each time its connection ends. Once a daemon said that it speaks
-this linger's wire level, before the attach shows anything of it, `spoke` runs, given where it says
-what it says and the answer's fields, as an attach's wait for the daemon it began then ends
-(`endBegan`): a daemon answers so only once its program runs, so that the daemon it began, if it
-answered, reports nothing, and if another did, reports what nothing reads. None when no daemon
-answers for the session. -/
+to a session that has a keyboard, before the daemon answers (`attachAtOnce`), and is refused, as a
+`send` is, by one that still has none once its daemon answered (`noKeyboard`), since nothing typed
+would reach its program, unless that answer or the session's end record says that it ended, when the
+attach shows how; on either, the client connects to the session once more each time its connection
+ends. Once a daemon said that it speaks this linger's wire level, before the attach shows anything
+of it, `spoke` runs, given where it says what it says and the answer's fields, as an attach's wait
+for the daemon it began then ends (`endBegan`): a daemon answers so only once its program runs, so
+that the daemon it began, if it answered, reports nothing, and if another did, reports what nothing
+reads. None when no daemon answers for the session. -/
 private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
     (command : List String) (waiting : Client.Waiting)
     (spoke : Env → List (String × String) → IO Unit) :
     IO (Option (Except String (Except Found Went))) := do
+  -- whether the daemon that answered said that its session ended
+  let ending ← IO.mkRef false
   let reach (env : Env) (waiting : Client.Waiting) : IO Reached := do
     let reached ← reachOn env s (.attach mode command) waiting
     if let .spoken _ fields := reached then
+      ending.set (endedIn fields)
       spoke env fields
     return reached
   let types := mode == .writable
@@ -2242,7 +2247,17 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
           Client.attach s.name { view, line } (attentionSample s.name) (!types)
             (unsentSaid env s.name)
         if types then
-          Client.onKeyboard s.id attach
+          Client.onKeyboard s.id fun
+              | none => do
+                -- a session that ended types nothing: its daemon said that it ended, or, once it
+                -- ended after that answer and gave its keyboard up, its end record says so
+                if
+                    (← ending.get) ||
+                      Linger.Session.Record.settled (← Record.load s.id) matches some (some _) then
+                  attach none
+                else
+                  pure (.ok (.refused (noKeyboard s.name).toUTF8.toList))
+              | line => attach line
         else
           attach none
   attachReached env s mode attached (← reach env waiting)
@@ -2599,9 +2614,10 @@ private def remoteReply (env : Env) (request : Request) (host : String)
 when none holds the name: once the host's `serve` has shaken hands, the attach client converses
 with the host's `session/attach` through a bridge (`Remote.bridge`), on the terminal `Env.tty` gives
 or else on this process's, as with a daemon: the same client, detach key, title, synchronized
-repaint and handback; a table's terminal, with the host's `session/table`, whose looks it takes
-(`Remote.tableBridge`). It says how the attach ended as an attach does (`attachEnded`), and finds
-what the host answered of the attach, but `stopped` when a signal stopped it here. -/
+repaint and handback, what it types going on the line the bridge gives it as its session's keyboard;
+a table's terminal, with the host's `session/table`, whose looks it takes (`Remote.tableBridge`). It
+says how the attach ended as an attach does (`attachEnded`), and finds what the host answered of the
+attach, but `stopped` when a signal stopped it here. -/
 private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Target.Remote.Transport)
     (readOnly : Bool) (name host : String) (command : List String) : IO Found := do
   let target := s!"{name}@{host}"
@@ -2623,11 +2639,12 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
       try
         -- nothing answers there once the bridge ended
         Client.beginningWith bridge.fd (pure (.error .missing)) fun view =>
-            match env.tty with
-            | some tty => Except.ok <$> tty.attach target { view } mode none none
-            | none =>
-              Client.attach target { view } (attentionSample target) readOnly
-                (unsentSaid env target)
+            Client.beginningWith bridge.line (pure (.error .missing)) fun line =>
+              match env.tty with
+              | some tty => Except.ok <$> tty.attach target { view } mode none none
+              | none =>
+                Client.attach target { view, line := if readOnly then none else some line }
+                  (attentionSample target) readOnly (unsentSaid env target)
       catch err =>
         discard bridge.join
         throw err

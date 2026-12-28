@@ -439,13 +439,13 @@ structure RemoteClient where
   session it names, its command, whether the host is fenced and the id of the next request
   (`Remote.up`). -/
   up : Id → String → List String → Bool → Nat → Session.Wire.Msg → List String
-  /-- What linger writes a host's `serve` of the keys and the size a client sends an attach or a
-  table, of whether the host is fenced and the id of the next request (`Remote.noted`). -/
+  /-- What linger writes a host's `serve` of the size a client sends an attach or a table, of
+  whether the host is fenced and the id of the next request (`Remote.noted`). -/
   noted : Id → Bool → Nat → Session.Wire.Msg → List String
-  /-- What linger writes a host's `serve` of a message a control of `serve`'s attach or table
-  forwards to it, of whether the control awaits the host's answers and the id of the next request,
-  or nothing (`Remote.forwarded`). -/
-  forwarded : Id → Bool → Nat → Session.Wire.Msg → Option String
+  /-- What linger writes a host's `serve` of what a person's control hands an attach or a table
+  there, what they type among it, of whether the control awaits the host's answer and the id of the
+  next request (`Remote.forwarded`). -/
+  forwarded : Id → Bool → Nat → Handed → String
   /-- What linger writes a host's `serve` when an attach's client leaves, of the id of the next
   request (`Remote.leave`). -/
   leave : Id → Nat → String
@@ -535,7 +535,7 @@ make text clean by dropping its control characters (`Target.Remote.dropControls`
 hosts as `Target.Remote.exactHosts` does, naming the first mistake, read the remotes file as
 `Target.Remote.configOf` reads it with that check and that cleaning, and give a host the transport
 the file gives it, or ssh (`Target.Remote.transportIn`); and linger writes a host's `serve` its
-handshake, a request's line, a call's lines, an attach's, a table's and a forwarded control's lines,
+handshake, a request's line, a call's lines, an attach's, a table's and a person's controls' lines,
 its leaving and a table's request as `Remote.handshake`, `Remote.request`, `Remote.lines`,
 `Remote.up`, `Remote.noted`, `Remote.forwarded`, `Remote.leave` and `Remote.tabling` write them in
 ExactJSON's canonical text (`ExactJSON.write`), the keys as `R.keys` writes them, and a call's
@@ -655,8 +655,8 @@ def OneRequest (J : Json) (C : Cli) (M : Machine) (R : RemoteClient) (T : Linger
     R.handshake = Remote.handshake write ∧
     R.request = Remote.request write ∧
     R.lines = Remote.lines write ∧
-    R.up = Remote.up write R.keys ∧
-    R.noted = Remote.noted write R.keys ∧
+    R.up = Remote.up write ∧
+    R.noted = Remote.noted write ∧
     R.forwarded = Remote.forwarded write R.keys ∧
     R.leave = Remote.leave write ∧
     R.tabling = Remote.tabling write ∧

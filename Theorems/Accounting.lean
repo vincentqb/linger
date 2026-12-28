@@ -1123,10 +1123,12 @@ theorem ended_answers_rejects_ended_twice :
       (by decide +kernel)
 
 theorem ended_answers_rejects_typed :
-    ¬Session.EndedAnswers.of (Session.Machine.typesAfterEnd Session.impl) := by
+    ¬Session.EndedAnswers.of (Session.Machine.answersTyped Session.impl) := by
   intro h
   exact
-    absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.input [1])) rfl)
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 .typed rfl rfl)
       (by decide +kernel)
 
 theorem ended_answers_rejects_focused :

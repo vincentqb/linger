@@ -26,7 +26,7 @@ version reads each frozen reference of `Linger.Session.Frozen` as the linger tha
 loads, a checkpoint of each format as the bytes its store saves of it, and an end record of each
 format as what a reader learns from it and what a summary reads from it of what its daemon saw,
 which every record this version writes publishes as it says (`writes_published`), and that the
-frames of the requests a linger sends an older daemon are as every linger frames them. Each
+frames of what a linger sends an older daemon are as every linger frames them. Each
 reference is a closed term, so the kernel evaluates it: the decoders on byte arrays are first
 rewritten to their list mirrors (`loadBytes_eq`, `saveBytes_eq`), which reduce structurally, and
 the declarations they reach are imported whole, their bodies being otherwise hidden from the
@@ -57,8 +57,8 @@ theorem rTerminal_eq : Handoff.rTerminal = rTerminalList := by
 theorem ofNat_mod (x : Nat) : UInt8.ofNat (x % 256) = UInt8.ofNat x :=
   UInt8.toNat_inj.mp (by simp [UInt8.toNat_ofNat'])
 
-/-- **The frames of the requests a linger sends an older daemon** are as every linger frames
-them: `info`, `kill` and `upgrade`, with the length of its path. -/
+/-- **The frames of what a linger sends an older daemon** are as every linger frames them: `info`,
+`kill`, `upgrade`, with the length of its path, and `typed`. -/
 theorem frames (m : Wire.Msg) (bytes : List UInt8) (fits : m.Fits)
     (frozen : Wire.frozen m = some bytes) : wire.encode m = bytes := by
   cases m with
@@ -67,6 +67,10 @@ theorem frames (m : Wire.Msg) (bytes : List UInt8) (fits : m.Fits)
     subst frozen
     decide
   | info =>
+    simp only [Wire.frozen, Option.some.injEq] at frozen
+    subst frozen
+    decide
+  | typed =>
     simp only [Wire.frozen, Option.some.injEq] at frozen
     subst frozen
     decide

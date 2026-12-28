@@ -65,10 +65,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     it gives the name up (`Client.awaitClosed`), and looks again 20 ms (`pause`) after a look
 #     that did not end it, as at a name that a process holds and no daemon answers for or whose
 #     daemon let the look go, and waitAgainMs later once it told what it waits for.
-#   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
-#     timeout: it wakes only for what the client sends, its leaving, the controls `serve` hands it
-#     and, once, for the host's letting the attach in, for which what goes to the host waits; and,
-#     once the client let it go, the relay of what it sent and then the host's end, each every
+#   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection and its line
+#     of the keyboard, with no timeout: it wakes only for what the client sends and types, its
+#     leaving of each, the controls `serve` hands it and, once, for the host's letting the attach
+#     in, for which what goes to the host waits, the line unread once `waitingCap` lines do; and,
+#     once the client let both go, the relay of what it sent and then the host's end, each every
 #     20 ms for at most endMs (10 s), after which its transport is stopped. A command's reads and
 #     writes of its host's
 #     `serve` wait as its talk's do, below, each answer it awaits until its method's
@@ -235,7 +236,7 @@ Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) Da
 Linger/App/WorldCode/Api.lean: discard <| nap ((← monotonicMs) + Daemon.waitAgainMs) Daemon.waitAgainMs
 Linger/App/WorldCode/Api.lean: pause 20
 Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
-Linger/App/WorldCode/Remote.lean: let revs ← poll #[ours, awaits] #[reads, POLLIN] (-1)
+Linger/App/WorldCode/Remote.lean: poll #[if conversing then ours else closedFd, awaits, line] #[POLLIN, POLLIN, typed] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[w.woken] #[POLLIN] 0

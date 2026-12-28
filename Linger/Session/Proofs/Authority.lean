@@ -5,7 +5,6 @@ import all Linger.Session.CoreCode
 import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Session
-import all Linger.Session.Proofs.Unrecorded
 import Linger.Session.Proofs.Machine
 
 /-! # Only a writer changes the session, and the pty has the size the size rule gives it
@@ -15,10 +14,8 @@ effects addressed to it, and the message leaves the screen as it was; a message 
 not know asks exactly its refusal; a connection's messages alone give it its rights; every event
 keeps the records in the order their connections connected; and every event asks the pty exactly
 the sizes the size rule owes it and leaves the terminal and the records as the rule leaves them,
-read from the records the session holds and the terminal's modes and size, at every state a daemon
-runs, and a writer's `detachAll` asks the save its tick would ask (`writers_only_holds`). What a
-writer types reaches no state but the text of a paste's pieces a record holds, and no effect but
-its own delivery, from every origin (`input_unrecorded_holds`).
+read from the records the session holds and the terminal's size, at every state a daemon runs, and
+a writer's `detachAll` asks the save its tick would ask (`writers_only_holds`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
 private handlers, its records and its size owner. -/
@@ -371,24 +368,6 @@ theorem filterMap_append_quiet {l rest : List (Effect Plan)}
 
 /-! ## The records a read holds -/
 
-/-- The records `roster` with `b` in place of each that has `a`'s identifier, once `a` took that
-place, are the records with `b` there. -/
-theorem placed_placed (roster : List Peer) {a b : Peer} (h : b.id = a.id) :
-    Size.placed (Size.placed roster a) b = Size.placed roster b := by
-  unfold Size.placed
-  rw [List.map_map]
-  apply List.map_congr_left
-  intro x _
-  by_cases hx : (x.id == a.id) = true
-  · have hab : (a.id == b.id) = true := by
-      rw [h]; exact beq_self_eq_true _
-    have hxb : (x.id == b.id) = true := by
-      rw [h]; exact hx
-    simp only [Function.comp_apply, hx, hab, hxb, ↓reduceIte]
-  · have hxb : ¬(x.id == b.id) = true := by
-      rw [h]; exact hx
-    simp only [Function.comp_apply, hx, hxb, Bool.false_eq_true, ↓reduceIte]
-
 /-- A record with `a`'s identifier among the records `roster` with `a` in place of each that has it
 is `a`. -/
 theorem placed_mem_id {roster : List Peer} {a c : Peer} (mem : c ∈ Size.placed roster a)
@@ -546,23 +525,14 @@ theorem toList_getLast (o : Option (Nat × Nat)) (d : Nat × Nat) :
     o.toList.getLast?.getD d = o.getD d := by cases o <;> rfl
 
 /-- The sizes the rule gives one message are the size it gives that message, if any. -/
-theorem asks_one (modes : Vt.Modes) (roster : List Peer) (c : Peer) (fresh : Bool)
-    (size : Nat × Nat) (m : Msg) :
-    Size.asks modes roster c fresh size [m] =
-      ((Size.ask modes roster c fresh size m).bind (·.1)).toList := by
+theorem asks_one (roster : List Peer) (c : Peer) (fresh : Bool) (size : Nat × Nat) (m : Msg) :
+    Size.asks roster c fresh size [m] = ((Size.ask roster c fresh size m).bind (·.1)).toList := by
   simp only [Size.asks]
-  cases Size.ask modes roster c fresh size m with
+  cases Size.ask roster c fresh size m with
   | none => rfl
   | some r =>
     obtain ⟨next, c', fresh'⟩ := r
     cases next <;> rfl
-
-/-- Whether keys take the session's size is what the size rule reads of them (`Size.takes`). -/
-theorem takesSize_eq (s : State) (c : Peer) (ks : List Wire.Key) :
-    takesSize s c ks = Size.takes s.vt.getModes c (s.vt.colCount, s.vt.rowCount) ks := by
-  unfold takesSize Size.takes Hears.writes
-  rw [encAt_eq]
-  rfl
 
 /-- Rewriting a record keeps the identifiers in their order. -/
 theorem setClient_ids (s : State) (c : Peer) :
@@ -571,14 +541,6 @@ theorem setClient_ids (s : State) (c : Peer) :
   apply List.map_congr_left
   intro c' _
   by_cases e : c'.id = c.id <;> simp [e]
-
-/-- Counting what was dropped of a connection's input keeps the identifiers in their order. -/
-theorem countDrop_ids (s : State) (id bytes : Nat) :
-    (s.countDrop id bytes).clients.map (·.id) = s.clients.map (·.id) := by
-  simp only [State.countDrop, List.map_map]
-  apply List.map_congr_left
-  intro c _
-  by_cases e : c.id = id <;> simp [e]
 
 /-- Detaching every connection keeps the identifiers in their order. -/
 theorem detach_ids (s : State) : (detachEvery s).clients.map (·.id) = s.clients.map (·.id) :=
@@ -658,10 +620,6 @@ theorem step_ids (s : State) (ev : Event) :
   | tick now =>
     rw [step_tick_clients]
     exact List.sublist_append_left _ _
-  | dropped i
-    n =>
-    rw [show (step s (.dropped i n)).1.clients = (s.countDrop i n).clients from rfl, countDrop_ids]
-    exact List.sublist_append_left _ _
   | _ => exact List.sublist_append_left _ _
 
 /-- A connection's leaving, before its size's heir resizes the pty, leaves the terminal as it
@@ -683,12 +641,6 @@ theorem step_closed_unended (s : State) (id : Nat) (unended : s.ended = none) :
     step s (.closed id) = ((closeClient s id).1, (closeClient s id).2) := by
   simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
 
-/-- Typing the program asks the pty no size. -/
-theorem typed_quiet (id : Nat) (bytes : List UInt8) (cols rows : UInt32) :
-    Effect.resizePty cols rows ∉
-      (if bytes.isEmpty then [] else [Effect.typePty (Plan := Plan) id bytes]) := by
-  split <;> simp
-
 /-! ## The size rule, message by message -/
 
 /-- What the size rule leaves of a message from the connection whose record is `c`, at the state
@@ -698,17 +650,15 @@ structure Sized (s : State) (c : Peer) (m : Msg) (out : State × List (Effect Pl
   /-- The pty is asked the size the rule gives, if any. -/
   sizes :
     out.2.filterMap Effect.ptySize =
-      ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind
-          (·.1)).toList
+      ((Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind (·.1)).toList
   /-- The terminal has the size the rule gives, or keeps its own. -/
   dims :
     (out.1.vt.colCount, out.1.vt.rowCount) =
-      ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind (·.1)).getD
+      ((Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind (·.1)).getD
         (s.vt.colCount, s.vt.rowCount)
   /-- The records are as the rule leaves them. -/
   records :
-    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) out.1.clients
-        (.msg c.id m) =
+    Size.records s.client? s.clients (s.vt.colCount, s.vt.rowCount) out.1.clients (.msg c.id m) =
       true
 
 /-- The records after a message from the connection whose record is `c` are as the size rule leaves
@@ -719,27 +669,22 @@ theorem records_of {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Ms
     (own :
       ∀ p ∈ after,
         p.id = c.id →
-          ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).elim c
-                  (·.2.1)).cols =
+          ((Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m).elim c (·.2.1)).cols =
               p.cols ∧
-            ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).elim c
-                  (·.2.1)).rows =
+            ((Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m).elim c (·.2.1)).rows =
               p.rows ∧
-            (Size.freshens s.vt.getModes s.clients c (s.vt.colCount, s.vt.rowCount) m = true →
+            (Size.freshens s.clients c (s.vt.colCount, s.vt.rowCount) m = true →
               ∀ b ∈ after, b.id ≠ c.id → b.seq < p.seq) ∧
-            (Size.freshens s.vt.getModes s.clients c (s.vt.colCount, s.vt.rowCount) m = false →
-              c.seq = p.seq))
+            (Size.freshens s.clients c (s.vt.colCount, s.vt.rowCount) m = false → c.seq = p.seq))
     (others : ∀ p ∈ after, p.id ≠ c.id → ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
-    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) after
-        (.msg c.id m) =
-      true := by
+    Size.records s.client? s.clients (s.vt.colCount, s.vt.rowCount) after (.msg c.id m) = true := by
   simp only [Size.records]
   refine List.all_eq_true.mpr fun p mem => ?_
   by_cases hid : p.id = c.id
   · obtain ⟨hcols, hrows, fresh, stale⟩ := own p mem hid
     simp only [beq_iff_eq.mpr hid, ↓reduceIte, hc, Option.all_some, hcols, hrows, beq_self_eq_true,
       Bool.true_and]
-    cases hf : Size.freshens s.vt.getModes s.clients c (s.vt.colCount, s.vt.rowCount) m
+    cases hf : Size.freshens s.clients c (s.vt.colCount, s.vt.rowCount) m
     · simp only [Bool.false_eq_true, ↓reduceIte, stale hf, beq_self_eq_true]
     · simp only [↓reduceIte]
       refine List.all_eq_true.mpr fun b bmem => ?_
@@ -756,13 +701,10 @@ every record keeps the size and place of the record its identifier finds. -/
 theorem records_quiet {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
     {after : List Peer}
     (ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
-          some (none, c, false) ∨
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = some (none, c, false) ∨
+        Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
     (keep : ∀ p ∈ after, ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
-    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) after
-        (.msg c.id m) =
-      true := by
+    Size.records s.client? s.clients (s.vt.colCount, s.vt.rowCount) after (.msg c.id m) = true := by
   refine records_of hc (fun p mem hid => ?_) fun p mem _ b hb => keep p mem b hb
   have keeps := keep p mem c (hid ▸ hc)
   simp only [Size.keeps, Bool.and_eq_true, beq_iff_eq] at keeps
@@ -776,9 +718,8 @@ finds, leaves what the rule leaves. -/
 theorem sized_unasked {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
     {out : State × List (Effect Plan)}
     (ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
-          some (none, c, false) ∨
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = some (none, c, false) ∨
+        Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
     (sizes : out.2.filterMap Effect.ptySize = []) (vt : out.1.vt = s.vt)
     (keep : ∀ p ∈ out.1.clients, ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
     Sized s c m out := by
@@ -805,9 +746,8 @@ the rule leaves. -/
 theorem sized_quiet {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
     (ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
-          some (none, c, false) ∨
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = some (none, c, false) ∨
+        Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
     (sizes : out.2.filterMap Effect.ptySize = []) (vt : out.1.vt = s.vt) {p : Peer}
     (clients : out.1.clients = Size.placed s.clients p) (hid : p.id = c.id)
     (keeps : Size.keeps c p = true) : Sized s c m out :=
@@ -818,9 +758,8 @@ terminal and the records as they were, leaves what the rule leaves. -/
 theorem sized_same {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
     (ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
-          some (none, c, false) ∨
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = some (none, c, false) ∨
+        Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
     (sizes : out.2.filterMap Effect.ptySize = []) (vt : out.1.vt = s.vt)
     (clients : out.1.clients = s.clients) : Sized s c m out :=
   sized_unasked hc ask sizes vt fun _ mem _ hb => keeps_mem nodup (clients ▸ mem) hb
@@ -831,7 +770,7 @@ leaves what the rule leaves. -/
 theorem sized_placed {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
     {a : Option (Option (Nat × Nat) × Peer × Bool)}
-    (ask : Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = a)
+    (ask : Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m = a)
     (sizes : out.2.filterMap Effect.ptySize = (a.bind (·.1)).toList)
     (dims :
       (out.1.vt.colCount, out.1.vt.rowCount) = (a.bind (·.1)).getD (s.vt.colCount, s.vt.rowCount))
@@ -899,21 +838,19 @@ theorem freshen_sized (s : State) (c : Peer) :
         c.rows 0
     exact ⟨p, d⟩
 
-/-- A message other than an attach, a resize, input and keys asks the pty no size. -/
+/-- A message other than an attach, a resize and word that its person typed asks the pty no
+size. -/
 theorem onMsg_unsized (s : State) (c : Peer) (m : Msg)
     (quiet :
-      ∀ mode width height,
-        m ≠ .attach mode width height ∧
-          m ≠ .resize width height ∧ (∀ bytes, m ≠ .input bytes) ∧ ∀ keys, m ≠ .keys keys) :
+      ∀ mode width height, m ≠ .attach mode width height ∧ m ≠ .resize width height ∧ m ≠ .typed) :
     (onMsg s c m).2.filterMap Effect.ptySize = [] := by
   refine ptySizes_nil fun cols rows mem => ?_
   obtain ⟨mode, width, height, src, -⟩ := onMsg_resizePty_source s c m cols rows mem
-  obtain ⟨na, nr, ni, nk⟩ := quiet mode width height
-  rcases src with h | h | ⟨⟨bytes, h⟩ | ⟨keys, h⟩, -⟩
+  obtain ⟨na, nr, nt⟩ := quiet mode width height
+  rcases src with h | h | ⟨h, -⟩
   · exact na h
   · exact nr h
-  · exact ni bytes h
-  · exact nk keys h
+  · exact nt h
 
 /-- An attach of a connection not yet attached, to a session that has not ended, is its record's
 resize, as the size owner, and effects that resize nothing. -/
@@ -955,40 +892,6 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
   unfold focusEffects at mem
   split at mem <;> simp at mem
 
-/-- Input from a writer, before the session ended, leaves the state its activity leaves with the
-record's held paste text gone, and asks the pty the sizes its activity asks. -/
-theorem onMsg_input_writer (s : State) (c : Peer) (bytes : List UInt8) (hm : c.mode = .writable)
-    (unended : s.ended = none) :
-    (onMsg s c (.input bytes)).1 =
-        (if c.attached then freshen s c else (s, c, [])).1.setClient
-          { (if c.attached then freshen s c else (s, c, [])).2.1 with held := "" } ∧
-      (onMsg s c (.input bytes)).2.filterMap Effect.ptySize =
-        (if c.attached then freshen s c else (s, c, [])).2.2.filterMap Effect.ptySize := by
-  have hm' : (c.mode == .readOnly) = false := by simp [hm]
-  unfold onMsg
-  dsimp only
-  simp only [unended, hm', Bool.false_eq_true, ↓reduceIte]
-  refine ⟨trivial, ?_⟩
-  exact filterMap_append_quiet (by simp)
-
-/-- Keys from a writer, before the session ended, leave the state their activity leaves with the
-record holding what the keys leave of a paste, and ask the pty the sizes their activity asks. -/
-theorem onMsg_keys_writer (s : State) (c : Peer) (ks : List Wire.Key) (hm : c.mode = .writable)
-    (unended : s.ended = none) :
-    (onMsg s c (.keys ks)).1 =
-        (if c.attached && takesSize s c ks then freshen s c else (s, c, [])).1.setClient
-          { (if c.attached && takesSize s c ks then freshen s c else (s, c, [])).2.1 with
-            held := Hears.kept c.held ks } ∧
-      (onMsg s c (.keys ks)).2.filterMap Effect.ptySize =
-        (if c.attached && takesSize s c ks then freshen s c else (s, c, [])).2.2.filterMap
-          Effect.ptySize := by
-  have hm' : (c.mode == .readOnly) = false := by simp [hm]
-  unfold onMsg
-  dsimp only
-  simp only [unended, hm', Bool.false_eq_true, ↓reduceIte]
-  refine ⟨trivial, ?_⟩
-  exact filterMap_append_quiet (typed_quiet _ _)
-
 /-- An attach, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (mode : Mode)
@@ -1010,8 +913,7 @@ theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
           attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan })
         rfl ⟨c, client?_mem hc, rfl⟩ fun _ mem _ _ => seq_lt_nextSeq mem
     have ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount)
-          (.attach mode cols rows) =
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) (.attach mode cols rows) =
         some
           (if
                 Size.sizes
@@ -1033,92 +935,30 @@ theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
   · rw [onMsg_attach_already s c mode cols rows ha]
     exact sized_same nodup hc (.inl (by simp only [Size.ask, ha, ↓reduceIte])) rfl rfl rfl
 
-/-- Input, before the session ended, leaves what the size rule leaves. -/
-theorem onMsg_input_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
-    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (bytes : List UInt8) :
-    Sized s c (.input bytes) (onMsg s c (.input bytes)) := by
-  cases hm : c.mode with
-  | readOnly =>
-    rw [onMsg_input_readonly s c bytes hm unended]
-    exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
-  | writable =>
-    obtain ⟨st, sz⟩ := onMsg_input_writer s c bytes hm unended
-    cases ha : c.attached
-    · simp only [ha, Bool.false_eq_true, ↓reduceIte, List.filterMap_nil] at st sz
-      have ask :
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.input bytes) =
-          some (none, c, false) := by
-        simp only [Size.ask, ha, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-      exact
-        sized_quiet nodup hc (.inl ask) sz ((congrArg StateRec.vt st).trans rfl) (p :=
-          { c with
-            attached := false, held := "" })
-          (congrArg StateRec.clients st) rfl (keeps_self c)
-    · simp only [ha, ↓reduceIte] at st sz
-      have ask :
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.input bytes) =
-          some
-            (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none,
-              c, true) := by
-        simp [Size.ask, ha, hm]
-      exact
-        sized_placed nodup hc ask (sz.trans (freshen_sized s c).1)
-          ((congrArg (fun t : State => (t.vt.colCount, t.vt.rowCount)) st).trans
-            (freshen_sized s c).2)
-          (p :=
-          { c with
-            seq := s.nextSeq, held := "" })
-          ((congrArg StateRec.clients st).trans
-            (by
-              show Size.placed (freshen s c).1.clients _ = _
-              rw [freshen_clients]
-              exact placed_placed (a := { c with seq := s.nextSeq }) s.clients rfl))
-          rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
-
-/-- Keys, before the session ended, leave what the size rule leaves. -/
-theorem onMsg_keys_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
-    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (ks : List Wire.Key) :
-    Sized s c (.keys ks) (onMsg s c (.keys ks)) := by
-  cases hm : c.mode with
-  | readOnly =>
-    have keep : onMsg s c (.keys ks) = (s, []) := by
-      unfold onMsg
-      simp [hm, unended]
-    rw [keep]
-    exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
-  | writable =>
-    obtain ⟨st, sz⟩ := onMsg_keys_writer s c ks hm unended
-    cases ht : (c.attached && takesSize s c ks)
-    · simp only [ht, Bool.false_eq_true, ↓reduceIte, List.filterMap_nil] at st sz
-      have ask :
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.keys ks) =
-          some (none, c, false) := by
-        rw [takesSize_eq] at ht
-        simpa [Size.ask, hm] using ht
-      exact
-        sized_quiet nodup hc (.inl ask) sz ((congrArg StateRec.vt st).trans rfl) (p :=
-          { c with held := Hears.kept c.held ks }) (congrArg StateRec.clients st) rfl (keeps_self c)
-    · simp only [ht, ↓reduceIte] at st sz
-      have ask :
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.keys ks) =
-          some
-            (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none,
-              c, true) := by
-        rw [takesSize_eq] at ht
-        simpa [Size.ask, hm] using ht
-      exact
-        sized_placed nodup hc ask (sz.trans (freshen_sized s c).1)
-          ((congrArg (fun t : State => (t.vt.colCount, t.vt.rowCount)) st).trans
-            (freshen_sized s c).2)
-          (p :=
-          { c with
-            seq := s.nextSeq, held := Hears.kept c.held ks })
-          ((congrArg StateRec.clients st).trans
-            (by
-              show Size.placed (freshen s c).1.clients _ = _
-              rw [freshen_clients]
-              exact placed_placed (a := { c with seq := s.nextSeq }) s.clients rfl))
-          rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
+/-- Word that its person typed, before the session ended, leaves what the size rule leaves. -/
+theorem onMsg_typed_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) :
+    Sized s c .typed (onMsg s c .typed) := by
+  cases types : (c.attached && c.mode == .writable)
+  · have idle : c.mode = .readOnly ∨ c.attached = false ∨ s.ended.isSome = true := by
+      cases hm : c.mode with
+      | readOnly => exact .inl rfl
+      | writable => exact .inr (.inl (by simpa [hm] using types))
+    rw [onMsg_typed_idle s c idle]
+    refine sized_same nodup hc (.inl ?_) rfl rfl rfl
+    simp only [Size.ask, types, Bool.false_eq_true, ↓reduceIte]
+  · obtain ⟨attached, writes⟩ := Bool.and_eq_true_iff.mp types
+    have ask :
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) .typed =
+        some
+          (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none, c,
+            true) := by
+      simp only [Size.ask, types, ↓reduceIte]
+    rw [onMsg_typed_writer s c (beq_iff_eq.mp writes) attached unended]
+    exact
+      sized_placed nodup hc ask (freshen_sized s c).1 (freshen_sized s c).2 (p :=
+        { c with seq := s.nextSeq }) (freshen_clients s c) rfl rfl rfl
+        (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
 
 /-- A resize, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_resize_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
@@ -1129,7 +969,7 @@ theorem onMsg_resize_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     obtain ⟨sz, dims, cl, -⟩ := controlResize_rule s c cols rows c.id
     rw [sizeOwner_eq] at sz dims
     have ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.resize cols rows) =
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) (.resize cols rows) =
         some
           (if (Size.owner s.clients).isNone && cols != 0 && rows != 0 then
               Size.next (s.vt.colCount, s.vt.rowCount) cols rows
@@ -1152,7 +992,7 @@ theorem onMsg_resize_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
       simp only [unended, ha, ↓reduceIte]
     rw [e]
     have ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.resize cols rows) =
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) (.resize cols rows) =
         some
           (if
                 Size.sizes
@@ -1199,17 +1039,14 @@ theorem onMsg_detachAll_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup
       (congrArg (fun r : State × List (Effect Plan) => r.1.clients) (onMsg_detachAll s c hm)).trans
         rfl
     have ask :
-      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) .detachAll =
-          some (none, c, false) ∨
-        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) .detachAll =
-          none := by
+      Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) .detachAll = some (none, c, false) ∨
+        Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) .detachAll = none := by
       cases ha : c.attached
       · exact .inl (by simp [Size.ask, hm, ha])
       · exact .inr (by simp [Size.ask, hm, ha])
     exact
-      sized_unasked hc ask
-        (onMsg_unsized s c .detachAll fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩)
-        vt fun q mem =>
+      sized_unasked hc ask (onMsg_unsized s c .detachAll fun _ _ _ => ⟨nofun, nofun, nofun⟩) vt
+        fun q mem =>
         map_keeps nodup (fun c => { c with attached := false }) (fun c => ⟨rfl, keeps_self c⟩) q
           (cl ▸ mem)
   | readOnly =>
@@ -1241,7 +1078,7 @@ theorem onMsg_upgrade_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) 
     all_goals rfl
   exact
     sized_same nodup hc (.inl rfl)
-      (onMsg_unsized s c (.upgrade exe) fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩)
+      (onMsg_unsized s c (.upgrade exe) fun _ _ _ => ⟨nofun, nofun, nofun⟩)
       (congrArg StateRec.vt st) (congrArg StateRec.clients st)
 
 /-- **Every message, before the session ended, leaves what the size rule leaves** (`Sized`): the
@@ -1250,8 +1087,7 @@ theorem onMsg_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended
     {c : Peer} (hc : s.client? c.id = some c) (m : Msg) : Sized s c m (onMsg s c m) := by
   cases m with
   | attach mode cols rows => exact onMsg_attach_sized s nodup unended hc mode cols rows
-  | input bytes => exact onMsg_input_sized s nodup unended hc bytes
-  | keys ks => exact onMsg_keys_sized s nodup unended hc ks
+  | typed => exact onMsg_typed_sized s nodup unended hc
   | resize cols rows => exact onMsg_resize_sized s nodup unended hc cols rows
   | kill => exact onMsg_kill_sized s nodup unended hc
   | detachAll => exact onMsg_detachAll_sized s nodup hc
@@ -1260,11 +1096,11 @@ theorem onMsg_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended
   | history
   | screen =>
     refine sized_same nodup hc (.inl rfl) (onMsg_unsized s c _ ?_) ?_ ?_
-    · exact fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩
+    · exact fun _ _ _ => ⟨nofun, nofun, nofun⟩
     all_goals (unfold onMsg; dsimp only; split <;> rfl)
   | _ =>
     refine sized_same nodup hc (.inl rfl) (onMsg_unsized s c _ ?_) rfl rfl
-    exact fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩
+    exact fun _ _ _ => ⟨nofun, nofun, nofun⟩
 
 /-- **A message gives the connection the rights `Rights.read` gives it**, from the record the
 session holds of it, whether or not the session ended. -/
@@ -1310,7 +1146,7 @@ theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.is
   intro mem
   obtain ⟨_, _, _, which, -⟩ := onMsg_resizePty_source s c m cols rows mem
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp ended
-  rcases which with rfl | rfl | ⟨⟨_, rfl⟩ | ⟨_, rfl⟩, -⟩
+  rcases which with rfl | rfl | ⟨rfl, -⟩
   · unfold onMsg at mem
     dsimp only at mem
     split at mem
@@ -1321,20 +1157,15 @@ theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.is
     dsimp only at mem
     simp only [he] at mem
     (try split at mem) <;> simp at mem
-  · unfold onMsg at mem
-    dsimp only at mem
-    simp only [he] at mem
-    split at mem <;> simp at mem
-  · unfold onMsg at mem
-    dsimp only at mem
-    simp only [he] at mem
-    split at mem <;> simp at mem
+  · rw [onMsg_typed_idle s c (.inr (.inr ended))] at mem
+    cases mem
 
 /-- Once the session ended, a message leaves the terminal as it was. -/
 theorem onMsg_ended_vt (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome = true) :
     (onMsg s c m).1.vt = s.vt := by
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp ended
   cases m
+  case typed => rw [onMsg_typed_idle s c (.inr (.inr ended))]
   all_goals
     unfold onMsg
     dsimp only
@@ -1476,15 +1307,6 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
   | notified datagram => rfl
   | checkpointSaved wallS => rfl
   | checkpointLate => rfl
-  | dropped i
-    n =>
-    show ((s.countDrop i n).client? id).map Rights.of = (s.client? id).map Rights.of
-    rw [client?_countDrop]
-    cases s.client? id with
-    | none => rfl
-    | some c =>
-      simp only [Option.map_some]
-      split <;> rfl
 
 /-! ## The size rule, event by event -/
 
@@ -1548,7 +1370,7 @@ session ended. -/
 theorem step_owed (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended : s.ended = none)
     (ev : Event) :
     (step s ev).2.filterMap Effect.ptySize =
-      Size.owed s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
+      Size.owed s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
   cases ev with
   | msg id m =>
     cases hc : s.client? id with
@@ -1582,7 +1404,7 @@ it** (`Size.after`), from a terminal a live session can hold. -/
 theorem step_after (s : State) (nodup : (s.clients.map (·.id)).Nodup) (live : LiveVt s)
     (unended : s.ended = none) (ev : Event) :
     ((step s ev).1.vt.colCount, (step s ev).1.vt.rowCount) =
-      Size.after s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
+      Size.after s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
   unfold Size.after
   cases ev with
   | msg id m =>
@@ -1649,8 +1471,7 @@ theorem step_ended_dims (s : State) (live : LiveVt s) (ended : s.ended.isSome = 
 /-- **Every event, before the session ended, leaves the records as the size rule leaves them**
 (`Size.records`), from a session that holds each connection once. -/
 theorem step_records (s : State) (held : Held s) (unended : s.ended = none) (ev : Event) :
-    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount)
-        (step s ev).1.clients ev =
+    Size.records s.client? s.clients (s.vt.colCount, s.vt.rowCount) (step s ev).1.clients ev =
       true := by
   have nodup := held.1
   cases ev with
@@ -1705,17 +1526,6 @@ theorem step_records (s : State) (held : Held s) (unended : s.ended = none) (ev 
     refine all_keep fun p mem b hb => ?_
     rw [step_tick_clients] at mem
     exact keeps_mem nodup mem hb
-  | dropped i
-    n =>
-    have e :
-      (step s (.dropped i n)).1.clients =
-        s.clients.map fun c =>
-          if c.id == i then { c with dropped := min (c.dropped + n) Peer.droppedCap } else c :=
-      rfl
-    refine all_keep fun p mem b hb => ?_
-    rw [e] at mem
-    refine map_keeps nodup _ (fun c => ?_) p mem b hb
-    by_cases same : c.id = i <;> simp [same, Size.keeps]
   | _ => exact all_keep fun p mem b hb => keeps_mem nodup mem hb
 
 /-- Every state a daemon reaches, from an origin whose terminal a live session can hold, by boots
@@ -1836,8 +1646,7 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none)
     (live : ∀ l s w, load l = some (s, w) → Vt.LiveReachableVt s.vt) :
     WritersOnly State.boot load step State.client? State.peers State.terminal
-      (fun s => (s.terminal.colCount, s.terminal.rowCount)) (fun s => s.terminal.getModes)
-      State.nextTick
+      (fun s => (s.terminal.colCount, s.terminal.rowCount)) State.nextTick
       (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) := by
   intro o pre ev id m
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
@@ -1910,34 +1719,5 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
     refine ⟨detachAll_effects s hc writer, fun unattached fresh exe => ?_⟩
     rw [step_msg_some hc (.upgrade exe)]
     simp [onMsg, writer, unattached, reach_unended unended fresh reached]
-
-/-- The state with no text of a paste held has the state's terminal. -/
-theorem State.terminal_unheld (s : State) : (State.unheld s).terminal = s.terminal := rfl
-
-/-- A state whose records hold no text of a paste is the state with none held. -/
-theorem State.unheld_of_none (s : State) (held : (State.peers s).all (·.held.isEmpty) = true) :
-    State.unheld s = s := by
-  have keep : ∀ c ∈ s.clients, Peer.unheld c = id c := fun c mem => by
-    have blank : c.held = "" := String.isEmpty_iff.mp (List.all_eq_true.mp held c mem)
-    show { c with held := "" } = c
-    rw [← blank]
-  unfold State.unheld
-  rw [List.map_congr_left keep, List.map_id]
-
-/-- **The session never records typed input** (`InputUnrecorded`), booted or loaded from a
-handoff: from every origin, two traces that differ only in the input their messages carry reach
-the same state but for the text of a paste's pieces its records hold, and ask the same effects but
-for what they write the program; a state is the one its records' texts and the rest of it give. -/
-theorem input_unrecorded_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    InputUnrecorded State.boot load step State.peers State.unheld := by
-  refine
-    ⟨fun s => ⟨rfl, State.unheld_of_none s⟩, fun _ _ h held => State.eq_of_unheld h held,
-      fun o evs evs' typed => ?_⟩
-  unfold reach
-  cases o.start State.boot load with
-  | none => exact ⟨rfl, rfl⟩
-  | some s =>
-    obtain ⟨st, eff⟩ := trace_typed_unheld s evs evs' typed
-    refine ⟨?_, ?_⟩ <;> simp only [Option.map_some, st, eff]
 
 end Linger.Session

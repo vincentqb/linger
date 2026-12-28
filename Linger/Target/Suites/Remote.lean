@@ -1569,6 +1569,82 @@ private def burstChecks (e : Env) (h : Hosts) : IO Unit := do
     c.bye (sendDetach := false)
     h.far.killAll #[name]
 
+/-- What an attach on `name@host` types waits where it was typed while the host reads nothing, and
+none of it is lost: the host's `serve` stopped, the attach takes of a paste what it holds
+(`Attach.holdCap`) and what its line, its bridge and the transport's pipe keep, and reads its
+terminal no further; once the host reads again it takes the rest, though the far session's program
+reads nothing yet; and once that program reads, it reads every byte of the paste, in order. The host
+is the far one, through a transport that writes down the id of the `serve` it becomes. -/
+private def heldChecks (e : Env) (h : Hosts) : IO Unit := do
+  let name := "held"
+  let got := s!"{h.far.dir}/{name}.typed"
+  let go := s!"{h.far.dir}/{name}.go"
+  let stalled := s!"{e.dir}/stalled"
+  let served := s!"{stalled}.pid"
+  IO.FS.writeFile stalled
+      (fakeTransport e.bin s!"{stalled}.log" h.far.dir
+        s!"echo $$ > {shellQuote served}.tmp && mv {shellQuote served}.tmp {shellQuote served}\n")
+  chmod stalled 0o755
+  -- more than the attach, its line, its bridge and the transport's pipe keep, in an order that
+  -- shows a byte lost or moved
+  let paste :=
+    ByteArray.mk
+      ((Array.range (4 * Linger.Session.Attach.holdCap)).map fun i => UInt8.ofNat (0x21 + i % 89))
+  let (started, _, _) ←
+    h.far.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"stty raw -echo; echo held-ready; until [ -e {shellQuote go} ]; do sleep 0.05; done; \
+            exec cat > {shellQuote got}"]
+  h.naming [s!"stalled {stalled}"] do
+      let c ← e.spawnEnv h.ptyPath #["attach", s!"{name}@stalled"] 100 24
+      try
+        let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "held-ready")
+        let some host := (← readText served).trimAscii.toString.toNat?.map (·.toUInt32)
+          | throw (IO.userError "the transport of the stalled host wrote no id")
+        let took ← IO.mkRef 0
+        let (halted, kept) ←
+          try
+            let halted ←
+              if ← e.signalOwn host Os.Shell.sigstop then
+                await "the stalled host's serve to stop" (stopped host)
+              else
+                pure false
+            let kept ←
+              await "the attach on name@host to take what it holds of a paste" do
+                  let before ← took.get
+                  let more ← c.fill (paste.extract before paste.size) 1000
+                  took.set (before + more)
+                  return Linger.Session.Attach.holdCap ≤ before + more
+            pure (halted, kept)
+          finally
+            discard <| e.signalOwn host Os.Shell.sigcont
+        let held ← took.get
+        let rest ←
+          c.put (paste.extract held paste.size)
+              "the attach on name@host to take the rest of a paste"
+        let unread := !(← System.FilePath.pathExists got)
+        IO.FS.writeFile go ""
+        let whole ←
+          await "the far session's program to read the paste" do
+              return (← (System.FilePath.metadata got).toBaseIO).toOption.any
+                  (·.byteSize.toNat ≥ paste.size)
+        let read := (← (IO.FS.readBinFile got).toBaseIO).toOption.getD .empty
+        c.detach
+        let code ← c.awaitExit
+        expect
+            (started == 0 && painted && halted && kept && held < paste.size && rest && unread &&
+              whole &&
+              read == paste &&
+              code == 0)
+            s!"an attach on name@host whose host reads nothing holds a paste back once it keeps \
+              {held} of its {paste.size} bytes, takes the rest once the host reads, and the far \
+              session's program, which read nothing meanwhile, then reads all of it, in order \
+              ({started}, {painted}, {halted}, {kept}, {rest}, {unread}, {whole}; read \
+              {read.size}, the same: {read == paste}; exit {code})"
+      finally
+        c.bye (sendDetach := false)
+        h.far.killAll #[name]
+
 /-- The controls among the lines linger wrote a host's `serve`, in `path`: its `session/input` and
 `session/resize` messages, in order. -/
 private def controlsIn (path : System.FilePath) : IO (List Json) := do
@@ -2578,6 +2654,7 @@ private def hostChecks (e : Env) : IO Unit := do
     offerChecks e hosts
     serveChecks e hosts
     burstChecks e hosts
+    heldChecks e hosts
     priorChecks e hosts
     staleChecks e hosts
     countChecks e hosts

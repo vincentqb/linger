@@ -200,8 +200,8 @@ theorem performed_settle (link : Link) : performed link.settle = [] := by
   simp [Link.settle, performed]
 
 /-- What a control is to its session, what it carries and whether it fits stand to each other: the
-same refusal of its params, or, as a request to the session of a link, messages exactly when it
-fits, and some exactly when it carries any. -/
+same refusal of its params, or, as a request to the session of a link, handed on exactly when it
+fits, and something exactly when it carries any. -/
 def Frames (control : Except String Control) (carries : Except String Bool) (fits : Link → Bool) :
     Prop :=
   (∃ why, control = .error why ∧ carries = .error why) ∨
@@ -210,8 +210,8 @@ def Frames (control : Except String Control) (carries : Except String Bool) (fit
         carries = .ok carry ∧
         ∀ link,
           becomes link true = none ∧ fits link = false ∨
-            ∃ messages,
-              becomes link true = some messages ∧ fits link = true ∧ (messages = [] ↔ carry = false)
+            ∃ handed,
+              becomes link true = some handed ∧ fits link = true ∧ (handed = [] ↔ carry = false)
 
 theorem keys_frames (data : String) : Frames (keyControl data) (Line.keys data) fun _ => true := by
   unfold keyControl Line.keys
@@ -219,8 +219,7 @@ theorem keys_frames (data : String) : Frames (keyControl data) (Line.keys data) 
   | none => exact .inl ⟨_, rfl, rfl⟩
   | some bytes =>
     refine .inr ⟨_, _, rfl, rfl, fun link => .inr ⟨_, rfl, rfl, ?_⟩⟩
-    cases bytes <;> cases link.host.isSome <;>
-      simp [Session.Wire.inputFrames, Session.Wire.inputChunks]
+    cases bytes <;> cases link.host.isSome <;> simp [Session.Wire.inputChunks]
 
 theorem strokes_frames (strokes : List Stroke) :
     Frames (strokeControl strokes) (Line.strokes strokes) (Line.fits strokes) := by
@@ -673,8 +672,8 @@ theorem responds_line (s : State) (read : Except ExactJSON.ReadError Value)
       ∀ (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String),
         Effect.perform (.stream id) method request input client ∉ (step s (.received read)).2)
     (forwards :
-      ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
+      ∀ (key asker : Id) (handed : List Handed),
+        Effect.forward key (some asker) handed ∉ (step s (.received read)).2)
     (answering : order.Perm (tickets (step s (.received read)).2)) :
     performed (step s (.received read)).2 =
         Line.requests

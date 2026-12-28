@@ -19,12 +19,12 @@ handoff: the session's whole state and the descriptors and connections the worke
 goes through the checkpoint codec, which keeps every field the emulator keeps but its partial parser
 state, and that state, what it holds of a sequence or a character begun and not ended (`Vt.begun`),
 goes after it (`wTerminal`); every other field is written here, the mediator's scanner within a
-sequence and the part of a paste a connection sent too, and the round trip is exact
+sequence too, and the round trip is exact
 (`decode_encode`), so a session goes over between any two events. A handoff begins with its format
 (`Handoff.header`): a binary decodes the formats it lists (`Handoff.formats`) and refuses any other
 (`decode_unknown`). A daemon packs only through `save`, which refuses an ended session, whose
-effects its holder's notes hold; and the handoff lies in no file, but in the holder's memory, a
-paste's text with it. A state holds no part of a frame: each connection's framer holds it in front
+effects its holder's notes hold; and the handoff lies in no file, but in the holder's memory.
+A state holds no part of a frame: each connection's framer holds it in front
 of the session, and a worker starts no upgrade while one holds any, so the handoff writes each
 connection's decoder empty. The next one resumes only from a session a daemon hands over (`load`):
 one within the bounds every state keeps, unended, and holding its connections as a boot's trace
@@ -120,23 +120,23 @@ def rDecoder : R Wire.Decoder := fun l => do
 /-- A connection's record, field by field, with a byte that once said whether the connection's last
 read had a request answered, written false, since a session answers every request, and the empty
 decoder, since a state holds no part of a frame, which the connection's framer holds in front of the
-session, before how many bytes of its input the daemon dropped, whether it attached while the
-scanner passed a string (`Peer.joined`) and the text it holds of a paste's pieces (`Peer.held`). -/
+session, before whether it attached while the scanner passed a string (`Peer.joined`), between a
+count and a text that once said what the daemon dropped and what it held of the connection's input,
+written 0 and empty, since nothing a person types reaches a session. -/
 def wClient (c : Peer) : List UInt8 :=
   wNat c.id ++ wU32 c.cols ++ wU32 c.rows ++ wBool c.attached ++ wMode c.mode ++ wNat c.seq ++
     wBool c.waiting ++
     wBool false ++
     wDecoder {} ++
-    wNat c.dropped ++
+    wNat 0 ++
     wBool c.joined ++
-    wStr c.held
+    wStr ""
 
 /-- Inverse of `wClient` in a handoff of format `v`: the byte before the decoder is read as a flag
-and dropped, whatever it says, as a daemon of an earlier build wrote it, a decoder that holds part
-of a frame or failed is refused, as no daemon hands one over, and a record of a format before 5
-holds no count of dropped input: nothing then counted, so the connection starts with none. A record
-of a format before 16 is not marked as attached during a string and holds no part of a paste, as no
-daemon then handed such a one over. -/
+and dropped, whatever it says, as a daemon of an earlier build wrote it, as are the count and the
+text around `Peer.joined`, which a record holds from format 5 and from format 16 on, and a decoder
+that holds part of a frame or failed is refused, as no daemon hands one over. A record of a format
+before 16 is not marked as attached during a string, as no daemon then handed such a one over. -/
 def rClient (v : Nat) : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
@@ -147,7 +147,7 @@ def rClient (v : Nat) : R Peer := fun l => do
   let (waiting, l) ← rBool l
   let (_, l) ← rBool l
   let (decoder, l) ← rDecoder l
-  let (dropped, l) ←
+  let (_, l) ←
     if v < 5 then
       some (0, l)
     else
@@ -157,13 +157,13 @@ def rClient (v : Nat) : R Peer := fun l => do
       some (false, l)
     else
       rBool l
-  let (held, l) ←
+  let (_, l) ←
     if v < 16 then
       some ("", l)
     else
       rStr l
   if decoder.buf.isEmpty && !decoder.errored then
-    some ({ id, cols, rows, attached, mode, seq, waiting, dropped, joined, held }, l)
+    some ({ id, cols, rows, attached, mode, seq, waiting, joined }, l)
   else
     none
 
@@ -576,16 +576,11 @@ def held (s : State) : Bool :=
   decide (s.clients.map (·.id)).Nodup &&
     s.clients.all fun c => !c.attached || decide (c.seq < s.attachSeq)
 
-/-- Whether every connection's record holds at most `Wire.pasteCap` bytes of a paste's pieces, as
-every state keeps it (`piecesFit_iff`). -/
-def piecesFit (s : State) : Bool :=
-  s.clients.all fun c => decide (c.held.utf8ByteSize ≤ Wire.pasteCap)
-
 /-- Whether a decoded session is one a daemon hands over: within the bounds every state keeps,
-unended, and holding its connections as a boot's trace holds them, no more of a paste with any than
-a paste's bytes. What its terminal holds of a sequence begun is something a terminal holds already
-(`rTerminal`), and no connection's record holds part of a frame, which `rClient` refuses. -/
-def valid (s : State) : Bool := bounded s && s.ended.isNone && held s && piecesFit s
+unended, and holding its connections as a boot's trace holds them. What its terminal holds of a
+sequence begun is something a terminal holds already (`rTerminal`), and no connection's record
+holds part of a frame, which `rClient` refuses. -/
+def valid (s : State) : Bool := bounded s && s.ended.isNone && held s
 
 /-- The session and what the daemon kept for it, from a handoff that decodes (`decode`) to a
 session a daemon hands over (`valid`), `none` for any other: a new image resumes only from a

@@ -78,79 +78,76 @@ namespace Linger
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem clients_see_screen :
-    ClientsSeeScreen.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-      Mediation.feed Mediation.finish Replay.start Render.screenText Render.history :=
+    ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+      Mediation.finish Replay.start Render.screenText Render.history :=
   Session.clients_see_screen_holds Handoff.load
     (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1) fun _ _ _ h => Handoff.load_unended h
 
 theorem clients_see_screen_rejects_blank :
-    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_blank_holds Handoff.load
 
 theorem clients_see_screen_rejects_drop :
-    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_drop_holds Handoff.load
 
 theorem clients_see_screen_rejects_told :
-    ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_told_holds Handoff.load
 
 theorem clients_see_screen_rejects_writes_first :
-    ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_writes_first_holds Handoff.load
 
 theorem clients_see_screen_rejects_broadcast :
-    ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_broadcast_holds Handoff.load
 
 theorem clients_see_screen_rejects_notice :
-    ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_notice_holds Handoff.load
 
 theorem clients_see_screen_rejects_bare :
-    ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_bare_holds Handoff.load
 
 theorem clients_see_screen_rejects_bare_history :
-    ¬ClientsSeeScreen.of (Session.Machine.historyBare Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.historyBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_bare_history_holds Handoff.load
 
 theorem clients_see_screen_rejects_even :
-    ¬ClientsSeeScreen.of (Session.Machine.cutsEvenly Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.cutsEvenly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_even_holds Handoff.load
 
 theorem clients_see_screen_rejects_ungated :
-    ¬ClientsSeeScreen.of (Session.Machine.ungated Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.ungated Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_ungated_holds Handoff.load
 
 theorem clients_see_screen_rejects_raw :
-    ¬ClientsSeeScreen.of (Session.Machine.joinersRaw Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+    ¬ClientsSeeScreen.of (Session.Machine.joinersRaw Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
         Render.history := Session.clients_see_screen_rejects_raw_holds Handoff.load
 
 theorem clients_see_screen_rejects_redraw :
     ¬ClientsSeeScreen.of (Session.Machine.redrawsResizes Render.screenText Session.impl)
-        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText Render.history :=
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText Render.history :=
   Session.clients_see_screen_rejects_redraw_holds Handoff.load
 
 theorem clients_see_screen_rejects_attached_capture :
     ¬ClientsSeeScreen.of (Session.Machine.capturesAttached Render.screenText Session.impl)
-        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText Render.history :=
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText Render.history :=
   Session.clients_see_screen_rejects_attached_capture_holds Handoff.load
 
 theorem clients_follow_size :
@@ -191,74 +188,46 @@ theorem screen_is_output_rejects_escaped :
         Mediation.feed :=
   Session.screen_is_output_rejects_escaped_holds Handoff.load
 
-theorem program_hears_exactly :
-    HearsExactly.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed :=
+theorem program_hears_exactly : HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_holds Handoff.load
-    (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1) (fun _ _ _ h => Handoff.load_unended h)
-    fun _ _ _ h => (Handoff.load_valid h).2.2.2.2
+    (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1) fun _ _ _ h => Handoff.load_unended h
 
 theorem program_hears_exactly_rejects_raw :
-    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed :=
+    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_rejects_raw_holds Handoff.load
 
 theorem program_hears_exactly_rejects_unanswered :
-    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed :=
+    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_rejects_unanswered_holds Handoff.load
 
+theorem program_hears_exactly_rejects_unfocused :
+    ¬HearsExactly.of (Session.Machine.without Effect.focuses Session.impl) Vt.Vt.getModes
+        Mediation.feed :=
+  Session.program_hears_exactly_rejects_unfocused_holds Handoff.load
+
 theorem program_hears_exactly_rejects_recorded :
-    ¬HearsExactly.of (Session.Machine.recordsAlways Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed :=
+    ¬HearsExactly.of (Session.Machine.recordsAlways Session.impl) Vt.Vt.getModes
+        Mediation.feed :=
   Session.program_hears_exactly_rejects_recorded_holds Handoff.load
 
-theorem program_hears_exactly_rejects_told :
-    ¬HearsExactly.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed :=
-  Session.program_hears_exactly_rejects_told_holds Handoff.load
+theorem info_whole : InfoWhole.of Session.impl := Session.info_whole_holds Handoff.load
 
-theorem program_hears_exactly_rejects_unmoded :
-    ¬HearsExactly.of (Session.Machine.keysUnmoded Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed :=
-  Session.program_hears_exactly_rejects_unmoded_holds
+theorem info_whole_rejects_bare : ¬InfoWhole.of (Session.Machine.infoBare Session.impl) :=
+  Session.info_whole_rejects_bare_holds Handoff.load
 
-theorem program_hears_exactly_rejects_unclamped :
-    ¬HearsExactly.of (Session.Machine.keysUnclamped Vt.Vt.getModes Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed :=
-  Session.program_hears_exactly_rejects_unclamped_holds
+theorem info_whole_rejects_none : ¬InfoWhole.of (Session.Machine.infoNone Session.impl) :=
+  Session.info_whole_rejects_none_holds Handoff.load
 
-theorem program_hears_exactly_rejects_unheld :
-    ¬HearsExactly.of (Session.Machine.piecesUnheld Vt.Vt.getModes Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed :=
-  Session.program_hears_exactly_rejects_unheld_holds
+theorem info_whole_rejects_cut : ¬InfoWhole.of (Session.Machine.infoCut Session.impl) :=
+  Session.info_whole_rejects_cut_holds Handoff.load
 
-theorem program_hears_exactly_rejects_writes_first :
-    ¬HearsExactly.of (Session.Machine.writesFirst Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed :=
-  Session.program_hears_exactly_rejects_writes_first_holds
+theorem info_whole_rejects_done_first :
+    ¬InfoWhole.of (Session.Machine.infoDoneFirst Session.impl) :=
+  Session.info_whole_rejects_done_first_holds Handoff.load
 
-theorem drops_counted : CountsDrops.of Session.impl := Session.drops_counted_holds Handoff.load
-
-theorem drops_counted_rejects_blind :
-    ¬CountsDrops.of (Session.Machine.dropBlind Session.impl) :=
-  Session.drops_counted_rejects_blind_holds Handoff.load
-
-theorem drops_counted_rejects_bare : ¬CountsDrops.of (Session.Machine.infoBare Session.impl) :=
-  Session.drops_counted_rejects_bare_holds Handoff.load
-
-theorem drops_counted_rejects_none : ¬CountsDrops.of (Session.Machine.infoNone Session.impl) :=
-  Session.drops_counted_rejects_none_holds Handoff.load
-
-theorem drops_counted_rejects_info_cut : ¬CountsDrops.of (Session.Machine.infoCut Session.impl) :=
-  Session.drops_counted_rejects_cut_holds Handoff.load
-
-theorem drops_counted_rejects_done_first :
-    ¬CountsDrops.of (Session.Machine.infoDoneFirst Session.impl) :=
-  Session.drops_counted_rejects_done_first_holds Handoff.load
-
-theorem drops_counted_rejects_elsewhere :
-    ¬CountsDrops.of (Session.Machine.infoElsewhere Session.impl) :=
-  Session.drops_counted_rejects_elsewhere_holds Handoff.load
+theorem info_whole_rejects_elsewhere :
+    ¬InfoWhole.of (Session.Machine.infoElsewhere Session.impl) :=
+  Session.info_whole_rejects_elsewhere_holds Handoff.load
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := Buf.queue_exact_holds reads delivers
@@ -350,10 +319,6 @@ theorem outbox_exact_rejects_asking_only_fresh :
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire :=
   Session.framing_exact_holds
-
-theorem framing_exact_rejects_reordered :
-    ¬Session.FramingExact (Session.Framing.reordered Session.framer) Session.wire :=
-  Session.framing_exact_rejects_reordered_holds
 
 theorem framing_exact_rejects_forgetful :
     ¬Session.FramingExact (Session.Framing.forgetful Session.framer) Session.wire :=

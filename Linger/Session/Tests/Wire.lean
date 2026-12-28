@@ -13,10 +13,19 @@ chunking, garbage, oversize frames, evaluated at build time.
 
 namespace Linger.Session.Wire.Tests
 
-/-- Golden frame: `input "hi"` is tag 0, LE length 2, payload. A
+/-- Golden frame: `typed` is tag 0 with no payload, which says only that a person typed. A
 different byte layout would break every deployed peer — this test is
 the freeze. -/
-example : encode (.input [0x68, 0x69]) = [0, 2, 0, 0, 0, 0x68, 0x69] := by decide
+example : encode .typed = [0, 0, 0, 0, 0] := by decide
+
+/-- What clients of older levels sent to be typed, tag 0 with its bytes and the keys of tag 23, and
+the count of tag 22 that told them of what was dropped, are messages this version does not know:
+none is read as `typed`, and none of their bytes as anything. -/
+example :
+    ((decode ([0, 2, 0, 0, 0, 0x68, 0x69] ++ [22, 1, 0, 0, 0, 7] ++ [23, 1, 0, 0, 0, 0])).2 ==
+        [.unknown 0 [0x68, 0x69], .unknown 22 [7], .unknown 23 [0]]) =
+      true := by
+  native_decide
 
 /-- Golden frames: a writable and a read-only `attach 80×24` are tag 18, the mode byte, then
 cols and rows as LE u32s. -/
@@ -67,7 +76,7 @@ example : encode .kill = [5, 0, 0, 0, 0] := by decide
 /-- Byte-by-byte feeding (the worst chunking a socket can produce)
 delivers exactly the same messages as one-shot decoding. -/
 example :
-    (let bytes := encode (.attach .writable 80 24) ++ encode (.input [1, 2, 3]) ++ encode .kill
+    (let bytes := encode (.attach .writable 80 24) ++ encode (.offer [1, 2, 3]) ++ encode .kill
      let oneShot := (decode bytes).2
       let byteWise :=
         bytes.foldl
@@ -90,7 +99,7 @@ decreasing_by simp only [List.length_drop]; omega
 frame across boundaries delivers exactly the one-shot decode: same
 messages, same order, clean final state. -/
 example :
-    (let bytes := encode (.attach .readOnly 80 24) ++ encode (.input [1, 2, 3])
+    (let bytes := encode (.attach .readOnly 80 24) ++ encode (.offer [1, 2, 3])
                     ++ encode (.upgrade [107, 61, 118]) ++ encode .kill
      let (d, ms) := Decoder.feedAll {} (chop7 bytes)
      ms == (decode bytes).2 && d.buf.isEmpty && !d.errored) = true := by native_decide

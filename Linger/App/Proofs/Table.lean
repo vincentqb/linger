@@ -881,8 +881,8 @@ theorem Link.groups_flatten (link : Link) (asks : Bool) (events : List Input.Eve
   · exact List.flatten_singleton
   · exact flatten_singletons events
 
-/-- Each group of key events a control hands a session goes there in one message, when each event
-alone does. -/
+/-- Each group of key events a control hands a session goes there at once, when each event alone
+does. -/
 theorem Link.groups_fit {link : Link} {asks : Bool} {events : List Input.Event}
     (fit : (events.all fun e => link.fits asks [e]) = true) :
     ∀ g ∈ link.groups asks events, link.fits asks g = true := by
@@ -921,14 +921,13 @@ theorem strokeControl_unread {strokes : List Stroke} (unread : Stroke.events? st
   unfold strokeControl
   rw [unread]
 
-/-- `session/keys` of events `Stroke.events?` reads is to its session the messages of their groups,
-when each event alone goes there. -/
+/-- `session/keys` of events `Stroke.events?` reads hands its session their groups, when each event
+alone goes there. -/
 theorem strokeControl_read {strokes : List Stroke} {events : List Input.Event}
     (read : Stroke.events? strokes = some events) :
     strokeControl strokes =
       .ok fun link asks =>
-        if events.all fun e => link.fits asks [e] then
-          some ((link.groups asks events).map fun g => .keys (g.map .event))
+        if events.all fun e => link.fits asks [e] then some ((link.groups asks events).map .keys)
         else none := by
   unfold strokeControl
   rw [read]
@@ -984,7 +983,7 @@ theorem clampDim_same (n : Nat) : Terminal.Vt.clampDim n = n ↔ 1 ≤ n ∧ n �
 
 /-- `session/resize` takes a size from 1 to 1000 each way. -/
 theorem sizeControl_sizable {cols rows : Nat} (sizable : Sizable cols rows) :
-    sizeControl cols rows = .ok fun _ _ => some [.resize cols.toUInt32 rows.toUInt32] := by
+    sizeControl cols rows = .ok fun _ _ => some [.size cols.toUInt32 rows.toUInt32] := by
   unfold sizeControl
   rw [ite_eq_left
       ⟨(clampDim_same cols).mpr ⟨sizable.1, sizable.2.1⟩,
@@ -1001,8 +1000,8 @@ theorem sizeControl_unsizable {cols rows : Nat} (unsizable : ¬Sizable cols rows
           have r := (clampDim_same rows).mp same.2
           exact ⟨c.1, c.2, r.1, r.2⟩)]
 
-/-- **The keys `session/input` hands a session are its data's**, in messages of input that join to
-them, at most one to a session of this host. -/
+/-- **The keys `session/input` hands a session are its data's**, in runs that join to them, at once
+to a session of this host. -/
 theorem keyControl_decoded {data : String} {bytes : List UInt8}
     (decoded : Base64.decode data.toList = some bytes) :
     ∃ control : Control,
@@ -1011,14 +1010,15 @@ theorem keyControl_decoded {data : String} {bytes : List UInt8}
           ∃ chunks : List (List UInt8),
             chunks.flatten = bytes ∧
               (link.host = none → chunks.length ≤ 1) ∧
-              ∀ asks, control link asks = some (chunks.map Session.Wire.Msg.input) := by
+              ∀ asks, control link asks = some (chunks.map Handed.type) := by
   refine
     ⟨_, by
       unfold keyControl
       rw [decoded], fun link => ?_⟩
   by_cases remote : link.host.isSome = true
-  · obtain ⟨chunks, frames, flat, -⟩ := Session.Wire.inputFrames_exact bytes
-    exact ⟨chunks, flat, fun here => by simp [here] at remote, fun _ => by simp [remote, frames]⟩
+  · exact
+      ⟨Session.Wire.inputChunks bytes, Session.Wire.inputChunks_flatten bytes, fun here => by
+        simp [here] at remote, fun _ => by simp [remote]⟩
   · cases bytes with
     | nil => exact ⟨[], rfl, fun _ => Nat.zero_le _, fun _ => by simp [remote]⟩
     | cons b bs => exact ⟨[b :: bs], by simp, fun _ => Nat.le_refl _, fun _ => by simp [remote]⟩
@@ -1169,13 +1169,13 @@ theorem keying_notes (s : State) (version : String) (ready : s.phase = .ready ve
   exact notes
 
 /-- **A control of a writable attach or table, as a line's request alone**, does what `Forwards`
-says of the messages it is to its session. -/
+says of what it hands its session. -/
 theorem forward_forwards (s : State) (n key : Id) (w : Watch) (link : Link) (control : Control)
-    (messages : List Session.Wire.Msg) (becomes : control link true = some messages) (ev : Event)
+    (handed : List Handed) (becomes : control link true = some handed) (ev : Event)
     (held : s.watching key = some w)
     (asks : Asks s n ev (forward s (some (some n)) key w link control)) :
-    Forwards State.watching result key n w link messages (step s ev) := by
-  cases messages with
+    Forwards State.watching result key n w link handed (step s ev) := by
+  cases handed with
   | nil =>
     refine ⟨fun _ => ?_, fun nonempty => absurd rfl nonempty, fun nonempty => absurd rfl nonempty⟩
     rw [asks.1 s [] (.ok (.done, {})) (by simp only [forward, becomes])]
@@ -1656,7 +1656,7 @@ theorem ControlsReach.sized {r : Api.Found → Shows → Value}
     (key : Id) (w : Watch) (link : Link) (held : s.watching key = some w)
     (writable : w.converses = some false) (linked : w.link? = some link)
     (room : (link.awaiting.map (·.owed)).sum + 1 ≤ awaitCap) :
-    Effect.forward key (some (.integer 3)) [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ∈
+    Effect.forward key (some (.integer 3)) [.size (1 : Nat).toUInt32 (1 : Nat).toUInt32] ∈
       (f s (sizing (.integer 3) key 1 1)).2 := by
   rw [(((h key (.integer 3) (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
                 sizable_one).1
@@ -1685,7 +1685,7 @@ theorem controls_reach_rejects_unnoted (s : State) (key : Id) (w : Watch) (link 
             sizable_one).1
         w link held writable linked).2
   have handed :
-    Effect.forward key none [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ∈
+    Effect.forward key none [.size (1 : Nat).toUInt32 (1 : Nat).toUInt32] ∈
       (unnoted step s (sizingNote key 1 1)).2 := by
     rw [sized]
     exact List.mem_singleton_self _
@@ -1757,9 +1757,9 @@ theorem controls_reach_rejects_typesAlways (s : State)
   simp [Keys.json, member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.of?,
     ExactJSON.RPC.RequestId.value, Base64.decode] at refused
 
-/-- A step that answers a control `done` as it hands its session the control's messages, as
-`hasty` does, at any state that holds a writable attach or table whose link has room for a size:
-its size awaits no answer. -/
+/-- A step that answers a control `done` as it hands it to its session, as `hasty` does, at any
+state that holds a writable attach or table whose link has room for a size: its size awaits no
+answer. -/
 theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : State) (key : Id)
     (w : Watch) (link : Link) (held : s.watching key = some w) (writable : w.converses = some false)
     (linked : w.link? = some link) (room : (link.awaiting.map (·.owed)).sum + 1 ≤ awaitCap) :
@@ -1773,7 +1773,7 @@ theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : St
   | _ => simp at inner
 
 /-- A step that takes every answer of a session for `done`, as `agreeable` does, at any state that
-holds an attach or a table whose link awaits one control that became one message: an error the
+holds an attach or a table whose link awaits one control that handed one thing: an error the
 session answers is taken for `done`. -/
 theorem controls_reach_rejects_agreeable (r : Api.Found → Shows → Value) (s : State) (key : Id)
     (w : Watch) (link : Link) (held : s.watching key = some w) (linked : w.link? = some link)

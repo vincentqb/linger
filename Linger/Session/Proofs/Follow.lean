@@ -120,8 +120,7 @@ theorem onMsg_no_sized (s : State) (c : Peer) (m : Msg)
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
-      focusEffects
+    unfold onMsg freshen controlResize resizeOwned resize infoMsgs outputMsgs focusEffects
     dsimp only
     repeat' split
   all_goals simp [told_no_sized]
@@ -264,57 +263,6 @@ theorem Restarted.cons_quiet {clients : List Peer} {e : Effect Plan} {effs : Lis
       exact he)
     h
 
-/-- `Restarted` reads of the connections only the identifiers of those that follow the session's
-terminal at its size, in order. -/
-theorem Restarted.clients_congr {clients clients' : List Peer} {effs : List (Effect Plan)}
-    {counts : Nat × Nat} (h : Restarted clients effs counts)
-    (hid : (clients'.filter Peer.follows).map (·.id) = (clients.filter Peer.follows).map (·.id)) :
-    Restarted clients' effs counts := by
-  have e :
-    ∀ l : List Peer,
-      (l.filter Peer.follows).map (fun c => Effect.restart (Plan := Plan) c.id counts) =
-        ((l.filter Peer.follows).map (·.id)).map fun i => Effect.restart i counts := by
-    intro l
-    simp only [List.map_map, Function.comp_def]
-  unfold Restarted at h ⊢
-  rw [e, hid, ← e]
-  exact h
-
-/-- A rewrite of each connection's record that keeps its identifier and whether it follows the
-session's terminal at its size keeps the identifiers of those that follow it. -/
-theorem follows_map {f : Peer → Peer} {l : List Peer}
-    (h : ∀ x ∈ l, (f x).id = x.id ∧ (f x).follows = x.follows) :
-    ((l.map f).filter Peer.follows).map (·.id) = (l.filter Peer.follows).map (·.id) := by
-  induction l with
-  | nil => rfl
-  | cons x xs ih =>
-    have hx := h x List.mem_cons_self
-    have rest := ih fun y mem => h y (List.mem_cons_of_mem x mem)
-    rw [List.map_cons]
-    cases hf : x.follows with
-    | false =>
-      have n1 : ¬(f x).follows = true := by simp [hx.2, hf]
-      have n2 : ¬x.follows = true := by simp [hf]
-      rw [List.filter_cons_of_neg n1, List.filter_cons_of_neg n2]
-      exact rest
-    | true =>
-      have p1 : (f x).follows = true := by rw [hx.2, hf]
-      rw [List.filter_cons_of_pos p1, List.filter_cons_of_pos hf]
-      simp only [List.map_cons, hx.1, rest]
-
-/-- Rewriting a connection's record with one that follows the session's terminal at its size as
-the record it replaces did keeps the identifiers of those that follow it. -/
-theorem setClient_follows (s : State) (c : Peer)
-    (h : ∀ x ∈ s.clients, x.id = c.id → x.follows = c.follows) :
-    ((s.setClient c).clients.filter Peer.follows).map (·.id) =
-      (s.clients.filter Peer.follows).map (·.id) := by
-  unfold State.setClient
-  apply follows_map
-  intro x mem
-  by_cases hx : x.id = c.id
-  · simp [hx, h x mem hx]
-  · simp [hx]
-
 /-- The pty's resize, then a restart from the counts `counts` for each connection that follows the
 session's terminal at its size, restart as `Restarted` states. -/
 theorem restarted_resize {clients : List Peer} {cols rows : UInt32} {counts : Nat × Nat} :
@@ -360,18 +308,6 @@ theorem freshen_restarted (s : State) (c : Peer) :
   split
   · exact resize_restarted _ _ _
   · exact restarted_quiet nofun
-
-/-- The connection made the one active last has, among the connections, the record making it so
-gives it. -/
-theorem freshen_record (s : State) (c : Peer) :
-    ∀ x ∈ (freshen s c).1.clients, x.id = c.id → x = (freshen s c).2.1 := by
-  rw [freshen_clients, freshen_peer]
-  intro x mem hx
-  unfold State.setClient at mem
-  obtain ⟨y, _, rfl⟩ := List.mem_map.mp mem
-  by_cases hy : y.id = c.id
-  · simp [hy]
-  · simp [hy] at hx
 
 /-- A control connection's resize restarts as `Restarted` states, from the counts of the terminal
 before it. -/
@@ -421,22 +357,20 @@ theorem unresized_of {effs : List (Effect Plan)}
   case restart to since => exact absurd mem (restarted to since)
   all_goals exact ⟨rfl, rfl⟩
 
-/-- A message other than an attach, keys, key events and a size neither resizes the pty nor
+/-- A message other than an attach, a person's typing and a size neither resizes the pty nor
 restarts a connection. -/
 theorem onMsg_unresized (s : State) (c : Peer) (m : Msg)
-    (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (input : ∀ bytes, m ≠ .input bytes)
-    (keys : ∀ ks, m ≠ .keys ks) (sizing : ∀ cols rows, m ≠ .resize cols rows) :
+    (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (typed : m ≠ .typed)
+    (sizing : ∀ cols rows, m ≠ .resize cols rows) :
     ∀ e ∈ (onMsg s c m).2, e.resizes = false ∧ e.restarts = false := by
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
-  case input bytes => exact absurd rfl (input bytes)
-  case keys ks => exact absurd rfl (keys ks)
+  case typed => exact absurd rfl typed
   case resize cols rows => exact absurd rfl (sizing cols rows)
   all_goals
     refine unresized_of (fun cols rows => ?_) (fun to since => ?_)
     all_goals
-      unfold onMsg freshen controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
-        focusEffects
+      unfold onMsg freshen controlResize resizeOwned resize infoMsgs outputMsgs focusEffects
       dsimp only
       repeat' split
   all_goals simp
@@ -483,68 +417,12 @@ theorem onMsg_restarted (s : State) (c : Peer) (m : Msg) :
     | true =>
       rw [onMsg_attach_already s c mode cols rows ha]
       exact restarted_quiet (by simp [Effect.resizes, Effect.restarts])
-  case input bytes =>
-    cases hend : s.ended with
-    | some ending =>
-      unfold onMsg
-      simp only [hend]
-      refine restarted_quiet fun e mem => ?_
-      split at mem
-      · simp at mem
-      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
-        exact ⟨rfl, rfl⟩
-    | none =>
-      cases hm : c.mode with
-      | writable =>
-        cases ha : c.attached with
-        | false =>
-          rw [onMsg_input_of s c bytes hm hend (r := (s, c, []))
-              (by
-                rw [ha]; rfl)]
-          exact restarted_quiet (by simp [Effect.resizes, Effect.restarts])
-        | true =>
-          rw [onMsg_input_of s c bytes hm hend (r := freshen s c)
-              (by
-                rw [ha]; rfl)]
-          refine
-            Restarted.clients_congr (Restarted.append_quiet_right (freshen_restarted s c) ?_)
-              (setClient_follows _ _ fun x mem hx =>
-                (congrArg Peer.follows (freshen_record s c x mem hx)).trans rfl)
-          simp [Effect.resizes, Effect.restarts]
-      | readOnly =>
-        rw [onMsg_input_readonly s c bytes hm hend]
-        exact restarted_quiet nofun
-  case keys ks =>
-    cases hend : s.ended with
-    | some ending =>
-      unfold onMsg
-      simp only [hend]
-      refine restarted_quiet fun e mem => ?_
-      split at mem
-      · simp at mem
-      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
-        exact ⟨rfl, rfl⟩
-    | none =>
-      cases hm : c.mode with
-      | writable =>
-        cases ht : (c.attached && takesSize s c ks) with
-        | false =>
-          rw [onMsg_keys_of s c ks hm hend (r := (s, c, []))
-              (by
-                rw [ht]; rfl)]
-          exact restarted_quiet (by simp [Effect.resizes, Effect.restarts])
-        | true =>
-          rw [onMsg_keys_of s c ks hm hend (r := freshen s c)
-              (by
-                rw [ht]; rfl)]
-          refine
-            Restarted.clients_congr (Restarted.append_quiet_right (freshen_restarted s c) ?_)
-              (setClient_follows _ _ fun x mem hx =>
-                (congrArg Peer.follows (freshen_record s c x mem hx)).trans rfl)
-          simp [Effect.resizes, Effect.restarts]
-      | readOnly =>
-        rw [onMsg_keys_readonly s c ks hm hend]
-        exact restarted_quiet nofun
+  case typed =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact freshen_restarted s c
+    · exact restarted_quiet nofun
   case resize cols rows =>
     unfold onMsg
     dsimp only
@@ -557,7 +435,7 @@ theorem onMsg_restarted (s : State) (c : Peer) (m : Msg) :
     · split
       · exact freshen_restarted s _
       · exact controlResize_restarted s c cols rows
-  all_goals exact restarted_quiet (onMsg_unresized s c _ (by simp) (by simp) (by simp) (by simp))
+  all_goals exact restarted_quiet (onMsg_unresized s c _ (by simp) (by simp) (by simp))
 
 /-- **An event that resizes the pty restarts each connection that follows the session's terminal
 at its size, in roster order, from the counts of the terminal before it, and any other event

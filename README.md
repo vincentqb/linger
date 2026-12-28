@@ -407,9 +407,9 @@ and `y`; or a paste, `{"paste":{"text":"…"}}`; a key or a mouse event holds `a
 client need not know them: a paste between bracketed paste's markers while the
 program asked for them, and under pixel reports (mode 1016) nothing of a mouse event without
 pixels. An event `serve` does not read gets -32602, `each event names a key, or a mouse event's
-action and button, with both of its pixels or neither, and each but a paste fits a message`, and,
-to a `name@host` session, one whose line to the host would pass 1 MiB, `each key event's line to
-the host takes at most 1048576 bytes`. `session/input` and `session/keys` type as `linger send`
+action and button, with both of its pixels or neither`, and, to a `name@host` session, one whose
+line to the host would pass 1 MiB, `each key event's line to the host takes at most 1048576
+bytes`. `session/input` and `session/keys` type as `linger send`
 does, at the session's keyboard, and are answered as a send exits: `done` where it exits 0, and else
 -32803 with what it says, as `session 'NAME' ended: its program was given N of the M bytes sent`.
 `session/resize` is answered `done` once the session's daemon took the size. Each waits as long as
@@ -563,9 +563,9 @@ question never gives such an answer, so no session moves onto one. A command giv
 said what it is a minute to answer the handover, and a takeover a minute, so a daemon a loaded host
 slows still moves; one that does not answer in time keeps running, and the command says why. The
 holder stays what it was, and a newer linger's takes over once the session is started again, as
-after a shutdown; what is typed at an attach to a session that builds 607 to 609 started goes
-through its worker until then. A daemon of build 606 or earlier is one process, which hands its
-session over by its own means and becomes the holder.
+after a shutdown; until then a session that builds 607 to 609 started has no keyboard: an attach to
+it that is not read-only exits 1, saying so, as a send does. A daemon of build 606 or earlier is one
+process, which hands its session over by its own means and becomes the holder.
 
 ## Names
 

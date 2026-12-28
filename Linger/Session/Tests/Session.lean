@@ -47,16 +47,6 @@ example :
        && effs.any (fun e => match e with | .replay 1 _ => true | _ => false)
        && s.vt.cols == 100 && s.vt.rows == 30) = true := by native_decide
 
-/-- Keystrokes are forwarded to the pty verbatim, not interpreted. -/
-example :
-    (let (_, effs) :=
-        run
-          [.connected 1, .bytes 1 (encode (.attach .writable 80 24)),
-            .bytes 1 (encode (.input [104, 105]))]
-     effs.contains (.typePty 1 [104, 105])) =
-      true := by
-  native_decide
-
 /-- What the program a resume starts finds on its terminal, 3 columns by 2 rows, where the program
 before it wrote `text`: where it begins, how many rows the history holds and the screen as text. -/
 def begins (text : String) : (Nat × Nat) × Nat × List UInt8 :=
@@ -298,31 +288,10 @@ example :
       true := by
   native_decide
 
-/-- An `info` answer tells first how many bytes of the connection's input the daemon dropped, when
-it dropped any: every byte of the drops of that connection's input, and of no other's, and nothing
-to a connection none of whose input it dropped. -/
-example :
-    (let s :=
-        (run
-            [.connected 1, .connected 2, .event (.dropped 1 3), .event (.dropped 1 4),
-              .event (.dropped 9 5)]).1
-     let told := fun (effs : List (Effect Plan)) =>
-        effs.filter fun e =>
-          match e with
-          | .send _ (.dropped _) => true
-          | _ => false
-      let one := (run [.msg 1 .info] s).2
-      let two := (run [.msg 2 .info] s).2
-      one.head? == some (.send 1 (.dropped 7)) && told one == [.send 1 (.dropped 7)] &&
-        told two == [] &&
-        two.getLast? == some (.send 2 .done)) =
-      true := by
-  native_decide
-
 /-- Exactly the byte cap completes; one byte beyond it is refused. -/
 example :
-    (let atCap := infoMsgs 1 (List.replicate infoReplyCap 0x78) 0
-     let over := infoMsgs 1 (List.replicate (infoReplyCap + 1) 0x78) 0
+    (let atCap := infoMsgs 1 (List.replicate infoReplyCap 0x78)
+     let over := infoMsgs 1 (List.replicate (infoReplyCap + 1) 0x78)
      atCap.getLast? == some (.send 1 .done) &&
        (match over with
        | [.send 1 (.err _)] => true
@@ -372,20 +341,18 @@ example :
       true := by
   native_decide
 
-/-- A release gives the input a framer holds up to its first request, and that request; the next
-gives the rest, and the one after it nothing, the framer then holding nothing. -/
+/-- A release gives the first message a framer holds, and the next the one after it; once each was
+given, a release gives nothing, the framer then holding nothing. -/
 example :
-    (let f :=
-        Framer.take {}
-          (encode (.input [1]) ++ encode (.input [2]) ++ encode .info ++ encode (.input [3]) ++
-            encode (.resize 30 10))
+    (let f := Framer.take {} (encode .typed ++ encode .info ++ encode (.resize 30 10))
      let r1 := f.release 7
       let r2 := r1.1.release 7
       let r3 := r2.1.release 7
-      f.holds && carried r1.2 == [some (.input [1]), some (.input [2]), some .info] &&
-        carried r2.2 == [some (.input [3]), some (.resize 30 10)] &&
-        r3.2.isEmpty &&
-        !r3.1.holds) =
+      let r4 := r3.1.release 7
+      f.holds && carried r1.2 == [some .typed] && carried r2.2 == [some .info] &&
+        carried r3.2 == [some (.resize 30 10)] &&
+        r4.2.isEmpty &&
+        !r4.1.holds) =
       true := by
   native_decide
 
@@ -436,12 +403,10 @@ example :
        && effs.contains (.send 3 .done)) = true := by native_decide
 
 /-- A close requested by an attached sender stops the rest of its decoded
-packet before it can write input or resize the child. -/
+packet before it can resize the child. -/
 example :
     (let s := (run [.connected 1, .bytes 1 (encode (.attach .writable 20 5))]).1
-     let packet :=
-        encode .detachAll ++ encode (.input [0x77]) ++ encode (.input [0x78]) ++
-          encode (.resize 21 6)
+     let packet := encode .detachAll ++ encode .typed ++ encode (.resize 21 6)
       let r := run [.bytes 1 packet] s
       r.1.fields.isEmpty && r.1.vt.colCount == 20 && r.1.vt.rowCount == 5 &&
         r.2 == [.send 1 .detached, .close 1, .send 1 .done]) =
@@ -451,8 +416,9 @@ example :
 /-- Detaching someone else does not stop a control connection's next command. -/
 example :
     (let s := (run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .connected 2]).1
-     let r := run [.bytes 2 (encode .detachAll ++ encode (.input [0x78]))] s
-     r.2 == [.send 1 .detached, .close 1, .send 2 .done, .typePty 2 [0x78]]) = true := by
+     let r := run [.bytes 2 (encode .detachAll ++ encode (.resize 21 6))] s
+     r.2 == [.send 1 .detached, .close 1, .send 2 .done, .resizePty 21 6, .send 2 .done]) =
+      true := by
   native_decide
 
 /-- **`detach-all` keeps the pty's size.** Writers 1 and 2 attach at 30×10 and 20×5, and 1 types
@@ -462,8 +428,7 @@ example :
     (let s :=
         (run
             [.connected 1, .bytes 1 (encode (.attach .writable 30 10)), .connected 2,
-              .bytes 2 (encode (.attach .writable 20 5)), .bytes 1 (encode (.input [0x61])),
-              .connected 3]).1
+              .bytes 2 (encode (.attach .writable 20 5)), .bytes 1 (encode .typed), .connected 3]).1
      let r := run [.bytes 3 (encode .detachAll), .closed 1, .closed 2] s
      s.vt.cols == 30 && s.vt.rows == 10 && r.1.vt.cols == 30 && r.1.vt.rows == 10 &&
        !r.2.any (fun e => match e with | .resizePty .. => true | _ => false)) =
@@ -482,38 +447,23 @@ example :
       true := by
   native_decide
 
-/-- A kill stops the decoded packet too: it closes its sender, so later input must not follow
+/-- A kill stops the decoded packet too: it closes its sender, so nothing sent after it follows
 it. -/
 example :
     (let s := (run [.connected 1]).1
-     let packet := encode .kill ++ encode (.resize 21 6) ++ encode (.input [0x78])
+     let packet := encode .kill ++ encode (.resize 21 6) ++ encode .detachAll
       let r := run [.bytes 1 packet] s
       r.1.fields.isEmpty && r.2 == [.stopProgram, .close 1]) =
       true := by
   native_decide
 
-/-- One 64 KiB read of one-byte inputs with a kill near its end writes every byte
-before the kill to the pty, in order, and nothing after it. -/
-example :
-    (let s := (run [.connected 1]).1
-     let n := 10920
-      let packet :=
-        (List.replicate n (encode (.input [0x61]))).flatten ++ encode .kill ++
-          encode (.input [0x62])
-      let r := run [.bytes 1 packet] s
-      packet.length ≤ 65536 &&
-        r.2 == List.replicate n (.typePty 1 [0x61]) ++ [.stopProgram, .close 1]) =
-      true := by
-  native_decide
-
 /-- **No message changes the fields**: the description an older linger saved and the provenance a
-restored checkpoint gave stay through an attach, input, a resize and a query. -/
+restored checkpoint gave stay through an attach, typing, a resize and a query. -/
 example :
     (let (s, _) :=
         run
-          [.connected 1, .bytes 1 (encode (.attach .writable 20 5)),
-            .bytes 1 (encode (.input [97])), .bytes 1 (encode (.resize 30 6)),
-            .bytes 1 (encode .info)]
+          [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .bytes 1 (encode .typed),
+            .bytes 1 (encode (.resize 30 6)), .bytes 1 (encode .info)]
           (State.boot (Vt.Vt.init 20 5) [("tmux.pane", "0"), ("description", "d")] [])
      s.fields == [("tmux.pane", "0"), ("description", "d")]) =
       true := by
@@ -754,17 +704,19 @@ A watcher mirrors output, whatever its terminal's size, but never types or sizes
 writable client types whatever its size, and of the writable clients whose terminals have a size,
 the one active last, by attaching, typing or resizing, sizes the session. -/
 
-/-- A watcher with a terminal of its own sees output but its keys go nowhere. -/
+/-- A watcher with a terminal of its own sees output, and typing does not make it the one active
+last: it reaches neither the program nor the pty's size. -/
 example :
     (let (_, effs) :=
         run
-          [.connected 1, .bytes 1 (encode (.attach .readOnly 100 30)),
-            .bytes 1 (encode (.input [120])), .ptyOut [104, 105]]
-     (!effs.any
-            (fun e =>
-              match e with
-              | .writePty _ | .typePty .. => true
-              | _ => false)) &&
+          [.connected 1, .bytes 1 (encode (.attach .readOnly 100 30)), .bytes 1 (encode .typed),
+            .ptyOut [104, 105]]
+     ptyResizes effs == [] &&
+        (!effs.any
+              (fun e =>
+                match e with
+                | .writePty _ => true
+                | _ => false)) &&
         effs.any
           (fun e =>
             match e with
@@ -781,6 +733,17 @@ example :
           [.connected 1, .bytes 1 (encode (.attach .writable 80 24)), .connected 2,
             .bytes 2 (encode (.attach .writable 100 30)), .bytes 1 (encode (.resize 120 40))]
      ptyResizes effs == [(80, 24), (100, 30), (120, 40)]) =
+      true := by
+  native_decide
+
+/-- An older client's typing makes it the one active last too: the pty takes its size at the first
+of it and keeps it through the rest, and nothing of it is written to the program or answered. -/
+example :
+    (let s :=
+        (run
+            [.connected 1, .bytes 1 (encode (.attach .writable 80 24)), .connected 2,
+              .bytes 2 (encode (.attach .writable 100 30))]).1
+     (run [.bytes 1 (encode .typed ++ encode .typed)] s).2 == [.resizePty 80 24]) =
       true := by
   native_decide
 
@@ -813,26 +776,23 @@ example :
       true := by
   native_decide
 
-/-- A writable client whose terminal has no size yet types: its keys reach the pty, and its 0×0
-reaches no resize. -/
+/-- A writable client whose terminal has no size yet types: its 0×0 reaches no resize. -/
 example :
     (let (_, effs) :=
-        run
-          [.connected 1, .bytes 1 (encode (.attach .writable 0 0)),
-            .bytes 1 (encode (.input [120]))]
-     effs.contains (.typePty 1 [120]) && ptyResizes effs == []) =
+        run [.connected 1, .bytes 1 (encode (.attach .writable 0 0)), .bytes 1 (encode .typed)]
+     ptyResizes effs == []) =
       true := by
   native_decide
 
 /-- …it sizes the session once its terminal has a size, and a size that drops back to 0 in
-either dimension reaches no resize, while its keys still reach the pty. -/
+either dimension reaches no resize, though it types on. -/
 example :
     (let (s, effs) :=
         run
           [.connected 1, .bytes 1 (encode (.attach .writable 0 0)),
             .bytes 1 (encode (.resize 100 30)), .bytes 1 (encode (.resize 0 0)),
-            .bytes 1 (encode (.resize 0 24)), .bytes 1 (encode (.input [121]))]
-     ptyResizes effs == [(100, 30)] && s.vt.cols == 100 && effs.contains (.typePty 1 [121])) =
+            .bytes 1 (encode (.resize 0 24)), .bytes 1 (encode .typed)]
+     ptyResizes effs == [(100, 30)] && s.vt.cols == 100) =
       true := by
   native_decide
 
@@ -1214,66 +1174,6 @@ example :
         !(infoFields unnamed).any (·.1 == "lastcmd") &&
         (infoFields cut).contains ("lastcmd", "make…") &&
         untold plain) =
-      true := by
-  native_decide
-
-/-- A key event of the character `c`, with no modifiers. -/
-def keyOf (c : Char) : Wire.Key := .event (.key (.char c) {})
-
-/-- A mouse motion with no button held, in the top left cell. -/
-def motion : Wire.Key :=
-  .event (.mouse { action := .motion, button := .none, column := 0, row := 0 })
-
-/-- An attached writer whose terminal is 100 by 30, the connection 1. -/
-def typer : Peer := { id := 1, attached := true, cols := 100, rows := 30, seq := 1 }
-
-/-- The records of `typer` and of an attached writer whose terminal is 80 by 24, active last, so
-that it owns the session's size. -/
-def typers : List Peer := [typer, { id := 2, attached := true, cols := 80, rows := 24, seq := 2 }]
-
-/-- What the session owes at a `keys` message from `typer`, among `typers`, at a terminal 80 by 24
-that holds the modes `modes`: what it writes the program (`Hears.msgs`), the sizes it owes the pty
-(`Size.owed`) and whether it makes the connection the one active last (`Size.freshens`). -/
-def decides (keys : List Wire.Key) (modes : Vt.Modes := {}) :
-    List (List UInt8) × List (Nat × Nat) × Bool :=
-  (Hears.msgs modes (80, 24) true (Rights.of typer) "" [.keys keys],
-    Size.owed modes (fun id => typers.find? (·.id == id)) typers (80, 24) (.msg 1 (.keys keys)),
-    Size.freshens modes typers typer (80, 24) (.keys keys))
-
-/-- The reviewer's pairs of `keys` messages, alike blind (`Wire.Msg.blind`) yet one writing the
-program and taking the session's size and the other doing neither: `a` and an empty paste, Ctrl-A's
-control, which no key types, and `a`, a paste of `abc` and an empty one, and a motion no tracking
-reports and `a`. `Typed` does not relate them (`Typed.acts`). -/
-example :
-    ([([keyOf 'a'], [.event (.paste "")]), ([keyOf '\x01'], [keyOf 'a']),
-            ([.event (.paste "abc")], [.event (.paste "")]), ([motion], [keyOf 'a'])].all
-        fun (k, k') =>
-        (Msg.keys k).blind == (Msg.keys k').blind &&
-          [decides k, decides k'].contains ([], [], false) &&
-          (decides k).1 != (decides k').1 &&
-          (decides k).2 != (decides k').2 &&
-          Typed.acts {} (80, 24) "" (.keys k) != Typed.acts {} (80, 24) "" (.keys k')) =
-      true := by
-  native_decide
-
-/-- The pair the reviewer named first, `a` and an empty paste, tells apart exactly: `a` writes its
-byte, takes the size of `typer`'s terminal and makes it the one active last, and the paste does none
-of it; at a terminal in bracketed paste the paste writes its markers, and the two decide alike. -/
-example :
-    (decides [keyOf 'a'] == ([[0x61]], [(100, 30)], true) &&
-        decides [.event (.paste "")] == ([], [], false) &&
-        Typed.acts { bracketedPaste := true } (80, 24) "" (.keys [keyOf 'a']) ==
-          Typed.acts { bracketedPaste := true } (80, 24) "" (.keys [.event (.paste "")])) =
-      true := by
-  native_decide
-
-/-- A pair that differs only in holding a piece: a piece of a paste and a motion no tracking
-reports write the program nothing, but the piece takes the session's size and the motion does not
-(`Size.takes`), the second of what `Typed.acts` tells. -/
-example :
-    (decides [.piece "x"] == ([], [(100, 30)], true) && decides [motion] == ([], [], false) &&
-        Typed.acts {} (80, 24) "" (.keys [.piece "x"]) == (false, true) &&
-        Typed.acts {} (80, 24) "" (.keys [motion]) == (false, false)) =
       true := by
   native_decide
 

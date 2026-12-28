@@ -7,9 +7,7 @@ import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Frames
 import all Linger.Session.Proofs.Outside
-import all Linger.Session.Proofs.Unrecorded
 import Linger.Session.Proofs.Machine
-import Linger.Session.CoreCode.Machine
 import all Input.CoreCode.Encode
 import all Input.CoreSpec
 import all Terminal.CoreCode.Mediation
@@ -30,12 +28,10 @@ see the screen
 Every event leaves the screen and the terminal's scanner as `Mediated.after` gives them: a chunk
 of the program's output feeds both, an ending returns the scanner to ground, and any other event
 resizes the screen at each size it asks the pty, in order (`screen_is_output_holds`). At every
-state a daemon runs, each event writes the program's terminal exactly what `Hears.owed` gives:
-a writer's input, the bytes its keys come to under the terminal's modes, the focus reports the
-program asked for and the answers to its queries (`program_hears_exactly_holds`). A connection's
-record comes with no count of its dropped input, adds the bytes of every drop of its input the
-runtime feeds back, up to `Peer.droppedCap`, keeps them through every other event, and its `info`
-answer tells them first (`drops_counted_holds`).
+state a daemon runs, each event writes the program's terminal exactly what `Hears.owed` gives: the
+focus reports the program asked for and the answers to its queries
+(`program_hears_exactly_holds`). A connection's `info` answer carries the session's record whole,
+in frames, or refuses alone (`info_whole_holds`).
 At every state a daemon runs, each event asks the pty's resizes and the repaints `Repaint.owed`
 gives, in order; an attach of a connection not yet attached asks nothing before its repaint but
 the pty's resize, the restarts it owes, the focus-in report and the size the repaint shows; a chunk
@@ -155,16 +151,15 @@ theorem freshen_mediated (s : State) (c : Peer) :
   · exact resize_mediated _ _ _
   · exact ⟨rfl, rfl⟩
 
-/-- A message other than an attach, a resize, an input or keys leaves the terminal as it was. -/
+/-- A message other than an attach, a resize or `typed` leaves the terminal as it was. -/
 theorem onMsg_vt_quiet (s : State) (c : Peer) (m : Msg)
     (attach : ∀ mode cols rows, m ≠ .attach mode cols rows)
-    (resize : ∀ cols rows, m ≠ .resize cols rows) (input : ∀ bytes, m ≠ .input bytes)
-    (keys : ∀ ks, m ≠ .keys ks) : (onMsg s c m).1.vt = s.vt := by
+    (resize : ∀ cols rows, m ≠ .resize cols rows) (typed : m ≠ .typed) :
+    (onMsg s c m).1.vt = s.vt := by
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   case resize cols rows => exact absurd rfl (resize cols rows)
-  case input bytes => exact absurd rfl (input bytes)
-  case keys ks => exact absurd rfl (keys ks)
+  case typed => exact absurd rfl typed
   all_goals
     unfold onMsg
     dsimp only
@@ -211,36 +206,17 @@ theorem onMsg_mediated (s : State) (c : Peer) (m : Msg) :
       split
       · exact (freshen_mediated _ _).1
       · exact (controlResize_mediated _ _ _ _).1
-    | input bytes =>
-      cases hm : c.mode with
-      | readOnly =>
-        rw [onMsg_input_readonly s c bytes hm he]
-        rfl
-      | writable =>
-        obtain ⟨st, sz⟩ := onMsg_input_writer s c bytes hm he
-        rw [st, sz]
-        split
-        · exact (freshen_mediated s c).1
-        · rfl
-    | keys ks =>
-      cases hm : c.mode with
-      | readOnly =>
-        have keep : onMsg s c (.keys ks) = (s, []) := by
-          unfold onMsg
-          simp [hm, he]
-        rw [keep]
-        rfl
-      | writable =>
-        obtain ⟨st, sz⟩ := onMsg_keys_writer s c ks hm he
-        rw [st, sz]
-        split
-        · exact (freshen_mediated s c).1
-        · rfl
+    | typed =>
+      unfold onMsg
+      dsimp only
+      split
+      · exact (freshen_mediated s c).1
+      · rfl
     | _ =>
       rw [ptySizes_nil fun cols rows mem => ?_]
-      · exact onMsg_vt_quiet s c _ (by simp) (by simp) (by simp) (by simp)
+      · exact onMsg_vt_quiet s c _ (by simp) (by simp) (by simp)
       · obtain ⟨mode, w, h, which, -⟩ := onMsg_resizePty_source s c _ cols rows mem
-        rcases which with h | h | ⟨⟨_, h⟩ | ⟨_, h⟩, -⟩ <;> cases h
+        rcases which with h | h | ⟨h, -⟩ <;> cases h
 
 /-- A read's messages leave the terminal resized at each size they ask the pty, after those its
 effects so far asked, and the scanner as it was. -/
@@ -384,7 +360,6 @@ theorem step_mediated (s : State) (ev : Event) :
     rw [quiet _ (by simp) (by simp) (by simp)]
     rfl
   | notified datagram => rfl
-  | dropped i n => rfl
   | checkpointSaved
     wallS =>
     show _ = (resizedAt s.vt ((step s (.checkpointSaved wallS)).2.filterMap Effect.ptySize), s.scan)
@@ -449,30 +424,26 @@ theorem screen_is_output_rejects_escaped_holds {W : Type} (load : List UInt8 →
 
 /-! ## What the program hears -/
 
-/-- Effects without a write to the program's terminal, of its own or of what a connection typed,
-write it nothing. -/
-theorem pty_nil {effs : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ effs)
-    (ht : ∀ id bytes, Effect.typePty id bytes ∉ effs) : effs.filterMap Effect.pty? = [] := by
+/-- Effects without a write to the program's terminal write it nothing. -/
+theorem pty_nil {effs : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ effs) :
+    effs.filterMap Effect.pty? = [] := by
   rw [List.filterMap_eq_nil_iff]
   intro e mem
   cases e with
   | writePty bytes => exact absurd mem (h bytes)
-  | typePty id bytes => exact absurd mem (ht id bytes)
   | _ => rfl
 
 /-- Effects that write the program nothing, before others, leave what the others write. -/
-theorem pty_quiet_left {pre l : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ pre)
-    (ht : ∀ id bytes, Effect.typePty id bytes ∉ pre) :
+theorem pty_quiet_left {pre l : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ pre) :
     (pre ++ l).filterMap Effect.pty? = l.filterMap Effect.pty? := by
-  rw [List.filterMap_append, pty_nil h ht, List.nil_append]
+  rw [List.filterMap_append, pty_nil h, List.nil_append]
 
 /-- …and after others. -/
-theorem pty_quiet_right {l rest : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ rest)
-    (ht : ∀ id bytes, Effect.typePty id bytes ∉ rest) :
+theorem pty_quiet_right {l rest : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ rest) :
     (l ++ rest).filterMap Effect.pty? = l.filterMap Effect.pty? := by
-  rw [List.filterMap_append, pty_nil h ht, List.append_nil]
+  rw [List.filterMap_append, pty_nil h, List.append_nil]
 
-/-- A message other than an attach or a `detachAll` writes the program nothing of its own. -/
+/-- A message other than an attach or a `detachAll` writes the program nothing. -/
 theorem onMsg_no_write (s : State) (c : Peer) (m : Msg)
     (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (detach : m ≠ .detachAll)
     (bytes : List UInt8) : Effect.writePty bytes ∉ (onMsg s c m).2 := by
@@ -480,53 +451,8 @@ theorem onMsg_no_write (s : State) (c : Peer) (m : Msg)
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   case detachAll => exact absurd rfl detach
   all_goals
-    unfold onMsg freshen controlResize resize infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg freshen controlResize resize infoMsgs outputMsgs
     dsimp only
-    repeat' split
-  all_goals simp
-
-/-- A message other than an input or keys writes the program nothing a connection typed. -/
-theorem onMsg_no_type (s : State) (c : Peer) (m : Msg) (input : ∀ bytes, m ≠ .input bytes)
-    (keys : ∀ ks, m ≠ .keys ks) (id : Nat) (bytes : List UInt8) :
-    Effect.typePty id bytes ∉ (onMsg s c m).2 := by
-  cases m
-  case input b => exact absurd rfl (input b)
-  case keys ks => exact absurd rfl (keys ks)
-  all_goals
-    unfold onMsg freshen controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
-      focusEffects
-    dsimp only
-    repeat' split
-  all_goals simp
-
-/-- An event other than a message writes the program nothing a connection typed. -/
-theorem step_no_type (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m) (id : Nat)
-    (bytes : List UInt8) : Effect.typePty id bytes ∉ (step s ev).2 := by
-  have closing : ∀ i, Effect.typePty id bytes ∉ (closeClient s i).2 := fun i mem => by
-    rcases closeClient_effects s i _ mem with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  cases ev
-  case msg i m => exact absurd rfl (message i m)
-  case malformed i =>
-    cases hc : s.client? i with
-    | none =>
-      rw [step_malformed_none s i hc]
-      exact List.not_mem_nil
-    | some c =>
-      rw [step_malformed s i c hc]
-      intro mem
-      rcases List.mem_cons.mp mem with h | mem
-      · cases h
-      · split at mem
-        · cases mem
-        · exact closing i mem
-  case closed
-    i =>
-    show Effect.typePty id bytes ∉ if s.ended.isSome then [] else (closeClient s i).2
-    split
-    · exact List.not_mem_nil
-    · exact closing i
-  all_goals
-    simp only [step, conclude, flushOnly, broadcast, showSaves]
     repeat' split
   all_goals simp
 
@@ -564,16 +490,11 @@ theorem onMsg_attach_pty (r : State) (c : Peer) (mode : Mode) (cols rows : UInt3
   have resized : ∀ (s : State) (c : Peer) bytes, Effect.writePty bytes ∉ (resizeOwned s c).2 :=
     fun s c bytes mem => by
     simpa [Effect.resizes, Effect.restarts] using resizeOwned_effects s c _ mem
-  have untyped : ∀ (s : State) (c : Peer) id bytes, Effect.typePty id bytes ∉ (resizeOwned s c).2 :=
-    fun s c id bytes mem => by
-    simpa [Effect.resizes, Effect.restarts] using resizeOwned_effects s c _ mem
   rw [(onMsg_attach_fresh r c mode cols rows h unended).1]
   unfold onMsg
   dsimp only
   simp only [h, Bool.false_eq_true, ↓reduceIte, setClient_ended, unended]
-  rw [pty_quiet_right, pty_quiet_left (resized _ _) (untyped _ _)]
-  · simp
-  · simp
+  rw [pty_quiet_right (by simp), pty_quiet_left (resized _ _)]
 
 /-- At a state that holds one record under each identifier, someone can type exactly when the
 connection `id`'s record `c` can, or another connection can. -/
@@ -595,15 +516,6 @@ theorem focused_split {s : State} {id : Nat} {c : Peer} (nodup : (s.clients.map 
   · rintro (typed | ⟨x, hx, ⟨-, typed⟩, writable⟩)
     · exact ⟨c, mem, typed⟩
     · exact ⟨x, hx, typed, writable⟩
-
-/-- Recording a connection leaves the terminal as it was. -/
-theorem setClient_vt (s : State) (c : Peer) : (s.setClient c).vt = s.vt := rfl
-
-/-- A resize keeps the modes that decide the bytes of a key event (`keyModes`). -/
-theorem keyModes_resize (v : Vt.Vt) (cols rows : Nat) :
-    keyModes (v.resize cols rows).getModes = keyModes v.getModes := by
-  have h := congrArg keyModes (Vt.resize_observed v cols rows).2.2.1
-  exact h
 
 /-- Whether effects are the pty's resizes, then restarts, as a resize asks them
 (`resize_resized`). -/
@@ -655,123 +567,6 @@ theorem freshen_resizes (s : State) (c : Peer) : Resized (freshen s c).2.2 := by
   · exact resize_resized _ _ _
   · exact resized_nil
 
-/-- …and keeps the modes that decide the bytes of a key event. -/
-theorem freshen_keyModes (s : State) (c : Peer) :
-    keyModes (freshen s c).1.vt.getModes = keyModes s.vt.getModes := by
-  unfold freshen resize
-  dsimp only
-  repeat' split
-  all_goals
-    first
-    | exact keyModes_resize _ _ _
-    | rfl
-
-/-- What a message's activity asks, whether or not it makes the connection the one active last, is
-the pty's resize, then the restarts it owes, and it keeps the modes that decide the bytes of a key
-event. -/
-theorem active_quiet (s : State) (c : Peer) (b : Bool) :
-    Resized (if b then freshen s c else (s, c, [])).2.2 ∧
-      keyModes (if b then freshen s c else (s, c, [])).1.vt.getModes = keyModes s.vt.getModes := by
-  cases b
-  · exact ⟨resized_nil, rfl⟩
-  · exact ⟨freshen_resizes s c, freshen_keyModes s c⟩
-
-/-- Effects that ask the pty's resizes, then restarts, write the program nothing. -/
-theorem resizes_unwritten {l : List (Effect Plan)} (h : Resized l) :
-    l.filterMap Effect.pty? = [] := by
-  rw [List.filterMap_eq_nil_iff]
-  intro e mem
-  have r := h.quiet e mem
-  cases e <;>
-    first
-    | rfl
-    | simp [Effect.resizes, Effect.restarts] at r
-
-/-- Terminals whose modes decide a key event's bytes alike encode every event alike. -/
-theorem enc_of_keyModes {m m' : Vt.Modes} (h : keyModes m = keyModes m') (size : Nat × Nat) :
-    Hears.enc m size = Hears.enc m' size := by
-  funext e
-  unfold Hears.enc
-  rw [h]
-
-/-- What a writer's input message writes the program, as `Hears.msgs` reads it: the text it held
-of a paste's pieces, as a paste, then its bytes. -/
-theorem Hears.msgs_input (modes : Vt.Modes) (size : Nat × Nat) (others : Bool) (r : Rights)
-    (held : String) (bytes : List UInt8) (hm : r.mode = .writable) :
-    Hears.msgs modes size others r held [.input bytes] =
-      [(if held.isEmpty then [] else Hears.enc modes size (.paste held)) ++ bytes] := by
-  simp [Hears.msgs, hm]
-
-/-- What a writer's keys write the program, as `Hears.msgs` reads them: their bytes, when they
-write any. -/
-theorem Hears.msgs_keys (modes : Vt.Modes) (size : Nat × Nat) (others : Bool) (r : Rights)
-    (held : String) (ks : List Wire.Key) (hm : r.mode = .writable) :
-    Hears.msgs modes size others r held [.keys ks] =
-      if Hears.writes (Hears.enc modes size) held ks then
-        [Hears.keys (Hears.enc modes size) held ks]
-      else [] := by
-  simp [Hears.msgs, hm]
-
-/-- A connection's typing writes the program its bytes in one write, when there are any. -/
-theorem typed_pty (id : Nat) (bytes : List UInt8) :
-    (if bytes.isEmpty then [] else [Effect.typePty (Plan := Plan) id bytes]).filterMap Effect.pty? =
-      if !bytes.isEmpty then [bytes] else [] := by
-  cases bytes <;> rfl
-
-/-- A connection's typing, when there is any, is that connection's and asks the pty no resize. -/
-theorem typed_rest (id : Nat) (bytes : List UInt8) {c : Peer} (hid : c.id = id) :
-    ∀ e ∈ (if bytes.isEmpty then [] else [Effect.typePty (Plan := Plan) c.id bytes]),
-      e.resizes = false ∧ e.types id = true := by
-  cases bytes <;> simp [Effect.resizes, Effect.types, hid]
-
-/-- An input message from a writer, before the session ended, leaves the state its activity
-leaves with the record holding no text of a paste, and asks what its activity asks, then the
-write of the text held, as a paste, and of its bytes. -/
-theorem onMsg_input_of (s : State) (c : Peer) (bytes : List UInt8) (hm : c.mode = .writable)
-    (unended : s.ended = none) {r : State × Peer × List (Effect Plan)}
-    (hr : (if c.attached then freshen s c else (s, c, [])) = r) :
-    onMsg s c (.input bytes) =
-      (r.1.setClient { r.2.1 with held := "" },
-        r.2.2 ++
-          [.typePty c.id
-              ((if c.held.isEmpty then []
-                else encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount) (.paste c.held)) ++
-                bytes)]) := by
-  subst hr
-  have hm' : (c.mode == .readOnly) = false := by simp [hm]
-  unfold onMsg
-  dsimp only
-  simp only [unended, hm', Bool.false_eq_true, ↓reduceIte]
-
-/-- Keys from a writer, before the session ended, leave the state their activity leaves with the
-record holding what they leave of a paste, and ask what their activity asks, then the write of
-their bytes, when there are any. -/
-theorem onMsg_keys_of (s : State) (c : Peer) (ks : List Wire.Key) (hm : c.mode = .writable)
-    (unended : s.ended = none) {r : State × Peer × List (Effect Plan)}
-    (hr : (if c.attached && takesSize s c ks then freshen s c else (s, c, [])) = r) :
-    onMsg s c (.keys ks) =
-      (r.1.setClient { r.2.1 with held := Hears.kept c.held ks },
-        r.2.2 ++
-          if
-              (Hears.keys (encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount)) c.held
-                  ks).isEmpty then
-            []
-          else
-            [.typePty c.id
-                (Hears.keys (encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount)) c.held
-                  ks)]) := by
-  subst hr
-  have hm' : (c.mode == .readOnly) = false := by simp [hm]
-  unfold onMsg
-  dsimp only
-  simp only [unended, hm', Bool.false_eq_true, ↓reduceIte]
-
-/-- A watcher's keys, before the session ended, change nothing and ask nothing. -/
-theorem onMsg_keys_readonly (s : State) (c : Peer) (ks : List Wire.Key) (hm : c.mode = .readOnly)
-    (unended : s.ended = none) : onMsg s c (.keys ks) = (s, []) := by
-  unfold onMsg
-  simp [hm, unended]
-
 /-- Effects none of which `p` holds of keep their head once those that lead and `p` holds of are
 dropped. -/
 theorem dropWhile_kept {p : Effect Plan → Bool} {l : List (Effect Plan)}
@@ -780,67 +575,14 @@ theorem dropWhile_kept {p : Effect Plan → Bool} {l : List (Effect Plan)}
   | nil => rfl
   | cons e rest => exact List.dropWhile_cons_of_neg (by simp [h e List.mem_cons_self])
 
-/-- Effects that ask the pty's resizes, then restarts, then a connection's typing alone, are that
-connection's typing once the resizes, then the restarts, that lead are dropped. -/
-theorem typed_types {pre rest : List (Effect Plan)} {id : Nat} (hp : Resized pre)
-    (hr : ∀ e ∈ rest, e.resizes = false ∧ e.types id = true) :
-    (((pre ++ rest).dropWhile (·.resizes)).dropWhile (·.restarts)).all (·.types id) = true := by
-  obtain ⟨front, rs, rfl, hf, hrs⟩ := hp
-  have unresized : ∀ e ∈ rs ++ rest, e.resizes = false := by
-    intro e mem
-    rcases List.mem_append.mp mem with mem | mem
-    · have r := hrs e mem
-      cases e <;>
-        first
-        | rfl
-        | simp [Effect.restarts] at r
-    · exact (hr e mem).1
-  have unrestarted : ∀ e ∈ rest, e.restarts = false := by
-    intro e mem
-    have t := (hr e mem).2
-    cases e <;>
-      first
-      | rfl
-      | simp [Effect.types] at t
-  rw [List.append_assoc, List.dropWhile_append_of_pos hf, dropWhile_kept unresized,
-    List.dropWhile_append_of_pos hrs, dropWhile_kept unrestarted]
-  exact List.all_eq_true.mpr fun e mem => (hr e mem).2
-
-/-- **Each message writes the program what `Hears.msgs` reads of it**, from the rights and the
-text held of the connection that sent it, under the modes the terminal holds as it comes and at
-the size the message leaves it, before the session ended: a writer's input, after the text it
-held of a paste's pieces, a writer's keys, and the focus reports an attach and a `detachAll`
+/-- **Each message writes the program the focus report it owes** (`Hears.said`), from the rights of
+the connection that sent it, before the session ended: the report an attach and a `detachAll`
 owe. -/
 theorem onMsg_hears (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended : s.ended = none)
     {c : Peer} (hc : s.client? c.id = some c) (m : Msg) :
     (onMsg s c m).2.filterMap Effect.pty? =
-      Hears.msgs s.vt.getModes ((onMsg s c m).1.vt.colCount, (onMsg s c m).1.vt.rowCount)
-        (Hears.others s.clients c.id) (Rights.of c) c.held [m] := by
+      Hears.said s.vt.getModes.focusEvents (Hears.others s.clients c.id) (Rights.of c) m := by
   cases m with
-  | input bytes =>
-    cases hm : c.mode with
-    | readOnly =>
-      rw [onMsg_input_readonly s c bytes hm unended]
-      simp [Hears.msgs, Rights.of, hm]
-    | writable =>
-      have q := active_quiet s c c.attached
-      rw [onMsg_input_of s c bytes hm unended rfl]
-      dsimp only
-      rw [setClient_vt, List.filterMap_append, resizes_unwritten q.1, List.nil_append,
-        Hears.msgs_input _ _ _ (Rights.of c) _ _ hm, encAt_eq, enc_of_keyModes q.2]
-      rfl
-  | keys ks =>
-    cases hm : c.mode with
-    | readOnly =>
-      rw [onMsg_keys_readonly s c ks hm unended]
-      simp [Hears.msgs, Rights.of, hm]
-    | writable =>
-      have q := active_quiet s c (c.attached && takesSize s c ks)
-      rw [onMsg_keys_of s c ks hm unended rfl]
-      dsimp only
-      rw [setClient_vt, List.filterMap_append, resizes_unwritten q.1, List.nil_append,
-        Hears.msgs_keys _ _ _ (Rights.of c) _ _ hm, encAt_eq, enc_of_keyModes q.2]
-      exact typed_pty _ _
   | attach mode cols rows =>
     cases ha : c.attached
     · have before : s.focused = Hears.others s.clients c.id := by simp [focused_split nodup hc, ha]
@@ -866,10 +608,10 @@ theorem onMsg_hears (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended
       | writable =>
         rw [focused_placed_writer s.clients clients' rfl ⟨c, client?_mem hc, rfl⟩ rfl rfl]
         cases hf : s.vt.modes.focusEvents <;> cases Hears.others s.clients c.id <;>
-          simp [Hears.msgs, Rights.of, ha, hf, Effect.pty?, focusReport, focusIn]
-      | readOnly => simp [Hears.msgs, Rights.of, ha]
+          simp [Hears.said, Rights.of, ha, hf, Effect.pty?, focusReport, focusIn]
+      | readOnly => simp [Hears.said, Rights.of, ha]
     · rw [onMsg_attach_already s c mode cols rows ha]
-      simp [Hears.msgs, Rights.of, ha, Effect.pty?]
+      simp [Hears.said, Rights.of, ha, Effect.pty?]
   | detachAll =>
     cases hm : c.mode with
     | readOnly =>
@@ -877,24 +619,20 @@ theorem onMsg_hears (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended
         unfold onMsg
         simp [hm]
       rw [keep]
-      simp [Hears.msgs, Rights.of, hm, Effect.pty?]
+      simp [Hears.said, Rights.of, hm, Effect.pty?]
     | writable =>
       have gone : (detachEvery s).focused = false := by simp [State.focused, detachEvery]
       have dv : (detachEvery s).vt = s.vt := rfl
       rw [onMsg_detachAll s c hm]
       dsimp only
-      rw [List.append_assoc, List.append_assoc, pty_quiet_right (by simp) (by simp)]
+      rw [List.append_assoc, List.append_assoc, pty_quiet_right (by simp)]
       simp only [unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
       unfold focusEffects
       rw [gone, dv, focused_split nodup hc]
       cases ha : c.attached <;> cases Hears.others s.clients c.id <;>
         cases hf : s.vt.modes.focusEvents <;>
-        simp [Hears.msgs, Rights.of, hm, ha, hf, Effect.pty?, focusReport, focusOut]
-  | _ =>
-    exact
-      (pty_nil (onMsg_no_write s c _ (by simp) (by simp))
-            (onMsg_no_type s c _ (by simp) (by simp))).trans
-        (by simp [Hears.msgs])
+        simp [Hears.said, Rights.of, hm, ha, hf, Effect.pty?, focusReport, focusOut]
+  | _ => exact pty_nil (onMsg_no_write s c _ (by simp) (by simp))
 
 /-- **A close writes the program the report its connection owes as it leaves** (`Hears.left`), at
 a state that holds one record under each identifier: the size its leaving owes the pty writes it
@@ -939,13 +677,12 @@ theorem closeClient_hears (s : State) (id : Nat) (nodup : (s.clients.map (·.id)
     cases others <;> cases events <;> cases attached <;> cases mode <;> rfl
 
 /-- **Each event writes the program exactly what `Hears.owed` gives**, under the modes the
-terminal holds as it comes and at the size the size rule leaves it, at a state that holds its
-connections as a boot's trace does, before the session ended. -/
+terminal holds as it comes, at a state that holds its connections as a boot's trace does, before
+the session ended. -/
 theorem step_hears (s : State) (held : Held s) (unended : s.ended = none) (ev : Event) :
     (step s ev).2.filterMap Effect.pty? =
-      Hears.owed Mediation.feed s.vt.getModes
-        (Size.after s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev) s.client?
-        s.clients (s.vt, s.scan) ev := by
+      Hears.owed Mediation.feed s.vt.getModes.focusEvents s.client? s.clients (s.vt, s.scan)
+        ev := by
   cases ev with
   | msg id m =>
     cases hc : s.client? id with
@@ -953,9 +690,8 @@ theorem step_hears (s : State) (held : Held s) (unended : s.ended = none) (ev : 
     | some c =>
       have hid := client?_id hc
       subst hid
-      rw [step_msg_some hc, onMsg_hears s held.1 unended hc m,
-        (onMsg_sized s held.1 unended hc m).dims]
-      simp only [Hears.owed, Size.after, Size.owed, hc, Option.elim, asks_one, toList_getLast]
+      rw [step_msg_some hc, onMsg_hears s held.1 unended hc m]
+      simp only [Hears.owed, hc, Option.elim]
   | malformed id =>
     cases hc : s.client? id with
     | none => simp [step_malformed_none s id hc, Hears.owed, hc]
@@ -976,19 +712,10 @@ theorem step_hears (s : State) (held : Held s) (unended : s.ended = none) (ev : 
       fun _ bytes mem => by
       obtain ⟨_, _, he⟩ := broadcast_sends s _ _ _ mem
       cases he
-    have untyped :
-      ∀ after id bytes,
-        Effect.typePty id bytes ∉ broadcast s (Mediation.feed s.vt s.scan chunk).visible after :=
-      fun _ id bytes mem => by
-      obtain ⟨_, _, he⟩ := broadcast_sends s _ _ _ mem
-      cases he
-    rw [pty_quiet_right (quiet _) (untyped _)]
+    rw [pty_quiet_right (quiet _)]
     simp only [Hears.owed, unended, Option.isSome_none, Bool.or_false]
     split <;> rfl
-  | _ =>
-    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))
-        (step_no_type s _ (by simp))]
-    rfl
+  | _ => exact pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))
 
 /-- **Once the session ended, no event writes the program anything**: it no longer reads. -/
 theorem step_ended_unheard (s : State) (ended : s.ended.isSome = true) (ev : Event) :
@@ -1018,26 +745,13 @@ theorem step_ended_unheard (s : State) (ended : s.ended.isSome = true) (ev : Eve
               rfl
         · rw [onMsg_attach_already s c mode cols rows ha]
           rfl
-      | input bytes =>
-        unfold onMsg
-        dsimp only
-        simp only [he]
-        split <;> simp [Effect.pty?, List.filterMap_map, Function.comp_def]
-      | keys ks =>
-        unfold onMsg
-        dsimp only
-        simp only [he]
-        split <;> simp [Effect.pty?, List.filterMap_map, Function.comp_def]
       | detachAll =>
-        refine pty_nil (fun bytes mem => ?_) (fun i bytes mem => ?_)
-        all_goals
-          unfold onMsg at mem
-          dsimp only at mem
-          split at mem
-          all_goals simp at mem
-      | _ =>
-        rw [pty_nil (onMsg_no_write s c _ (by simp) (by simp))
-            (onMsg_no_type s c _ (by simp) (by simp))]
+        refine pty_nil fun bytes mem => ?_
+        unfold onMsg at mem
+        dsimp only at mem
+        split at mem
+        all_goals simp at mem
+      | _ => exact pty_nil (onMsg_no_write s c _ (by simp) (by simp))
   | malformed id =>
     cases hc : s.client? id with
     | none => simp [step_malformed_none s id hc]
@@ -1060,9 +774,7 @@ theorem step_ended_unheard (s : State) (ended : s.ended.isSome = true) (ev : Eve
   | signal n =>
     rw [step_ended_flush s _ ended rfl, List.filterMap_eq_nil_iff]
     exact flush _
-  | _ =>
-    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))
-        (step_no_type s _ (by simp))]
+  | _ => exact pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))
 
 /-- Writes to the program's terminal followed by other effects lead them. -/
 theorem ptyLeads_append {pre rest : List (Effect Plan)} (hpre : ∀ e ∈ pre, e.pty?.isSome = true)
@@ -1096,535 +808,41 @@ theorem ptyOut_leads (s : State) (chunk : List UInt8) :
     obtain ⟨_, _, rfl⟩ := broadcast_sends s _ _ e mem
     rfl
 
-/-- **An input message asks nothing but the pty's resize it owes, first, then the restarts that
-resize owes, and writes to the program's terminal of its connection's input**, before the session
-ended. -/
-theorem step_input_types (s : State) (unended : s.ended = none) (id : Nat) (bytes : List UInt8) :
-    (((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
-        (·.types id) =
-      true := by
-  cases hc : s.client? id with
-  | none => simp [step, hc]
-  | some c =>
-    have hid := client?_id hc
-    rw [step_msg_some hc]
-    cases hm : c.mode with
-    | readOnly =>
-      rw [onMsg_input_readonly s c bytes hm unended]
-      rfl
-    | writable =>
-      rw [onMsg_input_of s c bytes hm unended rfl]
-      exact
-        typed_types (active_quiet s c c.attached).1 (by simp [Effect.resizes, Effect.types, hid])
-
-/-- **Keys ask nothing but the pty's resize they owe, first, then the restarts that resize owes,
-and write to the program's terminal of their connection's input**, before the session ended. -/
-theorem step_keys_types (s : State) (unended : s.ended = none) (id : Nat) (ks : List Wire.Key) :
-    (((step s (.msg id (.keys ks))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
-        (·.types id) =
-      true := by
-  cases hc : s.client? id with
-  | none => simp [step, hc]
-  | some c =>
-    have hid := client?_id hc
-    rw [step_msg_some hc]
-    cases hm : c.mode with
-    | readOnly =>
-      rw [onMsg_keys_readonly s c ks hm unended]
-      rfl
-    | writable =>
-      rw [onMsg_keys_of s c ks hm unended rfl]
-      exact typed_types (active_quiet s c (c.attached && takesSize s c ks)).1 (typed_rest id _ hid)
-
-/-- A roster that marks at most whether each connection attached during a string keeps the text
-each connection's record holds of a paste's pieces. -/
-theorem marks_pieces {s t : State}
-    (marks :
-      ∃ f : Peer → Bool,
-        t.clients = s.clients ∨ t.clients = s.clients.map fun c => { c with joined := f c })
-    (id : Nat) : (t.client? id).map (·.held) = (s.client? id).map (·.held) := by
-  obtain ⟨f, e | e⟩ := marks
-  · rw [State.client?, State.client?, e]
-  · rw [client?_marks f e]
-    cases s.client? id <;> rfl
-
-/-- A record found where an earlier state's record of the same connection held the same text
-holds that text. -/
-theorem held_of_map {s t : State} {id : Nat} {c' : Peer}
-    (e : (t.client? id).map (·.held) = (s.client? id).map (·.held))
-    (found : t.client? id = some c') : c'.held = (s.client? id).elim "" (·.held) := by
-  rw [found] at e
-  cases hc : s.client? id with
-  | none =>
-    rw [hc] at e
-    simp at e
-  | some c =>
-    rw [hc] at e
-    simpa using e
-
-/-- At an event other than a message, what `Hears.heldAt` gives a connection is what its record
-held, whether or not the session ended. -/
-theorem pieces_kept (s : State) (ev : Event) (quiet : ∀ i m, ev ≠ .msg i m) (id : Nat) :
-    ((s.client? id).elim "" fun c => if s.ended.isSome then c.held else Hears.heldAt id c ev) =
-      (s.client? id).elim "" (·.held) := by
-  cases s.client? id with
-  | none => rfl
-  | some c =>
-    cases ev
-    case msg i m => exact absurd rfl (quiet i m)
-    all_goals simp [Hears.heldAt]
-
-/-- At a message from another connection, what `Hears.heldAt` gives a connection is what its
-record held. -/
-theorem pieces_other (s : State) {i id : Nat} (hi : ¬i = id) (m : Msg) :
-    ((s.client? id).elim "" fun c =>
-        if s.ended.isSome then c.held else Hears.heldAt id c (.msg i m)) =
-      (s.client? id).elim "" (·.held) := by
-  cases s.client? id with
-  | none => rfl
-  | some c => simp [Hears.heldAt, hi]
-
-/-- A connection that is no watcher writes. -/
-theorem writable_of {c : Peer} (h : ¬(c.mode == .readOnly) = true) : c.mode = .writable := by
-  cases hm : c.mode
-  · rfl
-  · rw [hm] at h
-    exact (h rfl).elim
-
-/-- **Each message leaves its connection's record the text of a paste's pieces `Hears.held` gives
-it**, before the session ended, and what its record held once the session ended. -/
-theorem onMsg_pieces (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some c) :
-    ∃ c',
-      (onMsg s c m).1.client? c.id = some c' ∧
-        c'.held = if s.ended.isSome then c.held else Hears.held (Rights.of c) c.held m := by
-  cases m with
-  | attach mode cols rows =>
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, by simp [Hears.held]⟩
-    · have h1 :
-        (s.setClient
-                { c with
-                  attached := true, mode, seq := s.nextSeq, cols, rows,
-                  joined := Output.passes s.scan }).client?
-            c.id =
-          some
-            { c with
-              attached := true, mode, seq := s.nextSeq, cols, rows,
-              joined := Output.passes s.scan } :=
-        client?_setClient hc
-      refine
-        ⟨{ c with
-            attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan },
-          ?_, by simp [Hears.held]⟩
-      split
-      · exact h1
-      · unfold resizeOwned
-        split
-        · simp only [State.client?, resize_clients]
-          exact h1
-        · exact h1
-  | input bytes =>
-    cases he : s.ended with
-    | some ending =>
-      refine ⟨c, ?_, by simp⟩
-      unfold onMsg
-      dsimp only
-      simp only [he]
-      exact hc
-    | none =>
-      unfold onMsg
-      dsimp only
-      simp only [he]
-      split
-      · next hm => exact ⟨c, hc, by simp [Hears.held, Rights.of, beq_iff_eq.mp hm]⟩
-      · next hm =>
-          split
-          · exact
-              ⟨_, client?_setClient_of rfl (freshen_found hc rfl), by
-                simp [Hears.held, Rights.of, writable_of hm]⟩
-          · exact ⟨_, client?_setClient_of rfl hc, by simp [Hears.held, Rights.of, writable_of hm]⟩
-  | keys ks =>
-    cases he : s.ended with
-    | some ending =>
-      refine ⟨c, ?_, by simp⟩
-      unfold onMsg
-      dsimp only
-      simp only [he]
-      exact hc
-    | none =>
-      unfold onMsg
-      dsimp only
-      simp only [he]
-      split
-      · next hm => exact ⟨c, hc, by simp [Hears.held, Rights.of, beq_iff_eq.mp hm]⟩
-      · next hm =>
-          split
-          · exact
-              ⟨_, client?_setClient_of rfl (freshen_found hc rfl), by
-                simp [Hears.held, Rights.of, writable_of hm]⟩
-          · exact ⟨_, client?_setClient_of rfl hc, by simp [Hears.held, Rights.of, writable_of hm]⟩
-  | resize cols rows =>
-    unfold onMsg
-    dsimp only
-    split
-    · split
-      · exact
-          ⟨_,
-            client?_setClient (c :=
-              { c with
-                cols, rows })
-              hc,
-            by simp [Hears.held]⟩
-      · exact ⟨c, hc, by simp [Hears.held]⟩
-    · split
-      · exact ⟨_, freshen_found hc rfl, by simp [Hears.held]⟩
-      · unfold controlResize
-        split
-        · exact ⟨c, hc, by simp [Hears.held]⟩
-        · split
-          · exact ⟨c, hc, by simp [Hears.held]⟩
-          · exact
-              ⟨c, by
-                simp only [State.client?, resize_clients]; exact hc, by simp [Hears.held]⟩
-  | wait =>
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, by simp [Hears.held]⟩
-    · exact
-        ⟨{ c with waiting := true }, client?_setClient (c := { c with waiting := true }) hc, by
-          simp [Hears.held]⟩
-  | detachAll =>
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, by simp [Hears.held]⟩
-    · refine ⟨{ c with attached := false }, ?_, by simp [Hears.held]⟩
-      show (detachEvery s).client? c.id = _
-      rw [detachEvery_client?, hc]
-      rfl
-  | _ =>
-    refine ⟨c, ?_, by simp [Hears.held]⟩
-    unfold onMsg
-    dsimp only
-    repeat' split
-    all_goals exact hc
-
-/-- **Every event leaves a connection the text of a paste's pieces `Hears.heldAt` gives it**, and
-a new connection none, before the session ended; once it ended, what its record held. -/
-theorem step_pieces (s : State) (ev : Event) (id : Nat) {c' : Peer}
-    (found : (step s ev).1.client? id = some c') :
-    c'.held =
-      (s.client? id).elim "" fun c => if s.ended.isSome then c.held else Hears.heldAt id c ev := by
-  cases ev with
-  | msg i m =>
-    by_cases hi : i = id
-    · subst hi
-      cases hc : s.client? i with
-      | none => simp [step, hc] at found
-      | some c =>
-        have hid := client?_id hc
-        subst hid
-        rw [step_msg_some hc] at found
-        obtain ⟨c'', mine, held⟩ := onMsg_pieces s c m hc
-        rw [mine, Option.some.injEq] at found
-        subst found
-        rw [held]
-        simp [Hears.heldAt]
-    · rw [pieces_other s hi m]
-      by_cases hm : m = .detachAll
-      · subst hm
-        cases hc : s.client? i with
-        | none =>
-          simp only [step, hc] at found
-          exact held_of_map rfl found
-        | some c =>
-          rw [step_msg_some hc] at found
-          cases hmode : c.mode with
-          | readOnly =>
-            have keep :
-              onMsg s c .detachAll = (s, [.send c.id (.err "read-only".toUTF8.toList)]) := by
-              unfold onMsg
-              simp [hmode]
-            rw [keep] at found
-            exact held_of_map rfl found
-          | writable =>
-            rw [onMsg_detachAll s c hmode] at found
-            have e : ((detachEvery s).client? id).map (·.held) = (s.client? id).map (·.held) := by
-              rw [detachEvery_client?]
-              cases s.client? id <;> rfl
-            exact held_of_map e found
-      · rw [step_msg_isolates s i m (Ne.symm hi) hm] at found
-        exact held_of_map rfl found
-  | connected i =>
-    rw [pieces_kept s (.connected i) (fun _ _ => nofun)]
-    by_cases hopen : (s.client? i).isSome = true
-    · rw [step_connected_open s i hopen] at found
-      exact held_of_map rfl found
-    · have fresh : s.client? i = none := by simpa using hopen
-      by_cases hi : i = id
-      · subst hi
-        have e : (step s (.connected i)).1.client? i = some { id := i } := by
-          rw [step_connected_admitted s i fresh]
-          simp only [State.client?] at fresh ⊢
-          simp [List.find?_append, fresh]
-        rw [e, Option.some.injEq] at found
-        subst found
-        simp [fresh]
-      · have e : (step s (.connected i)).1.client? id = s.client? id := by
-          rw [step_connected_admitted s i fresh]
-          simp only [State.client?]
-          simp [List.find?_append, hi, Option.or_none]
-        rw [e] at found
-        exact held_of_map rfl found
-  | malformed i =>
-    rw [pieces_kept s (.malformed i) (fun _ _ => nofun)]
-    cases hc : s.client? i with
-    | none =>
-      rw [step_malformed_none s i hc] at found
-      exact held_of_map rfl found
-    | some c =>
-      rw [step_malformed s i c hc] at found
-      change (closeClient s i).1.client? id = some c' at found
-      by_cases hi : i = id
-      · subst hi
-        rw [closeClient_client?] at found
-        cases found
-      · have e : (closeClient s i).1.client? id = s.client? id := by
-          simp only [State.client?, closeClient_clients]
-          rw [find?_filter_drop i id (Ne.symm hi)]
-        rw [e] at found
-        exact held_of_map rfl found
-  | closed i =>
-    rw [pieces_kept s (.closed i) (fun _ _ => nofun)]
-    change (closeClient s i).1.client? id = some c' at found
-    by_cases hi : i = id
-    · subst hi
-      rw [closeClient_client?] at found
-      cases found
-    · have e : (closeClient s i).1.client? id = s.client? id := by
-        simp only [State.client?, closeClient_clients]
-        rw [find?_filter_drop i id (Ne.symm hi)]
-      rw [e] at found
-      exact held_of_map rfl found
-  | ptyOut chunk =>
-    rw [pieces_kept s (.ptyOut chunk) (fun _ _ => nofun)]
-    exact held_of_map (marks_pieces (ptyOut_marks s chunk) id) found
-  | childExited o =>
-    rw [pieces_kept s (.childExited o) (fun _ _ => nofun)]
-    exact held_of_map (marks_pieces ⟨fun _ => false, .inr (childExited_marks s o)⟩ id) found
-  | stopped o =>
-    rw [pieces_kept s (.stopped o) (fun _ _ => nofun)]
-    exact held_of_map (marks_pieces ⟨fun _ => false, .inr (stopped_marks s o)⟩ id) found
-  | signal n =>
-    rw [pieces_kept s (.signal n) (fun _ _ => nofun)]
-    exact held_of_map (marks_pieces ⟨fun _ => false, .inr (signal_marks s n)⟩ id) found
-  | tick now =>
-    rw [pieces_kept s (.tick now) (fun _ _ => nofun)]
-    have e : ((step s (.tick now)).1.client? id).map (·.held) = (s.client? id).map (·.held) := by
-      simp only [step]
-      split <;> rfl
-    exact held_of_map e found
-  | observed o =>
-    rw [pieces_kept s (.observed o) (fun _ _ => nofun)]
-    exact held_of_map rfl found
-  | checkpointFailed =>
-    rw [pieces_kept s .checkpointFailed (fun _ _ => nofun)]
-    exact held_of_map rfl found
-  | notified d =>
-    rw [pieces_kept s (.notified d) (fun _ _ => nofun)]
-    exact held_of_map rfl found
-  | checkpointSaved w =>
-    rw [pieces_kept s (.checkpointSaved w) (fun _ _ => nofun)]
-    exact held_of_map rfl found
-  | checkpointLate =>
-    rw [pieces_kept s .checkpointLate (fun _ _ => nofun)]
-    exact held_of_map rfl found
-  | dropped i n =>
-    rw [pieces_kept s (.dropped i n) (fun _ _ => nofun)]
-    have e : ((s.countDrop i n).client? id).map (·.held) = (s.client? id).map (·.held) := by
-      rw [client?_countDrop]
-      cases s.client? id with
-      | none => rfl
-      | some c =>
-        simp only [Option.map_some]
-        split <;> rfl
-    change (s.countDrop i n).client? id = some c' at found
-    exact held_of_map e found
-
-/-- What keys leave held of a paste's pieces takes at most `Wire.pasteCap` bytes, after a text that
-takes at most as many. -/
-theorem kept_le (held : String) (ks : List Wire.Key) (h : held.utf8ByteSize ≤ Wire.pasteCap) :
-    (Hears.kept held ks).utf8ByteSize ≤ Wire.pasteCap := by
-  induction ks generalizing held with
-  | nil => exact h
-  | cons k rest ih =>
-    cases k with
-    | piece text =>
-      simp only [Hears.kept]
-      apply ih
-      split
-      · rwa [String.utf8ByteSize_append]
-      · simp
-    | event e =>
-      simp only [Hears.kept]
-      exact ih "" (by simp)
-
-/-- What a message leaves held of a paste's pieces takes at most `Wire.pasteCap` bytes, after a
-text that takes at most as many. -/
-theorem held_le (r : Rights) (held : String) (m : Msg) (h : held.utf8ByteSize ≤ Wire.pasteCap) :
-    (Hears.held r held m).utf8ByteSize ≤ Wire.pasteCap := by
-  cases m with
-  | input bytes =>
-    simp only [Hears.held]
-    split
-    · exact h
-    · simp
-  | keys ks =>
-    simp only [Hears.held]
-    split
-    · exact h
-    · exact kept_le held ks h
-  | _ => exact h
-
-/-- What an event leaves a connection of a paste's pieces takes at most `Wire.pasteCap` bytes,
-from a record that holds at most as many. -/
-theorem heldAt_le (id : Nat) (c : Peer) (ev : Event) (h : c.held.utf8ByteSize ≤ Wire.pasteCap) :
-    (Hears.heldAt id c ev).utf8ByteSize ≤ Wire.pasteCap := by
-  cases ev with
-  | msg i m =>
-    simp only [Hears.heldAt]
-    split
-    · exact held_le _ _ m h
-    · exact h
-  | _ => exact h
-
-/-- No connection's record holds more than `Wire.pasteCap` bytes of a paste's pieces. -/
-def HeldBounded (s : State) : Prop := ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap
-
-/-- Each event keeps every record within `Wire.pasteCap` bytes of a paste's pieces, at a state
-that holds its connections as a boot's trace does. -/
-theorem step_held_bounded (s : State) (ev : Event) (held : Held s) (h : HeldBounded s) :
-    HeldBounded (step s ev).1 := by
-  intro c' mem
-  rw [step_pieces s ev c'.id (client?_of_mem (step_held s ev held).1 mem)]
-  cases hc : s.client? c'.id with
-  | none => simp
-  | some c =>
-    have bound := h c (client?_mem hc)
-    show (if s.ended.isSome then c.held else Hears.heldAt c'.id c ev).utf8ByteSize ≤ Wire.pasteCap
-    split
-    · exact bound
-    · exact heldAt_le c'.id c ev bound
-
-/-- **Every state a daemon runs keeps each record within `Wire.pasteCap` bytes of a paste's
-pieces**, booted or loaded from a handoff that holds its connections as a boot's trace does and
-keeps each record within them. -/
-theorem reach_held_bounded {W : Type} {load : List UInt8 → Option (State × W)}
-    (loaded : ∀ l s w, load l = some (s, w) → Held s)
-    (fits : ∀ l s w, load l = some (s, w) → HeldBounded s) {o : Origin Vt.Vt} {pre : List Event}
-    {s : State} (reached : reach State.boot load step o pre = some s) : HeldBounded s := by
-  unfold reach at reached
-  obtain ⟨s0, started, rfl⟩ := Option.map_eq_some_iff.mp reached
-  rw [trace_step]
-  have h0 : Held s0 ∧ HeldBounded s0 := by
-    cases o with
-    | boot vt fields metadata =>
-      simp only [Origin.start, Option.some.injEq] at started
-      subst started
-      exact ⟨boot_held vt fields metadata, fun c mem => by simp [State.boot] at mem⟩
-    | handed bytes =>
-      simp only [Origin.start, Option.map_eq_some_iff] at started
-      obtain ⟨⟨s', w⟩, l, rfl⟩ := started
-      exact ⟨loaded bytes s' w l, fits bytes s' w l⟩
-  exact
-    (run_preserves s0 pre (P := fun s => Held s ∧ HeldBounded s)
-        (fun s ev _ h => ⟨step_held s ev h.1, step_held_bounded s ev h.1 h.2⟩) h0).2
-
-/-- **The program hears exactly its input, its focus reports and its answers** (`HearsExactly`),
-booted or loaded from a handoff that holds its connections as a boot's trace holds them (`Held`),
-has not ended and keeps each connection's part of a paste within `Wire.pasteCap` bytes
-(`HeldBounded`), as `Handoff.load` asks; once an event ended the session, nothing. -/
+/-- **The session writes the program its focus reports and its answers, and nothing else**
+(`HearsExactly`), booted or loaded from a handoff that holds its connections as a boot's trace
+holds them (`Held`) and has not ended, as `Handoff.load` asks; once an event ended the session,
+nothing. -/
 theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s)
-    (unended : ∀ l s w, load l = some (s, w) → s.ended = none)
-    (fits : ∀ l s w, load l = some (s, w) → HeldBounded s) :
+    (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
     HearsExactly State.boot load step State.client? State.peers State.terminal State.scanner
-      Vt.Vt.getModes
-      (fun s => (Vt.Vt.colCount (State.terminal s), Vt.Vt.rowCount (State.terminal s)))
-      Mediation.feed := by
-  intro o pre ev id chunk keys
-  cases reached : reach State.boot load step o pre with
-  | none => exact ⟨rfl, rfl⟩
-  | some s =>
-    have held := reach_held loaded reached
-    have bounded := reach_held_bounded loaded fits reached
-    refine ⟨congrArg some ?_, ?_⟩
-    · cases fresh : Trace.unended pre
-      · simp only [Bool.cond_false]
-        exact step_ended_unheard s (reach_ended fresh reached) ev
-      · simp only [Bool.cond_true]
-        exact step_hears s held (reach_unended unended fresh reached) ev
-    · simp only [Option.all_some, Bool.and_eq_true]
-      refine ⟨⟨⟨ptyOut_leads s chunk, ?_⟩, ?_⟩, ?_⟩
-      · cases fresh : Trace.unended pre
-        · rfl
-        · have u := reach_unended unended fresh reached
-          simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true]
-          exact ⟨step_input_types s u id chunk, step_keys_types s u id keys⟩
-      · cases fresh : Trace.unended pre
-        · rfl
-        · have u := reach_unended unended fresh reached
-          simp only [Bool.not_true, Bool.false_or]
-          cases found : State.client? (step s ev).1 id with
-          | none => rfl
-          | some c' =>
-            simp only [Option.all_some, beq_iff_eq]
-            rw [step_pieces s ev id found]
-            simp [u]
-      · exact List.all_eq_true.mpr fun c mem => decide_eq_true (bounded c mem)
+      Vt.Vt.getModes Mediation.feed := by
+  intro o pre s reached
+  refine ⟨fun ev => ?_, ptyOut_leads s⟩
+  cases fresh : Trace.unended pre
+  · exact step_ended_unheard s (reach_ended fresh reached) ev
+  · exact step_hears s (reach_held loaded reached) (reach_unended unended fresh reached) ev
 
-/-- A transition that writes the program the bytes of every input message, whoever sent it
-(`forwardsRaw`), writes a fresh session's program an empty input from a connection it does not
-know, which it is owed nothing. -/
+/-- A transition that writes the program the bytes of a message this version does not know,
+whoever sent it (`forwardsRaw`), writes a fresh session's program the empty bytes of one from a
+connection it does not know, which it is owed nothing. -/
 theorem program_hears_exactly_rejects_raw_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬HearsExactly State.boot load (forwardsRaw step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes
-        (fun s => (Vt.Vt.colCount (State.terminal s), Vt.Vt.rowCount (State.terminal s)))
-        Mediation.feed := by
+        State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
-  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.msg 0 (.input [])) 0 [] []).1
-  change some [[]] = some [] at k
-  exact List.cons_ne_nil _ _ (Option.some.inj k)
+  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] _ rfl).1 (.msg 0 (.unknown 0 []))
+  change [[]] = [] at k
+  exact List.cons_ne_nil _ _ k
 
 /-- A transition that also leaves an end record at every event (`recordsAlways`) asks it, at a
 fresh session's query of the terminal's attributes, ahead of the answer it writes the program. -/
 theorem program_hears_exactly_rejects_recorded_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬HearsExactly State.boot load (recordsAlways step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes
-        (fun s => (Vt.Vt.colCount (State.terminal s), Vt.Vt.rowCount (State.terminal s)))
-        Mediation.feed := by
+        State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
-  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.tick 0) 0 [0x1B, 0x5B, 0x63] []).2
-  change Option.all _ (some (State.boot (Vt.Vt.init 2 1) [] [])) = true at k
-  revert k
-  decide +kernel
-
-/-- A transition that also tells connection 0 that the program exited (`tellsAlways`) asks, at an
-input message to a fresh session, an effect that is no write of the connection's input. -/
-theorem program_hears_exactly_rejects_told_holds {W : Type}
-    (load : List UInt8 → Option (State × W)) :
-    ¬HearsExactly State.boot load (tellsAlways step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes
-        (fun s => (Vt.Vt.colCount (State.terminal s), Vt.Vt.rowCount (State.terminal s)))
-        Mediation.feed := by
-  intro h
-  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.tick 0) 0 [] []).2
-  change Option.all _ (some (State.boot (Vt.Vt.init 2 1) [] [])) = true at k
+  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] _ rfl).2 [0x1B, 0x5B, 0x63]
   revert k
   decide +kernel
 
@@ -1633,253 +851,27 @@ session's query of the terminal's attributes unanswered. -/
 theorem program_hears_exactly_rejects_unanswered_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬HearsExactly State.boot load (unanswering step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes
-        (fun s => (Vt.Vt.colCount (State.terminal s), Vt.Vt.rowCount (State.terminal s)))
-        Mediation.feed := by
+        State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
-  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.ptyOut [0x1B, 0x5B, 0x63]) 0 [] []).1
-  change
-    some
-        (((step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x1B, 0x5B, 0x63])).2.filter
-              (·.pty?.isNone)).filterMap
-          Effect.pty?) =
-      some
-        (if (Mediation.feed (Vt.Vt.init 2 1) .ground [0x1B, 0x5B, 0x63]).replies.isEmpty then []
-        else [(Mediation.feed (Vt.Vt.init 2 1) .ground [0x1B, 0x5B, 0x63]).replies]) at k
-  have quiet :
-    ((step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x1B, 0x5B, 0x63])).2.filter
-            (·.pty?.isNone)).filterMap
-        Effect.pty? =
-      [] := by
-    rw [List.filterMap_eq_nil_iff]
-    intro e mem
-    simpa using (List.mem_filter.mp mem).2
-  have replied :
-    (Mediation.feed (Vt.Vt.init 2 1) .ground [0x1B, 0x5B, 0x63]).replies.isEmpty = false := by
-    decide +kernel
-  rw [quiet, replied] at k
-  simp at k
-
-/-- A machine that writes the bytes of keys under the modes a terminal starts with
-(`keysUnmoded`) writes an up arrow as a cursor key in normal mode to a program that asked for the
-application cursor keys. -/
-theorem program_hears_exactly_rejects_unmoded_holds :
-    ¬HearsExactly.of (Machine.keysUnmoded impl) Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount
-        Mediation.feed := by
-  intro h
-  have k :=
-    (h (.boot ((Vt.Vt.init 2 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x68]) [] []) [.connected 0]
-        (.msg 0 (.keys [.event (.key .up {})])) 0 [] []).1
+  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] _ rfl).1 (.ptyOut [0x1B, 0x5B, 0x63])
   revert k
   decide +kernel
 
-/-- A machine that writes a mouse event in its own cell (`keysUnclamped`) writes a press beyond
-the last column of a terminal two columns wide to a program that asked for mouse reports. -/
-theorem program_hears_exactly_rejects_unclamped_holds :
-    ¬HearsExactly.of (Machine.keysUnclamped Vt.Vt.getModes impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
+/-- A transition that keeps its focus reports from the program (`without Effect.focuses`) tells a
+program that asked for them nothing as the first connection that can type attaches. -/
+theorem program_hears_exactly_rejects_unfocused_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬HearsExactly State.boot load (without Effect.focuses step) State.client? State.peers
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
   have k :=
-    (h (.boot ((Vt.Vt.init 2 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x30, 0x68]) [] [])
-        [.connected 0]
-        (.msg 0
-          (.keys [.event (.mouse { action := .press, button := .left, column := 5, row := 0 })]))
-        0 [] []).1
+    (h (.boot ((Vt.Vt.init 2 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x34, 0x68]) [] [])
+          [.connected 0] _ rfl).1
+      (.msg 0 (.attach .writable 2 1))
   revert k
   decide +kernel
 
-/-- A machine that writes each piece of a paste as a paste of its own (`piecesUnheld`) writes a
-piece and the paste that ends it as two pastes to a program that asked for bracketed paste, which
-is owed one. -/
-theorem program_hears_exactly_rejects_unheld_holds :
-    ¬HearsExactly.of (Machine.piecesUnheld Vt.Vt.getModes impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Mediation.feed := by
-  intro h
-  have k :=
-    (h (.boot ((Vt.Vt.init 2 1).feed [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x30, 0x34, 0x68]) [] [])
-        [.connected 0]
-        (.msg 0
-          (.keys
-            [.event (.key .up {}), .piece (String.ofList ['a']),
-              .event (.paste (String.ofList ['b']))]))
-        0 [] []).1
-  revert k
-  decide +kernel
-
-/-- A transition that asks its writes to the program's terminal first (`writesFirst`) asks the
-typing of an input from an attached writer that is not the one active last before the pty's resize
-that input owes. -/
-theorem program_hears_exactly_rejects_writes_first_holds :
-    ¬HearsExactly.of (Machine.writesFirst impl) Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount
-        Mediation.feed := by
-  intro h
-  have k :=
-    (h (.boot (Vt.Vt.init 2 1) [] [])
-        [.connected 1, .msg 1 (.attach .writable 2 2), .connected 2, .msg 2 (.attach .writable 3 3)]
-        (.tick 0) 1 [] []).2
-  revert k
-  decide +kernel
-
-/-! ## What a connection's `info` tells of its dropped input -/
-
-/-- Every record of the connection `id` that `s` holds counts `n` bytes of its input dropped, as
-many as `Peer.droppedCap` at most. -/
-def CountKept (id n : Nat) (s : State) : Prop :=
-  ∀ c ∈ s.clients, c.id = id → c.dropped = min n Peer.droppedCap
-
-/-- Replacing the records of `c`'s identifier with `c`, which counts as they do, keeps the
-counts. -/
-theorem setClient_kept {s : State} {c : Peer} {id n : Nat} (h : CountKept id n s)
-    (hc : c.id = id → c.dropped = min n Peer.droppedCap) : CountKept id n (s.setClient c) := by
-  intro c' mem hid
-  simp only [State.setClient, List.mem_map] at mem
-  obtain ⟨c'', mem, rfl⟩ := mem
-  by_cases e : (c''.id == c.id) = true
-  · rw [ite_eq_left e] at hid ⊢
-    exact hc hid
-  · rw [ite_eq_right e] at hid ⊢
-    exact h c'' mem hid
-
-/-- A disconnect keeps the counts of the records it leaves. -/
-theorem closeClient_kept {s : State} {id n : Nat} (h : CountKept id n s) (id' : Nat) :
-    CountKept id n (closeClient s id').1 := by
-  intro c mem hid
-  rw [closeClient_clients, List.mem_filter] at mem
-  exact h c mem.1 hid
-
-/-- A roster that marks at most whether each connection attached during a string keeps the
-counts. -/
-theorem marks_kept {s t : State} {id n : Nat} (h : CountKept id n s)
-    (marks :
-      ∃ f : Peer → Bool,
-        t.clients = s.clients ∨ t.clients = s.clients.map fun c => { c with joined := f c }) :
-    CountKept id n t := by
-  obtain ⟨f, e | e⟩ := marks
-  · intro c mem hid
-    rw [e] at mem
-    exact h c mem hid
-  · intro c mem hid
-    rw [e] at mem
-    obtain ⟨c', mem', rfl⟩ := List.mem_map.mp mem
-    exact h c' mem' hid
-
-/-- Making the connection whose record is `c`, which counts as the records of its identifier do,
-the one active last keeps the counts. -/
-theorem freshen_kept {s : State} {c : Peer} {id n : Nat} (h : CountKept id n s)
-    (hc : c.id = id → c.dropped = min n Peer.droppedCap) : CountKept id n (freshen s c).1 := by
-  intro c' mem hid
-  rw [freshen_clients] at mem
-  exact setClient_kept (c := { c with seq := s.nextSeq }) h hc c' mem hid
-
-/-- Detaching every record keeps the counts. -/
-theorem detach_kept {s t : State} {id n : Nat} (h : CountKept id n s)
-    (e : t.clients = s.clients.map fun c => { c with attached := false }) : CountKept id n t := by
-  intro c mem hid
-  rw [e] at mem
-  obtain ⟨c', mem', rfl⟩ := List.mem_map.mp mem
-  exact h c' mem' hid
-
-/-- No message changes how many bytes of a connection's input the session counts dropped. -/
-theorem onMsg_kept {s : State} {c : Peer} {id n : Nat} (h : CountKept id n s)
-    (hc : c.id = id → c.dropped = min n Peer.droppedCap) (m : Msg) :
-    CountKept id n (onMsg s c m).1 := by
-  unfold onMsg detachEvery controlResize resizeOwned resize
-  dsimp only
-  repeat' split
-  all_goals
-    first
-    | exact h
-    | exact setClient_kept h hc
-    | exact freshen_kept h hc
-    | exact setClient_kept (freshen_kept h hc) hc
-    | exact detach_kept h rfl
-
-/-- A drop adds its bytes to the count of its connection's records, up to `Peer.droppedCap`, and
-leaves every other connection's. -/
-theorem countDrop_kept {s : State} {id n : Nat} (h : CountKept id n s) (id' bytes : Nat) :
-    CountKept id (n + Event.droppedOf id (.dropped id' bytes)) (s.countDrop id' bytes) := by
-  intro c mem hid
-  simp only [State.countDrop, List.mem_map] at mem
-  obtain ⟨c', mem, rfl⟩ := mem
-  by_cases e : (c'.id == id') = true
-  · rw [ite_eq_left e] at hid ⊢
-    have same : id' = id := (beq_iff_eq.mp e).symm.trans hid
-    have d : Event.droppedOf id (.dropped id' bytes) = bytes := ite_eq_left same
-    rw [d]
-    show min (c'.dropped + bytes) Peer.droppedCap = min (n + bytes) Peer.droppedCap
-    rw [h c' mem hid]
-    omega
-  · rw [ite_eq_right e] at hid ⊢
-    have other : ¬id' = id := fun same => e (beq_iff_eq.mpr (hid.trans same.symm))
-    have d : Event.droppedOf id (.dropped id' bytes) = 0 := ite_eq_right other
-    rw [d, Nat.add_zero]
-    exact h c' mem hid
-
-/-- An event other than a connection under `id` adds to the count of `id`'s records the bytes of
-`id`'s input it says the daemon dropped. -/
-theorem step_kept {s : State} {id n : Nat} (h : CountKept id n s) (ev : Event)
-    (fresh : ev ≠ .connected id) : CountKept id (n + Event.droppedOf id ev) (step s ev).1 := by
-  cases ev with
-  | dropped id' bytes => exact countDrop_kept h id' bytes
-  | connected
-    id' =>
-    have other : id' ≠ id := fun same => fresh (congrArg Event.connected same)
-    show CountKept id n (step s (.connected id')).1
-    unfold step
-    dsimp only
-    split
-    · exact h
-    · intro c mem hid
-      rcases List.mem_append.mp mem with mem | mem
-      · exact h c mem hid
-      · rw [List.mem_singleton] at mem
-        subst mem
-        exact (other hid).elim
-  | msg id' m =>
-    show CountKept id n (step s (.msg id' m)).1
-    unfold step
-    dsimp only
-    split
-    · exact h
-    · rename_i c hc
-      exact onMsg_kept h (h c (client?_mem hc)) m
-  | malformed id' =>
-    show CountKept id n (step s (.malformed id')).1
-    unfold step
-    dsimp only
-    split
-    · exact h
-    · exact closeClient_kept h id'
-  | closed id' => exact closeClient_kept h id'
-  | tick now =>
-    show CountKept id n (step s (.tick now)).1
-    unfold step
-    dsimp only
-    split <;> exact h
-  | ptyOut chunk => exact marks_kept h (ptyOut_marks s chunk)
-  | childExited o => exact marks_kept h ⟨fun _ => false, .inr (childExited_marks s o)⟩
-  | stopped o => exact marks_kept h ⟨fun _ => false, .inr (stopped_marks s o)⟩
-  | signal sig => exact marks_kept h ⟨fun _ => false, .inr (signal_marks s sig)⟩
-  | _ => exact h
-
-/-- Over events none of which is a connection under `id`, the count of `id`'s records adds the
-bytes of `id`'s input they say the daemon dropped. -/
-theorem trace_kept {id : Nat} :
-    ∀ (evs : List Event) {s : State} {n : Nat},
-      CountKept id n s →
-        Event.connected id ∉ evs →
-        CountKept id (n + (evs.map (Event.droppedOf id)).sum) (trace step s evs).1
-  | [], _, _, h, _ => by simpa [trace] using h
-  | ev :: evs, s, n, h, fresh => by
-    have hev : ev ≠ .connected id := fun e => fresh (by simp [e])
-    have rest : Event.connected id ∉ evs := fun mem => fresh (by simp [mem])
-    have kept := trace_kept evs (step_kept h ev hev) rest
-    have sum :
-      n + ((ev :: evs).map (Event.droppedOf id)).sum =
-        n + Event.droppedOf id ev + (evs.map (Event.droppedOf id)).sum := by
-      simp [Nat.add_assoc]
-    rw [sum]
-    exact kept
+/-! ## What a connection's `info` carries -/
 
 /-- Every state's record text has a line: its record always lists its clients, among other fields,
 so an `info` answer that carries it whole carries a frame of it at least. -/
@@ -1890,92 +882,24 @@ theorem infoText_ne_nil (s : State) : infoText s ≠ [] := by
   rw [empty, List.count_nil] at lines
   exact fields lines.symm
 
-/-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
-session's record** (`CountsDrops`), booted or loaded from a handoff: a connection's record comes
-with no count, adds the bytes of every drop of its input, up to `Peer.droppedCap`, and keeps them
-through every other event, and its `info` answer tells them first, and then, when the text fits
-the cap, the whole text in frames to the connection, none empty, then `done` (`infoMsgs`), the
-text being the record's (`infoText_eq_text`), and else the refusal alone. -/
-theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    CountsDrops State.boot load step State.client? infoFields infoText := by
-  refine ⟨?_, infoText_eq_text⟩
-  intro o pre post id s before fresh reached found
-  rw [reach_append] at reached
-  cases r0 : reach State.boot load step o pre with
-  | none =>
-    rw [r0] at reached
-    cases reached
-  | some s0 =>
-    rw [r0] at reached before
-    have none0 : s0.client? id = none := before
-    have reached : (trace step s0 (.connected id :: post)).1 = s := Option.some.inj reached
-    have start : CountKept id 0 (step s0 (.connected id)).1 := by
-      have absent : ∀ c ∈ s0.clients, c.id ≠ id := by
-        intro c mem e
-        have := List.find?_eq_none.mp none0 c mem
-        simp [e] at this
-      intro c mem hid
-      unfold step at mem
-      dsimp only at mem
-      split at mem
-      · exact (absent c mem hid).elim
-      · rcases List.mem_append.mp mem with mem | mem
-        · exact (absent c mem hid).elim
-        · rw [List.mem_singleton] at mem
-          subst mem
-          simp
-    have kept := trace_kept post start fresh
-    obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
-    have hc' := hc
-    rw [← reached] at hc'
-    have count := kept c (client?_mem hc') (client?_id hc)
-    rw [Nat.zero_add] at count
-    have answer : (step s (.msg id .info)).2 = infoMsgs c.id (infoText s) c.dropped := by
-      simp only [step, hc, onMsg_info]
-    rw [answer, client?_id hc, ← count]
-    unfold infoMsgs
-    refine ⟨_, rfl, ?_, ?_, ?_⟩
-    · intro bytes mem
-      split at mem
-      · simp at mem
-      · simp at mem
-    · intro fits
-      have accepted : ¬(infoText s).length > infoReplyCap := Nat.not_lt.mpr fits
-      simp only [accepted, ↓reduceIte]
-      exact
-        ⟨chunksOf outputChunk (infoText s), rfl, chunksOf_flatten _ _,
-          chunksOf_ne_nil _ _ (infoText_ne_nil s)⟩
-    · intro over
-      have refused : (infoText s).length > infoReplyCap := over
-      simp only [refused, ↓reduceIte]
-
-/-- A transition that takes no note of a drop (`dropBlind`) answers the `info` of a connection
-one byte of whose input the daemon dropped without telling it. -/
-theorem drops_counted_rejects_blind_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (dropBlind step) State.client? infoFields infoText := by
-  intro h
-  obtain ⟨rest, told, -, -⟩ :=
-    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [.dropped 1 1] 1
-      (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 rfl (by simp) rfl rfl
-  have found :
-    State.client? (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 1 =
-      some { id := 1 } :=
-    rfl
-  have one :
-    min (([Event.dropped 1 1] : List Event).map (Event.droppedOf 1)).sum Peer.droppedCap = 1 := by
-    decide
-  generalize (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 = s at told found
-  have answer : (dropBlind step s (.msg 1 .info)).2 = infoMsgs 1 (infoText s) 0 := by
-    show (step s (.msg 1 .info)).2 = _
-    simp only [step, found, onMsg_info]
-  rw [answer, one] at told
-  generalize infoText s = bs at told
-  unfold infoMsgs at told
-  split at told
-  · simp [Effect.dropsTold] at told
-  · cases hch : chunksOf outputChunk bs with
-    | nil => simp [Effect.dropsTold, hch] at told
-    | cons ch chs => simp [Effect.dropsTold, hch] at told
+/-- **A connection's `info` carries the session's record, whole or not at all** (`InfoWhole`),
+booted or loaded however a handoff loads: when the text fits the cap, the whole text in frames to
+the connection, none empty, then `done` (`infoMsgs_accepted`), the text being the record's
+(`infoText_eq_text`), and else the refusal alone (`infoMsgs_refused`). -/
+theorem info_whole_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    InfoWhole State.boot load step State.client? infoFields infoText := by
+  refine ⟨fun o pre id s _ found => ?_, infoText_eq_text⟩
+  obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
+  have answer : (step s (.msg id .info)).2 = infoMsgs id (infoText s) := by
+    simp only [step, hc, onMsg_info, client?_id hc]
+  rw [answer]
+  split
+  · rename_i fits
+    exact
+      ⟨chunksOf outputChunk (infoText s), infoMsgs_accepted id _ fits, chunksOf_flatten _ _,
+        chunksOf_ne_nil _ _ (infoText_ne_nil s)⟩
+  · rename_i over
+    exact infoMsgs_refused id _ (Nat.lt_of_not_le over)
 
 /-- A session's record text is at most four bytes for each character of its fields' keys and
 values, and two for each field, its tab and its newline. -/
@@ -2059,12 +983,6 @@ theorem admitted_fits : (infoText admitted).length ≤ Wire.infoCap := by
   show _ ≤ 1048576
   omega
 
-/-- A connection none of whose input the daemon dropped is told no count. -/
-theorem dropsTold_none (id : Nat) :
-    Effect.dropsTold (Plan := Plan) id
-        (min (([] : List Event).map (Event.droppedOf id)).sum Peer.droppedCap) =
-      [] := rfl
-
 /-- The answer to the `info` of a fresh session's first connection: its record's frames, the
 first of them `c`, then `done`, since its record's text fits an answer and is not empty. -/
 theorem admitted_answer :
@@ -2081,41 +999,55 @@ theorem admitted_answer :
   | cons c cs =>
     refine ⟨c, cs, ?_⟩
     simp only [step, found, onMsg_info]
-    rw [infoMsgs_accepted 1 _ 0 admitted_fits, chunks]
-    simp [Effect.dropsTold]
+    rw [infoMsgs_accepted 1 _ admitted_fits, chunks]
+    rfl
+
+/-- A transition whose `info` answer to a fresh session's first connection is `told` carries that
+session's record there, since its text fits an answer: in the frames of `told`, whole. -/
+theorem admitted_carried {W : Type} {load : List UInt8 → Option (State × W)}
+    {step' : State → Event → State × List (Effect Plan)}
+    (h : InfoWhole State.boot load step' State.client? infoFields infoText)
+    (reached :
+      reach State.boot load step' (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] = some admitted) :
+    ∃ frames : List (List UInt8),
+      (step' admitted (.msg 1 .info)).2 =
+          frames.map (fun p => Effect.send 1 (.infoReply p)) ++ [Effect.send 1 .done] ∧
+        frames ≠ [] := by
+  have carried := h.1 _ _ 1 admitted reached rfl
+  rw [ite_eq_left admitted_fits] at carried
+  obtain ⟨frames, framed, whole, -⟩ := carried
+  refine ⟨frames, framed, ?_⟩
+  rintro rfl
+  exact infoText_ne_nil admitted whole.symm
 
 /-- A transition that keeps no frame of the record from its answer to an `info` (`infoBare`)
 answers the `info` of a fresh session's first connection with none of its record's text, which
 fits an answer and is not empty. -/
-theorem drops_counted_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (infoBare step) State.client? infoFields infoText := by
+theorem info_whole_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬InfoWhole State.boot load (infoBare step) State.client? infoFields infoText := by
   intro h
-  obtain ⟨rest, told, -, carried, -⟩ :=
-    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
-  obtain ⟨frames, framed, whole, -⟩ := carried admitted_fits
+  obtain ⟨frames, framed, some⟩ := admitted_carried h rfl
   have answer :
     (infoBare step admitted (.msg 1 .info)).2 =
       (step admitted (.msg 1 .info)).2.filter (!·.rendered) :=
     rfl
-  rw [answer, dropsTold_none, List.nil_append] at told
   cases frames with
-  | nil =>
-    rw [List.flatten_nil] at whole
-    exact infoText_ne_nil admitted whole.symm
+  | nil => exact some rfl
   | cons p
     ps =>
-    have mem : Effect.send (Plan := Plan) 1 (.infoReply p) ∈ rest := by
+    have mem :
+      Effect.send (Plan := Plan) 1 (.infoReply p) ∈ (infoBare step admitted (.msg 1 .info)).2 := by
       rw [framed]
       simp
-    rw [← told] at mem
+    rw [answer] at mem
     have kept := (List.mem_filter.mp mem).2
     simp [Effect.rendered] at kept
 
 /-- A transition that keeps no frame of the record from its answer to an `info` (`infoBare`),
 whose `info` text is empty, tells a fresh session's first connection none of its record, though
 the record of that session, which lists the wire's protocol, has a line. -/
-theorem drops_counted_rejects_none_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (infoBare step) State.client? infoFields
+theorem info_whole_rejects_none_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬InfoWhole State.boot load (infoBare step) State.client? infoFields
         (fun _ => ([] : List UInt8)) := by
   intro h
   have empty := h.2 admitted
@@ -2153,67 +1085,63 @@ theorem admittedWith_over (v : String) (long : Wire.infoCap ≤ v.toList.length)
 /-- A transition that answers an `info` past the cap with the text's first `Wire.infoCap` bytes
 and `done` (`infoCut`) answers the first connection of a session whose command is `Wire.infoCap`
 characters long with a record cut short, not the refusal. -/
-theorem drops_counted_rejects_cut_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (infoCut infoText step) State.client? infoFields infoText := by
+theorem info_whole_rejects_cut_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬InfoWhole State.boot load (infoCut infoText step) State.client? infoFields infoText := by
   intro h
   obtain ⟨v, long⟩ : ∃ v : String, Wire.infoCap ≤ v.toList.length :=
     ⟨String.ofList (List.replicate Wire.infoCap 'a'), by
       rw [String.toList_ofList, List.length_replicate]
       exact Nat.le_refl _⟩
   have found : State.client? (admittedWith v) 1 = some { id := 1 } := rfl
-  obtain ⟨rest, told, -, -, refused⟩ :=
-    h.1 (.boot (Vt.Vt.init 1 1) [] [("cmd", v)]) [] [] 1 (admittedWith v) rfl (by simp) rfl rfl
+  have reached :
+    reach State.boot load (infoCut infoText step) (.boot (Vt.Vt.init 1 1) [] [("cmd", v)])
+        [.connected 1] =
+      some (admittedWith v) :=
+    rfl
+  have refused := h.1 _ _ 1 _ reached (congrArg Option.isSome found)
   have over := admittedWith_over v long
   have answer :
     (infoCut infoText step (admittedWith v) (.msg 1 .info)).2 =
-      (infoMsgs 1 (infoText (admittedWith v)) 0).dropLast ++
+      (infoMsgs 1 (infoText (admittedWith v))).dropLast ++
         [.send 1 (.infoReply ((infoText (admittedWith v)).take Wire.infoCap)), .send 1 .done] := by
     simp only [infoCut, over, ↓reduceIte, step, found, onMsg_info]
-  rw [answer, infoMsgs_refused 1 _ 0 over, dropsTold_none, List.nil_append] at told
-  have cut := refused over
-  rw [← told] at cut
-  generalize (infoText (admittedWith v)).take Wire.infoCap = bs at cut
-  simp [Effect.dropsTold] at cut
+  rw [ite_eq_right (Nat.not_le.mpr over), answer, infoMsgs_refused 1 _ over] at refused
+  generalize (infoText (admittedWith v)).take Wire.infoCap = bs at refused
+  simp at refused
 
 /-- A transition that answers an `info` with `done` ahead of its record's frames (`infoDoneFirst`)
 answers the `info` of a fresh session's first connection with `done` first, though its record's
 text fits an answer and is not empty, so that the answer's first message is a frame of it. -/
-theorem drops_counted_rejects_done_first_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (infoDoneFirst step) State.client? infoFields infoText := by
+theorem info_whole_rejects_done_first_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬InfoWhole State.boot load (infoDoneFirst step) State.client? infoFields infoText := by
   intro h
-  obtain ⟨rest, told, -, carried, -⟩ :=
-    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
-  obtain ⟨frames, framed, -, -⟩ := carried admitted_fits
+  obtain ⟨frames, framed, some⟩ := admitted_carried h rfl
   obtain ⟨c, cs, base⟩ := admitted_answer
   have answer :
     (infoDoneFirst step admitted (.msg 1 .info)).2 =
       Effect.send (Plan := Plan) 1 .done :: (step admitted (.msg 1 .info)).2 := by
     simp [infoDoneFirst, base, Effect.infoPayload]
-  rw [answer, base, dropsTold_none, List.nil_append] at told
-  subst told
+  rw [answer] at framed
   cases frames with
-  | nil => simp at framed
+  | nil => exact some rfl
   | cons p ps => simp at framed
 
 /-- A transition that sends the frames of its answer to an `info` to the next connection
 (`infoElsewhere`) answers the `info` of a fresh session's first connection with a first frame to
 the connection 2, though its record's text fits an answer and is not empty, so that the answer's
 first message is a frame of it to the connection 1. -/
-theorem drops_counted_rejects_elsewhere_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (infoElsewhere step) State.client? infoFields infoText := by
+theorem info_whole_rejects_elsewhere_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬InfoWhole State.boot load (infoElsewhere step) State.client? infoFields infoText := by
   intro h
-  obtain ⟨rest, told, -, carried, -⟩ :=
-    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
-  obtain ⟨frames, framed, -, -⟩ := carried admitted_fits
+  obtain ⟨frames, framed, some⟩ := admitted_carried h rfl
   obtain ⟨c, cs, base⟩ := admitted_answer
   have answer :
     (infoElsewhere step admitted (.msg 1 .info)).2 =
       (step admitted (.msg 1 .info)).2.map (recordTo 2) :=
     rfl
-  rw [answer, base, dropsTold_none, List.nil_append] at told
-  subst told
+  rw [answer, base] at framed
   cases frames with
-  | nil => simp [recordTo] at framed
+  | nil => exact some rfl
   | cons p ps => simp [recordTo] at framed
 
 /-! ## What clients see of the screen -/
@@ -2229,9 +1157,9 @@ theorem attachesFresh_eq {c d : Peer} (h : c.attached = d.attached) (m : Msg) :
     attachesFresh c m = attachesFresh d m := by cases m <;> simp [attachesFresh, h]
 
 /-- The size rule attaches a record exactly at a message that attaches it. -/
-theorem Size.ask_attachesFresh {modes : Vt.Modes} {roster : List Peer} {c : Peer} {fresh : Bool}
-    {size : Nat × Nat} {m : Msg} {next : Option (Nat × Nat)} {c' : Peer} {fresh' : Bool}
-    (h : Size.ask modes roster c fresh size m = some (next, c', fresh')) :
+theorem Size.ask_attachesFresh {roster : List Peer} {c : Peer} {fresh : Bool} {size : Nat × Nat}
+    {m : Msg} {next : Option (Nat × Nat)} {c' : Peer} {fresh' : Bool}
+    (h : Size.ask roster c fresh size m = some (next, c', fresh')) :
     (!c.attached && c'.attached) = attachesFresh c m := by
   cases m with
   | attach mode cols rows =>
@@ -2266,14 +1194,7 @@ theorem Size.ask_attachesFresh {modes : Vt.Modes} {roster : List Peer} {c : Peer
       obtain ⟨-, rfl, -⟩ := h
       simp [attachesFresh]
     · cases h
-  | input bytes =>
-    simp only [Size.ask] at h
-    split at h
-    all_goals
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨-, rfl, -⟩ := h
-      simp [attachesFresh]
-  | keys keys =>
+  | typed =>
     simp only [Size.ask] at h
     split at h
     all_goals
@@ -2286,9 +1207,8 @@ theorem Size.ask_attachesFresh {modes : Vt.Modes} {roster : List Peer} {c : Peer
     simp [attachesFresh]
 
 /-- The size rule reads on from no message that attaches its record. -/
-theorem Size.ask_none_attaches {modes : Vt.Modes} {roster : List Peer} {c : Peer} {fresh : Bool}
-    {size : Nat × Nat} {m : Msg} (h : Size.ask modes roster c fresh size m = none) :
-    attachesFresh c m = false := by
+theorem Size.ask_none_attaches {roster : List Peer} {c : Peer} {fresh : Bool} {size : Nat × Nat}
+    {m : Msg} (h : Size.ask roster c fresh size m = none) : attachesFresh c m = false := by
   cases m with
   | attach mode cols rows =>
     simp only [Size.ask] at h
@@ -2331,8 +1251,7 @@ theorem onMsg_no_replay (s : State) (c : Peer) (m : Msg)
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
-      focusEffects
+    unfold onMsg freshen controlResize resizeOwned resize infoMsgs outputMsgs focusEffects
     dsimp only
     repeat' split
   all_goals simp
@@ -2446,12 +1365,12 @@ identifier. -/
 theorem onMsg_repaints_owed (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (m : Msg) :
     (onMsg s c m).2.filter (fun e => e.resizes || e.replays) =
-      Repaint.msgs Vt.Vt.resize Replay.start s.vt.getModes s.clients c.id c false
-        (s.vt.colCount, s.vt.rowCount) s.vt [m] := by
+      Repaint.msgs Vt.Vt.resize Replay.start s.clients c.id c false (s.vt.colCount, s.vt.rowCount)
+        s.vt [m] := by
   have sizes := (onMsg_sized s nodup unended hc m).sizes
   have screen := onMsg_mediated s c m
   rw [onMsg_repaints, resizes_of_sizes, sizes]
-  cases hask : Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m with
+  cases hask : Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m with
   | none =>
     simp only [Repaint.msgs, hask, Option.bind_none, Option.toList_none, List.map_nil,
       List.nil_append, Size.ask_none_attaches hask, Bool.false_eq_true, ↓reduceIte]
@@ -2497,8 +1416,8 @@ theorem step_no_replay (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg
 holds its connections as a boot's trace does, before the session ended. -/
 theorem step_repaints (s : State) (held : Held s) (unended : s.ended = none) (ev : Event) :
     (step s ev).2.filter (fun e => e.resizes || e.replays) =
-      Repaint.owed Vt.Vt.resize Replay.start s.vt.getModes s.client? s.clients
-        (s.vt.colCount, s.vt.rowCount) s.vt ev := by
+      Repaint.owed Vt.Vt.resize Replay.start s.client? s.clients (s.vt.colCount, s.vt.rowCount) s.vt
+        ev := by
   cases ev with
   | msg id m =>
     cases hc : s.client? id with
@@ -2515,13 +1434,12 @@ theorem step_repaints (s : State) (held : Held s) (unended : s.ended = none) (ev
 
 /-- A message's repaints, where the screen keeps its size: at a message that attaches the
 connection not yet attached, the repaint of the screen as it stands. -/
-theorem Repaint.msgs_still (modes : Vt.Modes) (roster : List Peer) (id : Nat) (c : Peer)
-    (fresh : Bool) (size : Nat × Nat) (v : Vt.Vt) (m : Msg) :
-    (Repaint.msgs (fun v _ _ => v) Replay.start modes roster id c fresh size v [m]).filter
-        (·.replays) =
+theorem Repaint.msgs_still (roster : List Peer) (id : Nat) (c : Peer) (fresh : Bool)
+    (size : Nat × Nat) (v : Vt.Vt) (m : Msg) :
+    (Repaint.msgs (fun v _ _ => v) Replay.start roster id c fresh size v [m]).filter (·.replays) =
       if attachesFresh c m then [.replay id (Replay.start v)] else [] := by
   simp only [Repaint.msgs]
-  cases hask : Size.ask modes roster c fresh size m with
+  cases hask : Size.ask roster c fresh size m with
   | none => simp [Size.ask_none_attaches hask]
   | some a =>
     obtain ⟨next, c', fresh'⟩ := a
@@ -2533,8 +1451,8 @@ theorem Repaint.msgs_still (modes : Vt.Modes) (roster : List Peer) (id : Nat) (c
 keeps its size, and no resize.** -/
 theorem step_ended_repaints (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     (step s ev).2.filter (fun e => e.resizes || e.replays) =
-      (Repaint.owed (fun v _ _ => v) Replay.start s.vt.getModes s.client? s.clients
-            (s.vt.colCount, s.vt.rowCount) s.vt ev).filter
+      (Repaint.owed (fun v _ _ => v) Replay.start s.client? s.clients (s.vt.colCount, s.vt.rowCount)
+            s.vt ev).filter
         (·.replays) := by
   have unsized : (step s ev).2.filter (·.resizes) = [] := by
     simp [resizes_of_sizes, step_ended_unsized s ended ev]
@@ -2913,8 +1831,7 @@ theorem onMsg_frames_own (s : State) (c : Peer) (m : Msg) (to : Nat) (bytes : Li
     Effect.send to (.output bytes) ∈ (onMsg s c m).2 → to = c.id := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
-      focusEffects
+    unfold onMsg freshen controlResize resizeOwned resize infoMsgs outputMsgs focusEffects
     dsimp only
     repeat' split
   all_goals simp +contextual [Outbox.sized]
@@ -3083,18 +2000,6 @@ theorem closeClient_joined {s : State} {id : Nat} {j : Bool} (h : JoinedAs id j 
   rw [closeClient_clients, List.mem_filter] at mem
   exact h c mem.1 hid
 
-/-- Counting a drop keeps what every record says. -/
-theorem countDrop_joined {s : State} {id : Nat} {j : Bool} (h : JoinedAs id j s) (id' bytes : Nat) :
-    JoinedAs id j (s.countDrop id' bytes) := by
-  intro c mem hid
-  simp only [State.countDrop, List.mem_map] at mem
-  obtain ⟨c', mem, rfl⟩ := mem
-  by_cases e : (c'.id == id') = true
-  · rw [ite_eq_left e] at hid ⊢
-    exact h c' mem hid
-  · rw [ite_eq_right e] at hid ⊢
-    exact h c' mem hid
-
 /-- Making the connection whose record is `c`, which says what the records of its identifier say,
 the one active last keeps what they say. -/
 theorem freshen_joined {s : State} {c : Peer} {id : Nat} {j : Bool} (h : JoinedAs id j s)
@@ -3122,7 +2027,6 @@ theorem onMsg_joined_other {s : State} {c : Peer} {id : Nat} {j : Bool} (h : Joi
     | exact h
     | exact setClient_joined h fun e => absurd e other
     | exact freshen_joined h fun e => absurd e other
-    | exact setClient_joined (freshen_joined h fun e => absurd e other) fun e => absurd e other
     | exact detach_joined h rfl
 
 /-- A message from the connection whose record is `c` leaves every record of it saying whether the
@@ -3255,9 +2159,6 @@ theorem step_joinedAs (s : State) (held : Held s) (ev : Event) {id : Nat} {c : P
       · rw [List.mem_singleton] at mem
         subst mem
         exact absurd (List.any_eq_true.mpr ⟨c, client?_mem hc, by simp [← e]⟩) fresh
-  | dropped id' bytes =>
-    rw [kept (.dropped id' bytes) rfl nofun]
-    exact countDrop_joined own id' bytes
   | tick now =>
     rw [kept (.tick now) rfl nofun]
     unfold step
@@ -3295,8 +2196,8 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
     (loaded : ∀ l s w, load l = some (s, w) → Held s)
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
     ClientsSeeScreen State.boot load step State.client? State.peers State.terminal State.scanner
-      Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-      Replay.start Render.screenText Render.history := by
+      Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+      Render.screenText Render.history := by
   intro o pre s reached ev id m chunk
   have held := reach_held loaded reached
   refine
@@ -3314,8 +2215,8 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
 first attach with none. -/
 theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.replays step) State.client? State.peers
-        State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   obtain ⟨joined, -⟩ := connected_client_witness
   have reached :
@@ -3327,11 +2228,8 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
   have unended : Trace.unended [Event.connected 1] = true := rfl
   simp only [Repaint.owed, joined, unended, Bool.cond_true] at owed
   cases hask :
-    Size.ask
-      (Vt.Vt.getModes
-        (State.terminal (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1))
-      (State.peers (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1) { id := 1 }
-      false
+    Size.ask (State.peers (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1)
+      { id := 1 } false
       (Vt.Vt.colCount
           (State.terminal (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1),
         Vt.Vt.rowCount
@@ -3351,8 +2249,8 @@ fresh session's chunk of output, an effect that is neither a write to the progra
 frame. -/
 theorem clients_see_screen_rejects_told_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (tellsAlways step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText Render.history := by
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
   intro h
   have only :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl (.tick 0) 0 .info
@@ -3363,8 +2261,8 @@ theorem clients_see_screen_rejects_told_holds {W : Type} (load : List UInt8 → 
 connection nothing of a chunk of output that releases a byte. -/
 theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.rendered step) State.client? State.peers
-        State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   obtain ⟨⟨c, joined, attached, inside⟩, plain⟩ := attached_output_witness
   have reached :
@@ -3397,8 +2295,8 @@ the focus-in report before the pty's resize. -/
 theorem clients_see_screen_rejects_writes_first_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (writesFirst step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText Render.history := by
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (writesFirst step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -3417,8 +2315,8 @@ and none of it to connection 2. -/
 theorem clients_see_screen_rejects_broadcast_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (broadcastsReplies State.peers step) State.client? State.peers
-        State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (broadcastsReplies State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -3438,8 +2336,8 @@ not decode. -/
 theorem clients_see_screen_rejects_notice_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (noticesDrops State.peers step) State.client? State.peers
-        State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (noticesDrops State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -3458,8 +2356,8 @@ session's first connection none of the screen's text, which has a line for the s
 row. -/
 theorem clients_see_screen_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (screenBare step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText Render.history := by
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (screenBare step) (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] =
@@ -3492,8 +2390,8 @@ row. -/
 theorem clients_see_screen_rejects_bare_history_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (historyBare step) State.client? State.peers State.terminal
-        State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText Render.history := by
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (historyBare step) (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] =
@@ -3710,8 +2608,8 @@ booted session's one connection, attached, 60 KiB of text and a 10 KiB OSC 52 in
 cut between them 4 KiB into the OSC. -/
 theorem clients_see_screen_rejects_even_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (cutsEvenly State.peers step) State.client? State.peers
-        State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (cutsEvenly State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -3745,8 +2643,8 @@ theorem clients_see_screen_rejects_ungated_holds {W : Type}
     ¬ClientsSeeScreen State.boot load step
         (fun s id => ((State.peers s).map fun c => { c with joined := false }).find? (·.id == id))
         (fun s => (State.peers s).map fun c => { c with joined := false }) State.terminal
-        State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText Render.history := by
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load step (.boot (Vt.Vt.init 1 1) [] [])
@@ -3767,8 +2665,8 @@ just after a sixel image began, a byte of the image, which a connection outside 
 shown. -/
 theorem clients_see_screen_rejects_raw_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (joinersRaw State.peers step) State.client? State.peers
-        State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
-        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (joinersRaw State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -3832,9 +2730,8 @@ theorem clients_see_screen_rejects_redraw_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load
         (redrawsResizes State.client? State.terminal Render.screenText step) State.client?
-        State.peers State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
-        Render.history := by
+        State.peers State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
+        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (redrawsResizes State.client? State.terminal Render.screenText step)
@@ -3863,9 +2760,8 @@ theorem clients_see_screen_rejects_attached_capture_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load
         (capturesAttached State.client? State.terminal Render.screenText step) State.client?
-        State.peers State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
-        Render.history := by
+        State.peers State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize
+        Mediation.feed Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (capturesAttached State.client? State.terminal Render.screenText step)

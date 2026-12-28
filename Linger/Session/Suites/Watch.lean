@@ -13,19 +13,20 @@ public section
 /-! # Linger.Session.Suites.Watch — read-only live and saved attachment
 
 WHAT THIS CAN AND CANNOT CATCH — read before adding a check. Read-only is enforced
-DAEMON-side, not by `Client.attach`'s guards:
+DAEMON-side, not by `Client.attach`'s guards, but for what a watcher types:
 
 * guard A, `sendMsg fd (.attach mode cols rows)` with the mode `readOnly` gives — the mode IS
   the read-only bit on the wire, beside the terminal's own size, and `onMsg .attach` records
   it whatever that size; everything else follows. A watcher that attached writable instead
   would own the size: checks 3 and 8 below catch it. The raw watcher of 6b attaches read-only
   with a size of its own, so its check catches a daemon whose rights follow the size.
-* guard B (resize suppression) and guard C (keystroke suppression) — BOTH are
-  semantic no-ops. `onMsg .resize` never lets a watcher size the session and `onMsg .input`
-  drops a watcher's input (`onMsg_input_readonly`), so removing either changes
-  no observable byte. They are defence in depth.
+* guard B (resize suppression) is a semantic no-op: `onMsg .resize` never lets a watcher size
+  the session, so removing it changes no observable byte. It is defence in depth.
+* guard C (keystroke suppression) is the client's own: what is typed goes on a line of the
+  session's keyboard, which a watcher never opens, and the wire carries none of it, so the
+  daemon has nothing of it to refuse. Check 6 below types at a watcher's terminal.
 
-So: do not add a check here claiming to catch B or C. It cannot.
+So: do not add a check here claiming to catch B. It cannot.
 
 More connections that only look than a daemon keeps, commands that wait and read-only attaches, keep
 no command that acts from the session (`crowdChecks`). -/
@@ -452,10 +453,11 @@ def run : IO UInt32 :=
     expect (!has (← e.out #["capture", "--history", "w"]) "wmark-42")
         "the watcher's keyboard does not reach the pty"
     -- 6b. a watcher may look and leave, nothing more, whatever its size. This one attaches
-    -- read-only with a size of its own. On its own connection, what it types never reaches the
-    -- program, its requests to end the session or disconnect every client are refused, and the
-    -- session keeps its program and its clients; a request no daemon knows any more, as the
-    -- description request of older versions, is refused as any message it does not know.
+    -- read-only with a size of its own. On its own connection, bytes under the tag that what a
+    -- person typed went over the wire in never reach the program, its requests to end the session
+    -- or disconnect every client are refused, and the session keeps its program and its clients;
+    -- a request no daemon knows any more, as the description request of older versions, is
+    -- refused as any message it does not know.
     let raw ← Os.Shell.unixConnect s!"{e.dir}/w.sock"
     expect (raw matches .ok _) "a raw watcher connects to the session"
     let watcherFd ← connectedOr "the raw watcher" raw
@@ -477,7 +479,8 @@ def run : IO UInt32 :=
           return (← errors why) == before + 1
     let refused := refusedWith "read-only"
     -- the daemon handles the line before it refuses the request that follows it
-    Linger.Session.Shell.Client.sendMsg watcherFd (.input "echo rawmark-$((21+21))\r".toUTF8.toList)
+    Linger.Session.Shell.Client.sendMsg watcherFd
+        (.unknown 0 "echo rawmark-$((21+21))\r".toUTF8.toList)
     expect (← refused .detachAll) "a watcher's request to disconnect every client is refused"
     expect (← refusedWith "unknown message" (.unknown 21 "owner watcher".toUTF8.toList))
         "an older version's description request is refused as a message the daemon does not know"

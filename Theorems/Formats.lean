@@ -46,9 +46,9 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
             (Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut),
           rfl⟩,
         Session.wire_held⟩,
-      Wire.inputFrames_exact, Wire.keyFrames_exact, Wire.admits_iff, Wire.named_reads,
-      fun _ _ s _ => ⟨(Session.infoFields_wire s).1, fun w => Handoff.save_headed s w⟩,
-      Handoff.pack_eq, Handoff.unpack_eq, Handoff.load_unknown, fun _ _ _ _ known loaded =>
+      Wire.admits_iff, Wire.named_reads, fun _ _ s _ =>
+      ⟨(Session.infoFields_wire s).1, fun w => Handoff.save_headed s w⟩, Handoff.pack_eq,
+      Handoff.unpack_eq, Handoff.load_unknown, fun _ _ _ _ known loaded =>
       Handoff.load_screen known loaded, Checkpoint.loadBytes_saveBytes_within, fun _ _ loaded =>
       ⟨Checkpoint.loadBytes_decodable loaded, Checkpoint.loadBytes_resave loaded⟩,
       Checkpoint.loadBytes_twelve, fun _ c old older undated hp ht he tagged =>
@@ -82,59 +82,6 @@ theorem formats_round_trip_rejects_silence :
             Vt.Vt.erases afterSave :=
   fun h => formats_round_trip_rejects_silence_parts fun a k => (h a k).1
 
-private theorem formats_round_trip_rejects_one_parts :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.pack Handoff.unpack
-            (Session.Machine.screen Session.impl) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
-            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
-  intro h
-  obtain ⟨_, _, _, fits⟩ := (h some (fun _ => rfl)).2.1 (List.replicate (Wire.maxPayload + 1) 0)
-  have whole := fits _ (List.mem_singleton_self _)
-  simp only [Wire.Msg.Fits, List.length_replicate] at whole
-  omega
-
-theorem formats_round_trip_rejects_one :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
-            Vt.Vt.erases afterSave :=
-  fun h => formats_round_trip_rejects_one_parts fun a k => (h a k).1
-
-private theorem formats_round_trip_rejects_keys_uncut_parts :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.keysUncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.pack Handoff.unpack
-            (Session.Machine.screen Session.impl) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
-            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
-  intro h
-  obtain ⟨_, _, _, _, fits⟩ :=
-    (h some (fun _ => rfl)).2.2.1 (List.replicate (Wire.maxPayload + 1) (.key .enter {}))
-      (fun e mem =>
-        .inl
-          (by
-            rw [List.eq_of_mem_replicate mem]; decide))
-  have whole := fits _ (List.mem_singleton_self _)
-  simp only [Wire.Msg.Fits, List.map_replicate, Wire.Key.weight, Wire.weight,
-    List.sum_replicate_nat] at whole
-  unfold Wire.maxPayload at whole
-  omega
-
-theorem formats_round_trip_rejects_keys_uncut :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.keysUncut Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
-            Vt.Vt.erases afterSave :=
-  fun h => formats_round_trip_rejects_keys_uncut_parts fun a k => (h a k).1
-
 private theorem formats_round_trip_rejects_any_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -144,7 +91,7 @@ private theorem formats_round_trip_rejects_any_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  cases ((h some (fun _ => rfl)).2.2.2.1 none).1 rfl
+  cases ((h some (fun _ => rfl)).2.1 none).1 rfl
 
 theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -166,7 +113,7 @@ private theorem formats_round_trip_rejects_packs_none_parts :
   intro h
   have packed :=
     congrArg Option.isSome
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.1 (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld)
+      ((h some (fun _ => rfl)).2.2.2.2.1 (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld)
   rw [Handoff.save_isSome] at packed
   cases packed
 
@@ -189,7 +136,7 @@ private theorem formats_round_trip_rejects_unpacks_none_parts :
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
   have taken :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.1
+    (h some (fun _ => rfl)).2.2.2.2.2.1
       (Handoff.encodeB (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld)
   rw [Handoff.encodeB_eq] at taken
   have loaded :=
@@ -197,7 +144,7 @@ private theorem formats_round_trip_rejects_unpacks_none_parts :
       State.boot (Vt.Vt.init 1 1) [] [])
       (fun _ _ _ h => by
         cases h; exact .init 1 1)
-      rfl rfl (fun _ mem => nomatch mem) Handoff.someWorld
+      rfl rfl Handoff.someWorld
   exact Option.some_ne_none _ (taken.trans loaded).symm
 
 theorem formats_round_trip_rejects_unpacks_none :
@@ -218,7 +165,7 @@ private theorem formats_round_trip_rejects_unread_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 [("protocol", "4")]).1
+  have k := ((h some (fun _ => rfl)).2.2.1 [("protocol", "4")]).1
   simp [Wire.Codec.asSent] at k
 
 theorem formats_round_trip_rejects_unread :
@@ -239,7 +186,7 @@ private theorem formats_round_trip_rejects_dropped_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 [("protocol", "4")]).2.1
+  have k := ((h some (fun _ => rfl)).2.2.1 [("protocol", "4")]).2.1
   simp [Wire.Codec.dropsProtocol] at k
 
 theorem formats_round_trip_rejects_dropped :
@@ -284,7 +231,7 @@ private theorem formats_round_trip_rejects_empty_parts :
   intro h
   exact
     absurd
-      ((h some (fun _ => rfl)).2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
+      ((h some (fun _ => rfl)).2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
           (State.boot (Vt.Vt.init 1 1) [] []) rfl).1
       (by simp)
 
@@ -313,7 +260,7 @@ private theorem formats_round_trip_rejects_unversioned_parts :
   intro h
   let s := State.boot (Vt.Vt.init 1 1) [] []
   let rest := (Handoff.encode s Handoff.someWorld).drop (Handoff.header Handoff.version).length
-  have refused := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 200 rest (by decide) (by decide)
+  have refused := (h some (fun _ => rfl)).2.2.2.2.2.2.1 200 rest (by decide) (by decide)
   have dropped :
     (Handoff.header 200 ++ rest).drop (Handoff.header Handoff.version).length = rest := by
     simp [Handoff.header]
@@ -324,7 +271,7 @@ private theorem formats_round_trip_rejects_unversioned_parts :
     Handoff.reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := []) (s := s)
       (fun _ _ _ e => by
         cases e; exact .init 1 1)
-      rfl rfl (fun _ mem => nomatch mem) Handoff.someWorld] at refused
+      rfl rfl Handoff.someWorld] at refused
   cases refused
 
 theorem formats_round_trip_rejects_unversioned :
@@ -347,7 +294,7 @@ private theorem formats_round_trip_rejects_refusal_parts :
             Vt.Vt.erases afterSave := by
   intro h
   cases
-    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩).1
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩).1
       (Checkpoint.within_of_liveReachable (.init 1 1)) (live_fit (.init 1 1))
 
 theorem formats_round_trip_rejects_refusal :
@@ -372,7 +319,7 @@ private theorem formats_round_trip_rejects_fixed_parts :
   intro h
   have empty := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
   have other := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "x", [], none⟩ (.init 1 1)
-  have same := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 _ _ empty).2.symm.trans other
+  have same := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 _ _ empty).2.symm.trans other
   exact absurd (congrArg (Option.map Checkpoint.Ckpt.cwd) same) (by decide)
 
 theorem formats_round_trip_rejects_fixed :
@@ -396,7 +343,7 @@ private theorem formats_round_trip_rejects_stored_parts :
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
   have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.1 3
+    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 3
       ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")], none⟩
       ⟨(Checkpoint.header 3 ++
             (Checkpoint.saveBytes
@@ -405,7 +352,7 @@ private theorem formats_round_trip_rejects_stored_parts :
       (by decide) rfl (Checkpoint.init_uncounted 1 1).1 (Checkpoint.init_uncounted 1 1).2.1
       (Checkpoint.init_uncounted 1 1).2.2 rfl
   have real :=
-    (formats_round_trip some (fun _ => rfl)).1.2.2.2.2.2.2.2.2.2.2.2.2.2.1 3
+    (formats_round_trip some (fun _ => rfl)).1.2.2.2.2.2.2.2.2.2.2.2.1 3
       ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")], none⟩
       ⟨(Checkpoint.header 3 ++
             (Checkpoint.saveBytes
@@ -447,7 +394,7 @@ private theorem formats_round_trip_rejects_current_parts :
     rw [Checkpoint.header_retag, Checkpoint.loadBytes_saveBytes_live _ (.feed (.init 1 1) [0x0A])]
   exact
     absurd
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 10 (by decide) (by decide) _ _
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 10 (by decide) (by decide) _ _
           loaded).1
       (by decide +kernel)
 
@@ -494,7 +441,7 @@ private theorem refuses_old (n : Nat) (old : n ∈ [3, 4, 5, 6, 7, 8, 9, 10, 11]
     refuses_tagged (t := Checkpoint.header n) rfl fresh
       ((Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩).data.toList.drop 9)
       ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1) _
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.1 n ⟨Vt.Vt.init 1 1, "", [], none⟩
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 n ⟨Vt.Vt.init 1 1, "", [], none⟩
         ⟨(Checkpoint.header n ++
               (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩).data.toList.drop 9).toArray⟩
         old rfl (Checkpoint.init_uncounted 1 1).1 (Checkpoint.init_uncounted 1 1).2.1
@@ -574,7 +521,7 @@ private theorem formats_round_trip_rejects_refuses_one_parts :
             Vt.Vt.erases afterSave := by
   intro h
   have k :=
-    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩ _ _ rfl
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩ _ _ rfl
         (Checkpoint.init_uncounted 1 1).1 (Checkpoint.init_uncounted 1 1).2.1
         (Checkpoint.init_uncounted 1 1).2.2 rfl rfl).2.2
   exact
@@ -611,7 +558,7 @@ private theorem formats_round_trip_rejects_refuses_two_parts :
             Vt.Vt.erases afterSave := by
   intro h
   have k :=
-    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩ _ _ rfl
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩ _ _ rfl
         (Checkpoint.init_uncounted 1 1).1 (Checkpoint.init_uncounted 1 1).2.1
         (Checkpoint.init_uncounted 1 1).2.2 rfl rfl).2.2
   exact
@@ -649,7 +596,7 @@ private theorem formats_round_trip_rejects_counted_history_parts :
       (by decide +kernel)
   exact
     absurd
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 10 (by decide) (by decide) _ _
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 10 (by decide) (by decide) _ _
           loaded).1
       (by decide +kernel)
 
@@ -675,8 +622,7 @@ private theorem formats_round_trip_rejects_forgets_repeat_parts :
             afterSave := by
   intro h
   have k :=
-    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1
-          ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", [], none⟩).1
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", [], none⟩).1
       (Checkpoint.within_of_liveReachable (.feed (.init 1 1) [0x61]))
       (live_fit (.feed (.init 1 1) [0x61]))
   rw [Vt.fit_of_liveReachable (.feed (.init 1 1) [0x61])] at k
@@ -717,7 +663,7 @@ private theorem formats_round_trip_rejects_exacting_parts :
       (fun h => absurd h (by decide +kernel))
       (fun _ _ e => nomatch e.symm.trans (by decide +kernel : nelScreen.fit.altGrid = none))
       (fun h => absurd h (by decide +kernel))
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨nelScreen, "", [], none⟩).1 hw live
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨nelScreen, "", [], none⟩).1 hw live
   simp only [Checkpoint.Store.exacting, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_fit _ hw live] at k
   have differ :
@@ -759,7 +705,7 @@ private theorem formats_round_trip_rejects_unbounded_parts :
       (fun h => absurd h (by decide +kernel))
       (fun _ _ e => nomatch e.symm.trans (by decide +kernel : tallScreen.fit.altGrid = none))
       (fun h => absurd h (by decide +kernel))
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨tallScreen, "", [], none⟩).1 rfl live
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨tallScreen, "", [], none⟩).1 rfl live
   simp only [Checkpoint.Store.unbounded, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_outside _ outside] at k
   cases k
@@ -783,7 +729,7 @@ private theorem formats_round_trip_rejects_out_of_bounds_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩).2 rfl
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩).2 rfl
   simp only [Checkpoint.Store.outOfBounds, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
   cases k
@@ -806,7 +752,7 @@ private theorem formats_round_trip_rejects_level_only_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 [("pid", "1")]).2.2 "pid" (by decide) (by decide)
+  have k := ((h some (fun _ => rfl)).2.2.1 [("pid", "1")]).2.2 "pid" (by decide) (by decide)
   revert k
   decide
 
@@ -834,7 +780,7 @@ private theorem formats_round_trip_rejects_stale_header_parts :
             Vt.Vt.erases afterSave := by
   intro h
   have k :=
-    ((h some (fun _ => rfl)).2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
+    ((h some (fun _ => rfl)).2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
           (State.boot (Vt.Vt.init 1 1) [] []) rfl).2
       Handoff.someWorld
   have saved :
@@ -873,7 +819,7 @@ private theorem formats_round_trip_rejects_falls_back_parts :
         ByteArray.empty =
       some ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", [], none⟩ := by
     simp [Checkpoint.Store.fallsBack, Session.store, refused]
-  have again := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 _ _ loaded).2
+  have again := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 _ _ loaded).2
   have begun := congrArg (Option.map fun c : Checkpoint.Ckpt Vt.Vt => c.vt.atBoundary) again
   revert begun
   decide +kernel
@@ -899,7 +845,7 @@ private theorem formats_round_trip_rejects_unreaped_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.ended (.exited 0))
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.ended (.exited 0))
   simp [Checkpoint.Store.unreaped, store_writeRecord, Record.decode_encode] at k
 
 theorem formats_round_trip_rejects_unreaped :
@@ -921,7 +867,7 @@ private theorem formats_round_trip_rejects_leaves_running_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.saved 15)
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.saved 15)
   simp [Checkpoint.Store.leavesRunning, store_writeRecord, Record.decode_encode] at k
 
 theorem formats_round_trip_rejects_leaves_running :
@@ -943,7 +889,7 @@ private theorem formats_round_trip_rejects_presumes_success_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.running none)
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.running none)
   simp [Checkpoint.Store.presumesSuccess, store_writeRecord, Record.decode_encode] at k
 
 theorem formats_round_trip_rejects_presumes_success :
@@ -1072,7 +1018,7 @@ private theorem formats_round_trip_rejects_pads_saved_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.saved 15)
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.saved 15)
   simp [Checkpoint.Store.padsSaved, store_writeRecord, Record.decode_saved_append] at k
 
 theorem formats_round_trip_rejects_pads_saved :
@@ -1118,7 +1064,7 @@ private theorem formats_round_trip_rejects_refuses_twelve_parts :
     refuses_tag (t := [0x4C, 0x4E, 0x47, 0x52, 12]) rfl (by decide)
       ((Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩).data.toList.drop 6)
       ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], none⟩
         ⟨(Checkpoint.header 12 ++
               (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩).data.toList.drop 6).toArray⟩
         rfl rfl)
@@ -1144,8 +1090,8 @@ private theorem formats_round_trip_rejects_asked_blind_parts :
   intro h
   exact
     absurd
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-        ⟨Vt.Vt.init 1 1, "", [], some 0⟩ (by decide))
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], some 0⟩
+        (by decide))
       (by simp [Checkpoint.Store.askedBlind])
 
 theorem formats_round_trip_rejects_asked_blind :
@@ -1168,7 +1114,7 @@ private theorem formats_round_trip_rejects_saves_undated_parts :
             Vt.Vt.erases afterSave := by
   intro h
   have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], some 0⟩
+    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [], some 0⟩
       (by decide)
   exact
     absurd ((Checkpoint.askedOf_saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩ rfl).symm.trans k)
@@ -1226,7 +1172,7 @@ private theorem formats_round_trip_rejects_dates_older_parts :
     rfl
   exact
     absurd
-      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 12 (by decide) (by decide) _ _
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 12 (by decide) (by decide) _ _
         loaded)
       (by simp)
 
@@ -1249,7 +1195,7 @@ private theorem formats_round_trip_rejects_dates_unheaded_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] rfl
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] rfl
   rw [show
       (Checkpoint.Store.datesUnheaded Session.store).asked [] =
         (Checkpoint.askedOf []).orElse fun _ => some 0

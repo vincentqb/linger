@@ -56,17 +56,11 @@ def Ending.told : Ending → List Msg
   | .saved signal => [.saved signal]
   | .dismissed => []
 
-/-- The most bytes of a connection's input a session counts as dropped: as many as a `UInt32`
-holds, so that its `info` answer tells the count exactly (`Wire.Msg.dropped`). -/
-@[expose]
-def Peer.droppedCap : Nat := 4294967295
-
 /-- A connection as the protocol shows it: its identifier, its terminal's size from its latest
 attach or resize message, whether it attached, and so receives the session's output, the mode it
 attached with, its place in the activity order, whether it waits for the session's end, as
-`linger wait` does, how many bytes of its input the daemon dropped, whether it attached while the
-scanner passed a string to the connections attached before it, and the text of a paste the daemon
-holds of it. -/
+`linger wait` does, and whether it attached while the scanner passed a string to the connections
+attached before it. -/
 structure Peer where
   /-- The connection's identifier, as in `Event.connected`. -/
   id : Nat
@@ -82,27 +76,16 @@ structure Peer where
   Its rights come from this alone, never from its size. -/
   mode : Mode := .writable
   /-- Activity order, which the connection's attach, its resizes while attached, and as a writer
-  its input and the keys that take the size (`Size.takes`) raise above every other's: of the
-  attached writable connections whose terminals have a size, the one ranked highest sizes the
-  session. -/
+  that its person typed last raise above every other's: of the attached writable connections whose
+  terminals have a size, the one ranked highest sizes the session. -/
   seq : Nat := 0
   /-- `linger wait` parked it until the session's end. -/
   waiting : Bool := false
-  /-- How many bytes of the connection's input the daemon dropped since it came, the session's
-  program having left them no room, as many as `Peer.droppedCap` at most. -/
-  dropped : Nat := 0
   /-- The connection attached while the scanner passed a string to the connections attached before
   it (`Output.passes`), and is shown what a connection outside the string is shown
   (`Output.outside`) until the string ends (`Output.joinedAfter`). -/
   joined : Bool := false
-  /-- The text of a paste's pieces the daemon holds of the connection until the paste's end
-  (`Wire.Key.piece`), at most `Wire.pasteCap` bytes. -/
-  held : String := ""
   deriving Repr, DecidableEq, Inhabited
-
-/-- A connection's record with no text of a paste held. -/
-@[expose]
-def Peer.unheld (c : Peer) : Peer := { c with held := "" }
 
 /-- Whether a connection follows the session's terminal at its size: it attached, with a terminal
 that has no size of its own, 0 in either, as a watch has, and as a terminal has before it says its
@@ -128,14 +111,14 @@ def Peer.excess (peers : List Peer) : List Nat :=
 
 /-- Whether a message from a connection with the record `c` is a request that expects a reply: an
 attach, a kill, an `info`, as `ls` and `rename` ask, a capture (`screen`, `history`), a `wait`, an
-upgrade and a tag this version does not know; and keys, key events and a size from a connection
-not attached, as `resize` and an older linger's `send` open. Keys, key events and a size from an
-attached connection, which the session's output answers, `detachAll`, which its closes answer, and
-daemon-to-client vocabulary expect none. -/
+upgrade and a tag this version does not know; and a size from a connection not attached, as
+`resize` opens. A size from an attached connection, which the session's output answers, that its
+person typed last, `detachAll`, which its closes answer, and daemon-to-client vocabulary expect
+none. -/
 @[expose]
 def Wire.Msg.asks (c : Peer) : Wire.Msg → Bool
   | .attach .. | .kill | .info | .history | .screen | .wait | .upgrade _ | .unknown .. => true
-  | .input _ | .keys _ | .resize .. => !c.attached
+  | .resize .. => !c.attached
   | _ => false
 
 /-- Whether a message is an attach. -/
@@ -144,11 +127,10 @@ def Wire.Msg.isAttach : Wire.Msg → Bool
   | .attach .. => true
   | _ => false
 
-/-- Whether a message would drive the program's terminal: keys or key events to type into it, or a
-size to give it. -/
+/-- Whether a message says a size. -/
 @[expose]
-def Wire.Msg.drives : Wire.Msg → Bool
-  | .input _ | .keys _ | .resize .. => true
+def Wire.Msg.isResize : Wire.Msg → Bool
+  | .resize .. => true
   | _ => false
 
 /-- Whether a message asks to replace the daemon's image. -/
@@ -230,9 +212,6 @@ inductive Event where
   /-- The program sent the session this notification, one datagram to the socket its
   `NOTIFY_SOCKET` names, as `sd_notify` sends one, of at most `Notify.cap` bytes. -/
   | notified (datagram : List UInt8)
-  /-- The daemon dropped a frame of this many bytes of the connection `id`'s input, the session's
-  program having left it no room: the runtime's answer to `Effect.typePty`. -/
-  | dropped (id : Nat) (bytes : Nat)
   deriving Repr
 
 /-- The most bytes of one notification a daemon reads: a read takes one datagram, and the kernel
@@ -399,8 +378,8 @@ each only when it is not empty: `title`, its window's title as the terminal hold
 its last notification's text, as UTF-8 (`noticeText`); `lastcmd`, the command line of the last
 command that finished, as text (`cmdlineText`); and `status_text`, the status text it last gave,
 as UTF-8. The record gives each text as it reads; the `info` text that carries the record scrubs
-every character of every field (`Info.text`), these texts' too (`fields_from_owners`,
-`drops_counted`). -/
+every character of every field (`Info.text`), these texts' too (`fields_from_owners`, `info_whole`).
+-/
 @[expose]
 def Owned.texts (o : Owned) : List (String × String) :=
   (if o.title.isEmpty then [] else [("title", o.title)]) ++
@@ -435,12 +414,9 @@ inductive Effect (Plan : Type) where
   | restart (id : Nat) (since : Nat × Nat)
   /-- Close a connection. -/
   | close (id : Nat)
-  /-- Write bytes to the child through the pty. -/
+  /-- Write bytes to the child through the pty: the session's own answers and reports, since what a
+  person types goes on its keyboard. -/
   | writePty (bytes : List UInt8)
-  /-- Write the bytes of the connection `id`'s input to the child through the pty, as `writePty`
-  writes the session's own. The runtime answers whether it dropped them, the program having left
-  them no room. -/
-  | typePty (id : Nat) (bytes : List UInt8)
   /-- Set the pty's window size. -/
   | resizePty (cols rows : UInt32)
   /-- Ask the session's program to end, as a kill does: the first kill's hangs it up, and a later
@@ -481,14 +457,6 @@ A watcher is told the same ending as a typist, so it sees it too. A connection t
 for the ending, as `wait` opens, hears the outcome but is shown no screen, and does not see it. -/
 @[expose]
 def seenBy (roster : List Peer) : Bool := roster.any (·.attached)
-
-/-- An effect with the bytes it writes to the program left out, so that a write of what a person
-typed reads the same whatever they typed. -/
-@[expose]
-def Effect.blind {Plan : Type} : Effect Plan → Effect Plan
-  | .writePty _ => .writePty []
-  | .typePty id _ => .typePty id []
-  | e => e
 
 /-- How an event ends the session, if it does, when `seen` says whether its ending is seen as it
 happens (`seenBy`): how the session ended, and whether its last screen stays saved. A program that
@@ -800,7 +768,7 @@ def Effect.ptySize {Plan : Type} : Effect Plan → Option (Nat × Nat)
 /-- The bytes an effect writes the program's terminal, if it writes it. -/
 @[expose]
 def Effect.pty? {Plan : Type} : Effect Plan → Option (List UInt8)
-  | .writePty bytes | .typePty _ bytes => some bytes
+  | .writePty bytes => some bytes
   | _ => none
 
 /-- What a connection may do: whether it is attached, and its mode. -/
@@ -909,27 +877,6 @@ decide its bytes (`keyModes`, `Input.Event.bytes`). -/
 def Hears.enc (modes : Terminal.Vt.Modes) (size : Nat × Nat) (e : Input.Event) : List UInt8 :=
   Input.Event.bytes (keyModes modes) (Hears.onScreen size e)
 
-/-- The bytes keys write the program, each event's from `enc`, after the text `held` of a paste's
-pieces before them: a piece adds its text to the text held while the two take at most
-`Wire.pasteCap` bytes, and else writes them as one paste; a paste writes the text held and its own
-as one paste; and any other event writes the text held, as a paste of its own when any was held,
-then its own bytes. -/
-@[expose]
-def Hears.keys (enc : Input.Event → List UInt8) : String → List Wire.Key → List UInt8
-  | _, [] => []
-  | held, .piece text :: rest =>
-    if held.utf8ByteSize + text.utf8ByteSize ≤ Wire.pasteCap then Hears.keys enc (held ++ text) rest
-    else enc (.paste (held ++ text)) ++ Hears.keys enc "" rest
-  | held, .event (.paste text) :: rest => enc (.paste (held ++ text)) ++ Hears.keys enc "" rest
-  | held, .event e :: rest =>
-    (if held.isEmpty then [] else enc (.paste held)) ++ enc e ++ Hears.keys enc "" rest
-
-/-- Whether keys write the program anything, after the text `held` of a paste's pieces before them:
-whether the bytes `Hears.keys` writes of them, each event's from `enc`, are any. -/
-@[expose]
-def Hears.writes (enc : Input.Event → List UInt8) (held : String) (keys : List Wire.Key) : Bool :=
-  !(Hears.keys enc held keys).isEmpty
-
 /-- Whether a connection's record sizes the session: attached, writable, and with a terminal that
 has a size. A watcher never does, nor does a terminal with no size yet. -/
 @[expose]
@@ -960,68 +907,18 @@ def Size.next (size : Nat × Nat) (cols rows : UInt32) : Option (Nat × Nat) :=
     none
   else some (Terminal.Vt.clampDim cols.toNat, Terminal.Vt.clampDim rows.toNat)
 
-/-- Whether keys from the connection whose record is `c` take the session's size, to a terminal that
-holds the modes `modes` and whose size is `size`: they hold a piece of a paste (`Wire.Key.isPiece`),
-or they write the program anything (`Hears.writes`) at the record's size, the size the terminal
-takes of the record when it sizes the session (`Size.sizes`, `Size.next`). They are judged at the
-record's size, not at the size the program then reads them at: an X10 report at column 250 from a
-record 300 columns wide, which X10 cannot carry, takes nothing, though a terminal 200 columns wide,
-which keeps its size, then writes it at column 199. -/
-@[expose]
-def Size.takes (modes : Terminal.Vt.Modes) (c : Peer) (size : Nat × Nat) (keys : List Wire.Key) :
-    Bool :=
-  keys.any Wire.Key.isPiece ||
-    Hears.writes
-      (Hears.enc modes ((if Size.sizes c then Size.next size c.cols c.rows else none).getD size))
-      c.held keys
-
-/-- What the input a message carries decides of what the session does with it, at a terminal that
-holds the modes `modes` and whose size is `size`, after the text `held` of a paste's pieces:
-whether it writes the program anything, and whether it takes the session's size from a writer.
-Keys write as `Hears.writes` says and take the size when they write or hold a piece
-(`Size.takes`); an input always writes, even nothing, and takes the size; and any other message
-carries no input, and does neither. -/
-@[expose]
-def Typed.acts (modes : Terminal.Vt.Modes) (size : Nat × Nat) (held : String) :
-    Wire.Msg → Bool × Bool
-  | .keys keys =>
-    (Hears.writes (Hears.enc modes size) held keys,
-      keys.any Wire.Key.isPiece || Hears.writes (Hears.enc modes size) held keys)
-  | .input _ => (true, true)
-  | _ => (false, false)
-
-/-- Two traces of events that differ at most in the input clients type: event by event, the same
-event, or two messages from one connection, each of which fits a frame, the same but for the bytes
-an `input` message carries, or the events a `keys` message carries and the text of each piece of a
-paste it carries, of the same length in bytes (`Wire.Msg.blind`), and alike in whether they write
-the program anything and take the session's size, at every terminal and every text held
-(`Typed.acts`). -/
-inductive Typed : List Event → List Event → Prop where
-  /-- No events. -/
-  | nil : Typed [] []
-  /-- The same event, then traces that differ at most in input. -/
-  |
-  same (ev : Event) {evs evs' : List Event} (rest : Typed evs evs') : Typed (ev :: evs) (ev :: evs')
-  /-- Two messages from one connection that fit a frame and differ in the input they carry alone,
-  alike in what it decides (`Typed.acts`), then traces that differ at most in input. -/
-  |
-  msg (id : Nat) (m m' : Wire.Msg) (fits : m.Fits) (fits' : m'.Fits) (blind : m.blind = m'.blind)
-    (acts : ∀ modes size held, Typed.acts modes size held m = Typed.acts modes size held m')
-    {evs evs' : List Event} (rest : Typed evs evs') : Typed (.msg id m :: evs) (.msg id m' :: evs')
-
 /-- **The size rule**, at one message, from the connection whose record reads as `c`, among the
 records `roster` the session held before the messages at hand, with `fresh` whether the connection
-attached, typed or resized in them, and `modes` and `size` the terminal's modes and size: the size
-the message gives the pty, if any, and the record and `fresh` after it; none when the message ends
-what the connection does, as a kill from a connection that is no watcher does, or a `detachAll`
-from one that is attached. An attach of a connection not yet attached, a resize from an attached
-one, input from an attached writer and keys from one that take the size (`Size.takes`) each make
-the connection the one active last and apply its size when its record sizes the session
-(`Size.sizes`); a resize from a connection not attached keeps its record and applies its size, when
-it has no zero, while no record sizes the session. -/
+attached, typed or resized in them, and `size` the terminal's size: the size the message gives the
+pty, if any, and the record and `fresh` after it; none when the message ends what the connection
+does, as a kill from a connection that is no watcher does, or a `detachAll` from one that is
+attached. An attach of a connection not yet attached, a resize from an attached one, and that its
+person typed last from an attached writer each make the connection the one active last and apply its
+size when its record sizes the session (`Size.sizes`); a resize from a connection not attached keeps
+its record and applies its size, when it has no zero, while no record sizes the session. -/
 @[expose]
-def Size.ask (modes : Terminal.Vt.Modes) (roster : List Peer) (c : Peer) (fresh : Bool)
-    (size : Nat × Nat) : Wire.Msg → Option (Option (Nat × Nat) × Peer × Bool)
+def Size.ask (roster : List Peer) (c : Peer) (fresh : Bool) (size : Nat × Nat) :
+    Wire.Msg → Option (Option (Nat × Nat) × Peer × Bool)
   | .attach mode cols rows =>
     if c.attached then some (none, c, fresh)
     else
@@ -1053,29 +950,23 @@ def Size.ask (modes : Terminal.Vt.Modes) (roster : List Peer) (c : Peer) (fresh 
             Size.next size cols rows
           else none,
           c, fresh)
-  | .input _ =>
+  | .typed =>
     if c.attached && c.mode == .writable then
-      some (if Size.sizes c then Size.next size c.cols c.rows else none, c, true)
-    else some (none, c, fresh)
-  | .keys ks =>
-    if c.attached && c.mode == .writable && Size.takes modes c size ks then
       some (if Size.sizes c then Size.next size c.cols c.rows else none, c, true)
     else some (none, c, fresh)
   | .kill => if c.mode == .readOnly then some (none, c, fresh) else none
   | .detachAll => if c.mode == .readOnly || !c.attached then some (none, c, fresh) else none
   | _ => some (none, c, fresh)
 
-/-- The sizes the size rule gives the pty at messages, in order (`Size.ask`), to a terminal that
-holds the modes `modes`, each from the terminal's size the sizes before it leave. -/
+/-- The sizes the size rule gives the pty at messages, in order (`Size.ask`), each from the
+terminal's size the sizes before it leave. -/
 @[expose]
-def Size.asks (modes : Terminal.Vt.Modes) (roster : List Peer) :
-    Peer → Bool → Nat × Nat → List Wire.Msg → List (Nat × Nat)
+def Size.asks (roster : List Peer) : Peer → Bool → Nat × Nat → List Wire.Msg → List (Nat × Nat)
   | _, _, _, [] => []
   | c, fresh, size, m :: rest =>
-    match Size.ask modes roster c fresh size m with
+    match Size.ask roster c fresh size m with
     | none => []
-    | some (next, c', fresh') =>
-      next.toList ++ Size.asks modes roster c' fresh' (next.getD size) rest
+    | some (next, c', fresh') => next.toList ++ Size.asks roster c' fresh' (next.getD size) rest
 
 /-- **The size the pty is owed as the connection `id` leaves**, among the records `roster`, with a
 terminal whose size is `size`: when its record owns the session's size (`Size.owner`), the size of
@@ -1088,35 +979,32 @@ def Size.heir (roster : List Peer) (id : Nat) (size : Nat × Nat) : List (Nat ×
   else []
 
 /-- **The sizes the pty is owed at an event**, at a state whose records `client?` finds and whose
-connections are `roster`, with a terminal that holds the modes `modes` and whose size is `size`: at
-a message from a connection the state holds a record of, the size the size rule gives that message,
-from its record and never from what the session asks; as a connection leaves, closed or for bytes
-its framer cannot read, the size its leaving owes (`Size.heir`); none at any other event. -/
+connections are `roster`, with a terminal whose size is `size`: at a message from a connection the
+state holds a record of, the size the size rule gives that message, from its record and never from
+what the session asks; as a connection leaves, closed or for bytes its framer cannot read, the size
+its leaving owes (`Size.heir`); none at any other event. -/
 @[expose]
-def Size.owed (modes : Terminal.Vt.Modes) (client? : Nat → Option Peer) (roster : List Peer)
-    (size : Nat × Nat) : Event → List (Nat × Nat)
+def Size.owed (client? : Nat → Option Peer) (roster : List Peer) (size : Nat × Nat) :
+    Event → List (Nat × Nat)
   | .msg id m =>
     match client? id with
     | none => []
-    | some c => Size.asks modes roster c false size [m]
+    | some c => Size.asks roster c false size [m]
   | .malformed id | .closed id => Size.heir roster id size
   | _ => []
 
 /-- **The terminal's size after an event**, as the size rule gives it, at a state whose records
-`client?` finds and whose connections are `roster`, with a terminal that holds the modes `modes`
-and whose size is `size`: the last size the pty is owed at the event (`Size.owed`), and `size` when
-it is owed none. -/
+`client?` finds and whose connections are `roster`, with a terminal whose size is `size`: the last
+size the pty is owed at the event (`Size.owed`), and `size` when it is owed none. -/
 @[expose]
-def Size.after (modes : Terminal.Vt.Modes) (client? : Nat → Option Peer) (roster : List Peer)
-    (size : Nat × Nat) (ev : Event) : Nat × Nat :=
-  (Size.owed modes client? roster size ev).getLast?.getD size
+def Size.after (client? : Nat → Option Peer) (roster : List Peer) (size : Nat × Nat) (ev : Event) :
+    Nat × Nat := (Size.owed client? roster size ev).getLast?.getD size
 
 /-- Whether a message from the connection whose record is `c`, among the records `roster`, to a
-terminal that holds the modes `modes` and whose size is `size`, makes the connection the one active
-last (`Size.ask`). -/
+terminal whose size is `size`, makes the connection the one active last (`Size.ask`). -/
 @[expose]
-def Size.freshens (modes : Terminal.Vt.Modes) (roster : List Peer) (c : Peer) (size : Nat × Nat)
-    (m : Wire.Msg) : Bool := (Size.ask modes roster c false size m).any (·.2.2)
+def Size.freshens (roster : List Peer) (c : Peer) (size : Nat × Nat) (m : Wire.Msg) : Bool :=
+  (Size.ask roster c false size m).any (·.2.2)
 
 /-- Whether the record `c'` keeps the size and the place in the activity order (`Peer.seq`) of the
 record `c`. -/
@@ -1124,23 +1012,22 @@ record `c`. -/
 def Size.keeps (c c' : Peer) : Bool := c'.cols == c.cols && c'.rows == c.rows && c'.seq == c.seq
 
 /-- **The records after an event**, as the size rule leaves them, at a state whose records
-`client?` finds and whose connections are `roster`, with a terminal that holds the modes `modes`
-and whose size is `size`, among the records `after` the event leaves: a message's connection's
-record has the size of the record the size rule gives it (`Size.ask`), or its own when the message
-ends what the connection does, and ranks above every other record when the message makes its
-connection the one active last (`Size.freshens`), and keeps its place else; and every other record
-the state held keeps its size and its place (`Size.keeps`). -/
+`client?` finds and whose connections are `roster`, with a terminal whose size is `size`, among the
+records `after` the event leaves: a message's connection's record has the size of the record the
+size rule gives it (`Size.ask`), or its own when the message ends what the connection does, and
+ranks above every other record when the message makes its connection the one active last
+(`Size.freshens`), and keeps its place else; and every other record the state held keeps its size
+and its place (`Size.keeps`). -/
 @[expose]
-def Size.records (modes : Terminal.Vt.Modes) (client? : Nat → Option Peer) (roster : List Peer)
-    (size : Nat × Nat) (after : List Peer) : Event → Bool
+def Size.records (client? : Nat → Option Peer) (roster : List Peer) (size : Nat × Nat)
+    (after : List Peer) : Event → Bool
   | .msg id m =>
     after.all fun c' =>
       if c'.id == id then
         (client? id).all fun c =>
-          ((Size.ask modes roster c false size m).elim c (·.2.1)).cols == c'.cols &&
-            ((Size.ask modes roster c false size m).elim c (·.2.1)).rows == c'.rows &&
-            (if Size.freshens modes roster c size m then
-              after.all fun b => b.id == id || b.seq < c'.seq
+          ((Size.ask roster c false size m).elim c (·.2.1)).cols == c'.cols &&
+            ((Size.ask roster c false size m).elim c (·.2.1)).rows == c'.rows &&
+            (if Size.freshens roster c size m then after.all fun b => b.id == id || b.seq < c'.seq
             else c.seq == c'.seq)
       else (client? c'.id).all fun c => Size.keeps c c'
   | _ => after.all fun c' => (client? c'.id).all fun c => Size.keeps c c'
@@ -1263,8 +1150,8 @@ def EndingProtocol {V S W T Plan : Type}
 
 /-- **What a connection may do** (`writers_only`), of a machine, how it boots, how it loads a
 handoff and its transition, observed through the record an identifier finds (`client?`), its
-connections (`roster`), its terminal, the terminal's size (`size`), the modes it holds (`modes`) and
-the tick it asks for (`wake`): at every state the machine reaches, a message from a connection that
+connections (`roster`), its terminal, the terminal's size (`size`) and the tick it asks for
+(`wake`): at every state the machine reaches, a message from a connection that
 cannot write (`Rights.inert`), and bytes from it its framer cannot read, ask only effects addressed
 to it and saves (`Effect.only`); a message this version does not know (`Unknown.is`), from a
 connection the state holds a record of, asks exactly its refusal; every event leaves a connection
@@ -1286,8 +1173,7 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (client? : S → Nat → Option Peer) (roster : S → List Peer) (terminal : S → T)
-    (size : S → Nat × Nat) (modes : S → Terminal.Vt.Modes) (wake : S → Option Nat)
-    (live : V → Prop) : Prop :=
+    (size : S → Nat × Nat) (wake : S → Option Nat) (live : V → Prop) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
     (reach boot load step o pre).all
           (fun s =>
@@ -1299,16 +1185,15 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
               (client? (step s ev).1 id).map Rights.of == Rights.after (client? s) ev id &&
               ((roster (step s ev).1).map (·.id)).isSublist ((roster s).map (·.id) ++ ev.joins) &&
               (step s ev).2.filterMap Effect.ptySize ==
-                (bif Trace.unended pre then Size.owed (modes s) (client? s) (roster s) (size s) ev
-                else []) &&
+                (bif Trace.unended pre then Size.owed (client? s) (roster s) (size s) ev else []) &&
               (!Trace.unended pre ||
-                Size.records (modes s) (client? s) (roster s) (size s) (roster (step s ev).1) ev)) =
+                Size.records (client? s) (roster s) (size s) (roster (step s ev).1) ev)) =
         true ∧
       (o.holds live →
         (reach boot load step o pre).all
             (fun s =>
               size (step s ev).1 ==
-                bif Trace.unended pre then Size.after (modes s) (client? s) (roster s) (size s) ev
+                bif Trace.unended pre then Size.after (client? s) (roster s) (size s) ev
                 else size s) =
           true) ∧
       (reach boot load step o (pre ++ [.msg id m])).map terminal =
@@ -1332,28 +1217,6 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
                 (c.attached = false →
                   Trace.unended pre = true →
                   ∀ exe, (step s (.msg id (.upgrade exe))).2 = [.upgrade id exe])
-
-/-- **Typed input is never recorded** (`input_unrecorded`), of a machine, how it boots, how it
-loads a handoff and its transition, observed through its connections (`peers`), with `unheld` the
-state with no text of a paste held: `unheld` blanks the text each record holds, leaves a state
-that holds none as it is and forgets nothing else, two states it makes one holding the same texts
-being one; and from every origin, two traces that differ only in the input their messages carry
-(`Typed`) reach the same state but for the text of a paste held, and ask the same effects but for
-what they write the program (`Effect.blind`). -/
-@[expose, reducible]
-def InputUnrecorded {V S W Plan : Type}
-    (boot : V → List (String × String) → List (String × String) → S)
-    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (peers : S → List Peer) (unheld : S → S) : Prop :=
-  (∀ s,
-      peers (unheld s) = (peers s).map Peer.unheld ∧
-        ((peers s).all (·.held.isEmpty) = true → unheld s = s)) ∧
-    (∀ s s', unheld s = unheld s' → (peers s).map (·.held) = (peers s').map (·.held) → s = s') ∧
-    ∀ (o : Origin V) (evs evs' : List Event),
-      Typed evs evs' →
-        (reach boot load step o evs).map unheld = (reach boot load step o evs').map unheld ∧
-          (o.start boot load).map (fun s => (trace step s evs).2.map Effect.blind) =
-            (o.start boot load).map (fun s => (trace step s evs').2.map Effect.blind)
 
 /-- **Linger ends no program by itself** (`stops_exactly`), of a machine, how it boots, how it loads
 a handoff and its transition, observed through the record an identifier finds (`client?`) and its
@@ -1434,10 +1297,10 @@ or upgrade, so nothing ends the session a second time, saves it again or replace
 write of it is in flight. And there, of the ending (`e`), a message from a connection the state
 holds a record of (`c`): a request that expects a reply (`Wire.Msg.asks`) gets one, so none is
 dropped in silence; every answer that says what became of the session tells the ending, as
-`Ending.told` does, and never in other words: a `wait` is told it at once, and nothing else; keys
-and a size from a connection not attached, as `resize` and older lingers' `send` open, are told it,
-and typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
-connection not attached, is told it and replaces nothing; a writer's kill discards the checkpoint
+`Ending.told` does, and never in other words: a `wait` is told it at once, and nothing else; a size
+from a connection not attached, as `resize` opens it, is told it, and from an attached one asks
+nothing, as that its person typed last does from any; a writer's upgrade, from a connection not
+attached, is told it and replaces nothing; a writer's kill discards the checkpoint
 and the final screen, as a kill with no daemon does, is told the ending and its connection closes,
 and, of a session that a signal to its daemon ended before its program (`Ending.outlived`), it first
 asks the program to end as any kill does, so that a person can still end by force one that ignores
@@ -1462,9 +1325,10 @@ def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
               (client? s id).all fun c =>
                 (!Wire.Msg.asks c m || (step s (.msg id m)).2.any (Effect.sendsTo id)) &&
                   (m != .wait || (step s (.msg id m)).2 == e.told.map (Effect.send id)) &&
-                  (!m.drives ||
+                  (!m.isResize ||
                     (step s (.msg id m)).2 ==
                       (if c.attached then [] else e.told.map (Effect.send id))) &&
+                  (m != .typed || (step s (.msg id m)).2 == []) &&
                   (!m.isUpgrade || c.attached || c.mode != .writable ||
                     (step s (.msg id m)).2 == e.told.map (Effect.send id)) &&
                   (m != .kill || !(Event.msg id m).kills (client? s) ||

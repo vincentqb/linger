@@ -7,7 +7,6 @@ import Terminal.CoreCode.Ops
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Replay
 import Linger.Session.CoreCode.Build
-import Input.CoreCode.Encode
 import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Render
 
@@ -159,9 +158,6 @@ theorems observe them. -/
 @[expose]
 def State.peers (s : State) : List Peer := s.clients
 
-/-- The state with no text of a paste held of any connection. -/
-def State.unheld (s : State) : State := { s with clients := s.clients.map Peer.unheld }
-
 /-- The fields of the session's record, as the headline theorems observe them. -/
 def State.fieldList (s : State) : List (String × String) := s.fields
 
@@ -294,14 +290,6 @@ private def State.setClient (s : State) (c : Peer) : State :=
 `attachSeq` or more, and above every record's, so that its record ranks above every other. -/
 private def State.nextSeq (s : State) : Nat :=
   s.clients.foldl (fun n c => max n (c.seq + 1)) s.attachSeq
-
-/-- Count, in the record of the connection `id`, `bytes` more of its input the daemon dropped, as
-many as `Peer.droppedCap` at most; every other record stays as it is. -/
-private def State.countDrop (s : State) (id bytes : Nat) : State :=
-  { s with
-    clients :=
-      s.clients.map fun c =>
-        if c.id == id then { c with dropped := min (c.dropped + bytes) Peer.droppedCap } else c }
 
 /-- Remove the record of the connection with this identifier. -/
 private def State.dropClient (s : State) (id : Nat) : State :=
@@ -602,37 +590,18 @@ private def freshen (s : State) (c : Peer) : State × Peer × List (Effect Plan)
   let r := if c.sizes then resize s c.cols c.rows else (s, [])
   (r.1, c, r.2)
 
-/-- The bytes the program reads of a key event from a terminal that holds the modes `modes` and
-whose size is `size`, by the input package's encoder: those `Hears.enc` gives. -/
-private def encAt (modes : Vt.Modes) (size : Nat × Nat) (e : Input.Event) : List UInt8 :=
-  Input.encode (keyModes modes) (Hears.onScreen size e)
-
-/-- Whether keys from the connection whose record is `c` take the session's size, at the state `s`:
-they hold a piece of a paste, or they write the program anything at the record's size, the size the
-terminal takes of it when it sizes the session, as `Size.takes` says. -/
-private def takesSize (s : State) (c : Peer) (ks : List Wire.Key) : Bool :=
-  ks.any Wire.Key.isPiece ||
-    !(Hears.keys
-          (encAt s.vt.getModes
-            ((if c.sizes then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none).getD
-              (s.vt.colCount, s.vt.rowCount)))
-          c.held ks).isEmpty
-
 /-- Send a byte payload as ≤ 64 KiB `output` frames (`Msg.WF`), cut between whole units
 (`frames`). -/
 private def outputMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
   (frames bytes).map (fun c => .send id (.output c))
 
-/-- Preflight the whole info answer before emitting any bytes. An answer tells first how many
-bytes of the connection's input the daemon dropped, `dropped`, when it dropped any
-(`Effect.dropsTold`), so that a connection that never typed, as an older listing's, hears no
-message it does not know. Accepted answers then stream bounded byte chunks, then `done`; records
-and UTF-8 may cross frames, so consumers decode text only after joining the payloads. A refusal
-is the spec's `Wire.infoRefusal` alone, with no prefix or `done`, and fits one frame. -/
-private def infoMsgs (id : Nat) (bytes : List UInt8) (dropped : Nat) : List (Effect Plan) :=
-  Effect.dropsTold id dropped ++
-    if bytes.length > infoReplyCap then [.send id (.err Wire.infoRefusal)]
-    else (chunksOf outputChunk bytes).map (fun c => .send id (.infoReply c)) ++ [.send id .done]
+/-- Preflight the whole info answer before emitting any bytes. Accepted answers stream bounded byte
+chunks, then `done`; records and UTF-8 may cross frames, so consumers decode text only after
+joining the payloads. A refusal is the spec's `Wire.infoRefusal` alone, with no prefix or `done`,
+and fits one frame. -/
+private def infoMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
+  if bytes.length > infoReplyCap then [.send id (.err Wire.infoRefusal)]
+  else (chunksOf outputChunk bytes).map (fun c => .send id (.infoReply c)) ++ [.send id .done]
 
 /-- The output frames presentation bytes are sent in: none when there are none.
 
@@ -665,15 +634,13 @@ def showSaves (s : State) (told : Saves) : List (Effect Plan) :=
 
 /-- Handle one client message, each request answered as it comes. A connection's rights are its
 mode alone: a watcher, a client that attached read-only, may look and leave, whatever its size:
-its keystrokes are dropped and its requests to disconnect every client or end the session are
-refused. -/
+its requests to disconnect every client or end the session are refused. -/
 private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan) :=
   match m with
   | .attach mode cols rows =>
     if c.attached then (s, [.send c.id (.err "already attached".toUTF8.toList)])
     else
-      -- the rights are the mode asked for, whatever the size; a watcher mirrors output, and its
-      -- keystrokes are dropped
+      -- the rights are the mode asked for, whatever the size
       let typist := mode == .writable
       let before := s.focused
       -- a client that attaches while the scanner passes a string was never inside it
@@ -701,37 +668,13 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
           effs ++ focusEffects typist before s ++
             [.send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt),
               .replay c.id (Replay.start s.vt), .send c.id (.saving s.told.failed s.told.late)])
-  | .input bytes =>
-    match s.ended with
-    | some ended =>
-      -- keys reach no program once the session ended: a control connection is told the ending,
-      -- and an attached one is asked nothing
-      (s, if c.attached then [] else ended.1.told.map (Effect.send c.id))
-    | none =>
-      -- a watcher's keystrokes are dropped; a control connection (not attached, as an older
-      -- linger's `send` opens) is writable, and an attached writer's input makes it the one active
-      -- last; the text of a paste's pieces it held goes first, as a paste
-      if c.mode == .readOnly then (s, [])
-      else
-        let r := if c.attached then freshen s c else (s, c, [])
-        let held :=
-          if c.held.isEmpty then []
-          else encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount) (.paste c.held)
-        (r.1.setClient { r.2.1 with held := "" }, r.2.2 ++ [.typePty c.id (held ++ bytes)])
-  | .keys ks =>
-    match s.ended with
-    | some ended =>
-      -- as input: keys reach no program once the session ended
-      (s, if c.attached then [] else ended.1.told.map (Effect.send c.id))
-    | none =>
-      -- a watcher's keys are dropped; an attached writer's that take the size make it the one
-      -- active last, and the program reads them at the size that leaves
-      if c.mode == .readOnly then (s, [])
-      else
-        let r := if c.attached && takesSize s c ks then freshen s c else (s, c, [])
-        let bytes := Hears.keys (encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount)) c.held ks
-        (r.1.setClient { r.2.1 with held := Hears.kept c.held ks },
-          r.2.2 ++ if bytes.isEmpty then [] else [.typePty c.id bytes])
+  | .typed =>
+    -- what a person types goes on the session's keyboard, which its holder reads: the session hears
+    -- only that an attached writer typed last, which makes it the one active last
+    if s.ended.isNone && c.attached && c.mode == .writable then
+      let r := freshen s c
+      (r.1, r.2.2)
+    else (s, [])
   | .resize cols rows =>
     match s.ended with
     | some ended =>
@@ -786,7 +729,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
             ended.1.told.map (Effect.send c.id) ++
             [.close c.id])
       | none => (s, [.stopProgram, .close c.id])
-  | .info => (s, infoMsgs c.id (infoText s) c.dropped)
+  | .info => (s, infoMsgs c.id (infoText s))
   -- a capture answers a connection that did not attach, and an attached one is refused, so that
   -- every output frame an attached connection is sent is the session's output or its repaint
   | .history =>
@@ -823,8 +766,8 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         | none => (s, [.upgrade c.id exe])
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
-  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ |
-    .missed _ _ | .sized _ _ | .saving _ _ | .detached | .offer _ => (s, [])
+  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .missed _ _ |
+    .sized _ _ | .saving _ _ | .detached | .offer _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,
@@ -953,10 +896,6 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
         ready := s.ready || Notify.ready [datagram],
         status := (Notify.status [datagram]).or s.status },
       [])
-  | .dropped id bytes =>
-    -- the connection's record counts what the daemon dropped of its input, which its `info`
-    -- answers tell; a drop of a connection the session holds no record of changes nothing
-    (s.countDrop id bytes, [])
   | .checkpointSaved wallS =>
     -- the save asked at `wallS` landed: the session's checkpoint holds its state as of then
     ({ s with told := s.told.hear (.checkpointSaved wallS) },
@@ -1071,10 +1010,6 @@ theorem closed_effects (s : State) (id : Nat) :
 but what it tells the attached clients. -/
 theorem checkpointFailed_effects (s : State) :
     (step s .checkpointFailed).2 = showSaves s (s.saves.hear .checkpointFailed) := by rfl
-
-/-- A drop of a connection's input is counted and asks for nothing. Used by the driver's
-termination argument. -/
-theorem dropped_effects (s : State) (id bytes : Nat) : (step s (.dropped id bytes)).2 = [] := by rfl
 
 /-- Fold the supplied event trace through `step`, preserving effect order.
 For the runtime this trace consists of the events actually consumed, including

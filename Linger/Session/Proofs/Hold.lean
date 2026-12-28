@@ -120,6 +120,17 @@ theorem natOf_natB (n : Nat) : natOf (natB .empty n) = some n := by
   obtain ⟨j, read, -, after⟩ := rNatB_at h
   simp [natOf, read, after.done]
 
+/-- The bytes of a byte array from a position on, as `frames` keeps them. -/
+theorem At.left {b : ByteArray} {i : Nat} {l : List UInt8} (h : At b i l) :
+    (if i = 0 then b else b.extract i b.size) = l.toByteArray := by
+  apply bytes_ext
+  rw [toByteArray_toList, ← h.2]
+  split
+  · rename_i first
+    rw [first, List.drop_zero]
+  · rw [ByteArray.data_extract, Array.toList_extract, List.extract_eq_take_drop]
+    exact List.take_of_length_le (by simp)
+
 /-! ## Frames -/
 
 theorem frame_bytes (t : UInt8) (p : ByteArray) :
@@ -217,19 +228,110 @@ theorem frames_heard {b : ByteArray} (fs : List (UInt8 × ByteArray)) {rest : Li
   obtain ⟨t, p, more, short, whole⟩ := part
   rw [frame_bytes] at whole
   rw [framesFrom_part _ after short whole] at read
-  have left : (if j = 0 then b else b.extract j b.size) = rest.toByteArray := by
-    split
-    · rename_i first
-      subst first
-      exact
-        bytes_ext
-          (by
-            rw [toByteArray_toList]; exact after.2)
-    · apply bytes_ext
-      rw [toByteArray_toList, ← after.2, ByteArray.data_extract, Array.toList_extract,
-        List.extract_eq_take_drop]
-      exact List.take_of_length_le (by simp)
-  simp only [frames, read, left]
+  simp only [frames, read, after.left]
+  simp
+
+/-- The last bytes of two byte arrays, when they are the same, hold the same frames. -/
+theorem framesFrom_alike {b c : ByteArray} {l : List UInt8} {i k : Nat}
+    (acc more : Array (UInt8 × ByteArray)) (hb : At b i l) (hc : At c k l) :
+    ∃ fs j m rest,
+      framesFrom b i acc = (acc ++ fs, j) ∧
+        framesFrom c k more = (more ++ fs, m) ∧ At b j rest ∧ At c m rest := by
+  induction len : l.length using Nat.strongRecOn generalizing l i k acc more with
+  | _ n
+    ih =>
+    have stop (hb' : framesFrom b i acc = (acc, i)) (hc' : framesFrom c k more = (more, k)) :
+      ∃ fs j m rest,
+        framesFrom b i acc = (acc ++ fs, j) ∧
+          framesFrom c k more = (more ++ fs, m) ∧ At b j rest ∧ At c m rest :=
+      ⟨#[], i, k, l, by simpa using hb', by simpa using hc', hb, hc⟩
+    cases l with
+    | nil =>
+      have ib := hb.done
+      have kc := hc.done
+      subst ib kc
+      refine stop ?_ ?_ <;>
+        · rw [framesFrom]
+          simp
+    | cons t
+      l =>
+      have ib : i < b.size := by
+        have := hb.length
+        simp only [List.length_cons] at this
+        omega
+      have kc : k < c.size := by
+        have := hc.length
+        simp only [List.length_cons] at this
+        omega
+      have firstb := hb.2
+      have firstc := hc.2
+      rw [drop_lt ib, List.cons.injEq] at firstb
+      rw [drop_lt kc, List.cons.injEq] at firstc
+      have readb := rNatB_mirrors b (i + 1)
+      have readc := rNatB_mirrors c (k + 1)
+      rw [firstb.2] at readb
+      rw [firstc.2] at readc
+      cases read : rNat l with
+      | none =>
+        rw [read, Option.map_eq_none_iff] at readb readc
+        refine stop ?_ ?_ <;> rw [framesFrom] <;> simp [ib, kc, readb, readc]
+      | some p =>
+        obtain ⟨_, l'⟩ := p
+        rw [read, Option.map_eq_some_iff] at readb readc
+        obtain ⟨⟨_, j⟩, readb, eqb⟩ := readb
+        obtain ⟨⟨size, m⟩, readc, eqc⟩ := readc
+        simp only [Prod.mk.injEq] at eqb eqc
+        obtain ⟨rfl, dropb⟩ := eqb
+        obtain ⟨rfl, dropc⟩ := eqc
+        have withinb := Handoff.rNatB_within readb
+        have withinc := Handoff.rNatB_within readc
+        have atb : At b j l' := ⟨withinb.2, dropb⟩
+        have atc : At c m l' := ⟨withinc.2, dropc⟩
+        have longb := atb.length
+        have longc := atc.length
+        by_cases fits : size ≤ l'.length
+        · have okb : i < j ∧ j + size ≤ b.size := ⟨by omega, by omega⟩
+          have okc : k < m ∧ m + size ≤ c.size := ⟨by omega, by omega⟩
+          have same : b.extract j (j + size) = c.extract m (m + size) :=
+            bytes_ext
+              (by
+                simp only [ByteArray.data_extract, Array.toList_extract, List.extract_eq_take_drop,
+                  Nat.add_sub_cancel_left, atb.2, atc.2])
+          have shorter : (l'.drop size).length < n := by
+            have := congrArg List.length dropb
+            have := hb.length
+            simp only [List.length_drop, List.length_cons] at *
+            omega
+          obtain ⟨fs, j', m', rest, hb', hc', atb', atc'⟩ :=
+            ih _ shorter (acc.push (t, b.extract j (j + size)))
+              (more.push (t, b.extract j (j + size))) (l := l'.drop size) (i := j + size) (k :=
+              m + size) ⟨okb.2, by rw [← List.drop_drop, atb.2]⟩
+              ⟨okc.2, by rw [← List.drop_drop, atc.2]⟩ rfl
+          refine ⟨#[(t, b.extract j (j + size))] ++ fs, j', m', rest, ?_, ?_, atb', atc'⟩
+          · rw [framesFrom]
+            simp only [ib, ↓reduceDIte, readb, okb, and_self, firstb.1, hb']
+            simp
+          · rw [framesFrom]
+            simp only [kc, ↓reduceDIte, readc, okc, and_self, firstc.1, ← same, hc']
+            simp
+        · have nob : ¬(i < j ∧ j + size ≤ b.size) := by omega
+          have noc : ¬(k < m ∧ m + size ≤ c.size) := by omega
+          refine stop ?_ ?_ <;> rw [framesFrom] <;> simp [ib, kc, readb, readc, nob, noc]
+
+/-- A frame before any bytes is read first, and those bytes as alone. -/
+theorem frames_cons (t : UInt8) (p : ByteArray) (rest : List UInt8) :
+    frames ((frame t p).data.toList ++ rest).toByteArray =
+      ((t, p) :: (frames rest.toByteArray).1, (frames rest.toByteArray).2) := by
+  have start := at_start ((frame t p).data.toList ++ rest).toByteArray
+  rw [toByteArray_toList] at start
+  have alone := at_start rest.toByteArray
+  rw [toByteArray_toList] at alone
+  obtain ⟨j, first, there⟩ :=
+    framesFrom_all (b := ((frame t p).data.toList ++ rest).toByteArray) [(t, p)] #[]
+      (by simpa using start)
+  obtain ⟨fs, m, n, left, big, small, atb, ats⟩ :=
+    framesFrom_alike (#[] ++ [(t, p)].toArray) #[] there alone
+  simp only [frames, first, big, small, atb.left, ats.left]
   simp
 
 /-! ## The bytes of the talk -/
@@ -296,11 +398,6 @@ theorem event_bytes (e : Session.Event) :
             toByteArray_toList])
     simp only [eventParts, eventBytes, framed_bytes, Handoff.count_eq_wNat, same]
     rfl
-  | dropped id
-    bytes =>
-    have same : natB (natB .empty id) bytes = (wNat id ++ wNat bytes).toByteArray :=
-      bytes_ext (by rw [natB_appends, natB_bytes, toByteArray_toList])
-    simp only [eventParts, eventBytes, framed_bytes, Handoff.count_eq_wNat, same]
   | signal signal =>
     simp only [eventParts, eventBytes, framed_bytes]
     rfl
@@ -590,14 +687,12 @@ theorem said_bytes (w : Said) : (frame (saidParts w).1 (saidParts w).2).data.toL
 
 /-! ## The notes -/
 
-/-- A message is one its peer reads whole when its payload fits and, one of an unknown tag or of
-keys, it is as `Wire.Msg.WF` asks. -/
+/-- A message is one its peer reads whole when its payload fits and, one of an unknown tag, it is
+as `Wire.Msg.WF` asks. -/
 theorem wf_of {m : Wire.Msg} (short : m.payload.length ≤ Wire.maxPayload)
-    (unknown : ∀ t p, m = .unknown t p → Wire.knownTag t = false)
-    (keys : ∀ ks, m = .keys ks → (ks.map Wire.Key.weight).sum ≤ Wire.maxPayload) : m.WF := by
+    (unknown : ∀ t p, m = .unknown t p → Wire.knownTag t = false ∨ t = 0 ∧ p ≠ []) : m.WF := by
   cases m with
   | unknown t p => exact ⟨short, unknown t p rfl⟩
-  | keys ks => exact ⟨short, keys ks rfl⟩
   | _ => exact ⟨short, True.intro⟩
 
 /-- A message that a decoder read reads again from its own bytes. -/
@@ -606,58 +701,33 @@ theorem decodeMsg_again {t : UInt8} {p : List UInt8} (short : p.length ≤ Wire.
   have long := Wire.decodeMsg_payload_le t p short
   by_cases own : (Wire.decodeMsg t p).tag = t ∧ (Wire.decodeMsg t p).payload = p
   · rw [own.1, own.2]
-  · refine Wire.decodeMsg_roundtrip _ (wf_of long ?_ ?_)
-    · intro t' p' unknown
-      rw [unknown] at own
-      exfalso
-      apply own
-      revert unknown
-      fun_cases Wire.decodeMsg t p <;> intro unknown <;>
-        first
-        | cases unknown
-        | skip
-      · rename_i is
-        unfold Wire.decodeAttach at unknown
-        split at unknown <;> cases unknown
-        exact ⟨is.symm, rfl⟩
-      · rename_i is
-        unfold Wire.decodeKeys at unknown
-        split at unknown
+  · refine Wire.decodeMsg_roundtrip _ (wf_of long ?_)
+    intro t' p' unknown
+    rw [unknown] at own
+    exfalso
+    apply own
+    revert unknown
+    fun_cases Wire.decodeMsg t p <;> intro unknown <;>
+      first
+      | cases unknown
+      | skip
+    · rename_i is _
+      exact ⟨is.symm, rfl⟩
+    · rename_i is
+      unfold Wire.decodeAttach at unknown
+      split at unknown <;> cases unknown
+      exact ⟨is.symm, rfl⟩
+    · rename_i is
+      unfold Wire.decodeMissed at unknown
+      split at unknown
+      · split at unknown
         · split at unknown <;> cases unknown
           exact ⟨is.symm, rfl⟩
         · cases unknown
           exact ⟨is.symm, rfl⟩
-      · rename_i is
-        unfold Wire.decodeMissed at unknown
-        split at unknown
-        · split at unknown
-          · split at unknown <;> cases unknown
-            exact ⟨is.symm, rfl⟩
-          · cases unknown
-            exact ⟨is.symm, rfl⟩
-        · cases unknown
-          exact ⟨is.symm, rfl⟩
-      · exact ⟨rfl, rfl⟩
-    · intro ks
-      fun_cases Wire.decodeMsg t p <;> intro keys <;>
-        first
-        | cases keys
-        | skip
-      · unfold Wire.decodeAttach at keys
-        split at keys <;> cases keys
-      · unfold Wire.decodeKeys at keys
-        split at keys
-        · split at keys
-          · cases keys
-            assumption
-          · cases keys
-        · cases keys
-      · unfold Wire.decodeMissed at keys
-        split at keys
-        · split at keys
-          · split at keys <;> cases keys
-          · cases keys
-        · cases keys
+      · cases unknown
+        exact ⟨is.symm, rfl⟩
+    · exact ⟨rfl, rfl⟩
 
 /-- Each message a connection's bytes brought is what some frame of at most a payload reads as. -/
 theorem fed_decoded (d : Wire.Decoder) (chunk : List UInt8) :
@@ -759,16 +829,6 @@ theorem eventOf_parts (e : Session.Event)
   | checkpointSaved wallS => simp only [eventParts, eventOf, natOf_natB, Option.map_some]
   | checkpointLate => rfl
   | notified datagram => simp only [eventParts, eventOf, toByteArray_toList]
-  | dropped id
-    bytes =>
-    obtain ⟨i, read, rest⟩ :=
-      after_nat (n := id) (b := natB (natB .empty id) bytes) (rest := wNat bytes)
-        (by rw [natB_appends, natB_bytes])
-    have same :
-      (natB (natB .empty id) bytes).extract i (natB (natB .empty id) bytes).size =
-        natB .empty bytes :=
-      bytes_ext (by rw [rest, natB_bytes])
-    simp only [eventParts, eventOf, read, Option.bind_eq_bind, Option.bind_some, same, natOf_natB]
 
 /-- The bytes of a note: its events' frames, one after another. -/
 theorem note_bytes (events : List Session.Event) :
@@ -782,6 +842,13 @@ theorem note_bytes (events : List Session.Event) :
     | nil => simp
     | cons e events ih => simp [ih]
   rw [note, go, empty_bytes, List.nil_append]
+
+/-- No event's frame is of the kind that no session has any more. -/
+theorem eventParts_kept (events : List Session.Event) :
+    (events.map eventParts).filter (·.1 != 14) = events.map eventParts :=
+  List.filter_eq_self.mpr fun f mem => by
+    obtain ⟨e, -, rfl⟩ := List.mem_map.mp mem
+    cases e <;> rfl
 
 /-- **A note gives its events back.** -/
 theorem eventsOf_note (events : List Session.Event)
@@ -801,7 +868,7 @@ theorem eventsOf_note (events : List Session.Event)
       have first := eventOf_parts e fun id m is => fed id m (by simp [is])
       have others := ih fun id m mem => fed id m (List.mem_cons_of_mem _ mem)
       simp [List.mapM_cons, first, others]
-  simp only [eventsOf, heard, back]
+  simp only [eventsOf, heard, eventParts_kept, back]
   rfl
 
 /-- A note of one event is larger than what the event's frame holds. -/
@@ -881,19 +948,23 @@ theorem asked1_fed (id : Nat) (m : Wire.Msg) (mem : .msg id m ∈ asked1) :
         ⟨by decide +kernel, by
           first
           | exact True.intro
-          | change (List.map Wire.Key.weight _).sum ≤ Wire.maxPayload
-            simp [Wire.Key.weight, Wire.weight, Nat.toDigits_of_base_le, Nat.toDigits_of_lt_base,
-              Wire.maxPayload, show "a\nb".utf8ByteSize = 3 by decide +kernel,
-              show "c".utf8ByteSize = 1 by decide +kernel]⟩
+          | decide⟩
 
 /-- The note of the first version is what this build writes. -/
 theorem note1_bytes : note asked1 = Frozen.note1.toByteArray := by decide +kernel
+
+/-- An event of the kind no session has any more reads as none. -/
+theorem eventsOf_dropped (id bytes : Nat) (rest : List UInt8) :
+    eventsOf (droppedBytes id bytes ++ rest).toByteArray = eventsOf rest.toByteArray := by
+  rw [droppedBytes, framed_bytes]
+  simp only [eventsOf, frames_cons]
+  rfl
 
 /-- **The talk of a holder and its worker never changes.** -/
 theorem talk_frozen_holds : TalkFrozen talk eventNotes wire := by
   refine
     ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun word => ?_, fun word => ?_, fun typed => ?_,
-      fun events => ?_, ?_⟩
+      fun events => ?_, ?_, eventsOf_dropped⟩
   · change bytesOf tell [word] = word.bytes
     rw [bytesOf_one, (told_framed word).bytes, told_bytes]
   · change bytesOf say [word] = word.bytes
@@ -976,7 +1047,8 @@ theorem talk_refuses_holds : TalkRefuses talk eventNotes worker := by
       fun kind held past => words_unknown (saidOf_unknown past _), fun kind held past => ?_,
       fun M s unread => ?_⟩
   · change eventsOf (framed kind held).toByteArray = none
-    simp only [eventsOf, frames_one]
+    have other : (kind != 14) = true := bne_iff_ne.mpr fun is => absurd past (by simp [is])
+    simp only [eventsOf, frames_one, List.filter_cons, other, ↓reduceIte, List.filter_nil]
     simp [List.mapM_cons, eventOf_unknown past]
   · change resume M s = none
     simp only [resume, mapM_unread eventsOf unread]
@@ -1726,8 +1798,8 @@ theorem talk_frozen_rejects_events_renumbered_holds :
 theorem talk_frozen_rejects_asks_renumbered_holds :
     ¬TalkFrozen talk (Notes.renumbersAsks eventNotes) (Wire.Codec.renumbersAsks wire) := by
   intro h
-  have noted := h.2.2.2.2.2.2.2
-  simp only [Notes.renumbersAsks, talk_frozen_holds.2.2.2.2.2.2.2] at noted
+  have noted := h.2.2.2.2.2.2.2.1
+  simp only [Notes.renumbersAsks, talk_frozen_holds.2.2.2.2.2.2.2.1] at noted
   simp [asked1, Notes.swapAsks, Wire.Codec.swapAsks] at noted
 
 /-- The bytes of one frame of no word and no event known. -/
@@ -1990,7 +2062,6 @@ def counting : Machine Unit Unit where
       | .stopped _ => [.exit]
       | _ => [])
   peers _ := []
-  unheld n := n
   snapshot _ := { vt := (), cwd := "", fields := [] }
   scan _ := .ground
   status _ := { progress := none, running := false, unseen := false, asks := false }

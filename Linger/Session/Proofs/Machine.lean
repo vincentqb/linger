@@ -796,13 +796,13 @@ theorem refines (succeeds : ∀ st w eff, (execute st w eff).run.2 = success eff
       rw [hworld]
       simp only [settleOnce, performed, trace, withState, List.foldl_append, List.foldl_map]
 
-/-- **Disconnects and dropped input keep the queue running**, when at each state of a predicate that
-every event asking no exit keeps, no event that an effect feeds back asks the daemon to exit: their
-feedback is shallower still. -/
+/-- **Disconnects keep the queue running**, when at each state of a predicate that every event
+asking no exit keeps, no event that an effect feeds back asks the daemon to exit: their feedback is
+shallower still. -/
 theorem alive {P : S → Prop} (closed : ∀ s ev, P s → Effect.exit ∉ (step s ev).2 → P (step s ev).1)
-    (stays : ∀ s ev, P s → eventDepth ev < 2 → Effect.exit ∉ (step s ev).2) {r out : Result S World}
+    (stays : ∀ s ev, P s → eventDepth ev < 1 → Effect.exit ∉ (step s ev).2) {r out : Result S World}
     {events : List Event} (h : Settles step execute r events out) (start : P r.st)
-    (running : r.exiting = false) (shallow : ∀ ev ∈ events, eventDepth ev < 2) :
+    (running : r.exiting = false) (shallow : ∀ ev ∈ events, eventDepth ev < 1) :
     out.exiting = false := by
   induction h with
   | idle => exact running
@@ -927,20 +927,18 @@ theorem feedback_alive (protocol : EndingProtocol boot load step peers terminal)
       (fun s ev reached shallow asks => ?_) ⟨pre, unended, reached⟩ running fun ev mem => ?_
   · have ending? := (exit_iff protocol reached ev).mp asks
     cases ev with
-    | childExited _
-    | stopped _
-    | signal _ => exact absurd shallow (Nat.lt_irrefl 2)
-    | _ => simp [Event.ends] at ending?
+    | closed _ => simp [Event.ends] at ending?
+    | _ => exact absurd shallow (Nat.lt_irrefl 1)
   · obtain ⟨_, rfl⟩ := failures ev mem
-    exact Nat.lt_succ_self 1
+    exact Nat.zero_lt_one
 
 end Driver.Performs
 
 /-! ## Authority
 
 What a connection that cannot write may ask, what rights a connection's messages give it, and the
-sizes a read owes the pty, of any machine, and the headlines `writers_only` and `input_unrecorded`
-(`Challenge.lean`) took the place of, derived at every state it reaches. -/
+sizes a read owes the pty, of any machine, and the headlines `writers_only` (`Challenge.lean`)
+took the place of, derived at every state it reaches. -/
 
 /-- A watcher's messages leave it a watcher's rights. -/
 theorem Rights.read_watcher :
@@ -984,16 +982,14 @@ theorem Size.sizes_dims {c : Peer} (h : Size.sizes c = true) : c.cols ≠ 0 ∧ 
   exact ⟨h.1.2, h.2⟩
 
 /-- A message at which the size rule gives the pty a size is an attach or a resize with no zero in
-its size, or input or keys from a connection whose record's size has no zero in it, and the size it
-gives is that size, clamped. -/
-theorem Size.ask_sized {modes : Terminal.Vt.Modes} {roster : List Peer} {c : Peer} {fresh : Bool}
-    {size p : Nat × Nat} {m : Wire.Msg} {c' : Peer} {fresh' : Bool}
-    (h : Size.ask modes roster c fresh size m = some (some p, c', fresh')) :
+its size, or word that its person typed from a connection whose record's size has no zero in it,
+and the size it gives is that size, clamped. -/
+theorem Size.ask_sized {roster : List Peer} {c : Peer} {fresh : Bool} {size p : Nat × Nat}
+    {m : Wire.Msg} {c' : Peer} {fresh' : Bool}
+    (h : Size.ask roster c fresh size m = some (some p, c', fresh')) :
     ∃ width height,
       ((∃ mode, m = .attach mode width height) ∨
-          m = .resize width height ∨
-          ((∃ bytes, m = .input bytes) ∨ ∃ keys, m = .keys keys) ∧
-            width = c.cols ∧ height = c.rows) ∧
+          m = .resize width height ∨ m = .typed ∧ width = c.cols ∧ height = c.rows) ∧
         width ≠ 0 ∧
         height ≠ 0 ∧ p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat) := by
   cases m with
@@ -1025,7 +1021,7 @@ theorem Size.ask_sized {modes : Terminal.Vt.Modes} {roster : List Peer} {c : Pee
         simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at real
         exact ⟨cols, rows, .inr (.inl rfl), real.1.2, real.2, Size.next_eq next⟩
       · cases next
-  | input bytes =>
+  | typed =>
     simp only [Size.ask] at h
     split at h
     · simp only [Option.some.injEq, Prod.mk.injEq] at h
@@ -1033,18 +1029,7 @@ theorem Size.ask_sized {modes : Terminal.Vt.Modes} {roster : List Peer} {c : Pee
       split at next
       · rename_i sizes
         obtain ⟨w, hh⟩ := Size.sizes_dims sizes
-        exact ⟨c.cols, c.rows, .inr (.inr ⟨.inl ⟨bytes, rfl⟩, rfl, rfl⟩), w, hh, Size.next_eq next⟩
-      · cases next
-    · simp at h
-  | keys ks =>
-    simp only [Size.ask] at h
-    split at h
-    · simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨next, -⟩ := h
-      split at next
-      · rename_i sizes
-        obtain ⟨w, hh⟩ := Size.sizes_dims sizes
-        exact ⟨c.cols, c.rows, .inr (.inr ⟨.inr ⟨ks, rfl⟩, rfl, rfl⟩), w, hh, Size.next_eq next⟩
+        exact ⟨c.cols, c.rows, .inr (.inr ⟨rfl, rfl, rfl⟩), w, hh, Size.next_eq next⟩
       · cases next
     · simp at h
   | kill =>
@@ -1105,21 +1090,18 @@ theorem Size.heir_sized {roster : List Peer} {id : Nat} {size p : Nat × Nat}
 
 /-- **Every size an event owes the pty is a writer's, real and clamped**: it is the size, clamped,
 with no zero in it, of an attach or a resize the event's message is, or of the record of the
-connection whose input or keys it is, from a connection the session holds a record of; or, as a
-connection leaves, closed or for bytes its framer cannot read, the size of the record of another
-connection that sizes the session; and no other event owes the pty a size. -/
-theorem Size.owed_sized (modes : Terminal.Vt.Modes) (client? : Nat → Option Peer)
-    (roster : List Peer) (size p : Nat × Nat) (ev : Event)
-    (h : p ∈ Size.owed modes client? roster size ev) :
+connection whose person typed, as the message says, from a connection the session holds a record
+of; or, as a connection leaves, closed or for bytes its framer cannot read, the size of the record
+of another connection that sizes the session; and no other event owes the pty a size. -/
+theorem Size.owed_sized (client? : Nat → Option Peer) (roster : List Peer) (size p : Nat × Nat)
+    (ev : Event) (h : p ∈ Size.owed client? roster size ev) :
     (∃ id c,
         client? id = some c ∧
           ∃ m,
             ev = .msg id m ∧
               ∃ width height,
                 ((∃ mode, m = .attach mode width height) ∨
-                    m = .resize width height ∨
-                    ((∃ bytes, m = .input bytes) ∨ ∃ keys, m = .keys keys) ∧
-                      width = c.cols ∧ height = c.rows) ∧
+                    m = .resize width height ∨ m = .typed ∧ width = c.cols ∧ height = c.rows) ∧
                   width ≠ 0 ∧
                   height ≠ 0 ∧
                   p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat)) ∨
@@ -1136,7 +1118,7 @@ theorem Size.owed_sized (modes : Terminal.Vt.Modes) (client? : Nat → Option Pe
     | none => simp [Size.owed, hc] at h
     | some c =>
       simp only [Size.owed, hc, Size.asks] at h
-      cases asked : Size.ask modes roster c false size m with
+      cases asked : Size.ask roster c false size m with
       | none => simp [asked] at h
       | some r =>
         obtain ⟨next, c', fresh'⟩ := r
@@ -1157,10 +1139,10 @@ variable {V S W T Plan : Type} [DecidableEq Plan]
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
   {client? : S → Nat → Option Peer} {roster : S → List Peer} {terminal : S → T}
-  {size : S → Nat × Nat} {modes : S → Terminal.Vt.Modes} {wake : S → Option Nat} {live : V → Prop}
+  {size : S → Nat × Nat} {wake : S → Option Nat} {live : V → Prop}
 
 /-- What a machine that keeps that authority does at a state it reaches. -/
-theorem at_state (h : WritersOnly boot load step client? roster terminal size modes wake live)
+theorem at_state (h : WritersOnly boot load step client? roster terminal size wake live)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) (id : Nat) (m : Wire.Msg) :
     (!Rights.inert (client? s id) ||
@@ -1173,10 +1155,9 @@ theorem at_state (h : WritersOnly boot load step client? roster terminal size mo
       (client? (step s ev).1 id).map Rights.of = Rights.after (client? s) ev id ∧
       ((roster (step s ev).1).map (·.id)).isSublist ((roster s).map (·.id) ++ ev.joins) = true ∧
       (step s ev).2.filterMap Effect.ptySize =
-        (bif Trace.unended pre then Size.owed (modes s) (client? s) (roster s) (size s) ev
-        else []) ∧
+        (bif Trace.unended pre then Size.owed (client? s) (roster s) (size s) ev else []) ∧
       (!Trace.unended pre ||
-          Size.records (modes s) (client? s) (roster s) (size s) (roster (step s ev).1) ev) =
+          Size.records (client? s) (roster s) (size s) (roster (step s ev).1) ev) =
         true ∧
       ((Rights.inert (client? s id) || Unknown.is m) = true →
         terminal (step s (.msg id m)).1 = terminal s) ∧
@@ -1196,12 +1177,11 @@ theorem at_state (h : WritersOnly boot load step client? roster terminal size mo
 
 /-- The size a machine that keeps that authority leaves its terminal at a state it reaches, from
 an origin whose terminal a live session can hold. -/
-theorem sized_at (h : WritersOnly boot load step client? roster terminal size modes wake live)
+theorem sized_at (h : WritersOnly boot load step client? roster terminal size wake live)
     {o : Origin V} (holds : o.holds live) {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) (ev : Event) :
     size (step s ev).1 =
-      bif Trace.unended pre then Size.after (modes s) (client? s) (roster s) (size s) ev
-      else size s := by
+      bif Trace.unended pre then Size.after (client? s) (roster s) (size s) ev else size s := by
   have sized := (h o pre ev 0 .info).2.1 holds
   simp only [reached, Option.all_some] at sized
   exact beq_iff_eq.mp sized
@@ -1210,8 +1190,8 @@ theorem sized_at (h : WritersOnly boot load step client? roster terminal size mo
 leave the terminal as it was, and the session's fields, observed through `fieldList`, of a machine
 whose events keep them at every state it reaches, as `fields_from_owners` says; and they ask only
 messages to the watcher, its close and saves. -/
-theorem readonly (h : WritersOnly boot load step client? roster terminal size modes wake live)
-    {F : Type} (fieldList : S → F)
+theorem readonly (h : WritersOnly boot load step client? roster terminal size wake live) {F : Type}
+    (fieldList : S → F)
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
@@ -1246,7 +1226,7 @@ theorem readonly (h : WritersOnly boot load step client? roster terminal size mo
 
 /-- **An attach takes the mode it asks for, at every state the machine reaches**: an attach from a
 connection not yet attached attaches it with the mode it asks for, whatever its size. -/
-theorem attach_mode (h : WritersOnly boot load step client? roster terminal size modes wake live)
+theorem attach_mode (h : WritersOnly boot load step client? roster terminal size wake live)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (id : Nat) {c : Peer} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
     (fresh : c.attached = false) :
@@ -1268,7 +1248,7 @@ theorem attach_mode (h : WritersOnly boot load step client? roster terminal size
 
 /-- **A resize keeps its sender's mode, at every state the machine reaches**, whatever the
 size. -/
-theorem resize_mode (h : WritersOnly boot load step client? roster terminal size modes wake live)
+theorem resize_mode (h : WritersOnly boot load step client? roster terminal size wake live)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (id : Nat) {c : Peer} {cols rows : UInt32} (hc : client? s id = some c) :
     (client? (step s (.msg id (.resize cols rows))).1 id).map (·.mode) = some c.mode := by
@@ -1279,17 +1259,17 @@ theorem resize_mode (h : WritersOnly boot load step client? roster terminal size
 
 /-- **`step_resizes_sized`, at every state the machine reaches**: every pty resize has positive
 dimensions, and is a size with no zero in it, clamped, that the event asked for owes the pty: an
-attach's or a resize's that the event's message is, or the record's of the connection whose input
-or keys it is, from a connection the state holds a record of, or, as a connection leaves, the
-record's of another connection that sizes the session; once an event ended the session, none is
-asked. -/
-theorem resizes_sized (h : WritersOnly boot load step client? roster terminal size modes wake live)
+attach's or a resize's that the event's message is, or the record's of the connection whose person
+typed, as the message says, from a connection the state holds a record of, or, as a connection
+leaves, the record's of another connection that sizes the session; once an event ended the
+session, none is asked. -/
+theorem resizes_sized (h : WritersOnly boot load step client? roster terminal size wake live)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) (cols rows : UInt32) (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     0 < cols ∧
       0 < rows ∧
       Trace.unended pre = true ∧
-      (cols.toNat, rows.toNat) ∈ Size.owed (modes s) (client? s) (roster s) (size s) ev := by
+      (cols.toNat, rows.toNat) ∈ Size.owed (client? s) (roster s) (size s) ev := by
   obtain ⟨-, -, -, -, owed, -, -, -⟩ := h.at_state reached ev 0 .info
   have mem : (cols.toNat, rows.toNat) ∈ (step s ev).2.filterMap Effect.ptySize :=
     List.mem_filterMap.mpr ⟨_, resized, rfl⟩
@@ -1305,7 +1285,7 @@ theorem resizes_sized (h : WritersOnly boot load step client? roster terminal si
     simp only [Terminal.Vt.clampDim]
     omega
   have dims : 0 < cols.toNat ∧ 0 < rows.toNat := by
-    rcases Size.owed_sized (modes s) (client? s) (roster s) (size s) _ _ mem with
+    rcases Size.owed_sized (client? s) (roster s) (size s) _ _ mem with
       ⟨_, _, _, _, _, width, height, _, w0, h0, eq⟩ | ⟨_, _, c, _, _, sizes, eq⟩
     · simp only [Prod.mk.injEq] at eq
       exact ⟨positive w0 eq.1, positive h0 eq.2⟩
@@ -1322,9 +1302,8 @@ theorem resizes_sized (h : WritersOnly boot load step client? roster terminal si
 a message, from a connection the state holds a record of, asks exactly its refusal, and leaves the
 terminal as it was, and the session's fields, observed through `fieldList`, of a machine whose
 events keep them at every state it reaches, as `fields_from_owners` says. -/
-theorem unknown_refused
-    (h : WritersOnly boot load step client? roster terminal size modes wake live) {F : Type}
-    (fieldList : S → F)
+theorem unknown_refused (h : WritersOnly boot load step client? roster terminal size wake live)
+    {F : Type} (fieldList : S → F)
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
@@ -1339,24 +1318,6 @@ theorem unknown_refused
   exact ⟨refused, kept (by simp [Unknown.is]), fields o pre s reached _⟩
 
 end WritersOnly
-
-/-- **`input_unrecorded`'s statement from boot, of any machine that never records input**: two
-traces from a boot that differ only in the input their messages carry end in the same state but for
-the text of a paste held (`unheld`), with the same effects but for what they write the program. -/
-theorem InputUnrecorded.boot {V S W Plan : Type}
-    {boot : V → List (String × String) → List (String × String) → S}
-    {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-    {peers : S → List Peer} {unheld : S → S} (h : InputUnrecorded boot load step peers unheld)
-    (vt : V) (fields metadata : List (String × String)) (evs evs' : List Event)
-    (typed : Typed evs evs') :
-    unheld (trace step (boot vt fields metadata) evs).1 =
-        unheld (trace step (boot vt fields metadata) evs').1 ∧
-      (trace step (boot vt fields metadata) evs).2.map Effect.blind =
-        (trace step (boot vt fields metadata) evs').2.map Effect.blind := by
-  obtain ⟨states, effects⟩ := h.2.2 (.boot vt fields metadata) evs evs' typed
-  rw [reach_boot, reach_boot] at states
-  simp only [Origin.start, Option.map_some] at effects states
-  exact ⟨Option.some.inj states, Option.some.inj effects⟩
 
 /-- Induction from the end of a list: a property of the empty list that survives appending one
 element holds of every list. -/
@@ -1419,7 +1380,6 @@ theorem terminal_sources (h : ScreenIsOutput boot load step screen scanner feed 
   | checkpointSaved w => exact .inr ⟨(step s (.checkpointSaved w)).2.filterMap Effect.ptySize, e⟩
   | checkpointLate => exact .inr ⟨(step s .checkpointLate).2.filterMap Effect.ptySize, e⟩
   | notified d => exact .inr ⟨(step s (.notified d)).2.filterMap Effect.ptySize, e⟩
-  | dropped id bytes => exact .inr ⟨(step s (.dropped id bytes)).2.filterMap Effect.ptySize, e⟩
 
 end ScreenIsOutput
 
@@ -1447,89 +1407,24 @@ namespace HearsExactly
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
   {client? : S → Nat → Option Peer} {roster : S → List Peer} {screen : S → V}
-  {scanner : S → Terminal.Mediation.Scan} {modes : V → Terminal.Vt.Modes} {size : S → Nat × Nat}
+  {scanner : S → Terminal.Mediation.Scan} {modes : V → Terminal.Vt.Modes}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
-
-/-- At every state the machine reaches, an event writes the program what `Hears.owed` gives, and
-nothing once an event ended the session. -/
-theorem at_state (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (ev : Event) :
-    (step s ev).2.filterMap Effect.pty? =
-      bif Trace.unended pre then
-        Hears.owed mediate (modes (screen s))
-          (Size.after (modes (screen s)) (client? s) (roster s) (size s) ev) (client? s) (roster s)
-          (screen s, scanner s) ev
-      else [] := by
-  have k := (h o pre ev 0 [] []).1
-  rw [reached] at k
-  exact Option.some.inj k
 
 /-- At every state the machine reaches before its session ended, an event writes the program what
 `Hears.owed` gives. -/
-theorem at_unended
-    (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
+theorem at_unended (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) (ev : Event) :
     (step s ev).2.filterMap Effect.pty? =
-      Hears.owed mediate (modes (screen s))
-        (Size.after (modes (screen s)) (client? s) (roster s) (size s) ev) (client? s) (roster s)
-        (screen s, scanner s) ev := by
-  rw [at_state h reached, unended, Bool.cond_true]
-
-/-- At every state the machine reaches before its session ended, an input message asks nothing
-but the pty's resizes, first, then the restarts they owe, and writes to the program's terminal of
-its connection's input. -/
-theorem typed_only
-    (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (unended : Trace.unended pre = true) (id : Nat) (bytes : List UInt8) :
-    (((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
-        (·.types id) =
-      true := by
-  have k := (h o pre (.msg id (.input bytes)) id bytes []).2
-  rw [reached] at k
-  simp only [Option.all_some, Bool.and_eq_true, unended, Bool.not_true, Bool.false_or] at k
-  exact k.1.1.2.1
-
-/-- **Input is written exactly, as `program_hears_exactly` gives**: at every state the machine
-reaches before its session ended, an input message from a connection that can type and holds no
-text of a paste writes the program exactly that input, and asks nothing else but the pty's resizes,
-first, then the restarts they owe. -/
-theorem input_exact
-    (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (unended : Trace.unended pre = true) {id : Nat} {bytes : List UInt8} {c : Peer}
-    (hc : client? s id = some c) (typist : c.mode = .writable) (unheld : c.held = "") :
-    (step s (.msg id (.input bytes))).2.filterMap Effect.pty? = [bytes] ∧
-      (((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
-          (·.types id) =
-        true := by
-  refine ⟨?_, typed_only h reached unended id bytes⟩
-  rw [at_unended h reached unended]
-  simp [Hears.owed, hc, Hears.msgs, Rights.of, typist, unheld]
-
-/-- At every state the machine reaches before its session ended, a `keys` message asks nothing
-but the pty's resizes, first, then the restarts they owe, and writes to the program's terminal of
-its connection's input. -/
-theorem keys_typed_only
-    (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (unended : Trace.unended pre = true) (id : Nat) (keys : List Wire.Key) :
-    (((step s (.msg id (.keys keys))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
-        (·.types id) =
-      true := by
-  have k := (h o pre (.msg id (.keys keys)) id [] keys).2
-  rw [reached] at k
-  simp only [Option.all_some, Bool.and_eq_true, unended, Bool.not_true, Bool.false_or] at k
-  exact k.1.1.2.2
+      Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s) (screen s, scanner s)
+        ev := by
+  rw [(h o pre s reached).1 ev, unended, ite_eq_left rfl]
 
 /-- **An attach reports focus exactly, as `program_hears_exactly` gives**: at every state the
 machine reaches before its session ended, an attach writes the program the focus-in report, and
 nothing else, exactly when the program asked for focus reports, the connection was not attached
 and asks to write, and no other connection can type. -/
-theorem attach_focus
-    (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
+theorem attach_focus (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) {id : Nat} {c : Peer} {mode : Mode} {cols rows : UInt32}
     (hc : client? s id = some c) (bytes : List UInt8) :
@@ -1541,7 +1436,7 @@ theorem attach_focus
         ∀ other ∈ roster s,
           other.id ≠ id → (other.attached && other.mode == .writable) = false := by
   rw [at_unended h reached unended, ← Hears.others_eq_false]
-  simp only [Hears.owed, hc, Option.elim_some, Hears.msgs, Rights.of]
+  simp only [Hears.owed, hc, Option.elim_some, Hears.said, Rights.of]
   rcases Bool.eq_false_or_eq_true c.attached with attached | attached <;> cases mode <;>
     cases (modes (screen s)).focusEvents <;>
     cases Hears.others (roster s) id <;>
@@ -1587,10 +1482,10 @@ theorem Size.resized {Plan : Type} {size : Nat × Nat} {next : Option (Nat × Na
 
 /-- An attach of a connection not yet attached attaches its record, at a size the size rule
 gives or at none. -/
-theorem Size.ask_attach {modes : Terminal.Vt.Modes} {roster : List Peer} {c : Peer} {fresh : Bool}
-    {size : Nat × Nat} {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Peer}
-    {fresh' : Bool} (un : c.attached = false)
-    (h : Size.ask modes roster c fresh size (.attach mode w h') = some (next, c', fresh')) :
+theorem Size.ask_attach {roster : List Peer} {c : Peer} {fresh : Bool} {size : Nat × Nat}
+    {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Peer} {fresh' : Bool}
+    (un : c.attached = false)
+    (h : Size.ask roster c fresh size (.attach mode w h') = some (next, c', fresh')) :
     (next = none ∨ ∃ cols rows : UInt32, Size.next size cols rows = next) ∧ c'.attached = true := by
   simp only [Size.ask, un, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
   obtain ⟨hn, rfl, -⟩ := h
@@ -1710,8 +1605,7 @@ namespace ClientsSeeScreen
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
   {client? : S → Nat → Option Peer} {roster : S → List Peer} {screen : S → V}
-  {scanner : S → Terminal.Mediation.Scan} {modes : V → Terminal.Vt.Modes} {cols rows : V → Nat}
-  {resize : V → Nat → Nat → V}
+  {scanner : S → Terminal.Mediation.Scan} {cols rows : V → Nat} {resize : V → Nat → Nat → V}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
   {finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan} {start : V → Plan}
   {screenText historyText : V → List UInt8}
@@ -1724,8 +1618,8 @@ first. -/
 theorem attach_repaint {vfeed : V → List UInt8 → V}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (h :
-      ClientsSeeScreen boot load step client? roster screen scanner modes cols rows resize mediate
-        finish start screenText historyText)
+      ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
+        start screenText historyText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) {id : Nat} {c : Peer} {mode : Mode} {w h' : UInt32}
     (hc : client? s id = some c) (fresh : c.attached = false) :
@@ -1742,8 +1636,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
     simp [Repaint.first, hc, fresh]
   have led := leads first
   cases hask :
-    Size.ask (modes (screen s)) (roster s) c false (cols (screen s), rows (screen s))
-      (.attach mode w h') with
+    Size.ask (roster s) c false (cols (screen s), rows (screen s)) (.attach mode w h') with
   | none => simp [Size.ask, fresh] at hask
   | some a =>
     obtain ⟨next, c', fresh'⟩ := a
@@ -1819,12 +1712,12 @@ no cut between two within a UTF-8 character or an OSC that fits one (`Output.Fra
 one that attached while the scanner passed a string (`Peer.joined`) the same frames of the bytes
 the mediation releases from the scanner outside the string (`Output.outside`), and asks nothing
 else. -/
-theorem output_delivered {vfeed : V → List UInt8 → V} {size : S → Nat × Nat}
+theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Terminal.Vt.Modes}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
-    (hears : HearsExactly boot load step client? roster screen scanner modes size mediate)
+    (hears : HearsExactly boot load step client? roster screen scanner modes mediate)
     (h :
-      ClientsSeeScreen boot load step client? roster screen scanner modes cols rows resize mediate
-        finish start screenText historyText)
+      ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
+        start screenText historyText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) (chunk : List UInt8) :
     screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧
@@ -1843,11 +1736,7 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {size : S → Nat × N
   obtain ⟨-, -, only, sent, -, -⟩ := h o pre s reached (.ptyOut chunk) 0 .info chunk
   obtain ⟨frames, joined, delivered, whole, outside⟩ := sent _ _ rfl rfl
   have writes := HearsExactly.at_unended hears reached unended (.ptyOut chunk)
-  have leads : Effect.ptyLeads (step s (.ptyOut chunk)).2 = true := by
-    have k := (hears o pre (.ptyOut chunk) 0 chunk []).2
-    rw [reached] at k
-    simp only [Option.all_some, Bool.and_eq_true] at k
-    exact k.1.1.1
+  have leads := (hears o pre s reached).2 chunk
   refine
     ⟨(step s (.ptyOut chunk)).2.filter (·.pty?.isSome), frames, joined, ?_, ?_, ?_, whole, outside⟩
   · conv =>
@@ -1967,7 +1856,7 @@ theorem decodable_of_loaded
         store init vtFeed resize quiesce fit decodable shaped plain stashed pushes takes erases
         afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) : decodable c.vt :=
-  (h.2.2.2.2.2.2.2.2.2.2.2.1 b c loaded).1
+  (h.2.2.2.2.2.2.2.2.2.1 b c loaded).1
 
 /-- **A terminal a session can hold when the door admits what the store loads is one it can
 hold under the door itself**, of a machine whose formats read back. -/
@@ -1989,7 +1878,7 @@ theorem infoFields_wire
         store init vtFeed resize quiesce fit decodable shaped plain stashed pushes takes erases
         afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) :
-    ("wire", toString Wire.protocol) ∈ infoFields s := (h.2.2.2.2.2.1 o pre s reached).1
+    ("wire", toString Wire.protocol) ∈ infoFields s := (h.2.2.2.1 o pre s reached).1
 
 /-- **A handoff names its format**, at every state a machine whose formats read back reaches:
 this version reads the format it writes, a handoff it saves begins with that format's header,
@@ -2004,7 +1893,7 @@ theorem handoff_versioned
     Handoff.version ∈ Handoff.formats ∧
       (handoffSave s w).all (Handoff.headed Handoff.version) = true ∧
       (v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) :=
-  ⟨by decide, (h.2.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.2.2.2.1 v rest⟩
+  ⟨by decide, (h.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.2.1 v rest⟩
 
 /-- **A handoff loads the terminal of the checkpoint record it begins with**, but for the sequence
 or character its program had begun, of a machine whose formats read back: a handoff of a format this
@@ -2019,7 +1908,7 @@ theorem handoff_screen
     {v : Nat} (read : v ∈ Handoff.formats) {b rest : List UInt8} {r : S × W}
     (loaded : load (Handoff.header v ++ Handoff.count b.length ++ b ++ rest) = some r) :
     (store.load ⟨b.toArray⟩).map (·.vt) = some (quiesce (screen r.1)) ∧
-      (v < 16 → quiesce (screen r.1) = screen r.1) := h.2.2.2.2.2.2.2.2.2.1 v b rest r read loaded
+      (v < 16 → quiesce (screen r.1) = screen r.1) := h.2.2.2.2.2.2.2.1 v b rest r read loaded
 
 /-- **A checkpoint of a terminal the store keeps whose fit is one a session can hold reads back
 as that fit with its parser state forgotten**, where the door admits what the store
@@ -2033,7 +1922,7 @@ theorem loadBytes_saveBytes_fit
     (live :
       Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt)) :
     store.load (store.save c) = some { c with vt := quiesce (fit c.vt) } :=
-  (h.2.2.2.2.2.2.2.2.2.2.1 c).1 within (h.live_of_decoded live)
+  (h.2.2.2.2.2.2.2.2.1 c).1 within (h.live_of_decoded live)
 
 /-- **A checkpoint that loads saves and loads again exactly**, of a machine whose formats read
 back. -/
@@ -2043,7 +1932,7 @@ theorem loadBytes_resave
         store init vtFeed resize quiesce fit decodable shaped plain stashed pushes takes erases
         afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) :
-    store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.2.2.2.2.1 b c loaded).2
+    store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.2.2.1 b c loaded).2
 
 /-- **A record an older linger wrote reads as it meant then**, of a machine whose formats read
 back: of an undated checkpoint whose terminal counts no changes, a record of format 3 to 11, its
@@ -2062,7 +1951,7 @@ theorem older_record
     store.load old =
       (store.load (store.save c)).map fun d =>
         { d with fields := Checkpoint.labelsOf v d.fields } :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v c old older undated unpushed untaken unerased format
+  h.2.2.2.2.2.2.2.2.2.2.2.1 v c old older undated unpushed untaken unerased format
 
 /-- **A record an older linger wrote of an undated checkpoint the store keeps, whose fit is one a
 session can hold and whose terminal counts no changes, reads as that fit with its parser state
@@ -2098,7 +1987,7 @@ theorem older_uncounted
     {v : Nat} (known : v ∈ Checkpoint.formats) (older : v < 12) (rest : List UInt8)
     {c : Checkpoint.Ckpt V} (loaded : store.load ⟨(Checkpoint.header v ++ rest).toArray⟩ = some c) :
     pushes c.vt = 0 ∧ takes c.vt = 0 ∧ erases c.vt = 0 :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v known older rest c loaded
+  h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v known older rest c loaded
 
 /-- **`record_reads_back`, which `formats_round_trip` states**: of a machine whose formats read
 back, a name's end record decodes back as the record it wrote. -/
@@ -2107,7 +1996,7 @@ theorem record_reads_back
       FormatsRoundTrip codec boot load step infoFields handoffSave handoffPack handoffUnpack screen
         store init vtFeed resize quiesce fit decodable shaped plain stashed pushes takes erases
         afterSave) :
-    Record.ReadsBack store.writeRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    Record.ReadsBack store.writeRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 end FormatsRoundTrip
 

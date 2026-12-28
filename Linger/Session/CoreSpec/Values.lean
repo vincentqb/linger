@@ -1,6 +1,5 @@
 module
 
-public import Input.CoreSpec
 public import Linger.Os.CoreSpec
 public import Os.CoreSpec
 public import Terminal.CoreSpec
@@ -492,11 +491,8 @@ mode the client asks for (`Msg.attach`, tag 18) and reads the attach of levels 1
 which carried only a size, as a message it does not know, so across a mismatch either side
 refuses the other's attach; level 4 also says when a signal stopped the daemon, which saved the
 session (`Msg.saved`, tag 19), where an older client would hear only that its connection was
-lost; level 5 also says, first in an `info` answer, how many bytes of the connection's input the
-daemon dropped, when it dropped any (`Msg.dropped`, tag 22), which an older client that sent input
-reads as a message it does not know, and a connection that never typed never hears; level 6 also
-carries a client's key events (`Msg.keys`, tag 23), which the daemon encodes under its terminal's
-modes as it writes them, and which an older daemon reads as a message it does not know; level 7
+lost; levels 5 and 6 also said how many typed bytes the daemon dropped (tag 22) and carried key
+events (tag 23), as long as what a person types went over this wire; level 7
 never cuts a client that falls behind: it drops the output it would owe past its cap, repaints the
 session's terminal as it then stands, and tells the client first how many rows entered the
 history meanwhile and how many of them the repaint holds (`Msg.missed`, tag 24), and it refuses a
@@ -510,8 +506,9 @@ reads as a message it does not know; level 10 also tells an attached client that
 it (`Msg.detached`, tag 27), where an older one hears only that its connection closed, as it does
 when its worker ends, after which a client comes back; level 11 also offers a client the line of the
 command that ran before a resume (`Msg.offer`, tag 28), which an older client reads as a message it
-does not know. A daemon that reports no level predates the field and drops an unknown message
-silently. An attach refuses a daemon of any earlier level, as one that reports none. -/
+does not know, and every session of it has a keyboard, on which all that is typed goes. A daemon
+that reports no level predates the field and drops an unknown message silently. An attach refuses a
+daemon of any earlier level, as one that reports none. -/
 @[expose]
 def protocol : Nat := 11
 
@@ -531,26 +528,13 @@ def infoCap : Nat := 1048576
 @[expose]
 def infoRefusal : List UInt8 := "info reply exceeds the byte limit".toUTF8.toList
 
-/-- The most bytes of a paste's text a daemon holds of a connection's pieces of it before it writes
-the paste, 1 MiB, as many as the longest line `serve` reads. -/
-@[expose]
-def pasteCap : Nat := 1048576
-
-/-- What a `keys` message carries of a client's events: an event, or a piece of the text of a paste
-longer than a frame carries, which the daemon holds until the paste's last piece. -/
-inductive Key where
-  /-- An event. -/
-  | event (e : Input.Event)
-  /-- A piece of a paste's text, before the rest of it. -/
-  | piece (text : String)
-  deriving Repr, DecidableEq, Inhabited
-
 /-- The message vocabulary. Payload-carrying constructors keep raw
 bytes; numeric fields are encoded LE at the payload layer. `unknown`
 makes the decoder total: a tag from a newer peer is data. -/
 inductive Msg where
-  /-- client → daemon: bytes for the pty (keystrokes, pastes). -/
-  | input (bytes : List UInt8)
+  /-- client → daemon: my person typed last. What they typed goes on the session's keyboard, which
+  the session's holder reads, and never here. -/
+  | typed
   /-- daemon → client: bytes from the pty (also used for history/restore). -/
   | output (bytes : List UInt8)
   /-- client → daemon: my terminal is now cols×rows, 0 in either for a terminal with no size. -/
@@ -591,15 +575,6 @@ inductive Msg where
   session over without ending it, as a command does when it hands the daemon over to its own
   binary. -/
   | upgrade (exe : List UInt8)
-  /-- daemon → client: how many bytes of this connection's input the daemon dropped since the
-  connection came, as many as `Peer.droppedCap` at most, the session's program having left them
-  no room (`Buf.Queue.offer`); first in an `info` answer, when it dropped any
-  (`Effect.dropsTold`). -/
-  | dropped (bytes : UInt32)
-  /-- client → daemon: key events for the pty, which the daemon encodes under the modes its terminal
-  holds (`Input.Event.bytes`) and writes in one write, and pieces of a paste's text, which it holds
-  until the paste's end and writes with it as one paste. -/
-  | keys (keys : List Key)
   /-- daemon → client: the repaint that follows shows the session's terminal as it stands, in place
   of the output the daemon dropped since the terminal the connection was shown, which it fell behind
   on or which followed a change of the terminal's size: since that terminal, `entered` rows entered
@@ -626,57 +601,24 @@ inductive Msg where
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
 
-/-- The bytes of a frame's payload a key event may take: 16, and a paste's text in UTF-8, and a
-mouse event's column and row, and its position in pixels when it has one, in decimal digits. -/
-@[expose]
-def weight : Input.Event → Nat
-  | .key _ _ => 16
-  | .paste text => 16 + text.utf8ByteSize
-  | .mouse e =>
-    16 + (Nat.toDigits 10 e.column).length + (Nat.toDigits 10 e.row).length +
-      e.pixels.elim 0 fun p => (Nat.toDigits 10 p.1).length + (Nat.toDigits 10 p.2).length
-
-/-- Whether a key is a piece of a paste's text. -/
-@[expose]
-def Key.isPiece : Key → Bool
-  | .piece _ => true
-  | .event _ => false
-
-/-- The bytes of a frame's payload a key of a `keys` message may take: its event's (`weight`), or
-16 and a piece's text in UTF-8. -/
-@[expose]
-def Key.weight : Key → Nat
-  | .event e => Wire.weight e
-  | .piece text => 16 + text.utf8ByteSize
-
-/-- The events keys mean, after the text `held` of a paste's pieces before them: a piece adds its
-text to the text held, a paste comes with the text held before its own, and any other event comes
-after the text held, as a paste of its own when any was held; text held at their end means nothing
-until its paste ends. -/
-@[expose]
-def Key.joinFrom : String → List Key → List Input.Event
-  | _, [] => []
-  | held, .piece text :: rest => Key.joinFrom (held ++ text) rest
-  | held, .event (.paste text) :: rest => .paste (held ++ text) :: Key.joinFrom "" rest
-  | held, .event e :: rest =>
-    (if held.isEmpty then [] else [Input.Event.paste held]) ++ e :: Key.joinFrom "" rest
-
-/-- A message the encoder may send: its bytes fit one frame's payload, the keys of a `keys` message
-weigh at most a payload (`Key.weight`), the counts of a `missed` message take at most a payload in
-decimal digits, and an `unknown` message carries a tag this version leaves unassigned, 3, the
-attach of levels 1 and 2, 11 to 13, the label requests of versions before the session record had
-fields of its own, 21, the description request of versions before a session's name said what it
-is, or one above 28, so that it cannot read back as a known one. -/
+/-- A message the encoder may send: its bytes fit one frame's payload, the counts of a `missed`
+message take at most a payload in decimal digits, and an `unknown` message carries what this version
+reads as no other: a tag it leaves unassigned, 3, the attach of levels 1 and 2, 11 to 13, the label
+requests of versions before the session record had fields of its own, 21, the description request of
+versions before a session's name said what it is, 22 and 23, what versions that typed on this wire
+said of it, or one above 28; or bytes typed on it, as those versions sent them, under the tag of
+`typed`, 0, which carries none. -/
 @[expose]
 def Msg.Fits : Msg → Prop
-  | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes | .offer bytes =>
+  | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes | .offer bytes =>
     bytes.length ≤ maxPayload
-  | .keys ks => (ks.map Key.weight).sum ≤ maxPayload
   | .missed entered kept =>
     (Nat.toDigits 10 entered).length + (Nat.toDigits 10 kept).length ≤ maxPayload
   | .unknown tag payload =>
     payload.length ≤ maxPayload ∧
-      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 29 ≤ tag.toNat)
+      (tag = 0 ∧ payload ≠ [] ∨
+        tag = 3 ∨
+        (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ (21 ≤ tag.toNat ∧ tag.toNat ≤ 23) ∨ 29 ≤ tag.toNat)
   | _ => True
 
 /-- A request that looks at the session: an attach, which shows its screen, or a capture of
@@ -685,21 +627,6 @@ it. -/
 def Msg.Looks : Msg → Prop
   | .attach _ _ _ | .screen => True
   | _ => False
-
-/-- A key with the event it carries left out, and a piece of a paste with its text left out but
-for its length in bytes. -/
-@[expose]
-def Key.blind : Key → Key
-  | .event _ => .event (.paste "")
-  | .piece text => .piece (String.ofList (List.replicate text.utf8ByteSize ' '))
-
-/-- A message with the bytes an `input` carries and what the keys of a `keys` carry left out
-(`Key.blind`). -/
-@[expose]
-def Msg.blind : Msg → Msg
-  | .input _ => .input []
-  | .keys ks => .keys (ks.map Key.blind)
-  | m => m
 
 /-- What a decoder reads from chunks fed one after another, starting in state `d`, as the
 runtime's read loop feeds one chunk each poll round: the state after the last chunk, and every
@@ -775,10 +702,9 @@ def shown : List Msg → List UInt8
 
 /-- **A codec**: how linger frames each message a client and its daemon exchange (`encode`) and
 reads messages back from the bytes a connection brings, with a decoder (`D`) that starts as one
-that read nothing (`start`), reads one chunk after another (`feed`) and may fail (`failed`), how
-the bytes a person types travel to a session's program (`inputFrames`), how the key events a
-client sends do (`keyFrames`), which protocol levels an attach admits (`admits`), and how the
-fields of a daemon's `info` answer read under this version's names (`named`). -/
+that read nothing (`start`), reads one chunk after another (`feed`) and may fail (`failed`), which
+protocol levels an attach admits (`admits`), and how the fields of a daemon's `info` answer read
+under this version's names (`named`). -/
 structure Codec where
   /-- The bytes of one message's frame. -/
   encode : Msg → List UInt8
@@ -792,10 +718,6 @@ structure Codec where
   /-- Read one chunk with a decoder: the decoder after it, and the messages the chunk completed,
   in order. -/
   feed : D → List UInt8 → D × List Msg
-  /-- The `input` messages that carry typed bytes to a session's program, in order. -/
-  inputFrames : List UInt8 → List Msg
-  /-- The `keys` messages that carry key events to a session's program, in order. -/
-  keyFrames : List Input.Event → List Msg
   /-- Whether an attach goes to a daemon whose `info` answer reports the protocol level `level`,
   `none` for an answer that reports no level. -/
   admits : Option Nat → Bool
@@ -819,17 +741,19 @@ def frame (tag : UInt8) (payload : List UInt8) : List UInt8 :=
         UInt8.ofNat (payload.length / 65536), UInt8.ofNat (payload.length / 16777216)] ++
     payload
 
-/-- **The frames of the requests a linger sends an older daemon**, as every linger that has them
-frames them: a request for the session's record (`info`, tag 6) and one to end it (`kill`, tag 5),
-each with no payload, as every linger since the first that spoke the wire, the daemons a takeover
-reaches among them; and a request to replace the daemon's image with the program at a path
-(`upgrade`, tag 20), whose payload is the path, as every linger since the first that handed a
-session over, at format 1; `none` for every other message. -/
+/-- **The frames of what a linger sends an older daemon**, as every linger that has them frames
+them: a request for the session's record (`info`, tag 6) and one to end it (`kill`, tag 5), each
+with no payload, as every linger since the first that spoke the wire, the daemons a takeover reaches
+among them; a request to replace the daemon's image with the program at a path (`upgrade`, tag 20),
+whose payload is the path, as every linger since the first that handed a session over, at format 1;
+and that a client's person typed last (`typed`, tag 0, with no payload), as every linger since the
+first whose sessions have a keyboard; `none` for every other message. -/
 @[expose]
 def frozen : Msg → Option (List UInt8)
   | .info => some (frame 6 [])
   | .kill => some (frame 5 [])
   | .upgrade exe => some (frame 20 exe)
+  | .typed => some (frame 0 [])
   | _ => none
 
 end Linger.Session.Wire

@@ -1166,7 +1166,7 @@ theorem one_request_rejects_deaf :
   have written :=
     congrFun
       (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) true) 3)
-      (.input [97])
+      (.resize 80 24)
   simp [App.Serve.RemoteClient.deaf, App.Serve.Remote.noted] at written
 
 theorem one_request_rejects_dropping :
@@ -1177,8 +1177,9 @@ theorem one_request_rejects_dropping :
     congrFun
       (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false)
         3)
-      (.input [97])
-  simp [App.Serve.RemoteClient.dropping, App.Serve.Remote.forwarded] at written
+      (.type [97])
+  simp [App.Serve.RemoteClient.dropping, App.Serve.Remote.forwarded, App.Serve.Remote.control,
+    App.Serve.Remote.notification] at written
 
 theorem one_request_rejects_staying :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1556,7 +1557,8 @@ theorem one_request_rejects_keys_unforwarded :
       (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false)
         3)
       (.keys [])
-  simp [App.Serve.RemoteClient.keysUnforwarded, App.Serve.Remote.forwarded] at written
+  simp [App.Serve.RemoteClient.keysUnforwarded, App.Serve.Remote.forwarded,
+    App.Serve.Remote.control, App.Serve.Remote.notification] at written
 
 theorem dead_links_found : App.Serve.DeadLinksFound App.Serve.impl App.Serve.remote Target.impl :=
   App.Serve.dead_links_found_holds
@@ -2042,7 +2044,7 @@ theorem serve_is_jsonrpc_rejects_types_always :
   unfold App.Serve.Negotiated at heard
   have asked := (App.Serve.typing_line (.integer 3) (.integer 2) "").1
   have typed :
-    .forward (.integer 2) none [.input []] ∈
+    .forward (.integer 2) none [.type []] ∈
       (App.Serve.typesAlways App.Serve.step
           ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
              watches := [(.integer 2, .stream true [] {})], queue := [.watch (.integer 2)] } :
@@ -2052,7 +2054,7 @@ theorem serve_is_jsonrpc_rejects_types_always :
     simp only [App.Serve.Keys.json, App.Serve.member?_tableOf]
     simp [List.lookup, ExactJSON.RPC.RequestId.value, ExactJSON.RPC.RequestId.of?,
       App.Serve.Base64.decode]
-  rcases heard.2.2.2.2.2.2.1 _ typed (.integer 2) none [.input []] rfl with ⟨_, _, held⟩ |
+  rcases heard.2.2.2.2.2.2.1 _ typed (.integer 2) none [.type []] rfl with ⟨_, _, held⟩ |
     ⟨_, _, _, _, _, held⟩
   · have read := congrArg (fun w => w.bind App.Serve.Watch.converses) held
     change some true = some false at read

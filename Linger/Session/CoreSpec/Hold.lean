@@ -639,25 +639,26 @@ def eventBytes (C : Wire.Codec) : Session.Event → List UInt8
   | .checkpointSaved wallS => framed 11 (Handoff.count wallS)
   | .checkpointLate => framed 12 []
   | .notified datagram => framed 13 datagram
-  | .dropped id bytes => framed 14 (Handoff.count id ++ Handoff.count bytes)
 
-/-- The messages a client of linger build 607 sends, one of each kind and each kind of key, as the
-events of the note of `Frozen.note1`. -/
+/-- The bytes of an event of a kind no session has any more: that a daemon dropped this many bytes
+of what a connection typed, while what a person types went over the wire. -/
+@[expose]
+def droppedBytes (id bytes : Nat) : List UInt8 :=
+  framed 14 (Handoff.count id ++ Handoff.count bytes)
+
+/-- The messages a client of linger build 607 sends, one of each kind, as the events of the note of
+`Frozen.note1`: the first and the last carried what its person typed, which no session reads on its
+wire any more, and which changed nothing else of a session. -/
 @[expose]
 def asked1 : List Session.Event :=
-  [.msg 9 (.input [0x6C, 0x73, 0x0D]), .msg 9 (.resize 132 43), .msg 9 (.attach .writable 80 24),
-    .msg 9 (.attach .readOnly 300 70000), .msg 9 .detachAll, .msg 9 .kill, .msg 9 .info,
-    .msg 9 .history, .msg 9 .wait, .msg 9 .screen,
+  [.msg 9 (.unknown 0 [0x6C, 0x73, 0x0D]), .msg 9 (.resize 132 43),
+    .msg 9 (.attach .writable 80 24), .msg 9 (.attach .readOnly 300 70000), .msg 9 .detachAll,
+    .msg 9 .kill, .msg 9 .info, .msg 9 .history, .msg 9 .wait, .msg 9 .screen,
     .msg 9 (.upgrade [0x2F, 0x62, 0x69, 0x6E, 0x2F, 0x6C]),
     .msg 9
-      (.keys
-        [.event (.key (.char 'é') { alt := true }), .event (.key .enter { shift := true }),
-          .event (.key .up { ctrl := true }), .piece "a\nb", .event (.paste "c"),
-          .event (.mouse { action := .press, button := .left, column := 300, row := 2 }),
-          .event
-            (.mouse
-              { action := .motion, button := .none, column := 0, row := 0,
-                pixels := some (5, 1000) })])]
+      (.unknown 23
+        [0, 0, 233, 1, 2, 0, 1, 1, 0, 5, 4, 3, 3, 97, 10, 98, 1, 1, 99, 2, 0, 0, 0, 172, 2, 2, 0, 2,
+          2, 3, 0, 0, 0, 1, 5, 232, 7])]
 
 /-! ## What the two owe the session -/
 
@@ -709,9 +710,9 @@ def TalkExact (T : Talk) (N : Notes) (C : Wire.Codec) (read : List UInt8 → Lis
 and notes (`N`) and the wire's codec (`C`): the command line a holder begins a worker with, each
 word either end says, the count a holder says on a line and each event of a note are, byte for byte,
 those of the talk's first version (`Told.bytes`, `Said.bytes`, `eventBytes`), which a holder speaks
-for as long as its program runs, whatever linger its workers and its clients become; and a note of
-the messages that build 607's clients send reads as those messages (`asked1`), whatever the wire has
-become since. -/
+for as long as its program runs, whatever linger its workers and its clients become; a note of the
+messages that build 607's clients send reads as those messages (`asked1`), whatever the wire has
+become since; and an event of the kind no session has any more (`droppedBytes`) reads as none. -/
 @[expose, reducible]
 def TalkFrozen (T : Talk) (N : Notes) (C : Wire.Codec) : Prop :=
   T.within none = [] ∧
@@ -722,7 +723,9 @@ def TalkFrozen (T : Talk) (N : Notes) (C : Wire.Codec) : Prop :=
     (∀ (word : Said), bytesOf T.say [word] = word.bytes) ∧
     (∀ (typed : Nat), (T.answer typed).data.toList = Handoff.count typed) ∧
     (∀ (events : List Session.Event), (N.note events).data.toList = events.flatMap (eventBytes C)) ∧
-    N.events Frozen.note1.toByteArray = some asked1
+    N.events Frozen.note1.toByteArray = some asked1 ∧
+    ∀ (id bytes : Nat) (rest : List UInt8),
+      N.events (droppedBytes id bytes ++ rest).toByteArray = N.events rest.toByteArray
 
 /-- **What an end of the talk does not know it refuses** (`talk_refuses`), of linger's words (`T`)
 and notes (`N`) and how a worker takes a session up (`W`): bytes that hold a word or an event of a

@@ -950,12 +950,14 @@ private def sigkillChecks : IO Unit := do
 this level as a message it does not know; `newer` answers `info` as the daemon of a newer linger
 would, at the wire level after this one's; `unleveled` answers `info` with no level, neither `wire`
 nor the `protocol` a linger from before `wire` names it, and drops the attach without a reply, as a
-daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon; and
+daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon;
 `ending` answers `info` as this linger's daemon does, then, at the attach, is gone, its socket
 removed and the attach's connection closed with nothing sent, as an ending daemon closes the
-connections it has not let attach. It ends once the client leaves: 0 when neither an attach nor
-input came, 3 when an attach did, 4 when input did and no attach, and 1 when no client came or the
-client never left. -/
+connections it has not let attach; and `ended` answers `info` as this linger's daemon does of a
+session whose program exited with 7, tells the attach so, as that daemon lets an attach in while it
+holds the name, and is gone. It ends once the client leaves: 0 when neither an attach nor a word of
+typing came, 3 when an attach did, 4 when the client said that its person typed, or bytes under that
+word's tag, and no attach, and 1 when no client came or the client never left. -/
 def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
@@ -969,6 +971,7 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
           | "level-2" => "wire\t2\n"
           | "newer" => s!"wire\t{Linger.Session.Wire.protocol + 1}\n"
           | "ending" => s!"wire\t{Linger.Session.Wire.protocol}\n"
+          | "ended" => s!"wire\t{Linger.Session.Wire.protocol}\nexit\t7\n"
           | _ => ""
       let send (m : Linger.Session.Wire.Msg) : IO Unit := do
         -- a client that refused may close before the last write
@@ -999,13 +1002,16 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
             if mode != "silent" then
               send (.infoReply fields.toUTF8.toList)
               send .done
-          | .input _ =>
+          | .typed | .unknown 0 _ =>
             typed := true
           | .attach _ _ _ =>
             attached := true
             if mode == "level-2" then
               send (.err "unknown message".toUTF8.toList)
-            if mode == "ending" then
+            if mode == "ended" then
+              send (.ended (.exited 7))
+              send (.exited 7)
+            if mode == "ending" || mode == "ended" then
               IO.FS.removeFile socketPath
               return 3
           | _ =>
@@ -1100,7 +1106,9 @@ writable attach and by a watcher alike, as linger's client words it of the sessi
 level as a message it does not know, and one from before the level was reported drops it without a
 reply, so an attach sent blind shows a bare refusal or waits for the detach key. Of a daemon that
 answers nothing, an attach says that it waits, and waits until it does or the person leaves it with
-^C, having sent no attach (`answers_true`). -/
+^C, having sent no attach (`answers_true`). An attach that types to a session with no keyboard whose
+daemon says that the session ended is not refused for the keyboard: the daemon lets it in, as it
+does any attach while it holds the name, and the attach says how the session ended. -/
 def olderDaemonChecks (e : Env) : IO Unit := do
   for (mode, said, options) in
     [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #[]),
@@ -1123,6 +1131,15 @@ def olderDaemonChecks (e : Env) : IO Unit := do
   expect (left.told && left.ended == some (.signaled 2) && left.served == some 0)
       s!"an attach to a daemon that answers nothing says that it waits, and waits until ^C ends it, \
         having sent no attach (told={left.told}, {repr left.ended}, daemon {left.served})"
+  let name := "older-ended"
+  let run ← olderRun e name "ended" #[]
+  expect
+      (hasText run.output s!"session '{name}' ended (status 7)" &&
+        !hasText run.output (Linger.App.Api.noKeyboard name) &&
+        run.served == some 3)
+      s!"an attach that types to a session with no keyboard whose daemon says that it ended is let \
+        in and says how the session ended, not that nothing can be typed there (exit {run.code}, \
+        daemon {run.served})"
 
 /-- What `olderSendChecks` types. -/
 private def olderTyped : String := "echo older\n"
@@ -1162,6 +1179,43 @@ private def olderSendChecks (e : Env) : IO Unit := do
   expect (left.told && left.ended == some (.signaled 2) && left.served == some 0)
       s!"a send to {name} says that it waits at a daemon that answers nothing, and, left with ^C, \
         has sent it nothing (told={left.told}, {repr left.ended}, daemon {left.served})"
+
+/-- An attach that types to a session with no keyboard, as one that an older linger began may have
+none, here one whose keyboard's file is gone, is refused as a send there is, saying that nothing can
+be typed there (`Api.noKeyboard`): what is typed goes on the keyboard alone, and never over the
+wire. The session goes on, and a read-only attach shows it. -/
+private def keylessChecks (e : Env) : IO Unit := do
+  let name := "keyless"
+  try
+    e.typeIn name #["echo KEYLESS-$((40+2))"]
+    let up ← e.awaitCapture name "KEYLESS-42"
+    IO.FS.removeFile s!"{e.dir}/{name}.keys"
+    let client ← e.spawn #["attach", name]
+    let (code, said) ←
+      try
+        -- refused, the client exits, so this reads to its end of file
+        let said ← drain client.fd hangMs
+        pure (← client.awaitExit s!"the attach of {name} to exit", said)
+      finally
+        client.bye (sendDetach := false)
+    let kept := (← e.info name "clients") == some "0"
+    let watcher ← e.spawn #["attach", "--read-only", name]
+    let (shown, left) ←
+      try
+        let shown ← watcher.awaitNeedle "KEYLESS-42"
+        watcher.detach
+        pure (shown, ← watcher.awaitExit s!"the watcher of {name} to exit")
+      finally
+        watcher.bye (sendDetach := false)
+    expect
+        (up && code == 1 && hasText said (Linger.App.Api.noKeyboard name) && kept && shown &&
+          left == 0)
+        s!"an attach that types to a session with no keyboard is refused, saying that nothing can \
+          be typed there, and a read-only attach shows the session (exit {code}, said \
+          {((String.fromUTF8? said).getD "").trimAscii.toString.quote}, {kept}, {shown}, watcher \
+          {left})"
+  finally
+    e.killAll #[name]
 
 /-- A session whose daemon closes the attach's connection before it lets the attach in, as an
 ending daemon closes the connections it has not let attach, is looked at again, by a writable attach
@@ -1652,21 +1706,15 @@ private def toldUnsent (name said : String) : Option Nat :=
       has line (Linger.App.client.unsentSays name n)
 
 /-- The process of the session `name` that takes what is typed at an attach, pinned, which the
-caller closes: its holder, at the session's `keyboard`, or, without one, its worker. A session has
-no keyboard once its file is gone, as one that an earlier linger's daemon holds has none. -/
-private def takerOf (e : Env) (name : String) (keyboard : Bool) : IO Os.Shell.Pin := do
-  unless keyboard do
-    IO.FS.removeFile s!"{e.dir}/{name}.keys"
+caller closes: its holder, at the session's keyboard. -/
+private def takerOf (e : Env) (name : String) : IO Os.Shell.Pin := do
   let some served ← e.served name | throw (IO.userError s!"no daemon answered for '{name}'")
-  match served.worker with
-  | none =>
-    return served.holder
-  | some worker =>
-    (if keyboard then worker else served.holder).close
-    return if keyboard then served.holder else worker
+  if let some worker := served.worker then
+    worker.close
+  return served.holder
 
 /-- Type `mark` at an attach of the session `name`, which then leaves: whether the session let it in
-and it left as asked. A session with no keyboard is typed at only so. -/
+and it left as asked. -/
 private def typesAndLeaves (e : Env) (name mark : String) : IO Bool := do
   let client ← e.spawn #["attach", name]
   try
@@ -1683,14 +1731,13 @@ private def pastedInto (path : String) : IO Nat := do
   return (← IO.FS.readBinFile path).data.foldl (fun n b => if b == 0x61 then n + 1 else n) 0
 
 /-- A paste, and a detach right after it, at an attach of a session that reads nothing of either,
-the process that takes what is typed stopped (`takerOf`), while the session's terminal is written
-to: once it runs again, the session's program reads every byte of the paste but those the attach
-said were not taken, as it says of those its connection has no room for. A worker reads them of a
-client that has left, a round's share at a time, and what the terminal shows meanwhile finds nobody
-to show it to. A marker typed at another attach (`typesAndLeaves`), once that client is gone and its
-paste read, ends what the program reads. -/
-private def leftPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : IO Unit := do
-  let name := if keyboard then "left-paste" else "left-frames"
+its holder, which takes what is typed, stopped (`takerOf`), while the session's terminal is written
+to: once the holder runs again, the session's program reads every byte of the paste but those the
+attach said were not taken, as it says of those its line has no room for. A marker typed at another
+attach (`typesAndLeaves`), once that client is gone and its paste read, ends what the program
+reads. -/
+private def leftPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "left-paste"
   let gotPath := s!"{e.dir}/{name}.got"
   let go := s!"{e.dir}/{name}.go"
   let wrote := s!"{e.dir}/{name}.wrote"
@@ -1699,7 +1746,7 @@ private def leftPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
   e.typeIn name
       #[s!"stty raw echo; (while [ ! -e {go} ]; do sleep 0.05; done; seq 1 5000; : > {wrote}) & \
           exec cat > {gotPath}"]
-  let held ← takerOf e name keyboard
+  let held ← takerOf e name
   let client ← e.spawn #["attach", name] cols rows
   -- more than either reads of a connection in a round, and less than one holds on Linux
   let paste := ByteArray.mk (Array.replicate 100000 0x61)
@@ -1718,15 +1765,9 @@ private def leftPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
           hangMs + Linger.Session.process.replyMs)
     let code ← client.awaitExit s!"the attach of {name} to exit"
     IO.FS.writeFile go ""
-    let writes := await s!"the program of {name} to write" (System.FilePath.pathExists wrote)
     -- a holder that runs reads what the program writes
-    let before ←
-      if keyboard then
-        pure true
-      else
-        writes
     let continued ← held.signal Os.Shell.sigcont
-    let written := before && (← writes)
+    let written ← await s!"the program of {name} to write" (System.FilePath.pathExists wrote)
     let gone ← e.awaitClients name 0
     let told := (toldUnsent name (String.fromUTF8! said)).getD 0
     let read ←
@@ -1743,28 +1784,27 @@ private def leftPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
           marked &&
           taken + told == paste.size)
         s!"a paste right before a detach reaches the program whole, but what the attach says did \
-          not go, {if keyboard then "typed at the keyboard" else "of a session with no keyboard"} \
-          (pasted {paste.size}, the program read {taken}, said {told}; exit {code})"
+          not go (pasted {paste.size}, the program read {taken}, said {told}; exit {code})"
   finally
     discard <| held.signal Os.Shell.sigcont
     client.bye (sendDetach := false)
     e.killAll #[name]
     held.close
 
-/-- A paste into an attach of a session that takes nothing, the process that takes what is typed
+/-- A paste into an attach of a session that takes nothing, its holder, which takes what is typed,
 stopped (`takerOf`), past what the attach holds (`Attach.holdCap`): the attach reads its terminal no
 further, so that the paste waits
-in the terminal, and once a signal ends it, it gives its daemon `replyMs` to take what it holds,
-reads what its terminal still holds, says how many bytes of both its daemon did not take
+in the terminal, and once a signal ends it, it gives its line `replyMs` to take what it holds,
+reads what its terminal still holds, says how many bytes of both the holder did not take
 (`Linger.App.client.unsentSays`) and answers as a signal's end answers, so that no byte typed for
 the session reaches the shell that ran the attach, which reads what its terminal holds once the
-attach is gone. What it says is exact: once the daemon runs again, the session's program, which
+attach is gone. What it says is exact: once the holder runs again, the session's program, which
 writes what it reads to a file, raw, has read every byte of the paste the attach's terminal took
-but those it said its daemon did not take. The shell writes what it found to a file of its own by
+but those it said the holder did not take. The shell writes what it found to a file of its own by
 rename, so a file that exists is complete; a marker typed at another attach (`typesAndLeaves`), once
 that one is gone and its paste read, ends what the program reads of it. -/
-private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : IO Unit := do
-  let name := if keyboard then "held-paste" else "held-frames"
+private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "held-paste"
   let gotPath := s!"{e.dir}/{name}.got"
   e.typeIn name #[s!"stty raw -echo && exec cat > {gotPath}"]
   let ttyPath := s!"{e.dir}/{name}.tty"
@@ -1777,7 +1817,7 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
        exec {e.bin} attach {name}' 2>{errPath}; rc=$?; \
        stty -icanon -echo min 0 time 10; left=$(head -c 67108864 | wc -c); \
        printf '%s %s\\n' \"$rc\" $left > {leftPath}.tmp && mv {leftPath}.tmp {leftPath}"
-  let held ← takerOf e name keyboard
+  let held ← takerOf e name
   let (pid, fd) ←
     launch (spawnPtyGuarded cols rows e.home "sh" #["-c", script] (env := some (← e.ptyEnvWith)))
   let pty : Verify.Harness.Client := { pid, fd }
@@ -1811,7 +1851,7 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
         pure ""
     let err ← readText errPath
     let told := toldUnsent name err
-    -- the daemon runs again and reads what the attach's connection took, to its end, and then the
+    -- the holder runs again and reads what the attach's line took, to its end, and then the
     -- marker, which the program reads after all of it
     let continued ← held.signal Os.Shell.sigcont
     let gone ← e.awaitClients name 0
@@ -1835,9 +1875,8 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
           marked &&
           some (took - taken) == told &&
           taken ≤ took)
-        s!"an attach {if keyboard then "whose session's holder" else "with no keyboard, whose worker"} \
-          takes nothing, holds a paste back past its hold, and a signal's \
-          end reads what its terminal holds and says exactly how much its daemon did not take, so \
+        s!"an attach whose session's holder takes nothing holds a paste back past its hold, and a \
+          signal's end reads what its terminal holds and says exactly how much was not taken, so \
           that the shell that ran it reads none and the program all the rest (took {took} of \
           {paste.size}, the program read {taken}, rc and left {left.quote}, said \
           {err.trimAscii.toString.quote})"
@@ -2655,12 +2694,12 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
 
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
 client's death, that input reaches no record, the alerts of another session's ask, the refusal of
-a daemon an older linger started, the look again at a daemon that closes the attach before it lets
-it in, an attach that can start no thread, and that a kill waits for the program it asks to end,
-which only a second one ends by force, and signals nothing a program leaves behind. The checks that
-wait out an alert's window, a program that saves its work, an older daemon's silence or a wait's
-patience, and the attach that can start no thread, run beside the rest, each on
-sessions of its own (`together`), once the secret checks, which read every file of the state
+a daemon an older linger started and of a session with no keyboard, the look again at a daemon that
+closes the attach before it lets it in, an attach that can start no thread, and that a kill waits
+for the program it asks to end, which only a second one ends by force, and signals nothing a program
+leaves behind. The checks that wait out an alert's window, a program that saves its work, an older
+daemon's silence or a wait's patience, and the attach that can start no thread, run beside the rest,
+each on sessions of its own (`together`), once the secret checks, which read every file of the state
 directory, have run: the alerts, which every ask of their directory bears on, the older daemons,
 which serve one connection, and the patience's attached client, which samples every daemon of its
 directory, each in a directory of its own (`Env.apart`). -/
@@ -2674,11 +2713,9 @@ def run : IO UInt32 :=
         [alertChecks (← e.apart "alerts"), olderDaemonChecks (← e.apart "older"),
           olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stoppedKillChecks e,
           savingKillChecks e, groupExitChecks e, groupWaitChecks e,
-          patienceChecks (← e.apart "patience") cols rows,
-          leftPasteChecks (← e.apart "left-paste") cols rows true,
-          leftPasteChecks (← e.apart "left-frames") cols rows false,
-          heldPasteChecks (← e.apart "held-paste") cols rows true,
-          heldPasteChecks (← e.apart "held-frames") cols rows false,
+          patienceChecks (← e.apart "patience") cols rows, keylessChecks (← e.apart "keyless"),
+          leftPasteChecks (← e.apart "left-paste") cols rows,
+          heldPasteChecks (← e.apart "held-paste") cols rows,
           threadlessChecks (← e.apart "threadless") cols rows,
           threadlessRemoteChecks (← e.apart "threadless-remote") cols rows, mainChecks e cols rows]
     e.killAll #["sb", "w2"]

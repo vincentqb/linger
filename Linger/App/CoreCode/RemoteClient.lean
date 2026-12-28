@@ -100,17 +100,17 @@ bytes and a longer one as overlong. -/
 private def Reader.feed (cap : Nat) (r : Reader) (bytes : ByteArray) : Reader × Array HostLine :=
   Reader.feedAt cap bytes r 0 0 #[]
 
-/-- Whether a control a bridge forwards carries keys, whose answer a host's `serve` before
-`Serve.Remote.keyCountBuild` gives whatever its session's daemon dropped
-(`Serve.Remote.keysUncounted`): a key or key events. -/
-def Remote.carriesKeys : Session.Wire.Msg → Bool
-  | .input _ | .keys _ => true
-  | _ => false
+/-- Whether what a control hands a host's session carries keys, whose answer a host's `serve`
+before `Serve.Remote.keyCountBuild` gives whatever its session's daemon dropped
+(`Serve.Remote.keysUncounted`): bytes to type or key events. -/
+def Remote.carriesKeys : Handed → Bool
+  | .type _ | .keys _ => true
+  | .size .. => false
 
 /-- What linger does as a remote host's client, the bundle `one_request`, `dead_links_found`,
 `older_hosts` and `subscriptions_exact` state: each field is the function of its name, which the
 pure code calls by that name and the `WorldCode` modules through the bundle, each writer of the
-lines linger writes a host's `serve` with ExactJSON's `Value.render`, and those of keys with
+lines linger writes a host's `serve` with ExactJSON's `Value.render`, and that of keys with
 `Remote.keys`, and a host's lines read up to `hostLineCap`, from a reader that holds nothing
 (`Reader.feed`). -/
 def remote : RemoteClient where
@@ -135,8 +135,8 @@ def remote : RemoteClient where
   handshake := Remote.handshake ExactJSON.Value.render
   request := Remote.request ExactJSON.Value.render
   lines := Remote.lines ExactJSON.Value.render
-  up := Remote.up ExactJSON.Value.render Remote.keys
-  noted := Remote.noted ExactJSON.Value.render Remote.keys
+  up := Remote.up ExactJSON.Value.render
+  noted := Remote.noted ExactJSON.Value.render
   forwarded := Remote.forwarded ExactJSON.Value.render Remote.keys
   leave := Remote.leave ExactJSON.Value.render
   tabling := Remote.tabling ExactJSON.Value.render

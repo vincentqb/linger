@@ -45,12 +45,12 @@ theorem shown_append (told more : List Msg) (goes : ∀ m ∈ told, m.ends = fal
   | nil => rfl
   | cons m told ih =>
     have ih := ih fun n member => goes n (.tail _ member)
-    have on : ¬m.ends = true := by simp [goes m (.head _)]
-    cases m with
-    | output bytes => exact (congrArg (bytes ++ ·) ih).trans (List.append_assoc ..).symm
-    | _ =>
-      exact
-        ((ite_eq_right on).trans ih).trans (congrArg (· ++ Wire.shown more) (ite_eq_right on).symm)
+    have goes := goes m (.head _)
+    cases m <;>
+      first
+      | exact (congrArg (_ ++ ·) ih).trans (List.append_assoc ..).symm
+      | exact ih
+      | exact Bool.noConfusion (goes : true = false)
 
 /-! ## A client keeps to its ledger -/
 
@@ -64,15 +64,15 @@ theorem tells_goes (l : Ledger) (e : Event) : ∀ m ∈ l.tells W see edge blank
   cases e with
   | heard
     bytes =>
-    have := List.all_eq_true.mp List.all_takeWhile m (List.mem_filter.mp member).1
+    have none := List.all_eq_true.mp List.all_takeWhile m (List.mem_filter.mp member).1
     cases m <;>
       first
       | rfl
-      | exact Bool.noConfusion this
+      | exact Bool.noConfusion (none : false = true)
   | parted =>
     simp only [Ledger.tells] at member
     split at member
-    · exact absurd member List.not_mem_nil
+    · exact nomatch member
     · exact List.mem_singleton.mp member ▸ rfl
   | _ => simp [Ledger.tells] at member
 
@@ -130,7 +130,7 @@ theorem types_eq {D : Type} (c : Client D P) (bytes : List UInt8) :
           typed := c.typed || !(if c.mode == .readOnly then [] else bytes).isEmpty
           waits :=
             if c.connection.isSome && !(if c.mode == .readOnly then [] else bytes).isEmpty then
-              queued c.waits (.input [])
+              queued c.waits .typed
             else c.waits },
         if (if c.mode == .readOnly then [] else bytes).isEmpty then []
         else [.type (if c.mode == .readOnly then [] else bytes)]) := by
@@ -260,7 +260,8 @@ theorem goes_on (nothing : ∀ p, see p [] = p) (pieces : ∀ p a b, see p (a ++
   intro mode cols rows events e
   have starts :
     Client.start blank mode cols rows = keeps W see blank mode { size := (cols, rows) } := by
-    simp [Client.start, keeps, show Wire.shown [] = [] from rfl, nothing]
+    have none : Wire.shown [] = [] := rfl
+    simp [Client.start, keeps, none, nothing]
   obtain ⟨after, goes⟩ :=
     after_keeps W see edge blank nothing pieces mode events { size := (cols, rows) } (by simp)
   simp only [Machine.after, starts, after]

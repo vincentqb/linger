@@ -56,8 +56,7 @@ theorem onMsg_no_record (s : State) (c : Peer) (m : Msg) (r : Record) :
     Effect.record r ∉ (onMsg s c m).2 := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
-      outputMsgs
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
     dsimp only
     repeat' split
   all_goals simp
@@ -121,7 +120,6 @@ theorem step_quiet_no_record (s : State) (ev : Event) (quiet : (ev.ends true).is
     cases h
   | observed o => simp [step]
   | notified d => simp [step]
-  | dropped i n => simp [step]
 
 /-- Once the session ended, an event that would end it asks only that the scanner's pending bytes
 reach the attached clients (`flushOnly`): the first ending stands. -/
@@ -190,7 +188,6 @@ theorem step_record_iff_unended (s : State) (ev : Event) (r : Record) (unended :
     cases h
   | observed o => simp [step, Event.ends]
   | notified d => simp [step, Event.ends]
-  | dropped i n => simp [step, Event.ends]
 
 /-- **An end record says how the session ended, and only an ending leaves one**: along a trace
 from boot whose events end nothing, the next event leaves the name an end record exactly when it
@@ -238,8 +235,7 @@ theorem conclude_no_final (s : State) (ending : Ending) (keep : Bool) :
 theorem onMsg_no_final (s : State) (c : Peer) (m : Msg) : Effect.finalScreen ∉ (onMsg s c m).2 := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
-      outputMsgs
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
     dsimp only
     repeat' split
   all_goals simp
@@ -323,7 +319,6 @@ theorem step_final_screen (s : State) (ev : Event) (unended : s.ended = none) :
     cases h
   | observed o => simp [step]
   | notified d => simp [step]
-  | dropped i n => simp [step]
 
 /-- An event that does not end the session saves no final screen, whether the session ended
 before or not. -/
@@ -359,7 +354,6 @@ theorem step_quiet_no_final (s : State) (ev : Event) (quiet : (ev.ends true).isN
     cases h
   | observed o => simp [step]
   | notified d => simp [step]
-  | dropped i n => simp [step]
 
 /-- Only a program's own end saves a final screen, whether the session ended before or not. -/
 theorem step_final_of (s : State) (ev : Event) (saved : Effect.finalScreen ∈ (step s ev).2) :
@@ -485,8 +479,7 @@ theorem onMsg_untold (s : State) (c : Peer) (m : Msg) (unended : s.ended = none)
   all_goals
     cases m
     all_goals
-      unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
-        outputMsgs
+      unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
       dsimp only
       repeat' split
     all_goals simp_all [setClient_ended, Outbox.sized]
@@ -545,7 +538,6 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     exact tells
   | observed o => simp [step]
   | notified d => simp [step]
-  | dropped i n => simp [step]
 
 /-- An ending tells each client attached or waiting how the session ended, and nobody else
 anything of it. -/
@@ -614,7 +606,6 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
   | checkpointSaved w =>
     simpa [Event.ends] using step_untold s (.checkpointSaved w) unended rfl id m tells
   | checkpointLate => simpa [Event.ends] using step_untold s .checkpointLate unended rfl id m tells
-  | dropped i n => simpa [Event.ends] using step_untold s (.dropped i n) unended rfl id m tells
 
 /-- Once the session ended, every event leaves how it ended as it was, since the first ending
 stands, and what the ending left kept as it was unless the event drops the save. -/
@@ -652,7 +643,6 @@ theorem step_ended_stays {s : State} {e : Ending × Bool} (he : s.ended = some e
   | checkpointLate => simp [step, showSaves, he]
   | observed o => simp [step, he]
   | notified d => simp [step, he]
-  | dropped i n => simp [step, show (s.countDrop i n).ended = s.ended from rfl, he]
 
 /-- An event that ends the session leaves it ended. -/
 theorem step_ends_ended (s : State) (ev : Event) (ends : (ev.ends true).isSome) :
@@ -738,26 +728,12 @@ theorem onMsg_heard (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some
         split
         · simp only [State.client?, resize_clients]; exact h1
         · exact h1
-  | input bytes =>
+  | typed =>
     unfold onMsg
     dsimp only
     split
+    · exact ⟨_, freshen_found hc rfl, heard⟩
     · exact ⟨c, hc, heard⟩
-    · split
-      · exact ⟨c, hc, heard⟩
-      · split
-        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl), heard⟩
-        · exact ⟨_, client?_setClient_of rfl hc, heard⟩
-  | keys ks =>
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, heard⟩
-    · split
-      · exact ⟨c, hc, heard⟩
-      · split
-        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl), heard⟩
-        · exact ⟨_, client?_setClient_of rfl hc, heard⟩
   | resize cols rows =>
     unfold onMsg
     dsimp only
@@ -960,16 +936,6 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
   | notified d => exact fun _ => heard
   | checkpointSaved w => exact fun _ => heard
   | checkpointLate => exact fun _ => heard
-  | dropped i n =>
-    intro _
-    show ((s.countDrop i n).client? id).any (fun c => c.attached || c.waiting) = true
-    rw [client?_countDrop]
-    cases hc : s.client? id with
-    | none => simp [hc] at heard
-    | some c =>
-      simp only [hc, Option.any_some] at heard
-      simp only [Option.map_some, Option.any_some]
-      split <;> exact heard
 
 /-- …and so do events none of which hangs it up or asks to close it. -/
 theorem trace_heard (s : State) (post : List Event) (id : Nat)
@@ -1301,7 +1267,7 @@ theorem onMsg_stops (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).2.any Effect.stops = true → m = .kill ∧ (c.mode == .readOnly) = false := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs
       outputMsgs
     dsimp only
     repeat' split
@@ -1314,7 +1280,7 @@ theorem onMsg_saves (s : State) (c : Peer) (m : Msg)
     m = .detachAll ∧ (c.mode == .readOnly) = false := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs
       outputMsgs at saves
     dsimp only at saves
     repeat' split at saves
@@ -1326,7 +1292,7 @@ theorem onMsg_undrops (s : State) (c : Peer) (m : Msg) (unended : s.ended = none
     (onMsg s c m).2.all (!·.drops) = true := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs
       outputMsgs
     dsimp only
     repeat' split
@@ -1341,7 +1307,7 @@ theorem onMsg_closes (s : State) (c : Peer) (m : Msg) (id : Nat)
         (c.mode == .readOnly) = false ∧ ∃ c' ∈ s.clients, c'.attached = true ∧ c'.id = id) := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs
       outputMsgs at closes
     dsimp only at closes
     repeat' split at closes
@@ -1358,26 +1324,12 @@ theorem onMsg_rights (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = som
   cases m with
   | attach mode cols rows => exact absurd rfl (other mode cols rows)
   | detachAll => exact absurd rfl kept
-  | input bytes =>
+  | typed =>
     unfold onMsg
     dsimp only
     split
+    · exact ⟨_, freshen_found hc rfl, rfl, rfl⟩
     · exact ⟨c, hc, rfl, rfl⟩
-    · split
-      · exact ⟨c, hc, rfl, rfl⟩
-      · split
-        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl), rfl, rfl⟩
-        · exact ⟨_, client?_setClient_of rfl hc, rfl, rfl⟩
-  | keys ks =>
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, rfl, rfl⟩
-    · split
-      · exact ⟨c, hc, rfl, rfl⟩
-      · split
-        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl), rfl, rfl⟩
-        · exact ⟨_, client?_setClient_of rfl hc, rfl, rfl⟩
   | resize cols rows =>
     unfold onMsg
     dsimp only
@@ -1670,14 +1622,13 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
     obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inr (.inr rfl)) e mem
     cases se
   | observed _
-  | notified _
-  | dropped _ _ => simp [step] at stops
+  | notified _ => simp [step] at stops
 
 /-- No message asks that the program hang up. -/
 theorem onMsg_no_hangUp (s : State) (c : Peer) (m : Msg) : Effect.hangUp ∉ (onMsg s c m).2 := by
   cases m
   all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs
       outputMsgs
     dsimp only
     repeat' split
@@ -1736,8 +1687,7 @@ theorem step_hangsUp_only (s : State) (ev : Event)
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (.inr (.inr rfl)) _ mem
     cases h
   | observed _
-  | notified _
-  | dropped _ _ => simp [step] at mem
+  | notified _ => simp [step] at mem
 
 /-- **Only a tick, a connection's leaving, a writer's `detachAll` and an ending save, and, before
 the session ended, only an ending drops the checkpoint**: a connection's other messages ask
@@ -1853,8 +1803,7 @@ theorem step_saves_only (s : State) (ev : Event) :
     rw [(told _ (.inr (.inr rfl))).1, (told _ (.inr (.inr rfl))).2]
     exact ⟨nofun, fun _ => nofun⟩
   | observed _
-  | notified _
-  | dropped _ _ => simp [step]
+  | notified _ => simp [step]
 
 /-- A connection's close asks at most a save, the report that the program lost focus and the pty's
 resize its leaving owes. -/
@@ -2041,8 +1990,8 @@ theorem onMsg_attach_ended (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
   rfl
 
 /-- An `info` answer tells its connection something: its record and `done`, or its refusal. -/
-theorem infoMsgs_sends (id : Nat) (bytes : List UInt8) (dropped : Nat) :
-    (infoMsgs id bytes dropped).any (Effect.sendsTo id) = true := by
+theorem infoMsgs_sends (id : Nat) (bytes : List UInt8) :
+    (infoMsgs id bytes).any (Effect.sendsTo id) = true := by
   unfold infoMsgs
   split <;> simp [Effect.sendsTo]
 
@@ -2063,16 +2012,19 @@ theorem onMsg_afterEnd (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome 
     unfold onMsg State.detachSaves
     dsimp only
     split <;> simp [he, Effect.afterEnd]
+  case typed =>
+    rw [onMsg_typed_idle s c (.inr (.inr ended))]
+    rfl
   all_goals
-    unfold onMsg infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg infoMsgs outputMsgs
     dsimp only
     try simp only [setClient_ended, he]
     repeat' split
   all_goals simp [Effect.afterEnd]
 
 /-- **Once the session ended, every event asks only what an ended session may ask**
-(`Effect.afterEnd`): nothing writes to, types into or resizes the program's terminal, and nothing
-saves, hangs up, ends, exits or replaces the daemon's image. -/
+(`Effect.afterEnd`): nothing writes to or resizes the program's terminal, and nothing saves, hangs
+up, ends, exits or replaces the daemon's image. -/
 theorem step_afterEnd (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     (step s ev).2.all Effect.afterEnd = true := by
   cases ev with
@@ -2121,7 +2073,6 @@ theorem step_afterEnd (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     simp [unended] at ended
   | observed o => rfl
   | notified d => rfl
-  | dropped i n => rfl
 
 /-- An event that ends a session ends it with its program's end or with a signal's, either of which
 tells something (`Ending.told`). -/
@@ -2206,13 +2157,13 @@ theorem ended_answers_holds {W : Type} (load : List UInt8 → Option (State × W
           | attach mode cols rows =>
             cases ha : c.attached
             · rw [onMsg_attach_ended s c mode cols rows ha _ he]
-              simp [Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isUpgrade, Wire.Msg.isAttach,
+              simp [Wire.Msg.asks, Wire.Msg.isResize, Wire.Msg.isUpgrade, Wire.Msg.isAttach,
                 Ending.told, Effect.sendsTo, Effect.replaysTo, Effect.sizes, Outbox.sized]
             · rw [onMsg_attach_already s c mode cols rows ha]
-              simp [Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isAttach, Effect.sendsTo]
+              simp [Wire.Msg.asks, Wire.Msg.isResize, Wire.Msg.isAttach, Effect.sendsTo]
           | _ =>
             cases ha : c.attached <;> cases hm : c.mode <;>
-              simp [onMsg, he, ha, hm, hc, Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isUpgrade,
+              simp [onMsg, he, ha, hm, hc, Wire.Msg.asks, Wire.Msg.isResize, Wire.Msg.isUpgrade,
                 Wire.Msg.isAttach, Event.kills, Kill.reached, Effect.sendsTo, Ending.told,
                 infoMsgs_sends]
 

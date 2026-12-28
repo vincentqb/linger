@@ -73,7 +73,6 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | observed o => rfl
   | checkpointFailed => rfl
   | notified d => rfl
-  | dropped i n => rfl
   | checkpointSaved w => rfl
   | checkpointLate => rfl
 
@@ -100,7 +99,7 @@ theorem onMsg_unseen (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.unsee
   cases m
   all_goals
     unfold onMsg freshen controlResize resizeOwned resize focusEffects
-    unfold infoMsgs Effect.dropsTold outputMsgs
+    unfold infoMsgs outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient, detachEvery]
@@ -136,7 +135,6 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | observed o => exact h
   | checkpointFailed => exact h
   | notified d => exact h
-  | dropped i n => exact h
   | checkpointSaved w => exact h
   | checkpointLate => exact h
 

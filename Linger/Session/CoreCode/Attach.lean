@@ -67,7 +67,7 @@ def says (c : Client D P) (message : Msg) : Client D P :=
 look. -/
 def types (c : Client D P) (bytes : List UInt8) : Client D P × List Effect :=
   if c.mode == .readOnly || bytes.isEmpty then (c, [])
-  else ({ c with typed := true }.says (.input []), [.type bytes])
+  else ({ c with typed := true }.says .typed, [.type bytes])
 
 /-- A client that tells its person these messages, which its terminal's parser sees. -/
 def tells (see : P → List UInt8 → P) (c : Client D P) (messages : List Msg) :

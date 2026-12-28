@@ -439,31 +439,6 @@ theorem fields_from_owners_rejects_detach_owns :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of (App.Cli.detachOwnsClients App.cli) Session.impl Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_detach_owns_parts
 
-private theorem fields_from_owners_rejects_kept_parts :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
-        Pty.Foreground reportedFg seenFg →
-          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
-            Pty.Echo reportedEcho setEcho →
-              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
-                Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (Session.keepsInput Session.step) State.fieldList Session.infoFields
-                    State.metadata State.owned State.seen State.terminal State.scanner State.peers
-                    State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
-  intro h
-  have raised :=
-    (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
-            (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.2.2.2
-          (.msg 0 (.input [0x0A]))).2.2.2.2.2.2.2.2.2
-      (fun _ h => by cases h)
-  revert raised
-  decide +kernel
-
-theorem fields_from_owners_rejects_kept :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.keepsInput Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
-  fields_from_owners_rejects_kept_parts
-
 private theorem fields_from_owners_rejects_listed_twice_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
@@ -1051,34 +1026,22 @@ theorem fields_from_owners_rejects_texts_scrubbed :
   fields_from_owners_rejects_texts_scrubbed_parts
 
 theorem writers_only :
-    WritersOnly.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init
-      Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable :=
+    WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)
-    (fun _ _ _ h => Handoff.load_unended h)
-    (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
-
-theorem writers_only_rejects_kept :
-    ¬WritersOnly.of (Session.Machine.keepsInput Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
-  intro h
-  have shown :=
-    congrArg (Option.map Vt.Vt.cursorPos)
-      (h (.boot (Vt.Vt.init 10 1) [] []) [] (.connected 0) 0 (.input [0x41])).2.2.1
-  revert shown
-  decide +kernel
+    (fun _ _ _ h => Handoff.load_unended h) fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2
 
 theorem writers_only_rejects_watched :
-    ¬WritersOnly.of (Session.Machine.watcherSizes Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.watcherSizes Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd (h (.boot (Vt.Vt.init 1 1) [] []) [] (.connected 0) 0 (.resize 5 5)).1
       (by decide +kernel)
 
 theorem writers_only_rejects_unsized :
-    ¬WritersOnly.of (Session.Machine.without Effect.resizes Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.without Effect.resizes Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd
@@ -1087,33 +1050,31 @@ theorem writers_only_rejects_unsized :
       (by decide +kernel)
 
 theorem writers_only_rejects_moded :
-    ¬WritersOnly.of (Session.Machine.watchesUnsized Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.watchesUnsized Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd
-      (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 0 0)]
-          (.connected 2) 1 (.input [0x41])).1
+      (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.msg 1 (.attach .writable 0 0)) 1 .info).1
       (by decide +kernel)
 
 theorem writers_only_rejects_silent :
-    ¬WritersOnly.of (Session.Machine.without Effect.refuses Session.impl) Vt.Vt.getModes
-        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.without Effect.refuses Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 (.unknown 200 [])).1
       (by decide +kernel)
 
 theorem writers_only_rejects_stopped_on_malformed :
-    ¬WritersOnly.of (Session.Machine.stopsOnMalformed Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.stopsOnMalformed Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact absurd (h (.boot (Vt.Vt.init 1 1) [] []) [] (.connected 0) 0 .info).1 (by decide +kernel)
 
 theorem writers_only_rejects_all_writable :
-    ¬WritersOnly.of (Session.Machine.writesAll Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.writesAll Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have all :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.msg 1 (.attach .readOnly 2 2)) 1 .info).1
@@ -1124,8 +1085,8 @@ theorem writers_only_rejects_all_writable :
   decide +kernel
 
 theorem writers_only_rejects_pty_only :
-    ¬WritersOnly.of (Session.Machine.resizesPtyOnly Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.resizesPtyOnly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have live :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize)
@@ -1137,8 +1098,8 @@ theorem writers_only_rejects_pty_only :
       (by decide +kernel)
 
 theorem writers_only_rejects_noted_unknown :
-    ¬WritersOnly.of (Session.Machine.notesUnknown Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.notesUnknown Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have shown :=
     congrArg (Option.map Vt.Vt.cursorPos)
@@ -1147,8 +1108,8 @@ theorem writers_only_rejects_noted_unknown :
   decide +kernel
 
 theorem writers_only_rejects_noted_close :
-    ¬WritersOnly.of (Session.Machine.notesClose Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.notesClose Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have shown :=
     congrArg (Option.map Vt.Vt.cursorPos)
@@ -1157,8 +1118,8 @@ theorem writers_only_rejects_noted_close :
   decide +kernel
 
 theorem writers_only_rejects_deaf_detach :
-    ¬WritersOnly.of (Session.Machine.detachDeaf Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.detachDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have answered :=
     ((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2.2.2 _ rfl
@@ -1167,8 +1128,8 @@ theorem writers_only_rejects_deaf_detach :
   decide +kernel
 
 theorem writers_only_rejects_tick_save :
-    ¬WritersOnly.of (Session.Machine.tickSaves Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.tickSaves Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have saved :=
     ((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 2 2)]
@@ -1178,8 +1139,8 @@ theorem writers_only_rejects_tick_save :
   decide +kernel
 
 theorem writers_only_rejects_deaf_upgrade :
-    ¬WritersOnly.of (Session.Machine.upgradeDeaf Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.upgradeDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   have asked :=
     ((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2.2.2 _ rfl
@@ -1188,20 +1149,20 @@ theorem writers_only_rejects_deaf_upgrade :
   decide +kernel
 
 theorem writers_only_rejects_typing_unsized :
-    ¬WritersOnly.of (Session.Machine.typingUnsized Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.typingUnsized Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd
       (h (.boot (Vt.Vt.init 1 1) [] [])
           [.connected 1, .msg 1 (.attach .writable 2 2), .connected 2,
             .msg 2 (.attach .writable 3 3)]
-          (.msg 1 (.input [0x41])) 1 .info).1
+          (.msg 1 .typed) 1 .info).1
       (by decide +kernel)
 
 theorem writers_only_rejects_owner_only :
-    ¬WritersOnly.of (Session.Machine.resizesOwnerOnly Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.resizesOwnerOnly Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd
@@ -1212,8 +1173,8 @@ theorem writers_only_rejects_owner_only :
       (by decide +kernel)
 
 theorem writers_only_rejects_size_kept :
-    ¬WritersOnly.of (Session.Machine.sizeKept Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.sizeKept Session.impl) Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd
@@ -1225,8 +1186,8 @@ theorem writers_only_rejects_size_kept :
 
 theorem writers_only_rejects_heir_first :
     ¬WritersOnly.of (Session.Machine.heirFirst Vt.Vt.colCount Vt.Vt.rowCount Session.impl)
-        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable := by
   intro h
   exact
     absurd
@@ -1237,79 +1198,11 @@ theorem writers_only_rejects_heir_first :
       (by decide +kernel)
 
 theorem writers_only_rejects_turned_away :
-    ¬WritersOnly.of (Session.Machine.turnsAway Session.impl) Vt.Vt.getModes Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+    ¬WritersOnly.of (Session.Machine.turnsAway Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
   intro h
   exact
     absurd (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 0] (.connected 1) 1 .info).1
       (by decide +kernel)
-
-theorem input_unrecorded : InputUnrecorded.of Session.impl :=
-  Session.input_unrecorded_holds Handoff.load
-
-private theorem input_unrecorded_rejects_kept_parts :
-    ¬((∀ s : State,
-          State.peers (State.unheld s) = (State.peers s).map Peer.unheld ∧
-            ((State.peers s).all (·.held.isEmpty) = true → State.unheld s = s)) ∧
-        (∀ s s' : State,
-            State.unheld s = State.unheld s' →
-              (State.peers s).map (·.held) = (State.peers s').map (·.held) → s = s') ∧
-        ∀ (o : Origin Vt.Vt) (evs evs' : List Event),
-          Typed evs evs' →
-            (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs).map
-                  State.unheld =
-                (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o
-                    evs').map
-                  State.unheld ∧
-              (o.start State.boot Handoff.load).map
-                  (fun s =>
-                    (Session.trace (Session.keepsInput Session.step) s evs).2.map Effect.blind) =
-                (o.start State.boot Handoff.load).map
-                  (fun s =>
-                    (Session.trace (Session.keepsInput Session.step) s evs').2.map
-                      Effect.blind)) := by
-  intro h
-  have fits : ∀ bytes : List UInt8, bytes.length ≤ 2 → (Wire.Msg.input bytes).Fits := by
-    intro bytes hb
-    simp only [Wire.Msg.Fits]
-    exact Nat.le_trans hb (by decide)
-  have typed :
-    Typed [.connected 0, .msg 0 (.input [0x41])] [.connected 0, .msg 0 (.input [0x41, 0x41])] :=
-    .same _ (.msg 0 _ _ (fits [0x41] (by decide)) (fits [0x41, 0x41] (by decide)) rfl
-      (fun _ _ _ => rfl) .nil)
-  have same := (h.2.2 (.boot (Vt.Vt.init 10 1) [] []) _ _ typed).1
-  simp only [Session.reach_boot, Option.map_some, Option.some.injEq] at same
-  have shown := congrArg (fun s => s.terminal.cursorPos) same
-  simp only [Session.State.terminal_unheld] at shown
-  rw [Session.keepsInput_terminal, Session.keepsInput_terminal] at shown
-  revert shown
-  decide +kernel
-
-theorem input_unrecorded_rejects_kept :
-    ¬InputUnrecorded.of (Session.Machine.keepsInput Session.impl) :=
-  input_unrecorded_rejects_kept_parts
-
-theorem input_unrecorded_rejects_echoed :
-    ¬InputUnrecorded.of (Session.Machine.echoesInput Session.impl) := by
-  intro h
-  have fits : ∀ bytes : List UInt8, bytes.length ≤ 2 → (Wire.Msg.input bytes).Fits := by
-    intro bytes hb
-    simp only [Wire.Msg.Fits]
-    exact Nat.le_trans hb (by decide)
-  have typed :
-    Typed [.connected 0, .msg 0 (.input [0x41])] [.connected 0, .msg 0 (.input [0x41, 0x41])] :=
-    .same _
-      (.msg 0 _ _ (fits [0x41] (by decide)) (fits [0x41, 0x41] (by decide)) rfl (fun _ _ _ => rfl)
-        .nil)
-  have sent :=
-    congrArg
-      (Option.map
-        (List.map fun e : Effect Replay.Plan =>
-          match e with
-          | .send _ (.output bytes) => some bytes
-          | _ => none))
-      (h.2.2 (.boot (Vt.Vt.init 1 1) [] []) _ _ typed).2
-  revert sent
-  decide +kernel
 
 end Linger

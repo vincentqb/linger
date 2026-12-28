@@ -544,9 +544,9 @@ response (§5) when `ExactJSON.RPC.response?` reads one, its error an error obje
 What linger writes a remote host's `serve`, each line a message of JSON-RPC's as `render` writes its
 value, linger's ExactJSON's canonical text (`ExactJSON.write`): a call's handshake and the call
 (`Remote.lines`), whose method and params ask the request at the host's session (`Remote.call`);
-an attach's conversation (`Remote.up`), a table's request and its keys and size (`Remote.tabling`,
-`Remote.noted`), a control forwarded to the host (`Remote.forwarded`), and its leaving
-(`Remote.leave`). -/
+an attach's conversation (`Remote.up`), a table's request and its size (`Remote.tabling`,
+`Remote.noted`), what a person's control hands the host, what they type among it
+(`Remote.forwarded`), and its leaving (`Remote.leave`). -/
 
 /-- A request, with this id, as the line linger writes a host's `serve` with `render`, its members
 by increasing key. -/
@@ -636,15 +636,14 @@ def Remote.control (render : Value → String) (fenced : Bool) (next : Nat) (met
   if fenced then Remote.notification render method params
   else Remote.request render next method params
 
-/-- What linger writes the host's `serve` with `render` of the keys and the size an attach client
-sends the attach or the table `id`, to a host that is `fenced` or not, `next` the id of the next
-request: the keys as `session/input`, with the params `keys` writes of them, and a size its
-terminal has as `session/resize` (`Remote.size`), each a control that awaits no answer
-(`Remote.control`); and nothing of any other message. -/
+/-- What linger writes the host's `serve` with `render` of a message an attach client sends the
+attach or the table `id` once it attached, to a host that is `fenced` or not, `next` the id of the
+next request: a size its terminal has as `session/resize` (`Remote.size`), a control that awaits no
+answer (`Remote.control`), and nothing of any other message; what its person types goes there as
+they type it (`Remote.forwarded`), and who typed last with it. -/
 @[expose]
-def Remote.noted (render : Value → String) (keys : Id → List UInt8 → Value) (id : Id)
-    (fenced : Bool) (next : Nat) : Session.Wire.Msg → List String
-  | .input bytes => [Remote.control render fenced next "session/input" (keys id bytes)]
+def Remote.noted (render : Value → String) (id : Id) (fenced : Bool) (next : Nat) :
+    Session.Wire.Msg → List String
   | .resize cols rows =>
     if cols == 0 || rows == 0 then []
     else [Remote.control render fenced next "session/resize" (Remote.size id cols rows)]
@@ -653,18 +652,17 @@ def Remote.noted (render : Value → String) (keys : Id → List UInt8 → Value
 /-- What linger writes the host's `serve` with `render` of a message an attach client sends the
 attach `id`, to a host that is `fenced` or not, `next` the id of the next request: `session/attach`
 of the session `name`, with its mode and its command, request 2, then, for a writable attach whose
-terminal has a size, that size; and the keys, with the params `keys` writes of them, and the size
-the client sends then (`Remote.noted`). -/
+terminal has a size, that size; and each size the client sends then (`Remote.noted`). -/
 @[expose]
-def Remote.up (render : Value → String) (keys : Id → List UInt8 → Value) (id : Id) (name : String)
-    (command : List String) (fenced : Bool) (next : Nat) : Session.Wire.Msg → List String
+def Remote.up (render : Value → String) (id : Id) (name : String) (command : List String)
+    (fenced : Bool) (next : Nat) : Session.Wire.Msg → List String
   | .attach mode cols rows =>
     let readOnly := mode == .readOnly
     let attached :=
       Remote.request render 2 "session/attach" (Remote.attaching name readOnly command)
     if readOnly then [attached]
-    else attached :: Remote.noted render keys id fenced next (.resize cols rows)
-  | message => Remote.noted render keys id fenced next message
+    else attached :: Remote.noted render id fenced next (.resize cols rows)
+  | message => Remote.noted render id fenced next message
 
 /-- What linger writes the host's `serve` with `render` when the attach `id`'s client leaves:
 `session/detach` of it, the session running on. -/
@@ -679,33 +677,31 @@ def Remote.tabling (render : Value → String) (name : String) (readOnly : Bool)
   Remote.request render 2 "session/table"
     (Tabling.json { name, readOnly? := if readOnly then some true else none })
 
-/-- What linger writes a host's `serve` with `render` of a message a control of `serve`'s attach or
-table `id` forwards to it (`Effect.forward`), `next` the id of the next request: its keys as
-`session/input`, with the params `keys` writes of them, its size as `session/resize`, as an
-attach's (`Remote.up`), and the events its keys mean as `session/keys` (`Session.Wire.Key.joinFrom`,
-`Stroke.of`), each a request with that id when the control awaits the host's answers (`asks`), and
-otherwise a notification, which the host answers nothing; nothing of any other message. -/
+/-- **What `serve` hands a session of a person's control** of an attach or a table
+(`Effect.forward`): bytes to type as they are, key events to type as the session's terminal, of its
+modes and size, writes them, or the terminal's new size. -/
+inductive Handed where
+  /-- Type these bytes. -/
+  | type (bytes : List UInt8)
+  /-- Type these key events, in order. -/
+  | keys (events : List Input.Event)
+  /-- The person's terminal is this size. -/
+  | size (cols rows : UInt32)
+  deriving DecidableEq, Repr
+
+/-- What linger writes a host's `serve` with `render` of what a person's control hands the attach or
+the table `id` there, `next` the id of the next request: bytes as `session/input`, with the params
+`keys` writes of them, key events as `session/keys` (`Stroke.of`) and a size as `session/resize`
+(`Remote.size`), each a request with that id when the control awaits the host's answer (`asks`), and
+otherwise a notification, which the host answers nothing (`Remote.control`). -/
 @[expose]
 def Remote.forwarded (render : Value → String) (keys : Id → List UInt8 → Value) (id : Id)
-    (asks : Bool) (next : Nat) : Session.Wire.Msg → Option String
-  | .input bytes =>
-    some
-      (if asks then Remote.request render next "session/input" (keys id bytes)
-      else Remote.notification render "session/input" (keys id bytes))
-  | .resize cols rows =>
-    some
-      (if asks then Remote.request render next "session/resize" (Remote.size id cols rows)
-      else Remote.notification render "session/resize" (Remote.size id cols rows))
-  | .keys ks =>
-    some
-      (if asks then
-        Remote.request render next "session/keys"
-          (Strokes.json
-            { events := (Session.Wire.Key.joinFrom "" ks).map Stroke.of, subscription := id })
-      else
-        Remote.notification render "session/keys"
-          (Strokes.json
-            { events := (Session.Wire.Key.joinFrom "" ks).map Stroke.of, subscription := id }))
-  | _ => none
+    (asks : Bool) (next : Nat) : Handed → String
+  | .type bytes => Remote.control render (!asks) next "session/input" (keys id bytes)
+  | .keys events =>
+    Remote.control render (!asks) next "session/keys"
+      (Strokes.json { events := events.map Stroke.of, subscription := id })
+  | .size cols rows =>
+    Remote.control render (!asks) next "session/resize" (Remote.size id cols rows)
 
 end Linger.App.Serve

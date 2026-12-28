@@ -21,17 +21,6 @@ namespace Codec
 @[expose]
 def silent (W : Codec) : Codec := { W with encode := fun _ => [] }
 
-/-- A wrong codec: `W`, which sends typed bytes as one `input` message however many there are,
-whose frame the decoder refuses past its cap. -/
-@[expose]
-def uncut (W : Codec) : Codec := { W with inputFrames := fun bytes => [.input bytes] }
-
-/-- A wrong codec: `W`, which sends key events as one `keys` message however many there are, whose
-frame the decoder refuses past its cap. -/
-@[expose]
-def keysUncut (W : Codec) : Codec :=
-  { W with keyFrames := fun events => [.keys (events.map .event)] }
-
 /-- A wrong codec: `W`, whose attach goes to a daemon of any protocol level. -/
 @[expose]
 def anyLevel (W : Codec) : Codec := { W with admits := fun _ => true }
@@ -180,15 +169,15 @@ def without {S E Plan : Type} (drop : Effect Plan → Bool) (step : S → E → 
 /-- A wrong transition: `step`, which also leaves the name an end record saying that its program
 ended in a way linger did not see, at every event, as a daemon that wrote its record whenever it
 looked would. The headlines that a session's end record is written exactly when it ends, and says
-how, and that the program hears exactly what it is owed are shown to reject it. -/
+how, and that a chunk of output asks its answers before anything else are shown to reject it. -/
 @[expose]
 def recordsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) := ((step s ev).1, .record (.ended .unknown) :: (step s ev).2)
 
 /-- A wrong transition: `step`, which also tells connection 0 that the program exited with status
 0, at every event, as a daemon that answered a wait before the end would. The headlines that a
-client hears how a session ended exactly when its end record is written, that clients see the
-screen and that the program hears exactly what it is owed are shown to reject it. -/
+client hears how a session ended exactly when its end record is written and that clients see the
+screen are shown to reject it. -/
 @[expose]
 def tellsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) := ((step s ev).1, (step s ev).2 ++ [.send 0 (.exited 0)])
@@ -309,17 +298,6 @@ def outputNotifies {S F : Type} (step : S → Event → S × List F) (s : S) : E
       (step s (.ptyOut chunk)).2 ++ (step (step s (.ptyOut chunk)).1 (.notified chunk)).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, after which the bytes an `input` message carries reach the
-terminal as the program's output does, as a checkpoint that appended the last input would keep
-them. The headlines that input is never recorded, that a connection that cannot write leaves the
-screen as it was and that a session's fields come from their owners are shown to reject it. -/
-@[expose]
-def keepsInput {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
-  | .msg id (.input bytes) =>
-    ((step (step s (.msg id (.input bytes))).1 (.ptyOut bytes)).1,
-      (step s (.msg id (.input bytes))).2)
-  | ev => step s ev
-
 /-- A wrong transition: `step`, which also resizes the pty at each resize message, whoever sent
 it, as a daemon that let a watcher size the session would. The headline that a connection that
 cannot write asks only effects addressed to it is shown to reject it. -/
@@ -396,27 +374,13 @@ def resizesPtyOnly {S F : Type} (step : S → Event → S × List F) (s : S) : E
   | .msg id (.resize cols rows) => (s, (step s (.msg id (.resize cols rows))).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, which asks the pty no size at an `input` or `keys` message, as a
-daemon whose typing gave no connection the session's size would. The headline that every event asks
-the pty exactly the sizes the size rule owes it is shown to reject it. -/
+/-- A wrong transition: `step`, which asks the pty no size when a connection says that its person
+typed last, as a daemon whose typing gave no connection the session's size would. The headline that
+every event asks the pty exactly the sizes the size rule owes it is shown to reject it. -/
 @[expose]
 def typingUnsized {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
-  | .msg id (.input bytes) =>
-    ((step s (.msg id (.input bytes))).1, (step s (.msg id (.input bytes))).2.filter (!·.resizes))
-  | .msg id (.keys keys) =>
-    ((step s (.msg id (.keys keys))).1, (step s (.msg id (.keys keys))).2.filter (!·.resizes))
-  | ev => step s ev
-
-/-- A wrong transition: `step`, which also sends a connection back as output the bytes its `input`
-message carries, as a daemon that echoed what a person typed would. The headline that input is
-never recorded is shown to reject it. -/
-@[expose]
-def echoesInput {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
-    Event → S × List (Effect Plan)
-  | .msg id (.input bytes) =>
-    ((step s (.msg id (.input bytes))).1,
-      (step s (.msg id (.input bytes))).2 ++ [.send id (.output bytes)])
+  | .msg id .typed => ((step s (.msg id .typed)).1, (step s (.msg id .typed)).2.filter (!·.resizes))
   | ev => step s ev
 
 /-- What a daemon that told a message it does not know on the screen would write there:
@@ -438,37 +402,24 @@ def mutesScreen {S F : Type} (step : S → Event → S × List F) (s : S) : Even
   | .ptyOut chunk => (s, (step s (.ptyOut chunk)).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, which writes the program the bytes of every input message,
-whoever sent it, as a daemon that skipped authority would. The headline that the program hears
-exactly its input, its focus reports and its answers is shown to reject it. -/
+/-- A wrong transition: `step`, which also writes the program the bytes of a message this version
+does not know, whoever sent it, as a daemon that still typed what older clients sent it to type
+would, so that what a person types has a second way to the program, through a process that may die.
+The headline that the session writes the program its focus reports and its answers, and nothing
+else, is shown to reject it. -/
 @[expose]
 def forwardsRaw {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
-  | .msg id (.input bytes) => ((step s (.msg id (.input bytes))).1, [.typePty id bytes])
+  | .msg id (.unknown tag bytes) =>
+    ((step s (.msg id (.unknown tag bytes))).1,
+      (step s (.msg id (.unknown tag bytes))).2 ++ [.writePty bytes])
   | ev => step s ev
 
-/-- A wrong transition: `step`, which writes the program the bytes of a `keys` message's events
-under the modes a terminal starts with, whatever modes its program set, as a client that encoded
-its keys without the terminal's modes would. The headline that the program hears exactly its
-input, its focus reports and its answers is shown to reject it. -/
+/-- Whether an effect writes the program a focus report. -/
 @[expose]
-def keysUnmoded {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
-    Event → S × List (Effect Plan)
-  | .msg id (.keys keys) =>
-    ((step s (.msg id (.keys keys))).1,
-      (step s (.msg id (.keys keys))).2.map fun
-        | .typePty i _ => .typePty i ((Wire.Key.joinFrom "" keys).flatMap (Input.Event.bytes {}))
-        | e => e)
-  | ev => step s ev
-
-/-- A wrong transition: `step`, which takes no note of a frame of input the daemon dropped, as a
-daemon that never counted what it dropped would. The headline that a connection's `info` tells how
-much of its input the daemon dropped is shown to reject it. -/
-@[expose]
-def dropBlind {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
-    Event → S × List (Effect Plan)
-  | .dropped .. => (s, [])
-  | ev => step s ev
+def Effect.focuses {Plan : Type} : Effect Plan → Bool
+  | .writePty bytes => bytes == focusIn || bytes == focusOut
+  | _ => false
 
 /-- A wrong transition: `step`, which answers a capture of the screen with nothing, though it still
 takes the capture as a look, as a daemon whose captures were always empty would. The headline that
@@ -480,9 +431,8 @@ def screenBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) 
   | ev => step s ev
 
 /-- A wrong transition: `step`, which keeps no frame of the record from its answer to an `info`,
-only the count of dropped input and `done`, as a daemon that answered every `info` with an empty
-record would. The headline that a connection's `info` carries the session's record is shown to
-reject it. -/
+only its `done`, as a daemon that answered every `info` with an empty record would. The headline
+that a connection's `info` carries the session's record is shown to reject it. -/
 @[expose]
 def infoBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
@@ -667,8 +617,8 @@ def Saves.datesAsks {Plan : Type} (v : Saves) (ev : Event) (effects : List (Effe
   else v.hear ev
 
 /-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
-as a daemon that never answered its program's queries would. The headline that the program hears
-exactly its input, its focus reports and its answers is shown to reject it. -/
+as a daemon that never answered its program's queries would. The headline that the session writes
+the program its focus reports and its answers is shown to reject it. -/
 @[expose]
 def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
@@ -677,9 +627,8 @@ def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan))
 
 /-- A wrong transition: `step`, which asks its writes to the program's terminal before every other
 effect, as a daemon that wrote to the program first would: an attach then tells the program it has
-focus, and typing reaches it, before the pty takes the size they give it. The headlines that
-clients see the screen and that the program hears exactly its input, its focus reports and its
-answers are shown to reject it. -/
+focus before the pty takes the size it gives it. The headline that clients see the screen is shown
+to reject it. -/
 @[expose]
 def writesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) :=
@@ -830,18 +779,18 @@ end Linger.Session
 
 namespace Linger.Session.Driver
 
-/-- What a reply says to a driver that never hears that a connection went away or that input was
-dropped: every transport effect delivered and every input kept. -/
+/-- What a reply says to a driver that never hears that a connection went away: every transport
+effect delivered. -/
 @[expose]
 def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
-  | .send .., _ | .replay .., _ | .close .., _ | .typePty .., _ => false
+  | .send .., _ | .replay .., _ | .close .., _ => false
   | .writePty .., same | .resizePty .., same | .restart .., same | .stopProgram, same | .hangUp,
     same | .checkpoint, same | .dropCheckpoint, same | .finalScreen, same | .dropFinalScreen, same |
     .record _, same | .exit, same | .upgrade .., same => same
 
-/-- A wrong driver: `D`, which never hears that a connection went away or that input was dropped
-(`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
-that hung up. The headline that the driver performs the model is shown to reject it. -/
+/-- A wrong driver: `D`, which never hears that a connection went away (`unheard`), as a daemon that
+ignored a failed write would: it keeps the record of a connection that hung up. The headline that
+the driver performs the model is shown to reject it. -/
 @[expose]
 def deaf (D : Driver) : Driver where
   run := fun step => fun execute r events =>
@@ -1274,13 +1223,6 @@ namespace Linger.Session
 
 namespace Framing
 
-/-- A wrong framing: `P`, whose release gives its events last first, a request ahead of the input
-that came before it, so that a fence would be answered before the frames it follows. The headline
-that the session hears a connection's messages as its bytes carry them is shown to reject it. -/
-@[expose]
-def reordered (P : Framing) : Framing :=
-  { P with release := fun f id => ((P.release f id).1, (P.release f id).2.reverse) }
-
 /-- A wrong framing: `P`, which starts again after each release, forgetting what it held after the
 request the release gave, as a daemon that steps one request a read and drops the rest would. The
 headline that the session hears a connection's messages as its bytes carry them is shown to reject
@@ -1323,10 +1265,10 @@ to reject it. -/
 def greedy (P : Framing) : Framing :=
   { P with fences := fun f id reads => P.fences f id [reads.flatten] }
 
-/-- A wrong framing: `P`, whose ending releases as a round's release does, the input it holds and
-the request after it, so that the session would step input after its program ended and answer the
-fence behind it, saying that the input was stepped. The headline that the session hears a
-connection's messages as its bytes carry them is shown to reject it. -/
+/-- A wrong framing: `P`, whose ending releases as a round's release does, whatever its connection
+asks first, so that the session would step a request it no longer takes after its program ended. The
+headline that the session hears a connection's messages as its bytes carry them is shown to reject
+it. -/
 @[expose]
 def hasty (P : Framing) : Framing :=
   { P with fences := fun f id reads => P.release (P.take f (reads.headD [])) id }
@@ -3729,74 +3671,19 @@ rejects it. -/
 def mutesScreen {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.mutesScreen M.step }
 
-/-- A wrong machine: `M`, which writes the program the bytes of every input message, whoever sent
-it (`Session.forwardsRaw`). The headline that the program hears exactly its input, its focus
-reports and its answers rejects it. -/
+/-- A wrong machine: `M`, which also writes the program the bytes of a message this version does not
+know (`Session.forwardsRaw`). The headline that the session writes the program its focus reports and
+its answers, and nothing else, rejects it. -/
 @[expose]
 def forwardsRaw {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forwardsRaw M.step }
 
-/-- A wrong machine: `M`, which writes the program a `keys` message's events under the modes a
-terminal starts with (`Session.keysUnmoded`). The headline that the program hears exactly its
-input, its focus reports and its answers rejects it. -/
-@[expose]
-def keysUnmoded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with step := Session.keysUnmoded M.step }
-
-/-- A wrong machine: `M`, whose terminal holds the modes `modes`, which writes the program a mouse
-event a `keys` message carries in its own cell, whether or not the terminal has that cell, as a
-daemon that kept no mouse event on the screen would. The headline that the program hears exactly
-its input, its focus reports and its answers rejects it. -/
-@[expose]
-def keysUnclamped {V Plan : Type} (modes : V → Terminal.Vt.Modes) (M : Machine V Plan) :
-    Machine V Plan :=
-  { M with
-    step := fun s ev =>
-      match ev with
-      | .msg id (.keys keys) =>
-        ((M.step s (.msg id (.keys keys))).1,
-          (M.step s (.msg id (.keys keys))).2.map fun
-            | .typePty i _ =>
-              .typePty i
-                (Hears.keys (Input.Event.bytes (keyModes (modes (M.screen s))))
-                  ((M.client? s id).elim "" (·.held)) keys)
-            | e => e)
-      | ev => M.step s ev }
-
-/-- A wrong machine: `M`, whose terminal holds the modes `modes`, which writes the program each
-piece of a paste a `keys` message carries as a paste of its own, as a daemon that held no paste's
-pieces until its end would. The headline that the program hears exactly its input, its focus
-reports and its answers rejects it. -/
-@[expose]
-def piecesUnheld {V Plan : Type} (modes : V → Terminal.Vt.Modes) (M : Machine V Plan) :
-    Machine V Plan :=
-  { M with
-    step := fun s ev =>
-      match ev with
-      | .msg id (.keys keys) =>
-        ((M.step s (.msg id (.keys keys))).1,
-          (M.step s (.msg id (.keys keys))).2.map fun
-            | .typePty i _ =>
-              .typePty i
-                (keys.flatMap fun
-                  | .piece text => Input.Event.bytes (keyModes (modes (M.screen s))) (.paste text)
-                  | .event e => Input.Event.bytes (keyModes (modes (M.screen s))) e)
-            | e => e)
-      | ev => M.step s ev }
-
 /-- A wrong machine: `M`, which drops what it writes the program at each chunk of output
-(`Session.unanswering`). The headline that the program hears exactly its input, its focus reports
-and its answers rejects it. -/
+(`Session.unanswering`). The headline that the session writes the program its focus reports and its
+answers rejects it. -/
 @[expose]
 def unanswering {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.unanswering M.step }
-
-/-- A wrong machine: `M`, which takes no note of a frame of input the daemon dropped
-(`Session.dropBlind`). The headline that a connection's `info` tells how much of its input the
-daemon dropped is shown to reject it. -/
-@[expose]
-def dropBlind {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with step := Session.dropBlind M.step }
 
 /-- A wrong machine: `M`, which answers a capture of the screen with nothing
 (`Session.screenBare`). The headline that clients see the screen rejects it. -/
@@ -3894,7 +3781,6 @@ def tickSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
           if s.2 && !(M.step s.1 ev).2.any Effect.saves then [.checkpoint] else [])
     | _ => (((M.step s.1 ev).1, s.2), (M.step s.1 ev).2)
   peers s := M.peers s.1
-  unheld s := (M.unheld s.1, s.2)
   snapshot s := M.snapshot s.1
   scan s := M.scan s.1
   status s := M.status s.1
@@ -3943,7 +3829,6 @@ def tellsSaves {V Plan : Type} (start : Saves) (hear : Saves → Event → List 
   load bytes := (M.load bytes).map fun loaded => ((loaded.1, M.saves loaded.1), loaded.2)
   step s ev := (((M.step s.1 ev).1, hear s.2 ev (M.step s.1 ev).2), (M.step s.1 ev).2)
   peers s := M.peers s.1
-  unheld s := (M.unheld s.1, s.2)
   snapshot s := M.snapshot s.1
   scan s := M.scan s.1
   status s := M.status s.1
@@ -4099,32 +3984,23 @@ it. -/
 def forgetsProgress {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forgetsProgress M.step }
 
-/-- A wrong machine: `M`, after which the bytes an `input` message carries reach the terminal as
-the program's output does (`Session.keepsInput`). The headlines that input is never recorded,
-that a connection that cannot write leaves the screen as it was and that a session's fields come
-from their owners reject it. -/
-@[expose]
-def keepsInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with step := Session.keepsInput M.step }
-
 /-- A wrong machine: `M`, which also leaves the name an end record saying that its program ended
 in a way linger did not see, at every event (`Session.recordsAlways`). The headlines that an
-ending is told as the protocol says and that the program hears exactly what it is owed reject
-it. -/
+ending is told as the protocol says and that a chunk of output asks its answers before anything else
+reject it. -/
 @[expose]
 def recordsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.recordsAlways M.step }
 
 /-- A wrong machine: `M`, which also tells connection 0 that the program exited with status 0, at
-every event (`Session.tellsAlways`). The headlines that an ending is told as the protocol says,
-that clients see the screen and that the program hears exactly what it is owed reject it. -/
+every event (`Session.tellsAlways`). The headlines that an ending is told as the protocol says and
+that clients see the screen reject it. -/
 @[expose]
 def tellsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.tellsAlways M.step }
 
 /-- A wrong machine: `M`, which asks its writes to the program's terminal before every other effect
-(`Session.writesFirst`). The headlines that clients see the screen and that the program hears
-exactly its input, its focus reports and its answers reject it. -/
+(`Session.writesFirst`). The headline that clients see the screen rejects it. -/
 @[expose]
 def writesFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.writesFirst M.step }
@@ -4328,9 +4204,10 @@ terminal the size the size rule gives it rejects it. -/
 def resizesPtyOnly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.resizesPtyOnly M.step }
 
-/-- A wrong machine: `M`, which asks the pty no size at an `input` or `keys` message
-(`Session.typingUnsized`), as a daemon whose typing gave no connection the session's size would.
-The headline that every event asks the pty exactly the sizes the size rule owes it rejects it. -/
+/-- A wrong machine: `M`, which asks the pty no size when a connection says that its person typed
+last (`Session.typingUnsized`), as a daemon whose typing gave no connection the session's size
+would. The headline that every event asks the pty exactly the sizes the size rule owes it rejects
+it. -/
 @[expose]
 def typingUnsized {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.typingUnsized M.step }
@@ -4391,12 +4268,6 @@ as it was rejects it. -/
 @[expose]
 def notesUnknown {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.notes (fun _ ev => ev.isUnknown) unknownNotice M.step }
-
-/-- A wrong machine: `M`, which also sends a connection back as output the bytes it typed
-(`Session.echoesInput`). The headline that input is never recorded rejects it. -/
-@[expose]
-def echoesInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with step := Session.echoesInput M.step }
 
 /-- A wrong machine: `M`, whose new image takes the old image's exec for its program's exit and
 resumes a session that ended (`Session.endsOnLoad`). The headline that an ending is told as the
@@ -4586,7 +4457,6 @@ def cleanBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
     | .tick _, false => (s, [])
     | ev, _ => (((M.step s.1 ev).1, true), (M.step s.1 ev).2)
   peers s := M.peers s.1
-  unheld s := (M.unheld s.1, s.2)
   snapshot s := M.snapshot s.1
   scan s := M.scan s.1
   status s := M.status s.1
@@ -4847,16 +4717,16 @@ def exitsAgain {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
       | .childExited _ => ((M.step s ev).1, (M.step s ev).2 ++ [.exit])
       | _ => M.step s ev }
 
-/-- A wrong machine: `M`, which types every key a connection sends into the program's terminal,
-whatever the session's state, so that one that never attached types, once the session ended, into a
-terminal no program reads, and hears nothing of the ending. The headline that an ended session
-answers every request and touches nothing rejects it. -/
+/-- A wrong machine: `M`, which answers `done` each time a connection says that its person typed
+last, whatever the session's state, so that the client of a session that ended, which reads the
+ending, reads an answer to nothing it asked. The headline that an ended session answers every
+request and touches nothing rejects it. -/
 @[expose]
-def typesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+def answersTyped {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := fun s ev =>
       match ev with
-      | .msg id (.input bytes) => ((M.step s ev).1, [.typePty id bytes])
+      | .msg id .typed => ((M.step s ev).1, (M.step s ev).2 ++ [.send id .done])
       | _ => M.step s ev }
 
 /-- A wrong machine: `M`, every attach of which also tells the program's terminal that it gained

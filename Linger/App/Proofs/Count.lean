@@ -179,10 +179,10 @@ theorem Counted.answer {ctx : Option (Option Id)} {m : Method} {s s' : State} {k
   ⟨Nat.le_refl 1, (fun _ sent => .inl ⟨key, List.mem_singleton.mp sent, held, gone⟩),
     List.nil_sublist _, .inl rfl⟩
 
-/-- A call that hands the session of an attach or a table messages, not in a batch, is counted. -/
+/-- A call that hands the session of an attach or a table anything, not in a batch, is counted. -/
 theorem Counted.forward {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id}
-    {asker : Option Id} {ms : List Session.Wire.Msg} (alone : ctx ≠ none) :
-    Counted ctx m s s' [.forward key asker ms] :=
+    {asker : Option Id} {handed : List Handed} (alone : ctx ≠ none) :
+    Counted ctx m s s' [.forward key asker handed] :=
   ⟨Nat.le_refl 1, (fun _ sent => .inr ⟨key, List.mem_singleton.mp sent, alone⟩), List.nil_sublist _,
     .inl rfl⟩
 
