@@ -3147,8 +3147,9 @@ def failedRounds (e : Env) : IO Unit := do
 A process of linger's that can start no thread, as under a limit of processes (RLIMIT_NPROC) below
 what the user runs, which Linux's `prlimit` sets on a running process, starts none and goes on: a
 command answers that linger failed (`cli.noThread`), and a daemon's loop makes the calls of a
-writer whose thread could not start itself, and tries again to start it. A host without `prlimit`,
-as macOS, measures no limit, and each check says SKIP (`expectMeasured`). -/
+writer whose thread could not start itself, but for the lines of its log, which wait for their
+thread, and an upgrade's probe, which it refuses (`Writers.without`), and tries again to start it. A
+host without `prlimit`, as macOS, measures no limit, and each check says SKIP (`expectMeasured`). -/
 
 /-- A command that can start no thread answers that linger failed, 125 (`cli.noThread`), saying
 why, and runs nothing: a `send` to a remote session, whose transport a talk on pipes runs, once the
@@ -3202,15 +3203,21 @@ private def threadlessCommand (e : Env) : IO Unit := do
 start, before the one its log tells (`restartProbe`). -/
 private def restartTries : Nat := 5
 
+/-- The line the restart probe's loop says in its log while the log's thread cannot start
+(`restartProbe`). -/
+private def heldLine : String := "linger: a line that waits for the log's thread"
+
 /-- The child of `threadRestart`, which `suites --restart-probe` runs. It says `ready` and waits
 for `limited`, once its parent has lowered its limit of processes below what the user runs, then
 starts a daemon's writers (`Writers.start`), none of which can start, and tries again to start them
 each time a try is due (`Writers.restart`), as a daemon's loop does at its poll's deadlines,
 `restartTries` times, and then once `failedLogMs` after the start, when its log tells the try; it
-hands a call before and after, which it then makes itself (`Writers.call`). It says `restore` and
-waits for `restored`, once its parent gave its limit back, tries again, which starts them, hands a
-call, which a writer's thread makes, and stops them (`Writers.stop`). The end of the first and of the
-last of these calls rings its loop's bell, which it then hears (`Writers.bell`). It writes what it found on
+hands a call before and after, which it then makes itself (`Writers.call`). Its loop then begins
+(`Writers.beginLoop`): it says a line in its log (`heldLine`), which waits for the log's thread, and
+asks for an upgrade's probe, which is refused (`Writers.unprobed`). It says `restore` and waits for
+`restored`, once its parent gave its limit back, tries again, which starts them, hands a call, which
+a writer's thread makes, and stops them (`Writers.stop`). The end of the first and of the last of
+these calls rings its loop's bell, which it then hears (`Writers.bell`). It writes what it found on
 standard output, a word and its values a line, and its log's lines on standard error, answering 0
 once it got so far, else 1. -/
 def restartProbe : IO UInt32 := do
@@ -3253,8 +3260,16 @@ def restartProbe : IO UInt32 := do
     next := later
   let some told ← Daemon.Writers.restart (began + Linger.Session.process.failedLogMs) | return 1
   let late ← IO.wait (← Daemon.Writers.call .refresh tid)
+  Daemon.Writers.beginLoop
+  Daemon.report heldLine
+  let held ← Daemon.Writers.logBusy
+  let refused :=
+    match ← IO.wait (← Daemon.Writers.probe "/bin/sh" #["-c", "exit 0"]) with
+    | .ok (.error why) => why == Daemon.Writers.unprobed
+    | _ => false
   line s!"waits {" ".intercalate (waits.map toString)}"
   line s!"told {told - began}"
+  line s!"held {held} unprobed {refused}"
   line "restore"
   unless (← stdin.getLine).trimAscii.toString == "restored" do
     return 1
@@ -3271,10 +3286,13 @@ def restartProbe : IO UInt32 := do
 /-- A daemon's writers that cannot start leave its loop to make their calls itself, and it tries
 again to start them as the session's process says (`Process.restartAfter`, `loop_off_disk`):
 `Failures.napMs` after the start, then twice the wait before, up to `Failures.napCapMs`. Its log
-tells the start's failure at once, then a try at most each `failedLogMs`, with how many failed
-since the line before (`Failures.tells`), and once the limit is back the next try starts them,
-which the log says, and they make the calls handed to them. A child of the suite's own
-(`restartProbe`) runs a daemon's writers, under a limit that `prlimit` sets and gives back. -/
+tells the start's failure at once, and what the daemon does without each thread
+(`Writers.without`), then a try at most each `failedLogMs`, with how many failed since the line
+before (`Failures.tells`), and once the limit is back the next try starts them, which the log says,
+and they make the calls handed to them. Two calls its loop never makes itself, which nothing
+bounds: a line of its log waits for the log's thread, which writes it once it starts, and an
+upgrade's probe is refused. A child of the suite's own (`restartProbe`) runs a daemon's writers,
+under a limit that `prlimit` sets and gives back. -/
 private def threadRestart (e : Env) : IO Unit := do
   let what :=
     "a daemon's writers that cannot start leave the loop their calls, and it tries again to start \
@@ -3331,11 +3349,19 @@ private def threadRestart (e : Env) : IO Unit := do
     let told := P.failedLogMs + P.restartAfter (some (waits.getLast?.getD 0))
     let writers := P.writers.length
     let refused := "no thread can start now"
-    let missing := s!"{refused}, so the daemon's loop makes its calls itself and tries again"
-    let started := logged.filter (·.endsWith missing)
+    -- what the log says of each writer's thread, and how many writers' lines end alike
+    let missing (w : Linger.Session.Loop.Writer) : String :=
+      s!"{refused}, so {Daemon.Writers.without w}"
+    let alike (w : Linger.Session.Loop.Writer) : Nat :=
+      (P.writers.filter fun v => Daemon.Writers.without v == Daemon.Writers.without w).length
+    let started := P.writers.all fun w => (logged.filter (·.endsWith (missing w))).length == alike w
+    let more := s!" ({restartTries + 1} failed since the line before)"
     let toldLines :=
-      logged.filter (·.endsWith s!"{missing} ({restartTries + 1} failed since the line before)")
+      P.writers.all fun w => (logged.filter (·.endsWith (missing w ++ more))).length == alike w
     let ran := logged.filter (·.endsWith s!" thread runs after {restartTries + 2} failed starts")
+    -- the line that waited for the log's thread, which wrote it before the lines of its start
+    let waited := logged.idxOf heldLine
+    let first := (logged.findIdx? (has · " thread runs after ")).getD logged.length
     expect
         (limits.isSome && asked && restored && rc == some 0 && lines.contains "began true" &&
           lines.contains s!"waits {" ".intercalate (waits.map toString)}" &&
@@ -3343,10 +3369,13 @@ private def threadRestart (e : Env) : IO Unit := do
           lines.contains "calls caller caller writer" &&
           lines.contains "rang true true" &&
           lines.contains "ran true stopped true" &&
-          started.length == writers &&
-          toldLines.length == writers &&
+          lines.contains "held true unprobed true" &&
+          started &&
+          toldLines &&
           ran.length == writers &&
-          (logged.filter (has · refused)).length == 2 * writers)
+          (logged.filter (has · refused)).length == 2 * writers &&
+          (logged.filter (· == heldLine)).length == 1 &&
+          waited < first)
         s!"{what} (rc {rc}, said {lines}, logged {logged})"
   finally
     reapOrKill child 1000

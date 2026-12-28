@@ -175,13 +175,21 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     worker is due, at once after one that ended, and, once two in a row failed, ending soon after
 #     their start or having said no round, as long after the last as a nap after a failed round
 #     (`Hold.Effect.run`, `Failures.soon`); when its worker is late, heldMs (1 s) after the holder
-#     began to leave the program's output unread (`Session.holder.patience`); the next try at a line
+#     began to leave the program's output unread (`Session.holder.patience`); while it awaits its
+#     worker and that worker's process runs, the end of its wait for it (`Session.holder.awaits`),
+#     stallMs (10 s) of the holder's own running, counted in rounds heldMs (1 s) apart at most, so
+#     that a host that froze or a holder that was stopped ends no worker, and twice as long after
+#     each worker it ended for getting nowhere, up to 160 s (`stallDoublings`), after which it ends
+#     that worker (`Holding.count`, `Holding.silenced`); the next try at a line
 #     it could not take from its keyboard, acceptRetryMs (1 s) after; the next try at its log's
 #     thread where that could not start, as below; and, on a host where it has no signal pipe, a
 #     look whether its program or a worker ended, once a second while the program's terminal is open
 #     and every reapWaitMs, 10 ms doubling up to a second, once it closed. After a round of its loop
 #     or of its worker's that failed, a nap of failedNapMs (100 ms), doubling while the rounds fail
-#     in a row up to failedNapCapMs (1 s) (`Failures.nap`, `Rounds.after`).
+#     in a row up to failedNapCapMs (1 s) (`Failures.nap`): a worker sleeps until its end
+#     (`Rounds.after`), and the holder's next round rests until it, polling its keyboard and the
+#     lines it hears alone with that end as its deadline, which a line that opens or what is typed
+#     ends, and sleeps until it only where that poll fails (`Holding.round`).
 #   Session/WorldCode/Daemon, Daemon/Loop and Daemon/Writers: the worker's loop, until an event or a
 #     deadline, at the latest the next refresh of the times of the files it keeps where a cleaner
 #     may clean, an hour after the last (`refreshMs`), and when a save that runs is late, lateMs
@@ -273,9 +281,10 @@ Linger/Session/WorldCode/Client.lean: let found ← poll #[t.fd] #[POLLOUT] (Int
 Linger/Session/WorldCode/Client.lean: unless ← nap late askAgainMs do
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon/Hold.lean: let napped := Linger.Session.Failures.nap P (r.streak.map (·.napped))
-Linger/Session/WorldCode/Daemon/Hold.lean: discard <| nap (now + napped) napped
+Linger/Session/WorldCode/Daemon/Hold.lean: discard <| nap due (due - (← monotonicMs))
 Linger/Session/WorldCode/Daemon/Hold.lean: else some (Linger.Session.Failures.nap Linger.Session.process h.napped)
 Linger/Session/WorldCode/Daemon/Hold.lean: revs ← poll fds evts (P.pollTimeout now deadlines)
+Linger/Session/WorldCode/Daemon/Hold.lean: discard <| nap due (due - now)
 Linger/Session/WorldCode/Daemon/Loop.lean: revs ← poll fds evts (P.pollTimeout now deadlines)
 Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline step do
 Linger/Session/WorldCode/Daemon/Writers.lean: discard <| poll #[← bell] #[POLLIN] (Int32.ofNat (deadline - now))

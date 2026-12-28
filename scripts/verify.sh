@@ -378,7 +378,7 @@ if [ -d /proc/self ]; then
   interop_skips=0 overview_skips=0 remote_skips=0 crash_skips=0 delivery_skips=0
 else
   agent_skips=3 resume_skips=6 robust_skips=9 title_skips=1 quiet_skips=4 upgrade_skips=1
-  interop_skips=1 overview_skips=4 remote_skips=1 crash_skips=4 delivery_skips=2
+  interop_skips=1 overview_skips=4 remote_skips=1 crash_skips=5 delivery_skips=2
 fi
 # A check of an opt-out of transparent huge pages reads /proc only on a kernel with them: the
 # attach suite's two, the agent suite's one and the remote suite's one say SKIP elsewhere.
@@ -387,8 +387,8 @@ if [ ! -d /proc/self ] || [ ! -d /sys/kernel/mm/transparent_hugepage ]; then
   thp_skips=1
 fi
 # The checks of a process that can start no thread, the attach suite's two, the resume suite's
-# one, the robust suite's two and the serve suite's one, set its limit with Linux's prlimit, and
-# say SKIP where there is none.
+# one, the robust suite's two and the serve suite's one, and the crash suite's three of a holder
+# that can start no worker, set its limit with Linux's prlimit, and say SKIP where there is none.
 prlimit_skips=0
 [ -x /usr/bin/prlimit ] || prlimit_skips=1
 attach_skips=$((2 * thp_skips + 2 * prlimit_skips))
@@ -398,6 +398,7 @@ attach_skips=$((2 * thp_skips + 2 * prlimit_skips))
 resume_skips=$((resume_skips + prlimit_skips))
 robust_skips=$((robust_skips + 2 * prlimit_skips))
 serve_skips=$prlimit_skips
+crash_skips=$((crash_skips + 3 * prlimit_skips))
 agent_skips=$((agent_skips + thp_skips))
 remote_skips=$((remote_skips + thp_skips))
 # Linux alone tells a listener whose queue of connections is full from a socket nothing listens on:
@@ -421,11 +422,11 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:174 delivery:80:$delivery_skips attach:165:$attach_skips agent:93:$agent_skips \
+  manager:174 delivery:88:$delivery_skips attach:165:$attach_skips agent:93:$agent_skips \
   resume:103:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:87:$robust_skips \
   interop:78:$interop_skips recipes:35 status:60 terminal:41 overview:80:$overview_skips \
   remote:111:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:28:$crash_skips keyboard:31 rename:24 \
+  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:43:$crash_skips keyboard:31 rename:24 \
   api:13 serve:100:$serve_skips table:53 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"

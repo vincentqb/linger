@@ -242,6 +242,7 @@ def typesThroughWorkers (H : Holder) : Holder where
   reads s := H.reads s.2
   patience := H.patience
   hears s := if s.1 then H.hears s.2 else []
+  awaits s := H.awaits s.2
 
 /-- A wrong holder: a line that something is typed on keeps its turn, so that one on which much is
 typed keeps every other one waiting. The headline that a holder does what its ledger says rejects
@@ -257,6 +258,7 @@ def keepsTurns (H : Holder) : Holder where
   reads s := H.reads s.2
   patience := H.patience
   hears s := s.1.filter (H.hears s.2).contains
+  awaits s := H.awaits s.2
 
 /-- A wrong holder: it reads all that is typed, however much of it the program has yet to read, so
 that what is typed for a program that reads nothing fills its memory. The headline that a holder
@@ -272,6 +274,7 @@ def hearsAlways (H : Holder) : Holder where
   reads s := H.reads s.2
   patience := H.patience
   hears s := s.1
+  awaits s := H.awaits s.2
 
 /-- A wrong holder: it answers no line, so that a client that has typed all it had waits for good to
 hear that the program was given it. The headline that a holder does what its ledger says rejects it.
@@ -513,6 +516,225 @@ def lateForGood (H : Holder) : Holder where
   reads s := s.1 || H.reads s.2
   patience := H.patience
   hears s := H.hears s.2
+  awaits s := H.awaits s.2
+
+/-- A wrong holder: it tells a worker that comes all that waits but the last thing it read, so that
+after a stall a session shows what its program wrote first and not what it wrote last. The headlines
+that a holder does what its ledger says and that what a program wrote last is never lost reject
+it. -/
+@[expose]
+def forgetsNewest (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .said (.here _) =>
+        ((H.step s e).1,
+          if 1 < (H.step s e).2.length then (H.step s e).2.dropLast else (H.step s e).2)
+      | _ => H.step s e }
+
+/-- A wrong holder: it tells its worker no item as the worker says a round, so that what it read
+while its workers were late waits for the next worker. The headlines that a holder does what its
+ledger says and that what a program wrote last is never lost reject it. -/
+@[expose]
+def flushesNever (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .said (.round _) =>
+        ((H.step s e).1,
+          (H.step s e).2.filter fun
+            | .tell (.item _) => false
+            | _ => true)
+      | _ => H.step s e }
+
+/-- A wrong holder: it tells its worker no item as it reads it, so that a session shows nothing of
+what its program writes before its worker's next start. The headlines that a holder does what its
+ledger says and that what a program wrote last is never lost reject it. -/
+@[expose]
+def tellsNoRead (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .read _ =>
+        ((H.step s e).1,
+          (H.step s e).2.filter fun
+            | .tell (.item _) => false
+            | _ => true)
+      | _ => H.step s e }
+
+/-- A wrong holder: it ends no worker, so that one that hangs keeps the session's screen from
+everyone, for good. The headlines that a holder does what its ledger says and that no worker keeps
+a session reject it. -/
+@[expose]
+def buriesNone (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .bury => false
+          | _ => true) }
+
+/-- A wrong holder: it awaits nothing of its workers, so that it never finds one that hangs. The
+headlines that a holder does what its ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def awaitsNone (H : Holder) : Holder := { H with awaits := fun _ => none }
+
+/-- A wrong holder: it waits ten minutes for a worker, so that one that hangs keeps the session's
+screen that long. The headlines that a holder does what its ledger says and that no worker keeps a
+session reject it. -/
+@[expose]
+def waitsWorkersLong (H : Holder) : Holder :=
+  { H with awaits := fun s => (H.awaits s).map fun w => { w with ms := 600000 } }
+
+/-- A wrong holder: it waits a tenth of a second for a worker, so that a busy host's workers are
+ended one after another. The headlines that a holder does what its ledger says and that no worker
+keeps a session reject it. -/
+@[expose]
+def waitsWorkersBriefly (H : Holder) : Holder :=
+  { H with awaits := fun s => (H.awaits s).map fun w => { w with ms := 100 } }
+
+/-- A wrong holder: it waits as long for each worker, however many in a row got nowhere, so that a
+host too busy for any worker to get somewhere in time ends them all. The headlines that a holder
+does what its ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def forgetsStalls (H : Holder) : Holder :=
+  { H with awaits := fun s => (H.awaits s).map fun w => { w with ms := stallMs } }
+
+/-- A wrong holder: it asks no worker for a round as a client comes, so that a worker that hangs
+with nothing to take keeps everyone who comes waiting. The headlines that a holder does what its
+ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def nudgesNone (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .tell (.took 0) => false
+          | _ => true) }
+
+/-- A wrong holder: it asks its worker for a round each time a client comes, whatever it awaits of
+it already, so that a worker it awaits is told what it has no use for. The headlines that a holder
+does what its ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def nudgesAgain (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .opened _ => ((H.step s e).1, .tell nudge :: (H.step s e).2)
+      | _ => H.step s e }
+
+/-- A wrong holder: it awaits its worker at all times, and ends one that says nothing through a
+wait, which a worker with nothing to do does. The headlines that a holder does what its ledger says
+and that no worker keeps a session reject it. -/
+@[expose]
+def buriesIdle (H : Holder) : Holder :=
+  { H with
+    awaits := fun s => some ((H.awaits s).getD { nth := 0, ms := stallMs })
+    step := fun s e =>
+      match e with
+      | .silent => ((H.step s e).1, [.bury])
+      | _ => H.step s e }
+
+/-- A wrong holder: it ends its worker as a client comes, without a wait, so that each attach costs
+the session a worker. The headlines that a holder does what its ledger says and that no worker
+keeps a session reject it. -/
+@[expose]
+def buriesComing (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .opened _ => ((H.step s e).1, (H.step s e).2 ++ [.bury])
+      | _ => H.step s e }
+
+/-- A wrong holder: it begins to await its worker as something is typed, of which a worker hears
+nothing, so that it awaits a word that no worker owes it. The headlines that a holder does what its
+ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def awaitsTyped (H : Holder) : Holder where
+  State := Bool × H.State
+  begin exe own base := (false, H.begin exe own base)
+  step s e :=
+    match e with
+    | .typed .. => ((true, (H.step s.2 e).1), (H.step s.2 e).2)
+    | .said _ => ((false, (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
+  awaits s := if s.1 then some ((H.awaits s.2).getD { nth := 0, ms := stallMs }) else H.awaits s.2
+
+/-- A wrong holder: it awaits its worker no more once it read something of the program, so that a
+worker that hangs while the program writes is never ended. The headlines that a holder does what
+its ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def awaitsUntilRead (H : Holder) : Holder where
+  State := Bool × H.State
+  begin exe own base := (false, H.begin exe own base)
+  step s e :=
+    match e with
+    | .read _ => ((true, (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
+  awaits s := if s.1 then none else H.awaits s.2
+
+/-- A wrong holder: it awaits its worker on once it read something of the program, whatever the
+worker took of it, so that it ends a worker that took all there was. The headlines that a holder
+does what its ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def awaitsTaken (H : Holder) : Holder where
+  State := Bool × H.State
+  begin exe own base := (false, H.begin exe own base)
+  step s e :=
+    match e with
+    | .read _ => ((true, (H.step s.2 e).1), (H.step s.2 e).2)
+    | .died _ => ((false, (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
+  awaits s := if s.1 then some ((H.awaits s.2).getD { nth := 0, ms := stallMs }) else H.awaits s.2
+
+/-- A wrong holder: it awaits its worker on once a client came, whatever round the worker said
+since, so that it ends a worker that answered it. The headlines that a holder does what its ledger
+says and that no worker keeps a session reject it. -/
+@[expose]
+def awaitsAnswered (H : Holder) : Holder where
+  State := Bool × H.State
+  begin exe own base := (false, H.begin exe own base)
+  step s e :=
+    match e with
+    | .opened _ => ((true, (H.step s.2 e).1), (H.step s.2 e).2)
+    | .died _ => ((false, (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
+  awaits s := if s.1 then some ((H.awaits s.2).getD { nth := 0, ms := stallMs }) else H.awaits s.2
+
+/-- A wrong holder: each word of its worker's begins its wait anew, so that a worker that says words
+and takes nothing is never ended. The headlines that a holder does what its ledger says and that no
+worker keeps a session reject it. -/
+@[expose]
+def waitsAnewForWords (H : Holder) : Holder where
+  State := Nat × H.State
+  begin exe own base := (0, H.begin exe own base)
+  step s e :=
+    match e with
+    | .said _ => ((s.1 + 1, (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
+  awaits s := (H.awaits s.2).map fun w => { w with nth := w.nth + s.1 }
+
+/-- A wrong holder: its wait never begins anew, so that it ends a worker that takes item after item
+of a program that writes for longer than a wait lasts. The headlines that a holder does what its
+ledger says and that no worker keeps a session reject it. -/
+@[expose]
+def waitsOnce (H : Holder) : Holder :=
+  { H with awaits := fun s => (H.awaits s).map fun w => { w with nth := 0 } }
 
 end Holder
 

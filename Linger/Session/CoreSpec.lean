@@ -3590,6 +3590,8 @@ files, its log's lines among them, a refresh of their times, the name a line say
 program's foreground and an upgrade's probe, it hands to one of the threads it starts as its image
 starts (`writers`), and makes none itself unless that thread could not start, as on a host at its
 limit of processes: it then makes that thread's calls itself until a try to start it again succeeds,
+but for its log's lines, which wait for their thread, and an upgrade's probe, which it refuses, the
+two that could hold it up for longer than its session's holder waits for a worker (`Hold.stallMs`),
 and it tries again at a deadline of its poll, and not after a nap, as long after each try that
 failed as it naps after a failed round (`Failures.nap`), so that a host that stays at its limit
 costs it a try a second, and the thread is back within a second of the host's having room; calls

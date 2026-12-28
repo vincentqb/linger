@@ -164,6 +164,22 @@ theorem views_true_rejects_forgetting_notes :
       (Hold.workers_cost_nothing_holds Hold.counting "" true .empty (0 : Nat) [] rfl trivial) rfl
       moves.1 moves.2.1 moves.2.2
 
+theorem newest_kept : Laws.NewestKept Session.eventNotes Session.holder :=
+  Laws.newestKept_of_exact Hold.holder_exact_holds
+
+theorem newest_kept_rejects_forgetting_newest :
+    ¬Laws.NewestKept Session.eventNotes (Hold.Holder.forgetsNewest Session.holder) :=
+  Laws.not_newestKept_forgetsNewest Hold.holder_exact_holds
+
+theorem newest_kept_rejects_flushing_never :
+    ¬Laws.NewestKept Session.eventNotes (Hold.Holder.flushesNever Session.holder) :=
+  (Hold.large_item Hold.readAhead).elim fun _ large =>
+    Laws.not_newestKept_flushesNever Hold.holder_exact_holds (Nat.le_of_lt large.1)
+
+theorem newest_kept_rejects_telling_no_read :
+    ¬Laws.NewestKept Session.eventNotes (Hold.Holder.tellsNoRead Session.holder) :=
+  Laws.not_newestKept_tellsNoRead _ _
+
 theorem nothing_waits_below :
     Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
       (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach Session.holder :=
@@ -237,5 +253,72 @@ theorem nothing_waits_below_rejects_reading_never :
     ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
         (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach (Hold.Holder.readsNever Session.holder) :=
   Laws.not_nothingWaitsBelow_readsNever _ _ _ _ _ _
+
+theorem no_worker_keeps : Laws.NoWorkerKeeps Session.holder :=
+  Laws.noWorkerKeeps_of_exact Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_burying_none :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.buriesNone Session.holder) :=
+  Laws.not_noWorkerKeeps_buriesNone Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_awaiting_none :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.awaitsNone Session.holder) :=
+  Laws.not_noWorkerKeeps_awaitsNone _
+
+theorem no_worker_keeps_rejects_waiting_workers_long :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.waitsWorkersLong Session.holder) :=
+  Laws.not_noWorkerKeeps_waitsWorkersLong Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_waiting_workers_briefly :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.waitsWorkersBriefly Session.holder) :=
+  Laws.not_noWorkerKeeps_waitsWorkersBriefly Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_forgetting_stalls :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.forgetsStalls Session.holder) :=
+  Laws.not_noWorkerKeeps_forgetsStalls Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_nudging_none :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.nudgesNone Session.holder) :=
+  Laws.not_noWorkerKeeps_nudgesNone Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_nudging_again :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.nudgesAgain Session.holder) :=
+  Laws.not_noWorkerKeeps_nudgesAgain Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_burying_idle :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.buriesIdle Session.holder) :=
+  Laws.not_noWorkerKeeps_buriesIdle Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_burying_coming :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.buriesComing Session.holder) :=
+  Laws.not_noWorkerKeeps_buriesComing _
+
+theorem no_worker_keeps_rejects_awaiting_typed :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.awaitsTyped Session.holder) :=
+  Laws.not_noWorkerKeeps_awaitsTyped Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_awaiting_until_read :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.awaitsUntilRead Session.holder) :=
+  Laws.not_noWorkerKeeps_awaitsUntilRead _
+
+theorem no_worker_keeps_rejects_awaiting_taken :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.awaitsTaken Session.holder) :=
+  Laws.not_noWorkerKeeps_awaitsTaken Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_awaiting_answered :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.awaitsAnswered Session.holder) :=
+  Laws.not_noWorkerKeeps_awaitsAnswered Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_waiting_anew_for_words :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.waitsAnewForWords Session.holder) :=
+  Laws.not_noWorkerKeeps_waitsAnewForWords Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_waiting_once :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.waitsOnce Session.holder) :=
+  Laws.not_noWorkerKeeps_waitsOnce Hold.holder_exact_holds
+
+theorem no_worker_keeps_rejects_starting_none :
+    ¬Laws.NoWorkerKeeps (Hold.Holder.startsNone Session.holder) :=
+  Laws.not_noWorkerKeeps_startsNone _
 
 end Linger

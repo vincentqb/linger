@@ -36,7 +36,18 @@ ahead of the worker as it does, as any slow reader of a terminal does, but for n
 it has patience for (`Session.holder.patience`), and then reads on whatever becomes of the worker;
 and it leaves what is typed on its lines, whose clients then wait, once the program has as much of it
 yet to read as the holder keeps. Its log's lines go to the log's thread, which it tries again to
-start while it cannot (`Writers`). -/
+start while it cannot, and wait for that thread, within what the log holds, when there is none
+(`Writers`). After a round that failed it naps at its poll's deadline, in a round that polls its
+keyboard and the lines it reads alone, so that what is typed wakes it (`Holding.round`).
+
+No worker keeps the session either. While the holder awaits its worker, as its machine says
+(`Session.holder.awaits`), it counts how long the wait has stood, of the time it ran itself, a round
+`heldMs` at most, so that a host that froze and a holder that was stopped end no worker, and only
+while a worker's process runs, so that a start that takes long is the start's to bound. The count
+begins anew whenever the machine names another wait. Once it reaches what the wait lasts, and the
+round has heard what the worker's channel held, the machine hears that the worker is silent
+(`Hold.Event.silent`), and the holder ends that worker as one that said what is no word
+(`Hold.Effect.bury`), and starts the next. -/
 
 namespace Linger.Session.Shell.Daemon
 
@@ -81,23 +92,23 @@ def Rounds.fails (r : Rounds) (what : String) : Rounds :=
 private def roundsText (n : Nat) : String :=
   if n == 1 then "1 failed round" else s!"{n} failed rounds"
 
-/-- What a loop does after a round, of the error the round met, if any (`failures_survived`). A
-round that failed is one more of the rounds that failed in a row, after which the loop naps as the
-session's process says (`Failures.nap`), twice as long as after the round before when that one
-failed too, up to its cap, and the log tells it as the process says (`Failures.tells`), the first
-and then a line at most each `failedLogMs`, saying how many failed since the line before; the loop
-gives the session up only as the process says (`Failures.givesUp`), which never does, so that the
-program runs on, at worst pausing while its output goes unread. A round that did not fail ends the
-rounds that failed before it, and when the log told one of them, it says that the loop runs again.
--/
-def Rounds.after (r : Rounds) : IO Rounds := do
+/-- What a loop keeps of its rounds after one, of the error the round met, if any, and until when it
+then naps, on the monotonic clock (`failures_survived`). A round that failed is one more of the
+rounds that failed in a row, after which the loop naps as the session's process says
+(`Failures.nap`), twice as long as after the round before when that one failed too, up to its cap,
+and the log tells it as the process says (`Failures.tells`), the first and then a line at most each
+`failedLogMs`, saying how many failed since the line before; the loop gives the session up only as
+the process says (`Failures.givesUp`), which never does, so that the program runs on, at worst
+pausing while its output goes unread. A round that did not fail ends the rounds that failed before
+it, and when the log told one of them, it says that the loop runs again. -/
+def Rounds.ends (r : Rounds) : IO (Rounds × Option Nat) := do
   let P := Linger.Session.process
   let some err := r.failure |
     do
       if let some streak := r.streak then
         if streak.told then
           report s!"linger: the session's loop runs again after {roundsText streak.count}"
-      return { r with streak := none }
+      return ({ r with streak := none }, none)
   let now ← monotonicMs
   let since := (r.streak.map (·.since)).getD now
   if Linger.Session.Failures.givesUp P since now then
@@ -108,12 +119,20 @@ def Rounds.after (r : Rounds) : IO Rounds := do
     let more := if untold == 1 then "" else s!" ({untold} failed since the line before)"
     report s!"linger: a round of the session's loop failed, and it tries again{more}: {err}"
   let napped := Linger.Session.Failures.nap P (r.streak.map (·.napped))
-  discard <| nap (now + napped) napped
   let streak : Streak :=
     { since, napped, count := (r.streak.map (·.count)).getD 0 + 1,
       told := tell || r.streak.any (·.told) }
-  return { failure := none, streak := some streak, told := if tell then some now else r.told,
-           untold := if tell then 0 else untold }
+  return ({ failure := none, streak := some streak, told := if tell then some now else r.told,
+            untold := if tell then 0 else untold },
+      some (now + napped))
+
+/-- What a loop that has nothing to do meanwhile does after a round (`Rounds.ends`): it sleeps
+until the nap's end. -/
+def Rounds.after (r : Rounds) : IO Rounds := do
+  let (r, due) ← r.ends
+  if let some due := due then
+    discard <| nap due (due - (← monotonicMs))
+  return r
 
 /-! ## The connections a listener takes -/
 
@@ -280,10 +299,26 @@ structure Holding where
   told : Option Nat := none
   /-- When the log last told why a worker could not start. -/
   toldStart : Option Nat := none
+  /-- The wait for its worker that the holder counts (`Session.holder.awaits`), as its machine named
+  it when a round last began, none while it awaited nothing. -/
+  awaited : Option Hold.Wait := none
+  /-- How long that wait has stood, in milliseconds: what the holder itself ran since the wait began
+  while a worker's process ran, a round `heldMs` at most (`Holding.count`). -/
+  waited : Nat := 0
+  /-- When the holder last counted, on the monotonic clock. -/
+  countedAt : Nat := 0
+  /-- Whether the machine said to end the worker the holder awaited (`Hold.Effect.bury`), which the
+  round that told it of the wait's end does once the machine has stepped (`Holding.silenced`). -/
+  buries : Bool := false
   /-- Whether the session is over, and the holder with it. -/
   over : Bool := false
   /-- The rounds that failed. -/
   rounds : Rounds := {}
+  /-- Until when the holder naps after a round that failed, on the monotonic clock, while the round
+  that rests until then is yet to begin (`Holding.after`). -/
+  rests : Option Nat := none
+  /-- Whether the last round rested, and so read nothing and met no error (`Holding.round`). -/
+  rested : Bool := false
 
 /-- The most bytes the holder's small chunks to its worker join into, and one read of its takes. -/
 private def chunkCap : Nat := 65536
@@ -344,6 +379,10 @@ private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
     discard <| (write fd (Session.talk.answer typed) 0).toBaseIO
     close fd
     return { h with lines := h.lines.erase fd }
+  | .bury => do
+    -- the round that told the machine of the wait's end ends the worker (`Holding.silenced`), whose
+    -- end the machine then hears, which it could not while it steps
+    return { h with buries := true }
 
 /-- What the holder's machine does about what it hears (`Session.holder`), done. -/
 private def Holding.hear (h : Holding) (e : Hold.Event) : IO Holding := do
@@ -422,6 +461,48 @@ private def Holding.bury (h : Holding) (why : String) : IO Holding := do
     reportNamed h.id "linger: session '" s!"': its worker {why}; another goes on from there"
     h := { h with told := some now }
   h.died
+
+/-- What the log says of a worker the holder ended once its wait for it, of `ms` milliseconds, was
+over, after the session's name (`Holding.bury`). -/
+def silentLine (ms : Nat) : String := s!"got nowhere for {ms} ms"
+
+/-- Count the round that begins at `now` towards the holder's wait for its worker
+(`Session.holder.awaits`): the count begins anew when the machine names another wait than the one
+counted, and else grows, while a worker's process runs, by what the holder itself ran since it last
+counted, `heldMs` at most, however long the clock says that was. So a host that froze and a holder
+that was stopped end no worker, and the time before a worker's start counts against none. -/
+private def Holding.count (h : Holding) (now : Nat) : Holding :=
+  let wait := Session.holder.awaits h.kept
+  let ran := min (now - h.countedAt) Linger.Session.Hold.heldMs
+  { h with
+    awaited := wait, countedAt := now,
+    waited :=
+      if wait.isNone || wait != h.awaited then 0
+      else if h.chan.isSome then h.waited + ran else h.waited }
+
+/-- When the wait the holder counts is over, as far as a round that begins at `now` can tell, none
+while it awaits nothing or no worker's process runs: `heldMs` from now at most, since a round
+counts no more than that (`Holding.count`). -/
+private def Holding.silentAt (h : Holding) (now : Nat) : Option Nat :=
+  if h.chan.isNone then none
+  else h.awaited.map fun wait => now + min (wait.ms - h.waited) Linger.Session.Hold.heldMs
+
+/-- End the worker the holder's wait for which is over (`Holding.count`), once the round has heard
+what its channel held, so that a word that came while the holder did not run counts: while the
+machine still names the wait the holder counted, and that count has reached what the wait lasts, the
+machine hears that the worker is silent (`Hold.Event.silent`), and the worker it then says to end
+(`Hold.Effect.bury`) ends as one that said what is no word does: its channel closes, it is killed,
+and the machine hears its end (`Holding.bury`), after which the holder counts the wait for the
+next. -/
+private def Holding.silenced (h : Holding) : IO Holding := do
+  let some wait := h.awaited | return h
+  unless h.chan.isSome && wait.ms ≤ h.waited && Session.holder.awaits h.kept == some wait do
+    return h
+  let mut h ← h.hear .silent
+  if h.buries then
+    h ← { h with buries := false }.bury (silentLine wait.ms)
+  return { h with
+      awaited := Session.holder.awaits h.kept, waited := 0 }
 
 /-- Write to the worker what its channel takes at once, and keep the rest. -/
 private def Holding.flush (h : Holding) : IO Holding := do
@@ -565,21 +646,33 @@ private def Holding.drain (h : Holding) (last : Bool := false) : IO Holding := d
       break
   return h
 
-/-- One poll round: the holder reads what its worker says and does it, reads what is typed and gives
-it to the program at once, reads the program's output, its notifications, a stop and its end,
-telling its worker each, and writes to the worker what it takes. It sleeps until one of them has
-something, until its next worker is due, until its worker is late (`Session.holder.patience`), until
-it may take a line again, or until the next try to start its log's thread where that could not start
-(`Writers.restart`). -/
+/-- One poll round: the holder reads what its worker says and does it, ends a worker its wait for
+which is over (`Holding.silenced`), reads what is typed and gives it to the program at once, reads
+the program's output, its notifications, a stop and its end, telling its worker each, and writes to
+the worker what it takes. It sleeps until one of them has something, until its next worker is due,
+until its worker is late (`Session.holder.patience`), until it next counts its wait for its worker,
+or that wait is over (`Holding.silentAt`), until it may take a line again, or until the next try to
+start its log's thread where that could not start (`Writers.restart`).
+
+The round after one that failed rests (`Holding.after`): it polls its keyboard and the lines it reads
+alone, until the nap's end, and reads nothing. So the holder naps at a deadline of its one poll and
+in no sleep: a line a client opens and what is typed on one wake it, and the round after reads them,
+whether or not it fails again, so that what is typed waits for no nap's end before the program reads
+it. Where the poll of a round that rests fails, the holder sleeps until the nap's end. -/
 def Holding.round (h : Holding) : IO Holding := do
   let P := Linger.Session.process
   let now ← monotonicMs
   let restartAt ← Writers.restart now
-  let mut h := h
+  -- until when the holder naps after a round that failed, while that is yet to come
+  let rests := h.rests.filter (now < ·)
+  let h :=
+    { h with
+      rests := none, rested := rests.isSome }
+  let mut h := h.count now
   if let some (exe, at?) := h.due then
     if at? ≤ now then
       h ← h.launch exe
-  let mut deadlines : List Nat := (h.due.map (·.2)).toList
+  let mut deadlines : List Nat := (h.due.map (·.2)).toList ++ (h.silentAt now).toList
   if let some due := restartAt then
     deadlines := due :: deadlines
   -- without a pipe the program's end, and a worker's, are asked for
@@ -609,29 +702,44 @@ def Holding.round (h : Holding) : IO Holding := do
     if now < retryAt then
       deadlines := retryAt :: deadlines
   let lines := (Session.holder.hears h.kept).map UInt32.ofNat
-  let fds : Array UInt32 :=
+  -- what a round that rests leaves unpolled
+  let others : Array UInt32 :=
     #[h.chan.getD closedFd, if h.ptyOpen && pty != 0 then h.ptyFd else closedFd,
-        if watchSignals then h.signals.getD closedFd else closedFd,
-        if reads then h.notifyFd.getD closedFd else closedFd,
-        if watchTaken then (h.program.taken.map (·.fd)).getD closedFd else closedFd,
-        if admits then h.keysFd.getD closedFd else closedFd] ++
+      if watchSignals then h.signals.getD closedFd else closedFd,
+      if reads then h.notifyFd.getD closedFd else closedFd,
+      if watchTaken then (h.program.taken.map (·.fd)).getD closedFd else closedFd]
+  let fds : Array UInt32 :=
+    (if rests.isSome then others.map fun _ => closedFd else others) ++
+      #[if admits then h.keysFd.getD closedFd else closedFd] ++
       lines.toArray
+  if let some due := rests then
+    deadlines := [due]
   let evts : Array UInt32 :=
     #[POLLIN ||| (if owes then POLLOUT else 0), pty, POLLIN, POLLIN, POLLIN, POLLIN] ++
       Array.replicate lines.length POLLIN
   let some' : UInt32 := POLLIN ||| POLLHUP ||| POLLERR
-  -- a poll that fails finds nothing ready but the signal pipe and the program's pidfd, which the
-  -- round reads without waiting, so that a stop and the program's end are heard all the same
+  -- a poll that fails finds nothing ready but the worker's channel, the signal pipe, the program's
+  -- pidfd, the keyboard and its lines, each of which the round reads without waiting, so that what
+  -- the worker says, a stop, the program's end and what is typed are heard all the same
   let mut revs : Array UInt32 :=
-    ((Array.replicate fds.size 0).set! 2 (if watchSignals then POLLIN else 0)).set! 4
-      (if watchTaken then POLLIN else 0)
+    #[if h.chan.isSome then POLLIN else 0, 0, if watchSignals then POLLIN else 0, 0,
+        if watchTaken then POLLIN else 0, if admits then POLLIN else 0] ++
+      Array.replicate lines.length POLLIN
   try
     revs ← poll fds evts (P.pollTimeout now deadlines)
   catch err =>
-    h := { h with rounds := h.rounds.fails s!"its poll failed: {err}" }
-  -- the worker, whose words come before what is typed (`Holding.listen`)
+    if let some due := rests then
+      discard <| nap due (due - now)
+    else
+      h := { h with rounds := h.rounds.fails s!"its poll failed: {err}" }
+  -- a round that rested reads nothing: the round after reads what ended its nap
+  if rests.isSome then
+    return h
+  -- the worker, whose words come before what is typed (`Holding.listen`), and whose silence the
+  -- holder judges only once it heard them
   if revs[0]! &&& some' != 0 then
     h ← h.listen
+  h ← h.silenced
   -- the program, whose terminal a round that asked nothing of it says nothing of
   if fds[1]! != closedFd then
     h := { h with hung := revs[1]! &&& POLLHUP != 0 }
@@ -692,6 +800,17 @@ def Holding.round (h : Holding) : IO Holding := do
   h := { h with gone }
   h.flush
 
+/-- What the holder does after a round, of the error the round met, if any (`Rounds.ends`): after one
+that failed, the round after it rests until the nap's end (`Holding.round`), and after one that
+rested nothing, since that round read nothing and met no error, so that the rounds that failed before
+it still count as failed in a row. -/
+def Holding.after (h : Holding) : IO Holding := do
+  if h.rested then
+    return h
+  let (rounds, rests) ← h.rounds.ends
+  return { h with
+      rounds, rests }
+
 /-- Keep the program's terminal open from the holder's side (`Os.Shell.ptyPeer`): the descriptor of
 its other end, which the caller closes. Without a signal pipe the terminal's closing is what says
 soon that the program ended (`Process.asks`), so it is left to close. -/
@@ -728,8 +847,7 @@ def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteAr
     for fd in conns do
       close fd
     while !h.over do
-      h ← h.round
-      h := { h with rounds := ← h.rounds.after }
+      h ← (← h.round).after
     for fd in h.lines do
       close fd
     discard <| h.hush

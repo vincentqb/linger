@@ -15,10 +15,15 @@ between them and the program: a line carries what its client types as it is, its
 client types no more, and the holder then answers how much it gave the program. Its **worker**, the
 holder's child, does all the rest: it runs the session machine, serves the clients, and saves. It
 may end at any instant, killed, crashed or replaced by a newer image, and costs the session nothing:
-the holder keeps what the worker's last round left, and starts another worker from it.
+the holder keeps what the worker's last round left, and starts another worker from it. One that
+hangs costs no more: the holder awaits its worker while none hears it, while something it read waits
+for a round to take it, and once it asked one for a round, as a client came; and one that gets
+nowhere through its wait it ends, as the system would.
 
 The two talk over a pair of sockets, in words. The holder tells a worker where to start (`Start`),
-then each item it reads, an event of the session's, as it reads it. Each round, the worker steps the
+then each item it reads, an event of the session's, as it reads it, and, while its workers are late,
+only once the worker took all it was told, so that what the holder then keeps is the newest. Each
+round, the worker steps the
 items it took, with what its clients sent, and says all the round did in one word (`Round`), before
 anyone outside sees any of it: how many items it took, what the program is given, and its note, the
 events the session stepped. A word cut short by the worker's end is no word, so that a round either
@@ -168,8 +173,9 @@ it no longer. -/
 @[expose]
 def heldMs : Nat := 1000
 
-/-- How many bytes a holder keeps for a worker that is late: what more the program writes is lost,
-and the session shows where (`gapOf`). 4 MiB. -/
+/-- How many bytes a holder keeps, of what it has yet to tell, for a worker that is late: once it
+keeps as much, it sheds the oldest of that as it reads more, and the session shows where (`gapOf`).
+4 MiB. -/
 @[expose]
 def lateAhead : Nat := 4194304
 
@@ -203,6 +209,31 @@ passes it over, when the session can lose it (`losable`). -/
 @[expose]
 def lostAfter : Nat := 3
 
+/-- How long a holder's wait for its worker lasts, in milliseconds, before it ends that worker as
+one that hangs (`Event.silent`): as long as anything of linger's waits for an answer. -/
+@[expose]
+def stallMs : Nat := Os.hangMs
+
+/-- How many times in a row a holder waits twice as long as the time before, each after a worker it
+ended for getting nowhere, so that a host too busy for any worker to get somewhere in time ends few.
+-/
+@[expose]
+def stallDoublings : Nat := 4
+
+/-- How a holder asks a worker with nothing to take for a round: a word that tells it nothing new,
+that the program read no more of what rounds gave it, which a worker answers as any other, with a
+round. The talk has no word of its own for it, and so needs none that an earlier worker lacks. -/
+@[expose]
+def nudge : Told := .took 0
+
+/-- A wait of a holder's for its worker. -/
+structure Wait where
+  /-- Which wait it is, of all the holder began: its time counts from when this changed. -/
+  nth : Nat
+  /-- How long it lasts, in milliseconds. -/
+  ms : Nat
+  deriving DecidableEq
+
 /-! ## The holder -/
 
 /-- What a holder hears. -/
@@ -226,6 +257,9 @@ inductive Event where
   /-- It has left the program's output in its terminal for as long as it does at once
   (`Holder.patience`). -/
   | late
+  /-- Its worker got nowhere through a wait of the holder's (`Holder.awaits`): the wait stood for as
+  long as it lasts, of the time the holder itself ran, and the worker it awaits ran as long. -/
+  | silent
 
 /-- What a holder does about it. -/
 inductive Effect where
@@ -243,6 +277,8 @@ inductive Effect where
   /-- It says on this line how many bytes were typed on it, all of which the program was given, and
   closes it. -/
   | answer (line : Nat) (typed : Nat)
+  /-- It ends its worker, as one that hangs: the system tells it of that end as of any other. -/
+  | bury
   deriving DecidableEq
 
 /-- **A holder's machine**, which keeps a session for its workers. -/
@@ -262,6 +298,9 @@ structure Holder where
   patience : Nat
   /-- The lines it reads what is typed on now, in the order it reads them. -/
   hears : State → List Nat
+  /-- Its wait for its worker now, at whose end it hears that this one is silent; none while it
+  awaits nothing of it. -/
+  awaits : State → Option Wait
 
 /-! ## A worker's start -/
 
@@ -304,6 +343,8 @@ structure Ledger where
   since : Nat := 0
   /-- What the holder read that no round has taken, the oldest first. -/
   waiting : List Session.Event := []
+  /-- How many of those, the oldest, the worker that hears the holder was told. -/
+  told : Nat := 0
   /-- Whether the checkpoint at the session's path is the session's own. -/
   own : Bool
   /-- Whether the program has ended. -/
@@ -336,6 +377,16 @@ structure Ledger where
   exe : String
   /-- Whether the session is over. -/
   over : Bool := false
+  /-- Whether the holder asked the worker that hears it for a round (`nudge`), and none of that
+  one's got somewhere since (`advances`). -/
+  asked : Bool := false
+  /-- How many workers in a row the holder ended for getting nowhere, since a round last got
+  somewhere. -/
+  stalls : Nat := 0
+  /-- How many times the holder's wait for a worker began anew: as one says that it is here, that
+  its image is replaced or a round that got somewhere, as one ends, as a wait ends, and as the
+  holder begins to await one of which it awaited nothing. -/
+  waits : Nat := 0
 
 namespace Ledger
 
@@ -351,17 +402,53 @@ def held (N : Notes) (l : Ledger) : Nat := (l.waiting.map fun e => (N.note [e]).
 @[expose]
 def full (N : Notes) (l : Ledger) : Bool := decide (readAhead ≤ l.held N)
 
-/-- Whether the holder loses this event as it reads it: one the session can lose, once it keeps as
-much as it does for a worker that is late (`lateAhead`). -/
+/-- What the holder has yet to tell the worker that hears it, of what waits: all of it, while none
+does. -/
 @[expose]
-def loses (N : Notes) (l : Ledger) (e : Session.Event) : Bool :=
-  losable e && l.late && decide (lateAhead ≤ l.held N)
+def untold (l : Ledger) : List Session.Event := l.waiting.drop l.told
 
-/-- What the holder keeps of an event it reads: the event, or, of one it loses, what stands in its
-place, once for all it loses in a row. -/
+/-- What a holder sheds of these, the oldest first: each that the session can lose, while what is
+left of them comes to `lateAhead` or more. -/
+@[expose]
+def sheds (N : Notes) : List Session.Event → List Session.Event
+  | [] => []
+  | e :: rest =>
+    if lateAhead ≤ ((e :: rest).map fun e => (N.note [e]).size).sum then
+      if losable e then e :: sheds N rest else sheds N rest
+    else []
+
+/-- What a holder keeps of these: all that it does not shed (`sheds`), in order. -/
+@[expose]
+def spares (N : Notes) : List Session.Event → List Session.Event
+  | [] => []
+  | e :: rest =>
+    if lateAhead ≤ ((e :: rest).map fun e => (N.note [e]).size).sum then
+      if losable e then spares N rest else e :: spares N rest
+    else e :: rest
+
+/-- What the holder has yet to tell once it read an event: that, after what it had yet to tell; and,
+while its workers are late, without the oldest of that, which it sheds (`sheds`), and with what
+stands in their place before the rest, once for all it shed in a row (`gapOf`). -/
 @[expose]
 def keeps (N : Notes) (l : Ledger) (e : Session.Event) : List Session.Event :=
-  if l.loses N e then if l.waiting.getLast?.any isGap then [] else gapOf e else [e]
+  if l.late then ((sheds N l.untold).flatMap gapOf).take 1 ++ spares N l.untold ++ [e]
+  else l.untold ++ [e]
+
+/-- How many items a round took: as many as it says, of those its worker was told. -/
+@[expose]
+def takes (l : Ledger) (r : Round) : Nat := min r.took l.told
+
+/-- Whether the holder's workers are late still once one said this round: they were, and the round
+leaves `readAhead` or more to take. -/
+@[expose]
+def stays (N : Notes) (l : Ledger) (r : Round) : Bool :=
+  l.late && { l with waiting := l.waiting.drop (l.takes r) }.full N
+
+/-- Whether the holder tells its worker, as it says this round, all it had yet to tell it: once the
+worker took all it was told, and once its workers are late no more. -/
+@[expose]
+def flushes (N : Notes) (l : Ledger) (r : Round) : Bool :=
+  l.talking && (decide (l.told ≤ r.took) || !l.stays N r)
 
 /-- Whether a round got somewhere: it took an item, or none waited. -/
 @[expose]
@@ -385,39 +472,65 @@ program has yet to read as much of what was typed as the holder keeps for it (`t
 def hears (l : Ledger) : List Nat :=
   if typeAhead ≤ l.queue.count true then [] else l.lines.map (·.1)
 
-/-- What the history comes to once the holder heard this too: the program's end closes every line,
-and a line that something was typed on comes last in turn. -/
+/-- Whether the holder awaits its worker: one to say that it is here, while none hears it; a round
+that takes an item, while one waits; and a round, once it asked for one (`nudge`). -/
+@[expose]
+def awaits (l : Ledger) : Bool := !l.talking || l.asked || !l.waiting.isEmpty
+
+/-- Whether the holder asks its worker for a round as it hears this (`nudge`): as a client comes to
+the keyboard, since someone is there then, of a worker of which it awaits nothing. -/
+@[expose]
+def nudges (l : Ledger) : Event → Bool
+  | .opened _ => !l.awaits && !l.over
+  | _ => false
+
+/-- What the history comes to once the holder heard this too: what it reads waits after all it was
+yet to tell (`keeps`), told at once to a worker that hears it and is not late; the program's end
+closes every line, a line that something was typed on comes last in turn, and its wait for its
+worker begins anew (`waits`) as the worker gets somewhere and as the holder begins to await it. -/
 @[expose]
 def hear (N : Notes) (l : Ledger) : Event → Ledger
   | .read e =>
     { l with
-      waiting := l.waiting ++ l.keeps N e, ended := l.ended || isEnd e,
-      lines := if isEnd e then [] else l.lines }
+      waiting := l.waiting.take l.told ++ l.keeps N e,
+      told := if l.talking && !l.late then l.told + 1 else l.told, ended := l.ended || isEnd e,
+      lines := if isEnd e then [] else l.lines, waits := if l.awaits then l.waits else l.waits + 1 }
   | .said (.here exe) =>
     { l with
-      talking := true, served := false, alone := false, here := some exe }
+      talking := true, served := false, alone := false, here := some exe, waits := l.waits + 1,
+      told := l.waiting.length }
   | .said .alone => { l with alone := true }
   | .said (.round r) =>
     { l with
       noted := if r.note.isEmpty then l.noted else l.noted ++ [r.note],
-      since := if r.note.isEmpty then l.since else l.since + 1, waiting := l.waiting.drop r.took,
+      since := if r.note.isEmpty then l.since else l.since + 1,
+      waiting := l.waiting.drop (l.takes r),
+      told := if l.flushes N r then (l.waiting.drop (l.takes r)).length else l.told - l.takes r,
       own := true, discarded := l.discarded || r.discards,
       queue := l.queue ++ List.replicate r.input.size false, served := true, alone := false,
-      deaths := if l.advances r then 0 else l.deaths,
-      late := l.late && { l with waiting := l.waiting.drop r.took }.full N,
-      exe := l.here.getD l.exe }
+      deaths := if l.advances r then 0 else l.deaths, late := l.stays N r, exe := l.here.getD l.exe,
+      asked := l.asked && !l.advances r,
+      stalls := if l.talking && l.advances r then 0 else l.stalls,
+      waits := if l.talking && l.advances r then l.waits + 1 else l.waits }
   | .said (.base after packed) =>
     { l with
       base := packed, since := min after l.since }
-  | .said .pause => { l with talking := false }
+  | .said .pause =>
+    { l with
+      talking := false, asked := false, waits := l.waits + 1, told := 0 }
   | .said .over => { l with over := true }
   | .took bytes => { l with queue := l.queue.drop bytes }
   | .died soon =>
     { l with
       talking := false, served := false, alone := false, here := none,
       deaths := if l.alone then l.deaths + 1 else l.deaths,
-      failed := if soon || !l.served then l.failed + 1 else 0 }
-  | .opened line => if l.ended then l else { l with lines := l.lines ++ [(line, 0)] }
+      failed := if soon || !l.served then l.failed + 1 else 0, asked := false, waits := l.waits + 1,
+      told := 0 }
+  | .opened line =>
+    { l with
+      lines := if l.ended then l.lines else l.lines ++ [(line, 0)],
+      asked := l.asked || l.nudges (.opened line),
+      waits := if l.awaits then l.waits else l.waits + 1 }
   | .typed line input =>
     { l with
       queue := l.queue ++ List.replicate input.size true,
@@ -425,7 +538,10 @@ def hear (N : Notes) (l : Ledger) : Event → Ledger
         l.lines.filter (·.1 != line) ++
           (l.lines.filter (·.1 == line)).map fun typed => (line, typed.2 + input.size) }
   | .left line => { l with lines := l.lines.filter (·.1 != line) }
-  | .late => { l with late := l.full N }
+  | .late => { l with late := l.late || l.full N }
+  | .silent =>
+    { l with
+      stalls := if l.awaits && !l.over then l.stalls + 1 else l.stalls, waits := l.waits + 1 }
 
 /-- What all a holder heard comes to, from how it began. -/
 @[expose]
@@ -439,18 +555,21 @@ def start (l : Ledger) : Start :=
     waiting := l.waiting.length, base := l.base, notes := l.noted.drop (l.noted.length - l.since) }
 
 /-- What the holder tells its worker as it hears this: where it starts and each item that waits, as
-it says that it is here; each item it keeps (`keeps`) and how much the program read of what rounds
-gave it, as they come, while the worker hears them; and the mark it asked for. Of what is typed it
-tells nothing. -/
+it says that it is here; each item as it reads it, while the worker hears it and is not late; all it
+had yet to tell it, as the worker says a round (`flushes`); how much the program read of what rounds
+gave it, as it reads that, while the worker hears it; the mark it asked for; and that it say a
+round, when the holder asks that (`nudges`). Of what is typed it tells nothing. -/
 @[expose]
 def tells (N : Notes) (l : Ledger) : Event → List Told
   | .said (.here _) => .start l.start :: l.waiting.map fun e => .item (N.note [e])
-  | .read e => if l.talking then (l.keeps N e).map fun e => .item (N.note [e]) else []
+  | .read e => if l.talking && !l.late then [.item (N.note [e])] else []
+  | .said (.round r) => if l.flushes N r then l.untold.map fun e => .item (N.note [e]) else []
   | .took bytes =>
     if l.talking && (l.queue.take bytes).contains false then
       [.took ((l.queue.take bytes).count false)]
     else []
   | .said .pause => [.mark]
+  | .opened line => if l.nudges (.opened line) then [nudge] else []
   | _ => []
 
 /-- What the holder says on its lines as it hears this, on each how many bytes were typed on it, as
@@ -464,13 +583,24 @@ def answers (l : Ledger) : Event → List (Nat × Nat)
   | _ => []
 
 /-- What the holder does about its worker as it hears this: once one ended, it starts another, but
-of a session that is over, and it ends once a worker says that the session is over. -/
+of a session that is over; it ends one it awaits that got nowhere in time; and it ends once a worker
+says that the session is over. -/
 @[expose]
 def staffs (N : Notes) (l : Ledger) : Event → List Effect
   | .died soon =>
     if l.over then [] else [.run (l.hear N (.died soon)).next (l.hear N (.died soon)).failed]
   | .said .over => [.over]
+  | .silent => if l.awaits && !l.over then [.bury] else []
   | _ => []
+
+/-- The holder's wait for its worker now: none while it awaits nothing of it or the session is over,
+and else the wait it began last, of `stallMs`, twice as long after each worker in a row that it
+ended for getting nowhere, `stallDoublings` times at most. -/
+@[expose]
+def wait (l : Ledger) : Option Wait :=
+  if l.awaits && !l.over then
+    some { nth := l.waits, ms := stallMs * 2 ^ min l.stalls stallDoublings }
+  else none
 
 /-- Whether the holder reads the program's output now: unless it has read as far ahead of its worker
 as it does (`Ledger.full`), and even then once its workers are late. -/
@@ -756,13 +886,19 @@ each that ends, never two at once, of a binary that ran one or of the holder's o
 typed on every open line, each in its turn, unless the program has yet to read `typeAhead` bytes
 typed before, and then leaves it on its line and drops none of it; and it reads what the program
 writes unless it has read as far ahead of its worker as it does, and for `heldMs` at once at most
-does it not. -/
+does it not. While its workers are late it tells a worker what it read only once that one took all
+it was told, and of what it has yet to tell it keeps the newest, `lateAhead`, and sheds the oldest,
+in whose place the session shows that output is missing. It awaits its worker while none hears it,
+while an item waits that no round took, and once it asked one for a round, as a client came; each
+wait is the one its ledger says (`Ledger.wait`), and a worker that got nowhere through it the holder
+ends. -/
 @[expose, reducible]
 def HolderExact (N : Notes) (H : Holder) : Prop :=
   H.patience = heldMs ∧
     ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
       H.hears (H.after exe own base heard) = (Ledger.after N exe own base heard).hears ∧
         H.reads (H.after exe own base heard) = (Ledger.after N exe own base heard).reads N ∧
+        H.awaits (H.after exe own base heard) = (Ledger.after N exe own base heard).wait ∧
         ∀ e : Event,
           (H.step (H.after exe own base heard) e).2 = (Ledger.after N exe own base heard).does N e
 

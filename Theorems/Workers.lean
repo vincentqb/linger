@@ -10,6 +10,7 @@ public import Os.WorldSpec
 public import Terminal.CoreCode.Parser
 import all Linger.Session.Proofs.Attach
 import all Linger.Session.Proofs.Hold
+import Linger.Session.Proofs.Laws
 
 /-! # Part 8 of `Challenge.lean`, a session's holder, its worker and its clients: the proofs of its
 headline theorems and their kills
@@ -230,6 +231,86 @@ theorem holder_exact_rejects_waiting_long :
 theorem holder_exact_rejects_late_for_good :
     ¬Hold.HolderExact Session.eventNotes (Hold.Holder.lateForGood Session.holder) :=
   Hold.holder_exact_rejects_late_for_good_holds
+
+theorem holder_exact_rejects_forgetting_newest :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsNewest Session.holder) := fun wrong =>
+  Laws.not_newestKept_forgetsNewest Hold.holder_exact_holds (Laws.newestKept_of_exact wrong)
+
+theorem holder_exact_rejects_flushing_never :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.flushesNever Session.holder) := fun wrong =>
+  (Hold.large_item Hold.readAhead).elim fun _ large =>
+    Laws.not_newestKept_flushesNever Hold.holder_exact_holds (Nat.le_of_lt large.1)
+      (Laws.newestKept_of_exact wrong)
+
+theorem holder_exact_rejects_telling_no_read :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.tellsNoRead Session.holder) := fun wrong =>
+  Laws.not_newestKept_tellsNoRead _ _ (Laws.newestKept_of_exact wrong)
+
+theorem holder_exact_rejects_burying_none :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.buriesNone Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_buriesNone Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_awaiting_none :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.awaitsNone Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_awaitsNone _ (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_waiting_workers_long :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.waitsWorkersLong Session.holder) :=
+  fun wrong =>
+  Laws.not_noWorkerKeeps_waitsWorkersLong Hold.holder_exact_holds
+    (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_waiting_workers_briefly :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.waitsWorkersBriefly Session.holder) :=
+  fun wrong =>
+  Laws.not_noWorkerKeeps_waitsWorkersBriefly Hold.holder_exact_holds
+    (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_forgetting_stalls :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsStalls Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_forgetsStalls Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_nudging_none :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.nudgesNone Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_nudgesNone Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_nudging_again :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.nudgesAgain Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_nudgesAgain Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_burying_idle :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.buriesIdle Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_buriesIdle Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_burying_coming :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.buriesComing Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_buriesComing _ (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_awaiting_typed :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.awaitsTyped Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_awaitsTyped Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_awaiting_until_read :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.awaitsUntilRead Session.holder) :=
+  fun wrong => Laws.not_noWorkerKeeps_awaitsUntilRead _ (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_awaiting_taken :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.awaitsTaken Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_awaitsTaken Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_awaiting_answered :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.awaitsAnswered Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_awaitsAnswered Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_waiting_anew_for_words :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.waitsAnewForWords Session.holder) :=
+  fun wrong =>
+  Laws.not_noWorkerKeeps_waitsAnewForWords Hold.holder_exact_holds
+    (Laws.noWorkerKeeps_of_exact wrong)
+
+theorem holder_exact_rejects_waiting_once :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.waitsOnce Session.holder) := fun wrong =>
+  Laws.not_noWorkerKeeps_waitsOnce Hold.holder_exact_holds (Laws.noWorkerKeeps_of_exact wrong)
 
 theorem workers_cost_nothing {V Plan : Type} (M : Session.Machine V Plan) (exe : String)
     (own : Bool) (base : ByteArray) (s₀ : M.State) (heard : List Hold.Event)

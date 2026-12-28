@@ -1170,41 +1170,406 @@ theorem Waiting.toList_pushed (items : List ByteArray) (w : Waiting) :
   | cons item items ih =>
     rw [List.foldl_cons, ih, Waiting.toList_push, List.append_assoc, List.singleton_append]
 
-theorem Waiting.last?_eq (w : Waiting) : w.last? = w.toList.getLast? := by
-  rw [Waiting.toList_eq, List.getLast?_drop, Array.length_toList, Array.getLast?_toList]
-  rfl
-
 /-- The item of one event begins with the event's tag. -/
 theorem item_tag (e : Session.Event) : (note [e]).data.toList.head? = some (eventParts e).1 := by
   rw [note_bytes]
   simp [frame_bytes]
 
-/-- **An item is the one that stands in place of output lost** exactly when its event is. -/
-theorem gap_item (e : Session.Event) : (note [e] == gapItem) = isGap e := by
-  rw [Bool.eq_iff_iff, beq_iff_eq]
-  refine ⟨fun same => ?_, fun gap => ?_⟩
-  · have tag := congrArg (fun b : ByteArray => b.data.toList.head?) same
-    simp only [gapItem, item_tag, Option.some.injEq] at tag
-    cases e with
-    | ptyOut chunk =>
-      have events := congrArg eventsOf same
-      rw [gapItem, eventsOf_note [.ptyOut chunk] (by simp),
-        eventsOf_note [.ptyOut gapLine] (by simp)] at events
-      simp only [Option.some.injEq, List.cons.injEq, Session.Event.ptyOut.injEq, and_true] at events
-      simp [isGap, events]
-    | _ => exact absurd tag (by simp [eventParts])
-  · cases e with
-    | ptyOut chunk =>
-      rw [show chunk = gapLine from beq_iff_eq.mp gap]
-      rfl
-    | _ => cases gap
+theorem item_first (e : Session.Event) : (note [e]).data[0]? = some (eventParts e).1 := by
+  rw [← item_tag, List.head?_eq_getElem?, Array.getElem?_toList]
+
+/-- **An item is one a session can lose** exactly when its event is. -/
+theorem lost_item (e : Session.Event) : lost (note [e]) = losable e := by
+  rw [lost, item_first]
+  cases e <;> rfl
+
+/-- **An item is one whose loss a session shows** exactly when its event is. -/
+theorem gaps_item (e : Session.Event) :
+    gapOf e = if gaps (note [e]) then [.ptyOut gapLine] else [] := by
+  rw [gaps, item_first]
+  cases e <;> rfl
+
+/-- What a holder that sheds drops of these items, with `more` bytes after them (`Ledger.sheds`). -/
+def dropped (more : Nat) : List ByteArray → List ByteArray
+  | [] => []
+  | item :: rest =>
+    if lateAhead ≤ ((item :: rest).map (·.size)).sum + more then
+      if lost item then item :: dropped more rest else dropped more rest
+    else []
+
+/-- What a holder that sheds keeps of these items, with `more` bytes after them
+(`Ledger.spares`). -/
+def spared (more : Nat) : List ByteArray → List ByteArray
+  | [] => []
+  | item :: rest =>
+    if lateAhead ≤ ((item :: rest).map (·.size)).sum + more then
+      if lost item then spared more rest else item :: spared more rest
+    else item :: rest
+
+theorem sheds_items (events : List Session.Event) :
+    (Ledger.sheds eventNotes events).map (fun e => note [e]) =
+      dropped 0 (events.map fun e => note [e]) := by
+  induction events with
+  | nil => rfl
+  | cons e rest
+    ih =>
+    simp only [Ledger.sheds, dropped, eventNotes, List.map_cons, List.map_map, Function.comp_def,
+      Nat.add_zero, lost_item]
+    split
+    · cases losable e <;> simp [← ih, eventNotes]
+    · rfl
+
+theorem spares_items (events : List Session.Event) :
+    (Ledger.spares eventNotes events).map (fun e => note [e]) =
+      spared 0 (events.map fun e => note [e]) := by
+  induction events with
+  | nil => rfl
+  | cons e rest
+    ih =>
+    simp only [Ledger.spares, spared, eventNotes, List.map_cons, List.map_map, Function.comp_def,
+      Nat.add_zero, lost_item]
+    split
+    · cases losable e <;> simp [← ih, eventNotes]
+    · rfl
+
+theorem gap_shown (events : List Session.Event) :
+    ((events.flatMap gapOf).take 1).map (fun e => note [e]) =
+      if (events.map fun e => note [e]).any gaps then [gapItem] else [] := by
+  induction events with
+  | nil => rfl
+  | cons e rest ih =>
+    rw [List.flatMap_cons, gaps_item, List.map_cons, List.any_cons]
+    cases gaps (note [e])
+    · simpa using ih
+    · rfl
+
+theorem dropped_under {more : Nat} {items : List ByteArray}
+    (under : (items.map (·.size)).sum + more < lateAhead) :
+    dropped more items = [] ∧ spared more items = items := by
+  cases items with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons item rest => simp only [dropped, spared, Nat.not_le.mpr under, ↓reduceIte, and_self]
+
+theorem dropped_kept {more : Nat} {items : List ByteArray}
+    (kept : ∀ item ∈ items, lost item = false) :
+    dropped more items = [] ∧ spared more items = items := by
+  induction items with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons item rest
+    ih =>
+    have ⟨nothing, whole⟩ := ih fun item mem => kept item (List.mem_cons_of_mem _ mem)
+    simp only [dropped, spared, kept item List.mem_cons_self, Bool.false_eq_true, ↓reduceIte,
+      nothing, whole, ite_self, and_self]
+
+theorem dropped_append (more : Nat) (first rest : List ByteArray) :
+    dropped more (first ++ rest) =
+        dropped ((rest.map (·.size)).sum + more) first ++ dropped more rest ∧
+      spared more (first ++ rest) =
+        spared ((rest.map (·.size)).sum + more) first ++ spared more rest := by
+  induction first with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons item first
+    ih =>
+    have sums :
+      ((item :: (first ++ rest)).map (·.size)).sum + more =
+        ((item :: first).map (·.size)).sum + ((rest.map (·.size)).sum + more) := by
+      simp only [List.map_cons, List.map_append, List.sum_cons, List.sum_append]
+      omega
+    simp only [List.cons_append, dropped, spared, sums]
+    split
+    · cases lost item <;> simp [ih.1, ih.2]
+    · rename_i under
+      have ⟨nothing, whole⟩ :=
+        dropped_under (more := more) (items := rest)
+          (by
+            simp only [List.map_cons, List.sum_cons] at under
+            omega)
+      simp [nothing, whole]
+
+theorem gap_size (gapped : Bool) :
+    ((if gapped then [gapItem] else []).map (·.size)).sum = if gapped then gapItem.size else 0 := by
+  cases gapped <;> rfl
+
+theorem Untold.toList_push (u : Untold) (item : ByteArray) :
+    (u.push item).toList = u.toList ++ [item] := by
+  cases gapped : u.gapped <;> simp [Untold.push, Untold.toList, gapped]
+
+theorem Untold.toList_after (told : List ByteArray) (u : Untold) (held : Nat) :
+    (Untold.after told u held).toList = told ++ u.toList := by simp [Untold.after, Untold.toList]
+
+theorem Untold.isEmpty_eq (u : Untold) : u.isEmpty = u.toList.isEmpty := by
+  rw [Bool.eq_iff_iff]
+  cases gapped : u.gapped <;> simp [Untold.isEmpty, Untold.toList, gapped, and_assoc]
+
+/-- What shedding leaves (`Untold.shedOf`), of what a holder had yet to tell, of `items`, the oldest
+of the rest of that, and of the `more` bytes that follow them. -/
+structure Shed (u : Untold) (held : Nat) (items : List ByteArray) (more : Nat)
+    (out : Untold × Nat) : Prop where
+  gapped : out.1.gapped = (u.gapped || (dropped more items).any gaps)
+  kept : out.1.stuck.toList ++ out.1.front = u.stuck.toList ++ spared more items
+  back : out.1.back = u.back
+  ahead : out.1.ahead = (out.1.front.map (·.size)).sum + more
+  under : out.1.front ≠ [] → out.1.ahead < lateAhead
+  stuck :
+    (∀ item ∈ u.stuck.toList, lost item = false) → ∀ item ∈ out.1.stuck.toList, lost item = false
+  held :
+    ∀ rest : Nat,
+      held =
+          rest + (if u.gapped then gapItem.size else 0) + (u.stuck.toList.map (·.size)).sum +
+            (items.map (·.size)).sum →
+        out.2 =
+          rest + (if out.1.gapped then gapItem.size else 0) +
+            (out.1.stuck.toList.map (·.size)).sum +
+            (out.1.front.map (·.size)).sum
+
+theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (more : Nat)
+    (ahead : u.ahead = (items.map (·.size)).sum + more) :
+    Shed u held items more (u.shedOf held items) := by
+  induction items generalizing u held with
+  | nil =>
+    exact
+      { gapped := by simp [Untold.shedOf, dropped]
+        kept := by simp [Untold.shedOf, spared]
+        back := rfl
+        ahead := by simpa [Untold.shedOf] using ahead
+        under := fun some => absurd rfl some
+        stuck := fun kept => kept
+        held := fun rest total => total }
+  | cons item items
+    ih =>
+    have sum : u.ahead = item.size + (items.map (·.size)).sum + more := by
+      simpa only [List.map_cons, List.sum_cons] using ahead
+    by_cases over : lateAhead ≤ u.ahead
+    · have over' : lateAhead ≤ item.size + (items.map (·.size)).sum + more := sum ▸ over
+      by_cases lose : lost item = true
+      · have next :=
+          ih
+            { u with
+              gapped := u.gapped || gaps item, ahead := u.ahead - item.size }
+            (held - item.size + if gaps item && !u.gapped then gapItem.size else 0)
+            (by
+              simp only; omega)
+        have unfolded :
+          u.shedOf held (item :: items) =
+            Untold.shedOf
+              { u with
+                gapped := u.gapped || gaps item, ahead := u.ahead - item.size }
+              (held - item.size + if gaps item && !u.gapped then gapItem.size else 0) items := by
+          simp only [Untold.shedOf, over, lose, ↓reduceIte]
+        rw [unfolded]
+        exact
+          { gapped := by
+              rw [next.gapped]
+              simp [dropped, over', lose, Bool.or_assoc]
+            kept := by
+              rw [next.kept]
+              simp [spared, over', lose]
+            back := next.back
+            ahead := next.ahead
+            under := next.under
+            stuck := next.stuck
+            held := fun rest total =>
+              next.held rest
+                (by
+                  simp only [List.map_cons, List.sum_cons] at total
+                  cases gapped : u.gapped <;> cases gaps item <;>
+                    simp only [gapped, Bool.false_eq_true, ↓reduceIte, Bool.or_self, Bool.or_true,
+                      Bool.or_false, Bool.and_self, Bool.not_false, Bool.not_true, Bool.and_false,
+                      Bool.and_true] at total ⊢ <;>
+                    omega) }
+      · have next :=
+          ih
+            { u with
+              stuck := u.stuck.push item, ahead := u.ahead - item.size }
+            held
+            (by
+              simp only; omega)
+        have unfolded :
+          u.shedOf held (item :: items) =
+            Untold.shedOf
+              { u with
+                stuck := u.stuck.push item, ahead := u.ahead - item.size }
+              held items := by
+          simp only [Untold.shedOf, over, lose, ↓reduceIte, Bool.false_eq_true]
+        rw [unfolded]
+        exact
+          { gapped := by
+              rw [next.gapped]
+              simp [dropped, over', lose]
+            kept := by
+              rw [next.kept]
+              simp [spared, over', lose]
+            back := next.back
+            ahead := next.ahead
+            under := next.under
+            stuck := fun kept =>
+              next.stuck fun other mem => by
+                rcases (by simpa using mem : other ∈ u.stuck.toList ∨ other = item) with old | new
+                · exact kept other old
+                · rw [new]
+                  simpa using lose
+            held := fun rest total =>
+              next.held rest
+                (by
+                  simp only [List.map_cons, List.sum_cons] at total
+                  simp only [Array.toList_push, List.map_append, List.sum_append, List.map_cons,
+                    List.map_nil, List.sum_cons, List.sum_nil]
+                  omega) }
+    · have under : ¬lateAhead ≤ item.size + (items.map (·.size)).sum + more := sum ▸ over
+      have unfolded :
+        u.shedOf held (item :: items) = ({ u with front := item :: items }, held) := by
+        simp only [Untold.shedOf, over, ↓reduceIte]
+      rw [unfolded]
+      exact
+        { gapped := by simp [dropped, under]
+          kept := by simp [spared, under]
+          back := rfl
+          ahead := ahead
+          under := fun _ => Nat.not_le.mp over
+          stuck := fun kept => kept
+          held := fun rest total => total }
+
+/-- What a holder has yet to tell once it shed (`Untold.shed`), of what it had, and how many bytes
+then wait. -/
+structure Sheds (u : Untold) (held : Nat) (out : Untold × Nat) : Prop where
+  list :
+    out.1.toList =
+      (if u.gapped || (dropped 0 (u.front ++ u.back.reverse)).any gaps then [gapItem] else []) ++
+        u.stuck.toList ++
+        spared 0 (u.front ++ u.back.reverse)
+  ahead : out.1.ahead = ((out.1.front ++ out.1.back.reverse).map (·.size)).sum
+  stuck : ∀ item ∈ out.1.stuck.toList, lost item = false
+  held :
+    ∀ rest : Nat,
+      held = rest + (u.toList.map (·.size)).sum → out.2 = rest + (out.1.toList.map (·.size)).sum
+
+theorem Untold.shed_sheds (u : Untold) (held : Nat)
+    (ahead : u.ahead = ((u.front ++ u.back.reverse).map (·.size)).sum)
+    (stuck : ∀ item ∈ u.stuck.toList, lost item = false) : Sheds u held (u.shed held) := by
+  have first :=
+    u.shedOf_shed held u.front ((u.back.reverse.map (·.size)).sum)
+      (by simpa only [List.map_append, List.sum_append] using ahead)
+  have ⟨drops, spares⟩ := dropped_append 0 u.front u.back.reverse
+  simp only [Nat.add_zero] at drops spares
+  simp only [Untold.shed]
+  generalize u.shedOf held u.front = one at first ⊢
+  by_cases again : (one.1.front.isEmpty && decide (lateAhead ≤ one.1.ahead)) = true
+  · simp only [again, ↓reduceIte]
+    have none : one.1.front = [] := List.isEmpty_iff.mp (Bool.and_eq_true_iff.mp again).1
+    have ahead1 := first.ahead
+    simp only [none, List.map_nil, List.sum_nil, Nat.zero_add] at ahead1
+    have second :=
+      Untold.shedOf_shed { one.1 with back := [] } one.2 one.1.back.reverse 0
+        (by simp only [ahead1, first.back, Nat.add_zero])
+    generalize Untold.shedOf { one.1 with back := [] } one.2 one.1.back.reverse = two at second ⊢
+    have kept1 :
+      one.1.stuck.toList =
+        u.stuck.toList ++ spared ((u.back.reverse.map (·.size)).sum) u.front := by
+      simpa only [none, List.append_nil] using first.kept
+    have back2 : two.1.back = [] := second.back
+    exact
+      { list := by
+          rw [Untold.toList, back2, List.reverse_nil, List.append_nil, List.append_assoc,
+            second.kept, second.gapped, first.gapped]
+          simp only [kept1, first.back, drops, spares, List.any_append, Bool.or_assoc,
+            List.append_assoc]
+        ahead := by
+          rw [second.ahead, back2]
+          simp
+        stuck := second.stuck (first.stuck stuck)
+        held := fun rest total => by
+          have h1 :=
+            first.held (rest + (u.back.reverse.map (·.size)).sum)
+              (by
+                simp only [Untold.toList, List.map_append, List.sum_append, gap_size] at total ⊢
+                omega)
+          have h2 :=
+            second.held rest
+              (by
+                simp only [none, first.back, List.map_nil, List.sum_nil] at h1 ⊢
+                omega)
+          simp only [Untold.toList, back2, List.map_append, List.sum_append, List.reverse_nil,
+            List.map_nil, List.sum_nil, gap_size]
+          omega }
+  · simp only [again, Bool.false_eq_true, ↓reduceIte]
+    have under : (u.back.reverse.map (·.size)).sum + 0 < lateAhead := by
+      have ahead1 := first.ahead
+      by_cases none : one.1.front = []
+      · simp only [none, List.isEmpty_nil, Bool.true_and, decide_eq_true_eq] at again
+        simp only [none, List.map_nil, List.sum_nil, Nat.zero_add] at ahead1
+        omega
+      · have := first.under none
+        omega
+    have ⟨nothing, whole⟩ := dropped_under under
+    exact
+      { list := by
+          rw [Untold.toList, first.gapped, first.back, drops, spares, nothing, whole,
+            List.append_nil]
+          simp only [List.append_assoc]
+          rw [← List.append_assoc one.1.stuck.toList, first.kept, List.append_assoc]
+        ahead := by
+          rw [first.ahead, first.back]
+          simp only [List.map_append, List.sum_append]
+        stuck := first.stuck stuck
+        held := fun rest total => by
+          have h1 :=
+            first.held (rest + (u.back.reverse.map (·.size)).sum)
+              (by
+                simp only [Untold.toList, List.map_append, List.sum_append, gap_size] at total ⊢
+                omega)
+          simp only [Untold.toList, first.back, List.map_append, List.sum_append, gap_size]
+          omega }
+
+theorem lost_gap : lost gapItem = true := by
+  rw [gapItem, lost_item]
+  rfl
+
+theorem gaps_gap : gaps gapItem = true := by
+  rw [gapItem, gaps, item_first]
+  rfl
+
+/-- **What a holder has yet to tell once it shed is what its ledger keeps of it**, item for item:
+the item that says output was lost, once, then what it spares. -/
+theorem Sheds.keeps {u : Untold} {held : Nat} {out : Untold × Nat} (h : Sheds u held out)
+    {events : List Session.Event} (list : u.toList = events.map fun e => note [e])
+    (stuck : ∀ item ∈ u.stuck.toList, lost item = false) :
+    out.1.toList =
+      (((Ledger.sheds eventNotes events).flatMap gapOf).take 1 ++
+            Ledger.spares eventNotes events).map
+        fun e => note [e] := by
+  rw [List.map_append, gap_shown, sheds_items, spares_items, ← list, h.list]
+  have ⟨drops, spares⟩ := dropped_append 0 u.stuck.toList (u.front ++ u.back.reverse)
+  have ⟨nothing, whole⟩ :=
+    dropped_kept (more := ((u.front ++ u.back.reverse).map (·.size)).sum + 0) stuck
+  rw [nothing, List.nil_append] at drops
+  rw [whole] at spares
+  cases gapped : u.gapped
+  · simp only [Untold.toList, gapped, Bool.false_eq_true, ↓reduceIte, List.nil_append,
+      Bool.false_or, List.append_assoc, drops, spares]
+  · simp only [Untold.toList, gapped, ↓reduceIte, Bool.true_or, List.append_assoc, List.cons_append,
+      List.nil_append, dropped, spared, lost_gap]
+    split
+    · simp only [List.any_cons, gaps_gap, Bool.true_or, ↓reduceIte, List.cons_append,
+        List.nil_append, spares]
+    · rename_i under
+      have ⟨_, rest⟩ :=
+        dropped_under (more := 0) (items := u.front ++ u.back.reverse)
+          (by
+            simp only [List.map_cons, List.sum_cons, List.map_append, List.sum_append] at under ⊢
+            omega)
+      simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, List.nil_append, rest]
 
 /-- **What a holder keeps is what its history comes to.** -/
 structure Keeps (s : State) (l : Ledger) : Prop where
   base : s.base = l.base
   short : l.since ≤ l.noted.length
   notes : s.notes.toList = l.noted.drop (l.noted.length - l.since)
-  items : s.items.toList = l.waiting.map fun e => note [e]
+  told : s.told.toList = (l.waiting.take l.told).map fun e => note [e]
+  untold : s.untold.toList = l.untold.map fun e => note [e]
+  ahead : s.untold.ahead = ((s.untold.front ++ s.untold.back.reverse).map (·.size)).sum
+  stuck : ∀ item ∈ s.untold.stuck.toList, lost item = false
+  within : l.told ≤ l.waiting.length
+  fresh : l.talking = true → l.late = false → l.told = l.waiting.length
   held : s.held = l.held eventNotes
   own : s.own = l.own
   ended : s.ended = l.ended
@@ -1220,6 +1585,9 @@ structure Keeps (s : State) (l : Ledger) : Prop where
   here : s.here = l.here
   exe : s.exe = l.exe
   over : s.over = l.over
+  asked : s.asked = l.asked
+  stalls : s.stalls = l.stalls
+  waits : s.waits = l.waits
 
 theorem Keeps.since {s : State} {l : Ledger} (h : Keeps s l) : s.notes.size = l.since := by
   have := congrArg List.length h.notes
@@ -1230,19 +1598,25 @@ theorem Keeps.since {s : State} {l : Ledger} (h : Keeps s l) : s.notes.size = l.
 theorem Keeps.full {s : State} {l : Ledger} (h : Keeps s l) : s.full = l.full eventNotes := by
   simp only [State.full, Ledger.full, h.held]
 
-theorem Keeps.keeps {s : State} {l : Ledger} (h : Keeps s l) (e : Session.Event) :
-    s.keeps e = (l.keeps eventNotes e).map fun e => note [e] := by
-  have last : s.items.last?.any (· == gapItem) = l.waiting.getLast?.any isGap := by
-    rw [Waiting.last?_eq, h.items, List.getLast?_map]
-    cases l.waiting.getLast? with
-    | none => rfl
-    | some e => exact gap_item e
-  have loses : (losable e && s.late && decide (lateAhead ≤ s.held)) = l.loses eventNotes e := by
-    simp only [Ledger.loses, h.late, h.held]
-  simp only [State.keeps, Ledger.keeps, loses, last]
-  by_cases lost : l.loses eventNotes e = true <;>
-    by_cases told : l.waiting.getLast?.any isGap = true <;>
-    simp [lost, told]
+theorem Keeps.items {s : State} {l : Ledger} (h : Keeps s l) :
+    s.items = l.waiting.map fun e => note [e] := by
+  rw [State.items, h.told, h.untold, Ledger.untold, ← List.map_append, List.take_append_drop]
+
+theorem Keeps.size {s : State} {l : Ledger} (h : Keeps s l) : s.told.size = l.told := by
+  rw [Waiting.size_eq, h.told, List.length_map, List.length_take, Nat.min_eq_left h.within]
+
+theorem Keeps.idle {s : State} {l : Ledger} (h : Keeps s l) : s.idle = l.waiting.isEmpty := by
+  have items : l.waiting.isEmpty = (s.told.toList ++ s.untold.toList).isEmpty := by
+    rw [← State.items, h.items]
+    cases l.waiting <;> rfl
+  rw [items, State.idle, Untold.isEmpty_eq, Waiting.size_eq]
+  cases s.told.toList <;> cases s.untold.toList <;> rfl
+
+theorem Keeps.awaits {s : State} {l : Ledger} (h : Keeps s l) : s.awaits = l.awaits := by
+  simp only [State.awaits, Ledger.awaits, h.talking, h.asked, h.idle]
+
+theorem Keeps.wait {s : State} {l : Ledger} (h : Keeps s l) : s.wait = l.wait := by
+  simp only [State.wait, Ledger.wait, h.awaits, h.over, h.waits, h.stalls]
 
 theorem Keeps.next {s : State} {l : Ledger} (h : Keeps s l) : s.next = l.next := by
   simp only [State.next, Ledger.next, h.failed, h.exe]
@@ -1254,8 +1628,7 @@ theorem Keeps.hears {s : State} {l : Ledger} (h : Keeps s l) : s.hears = l.hears
   simp only [State.hears, Ledger.hears, countOf_spread, h.queue, h.lines]
 
 theorem Keeps.start {s : State} {l : Ledger} (h : Keeps s l) : s.start = l.start := by
-  have waiting : s.items.size = l.waiting.length := by
-    rw [Waiting.size_eq, h.items, List.length_map]
+  have waiting : s.items.length = l.waiting.length := by rw [h.items, List.length_map]
   simp only [State.start, Ledger.start, h.deaths, h.own, h.ended, h.discarded, h.owed, waiting,
     h.base, h.notes]
 
@@ -1265,6 +1638,8 @@ theorem Keeps.begin (exe : String) (own : Bool) (base : ByteArray) :
     first
     | rfl
     | exact Nat.le_refl _
+    | exact fun (talking : _ = true) _ => absurd talking (by simp [Ledger.begin])
+    | exact fun _ mem => absurd mem (by simp [State.begin])
 
 theorem sizes_folded (l : List ByteArray) (n : Nat) :
     l.foldl (fun n item => n + item.size) n = n + (l.map (·.size)).sum := by
@@ -1272,33 +1647,220 @@ theorem sizes_folded (l : List ByteArray) (n : Nat) :
   | nil => simp
   | cons a l ih => simp [ih, Nat.add_assoc]
 
-theorem Keeps.round {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
-    Keeps (s.round r) (l.hear eventNotes (.said (.round r))) := by
-  have waiting : (s.items.size == 0) = l.waiting.isEmpty := by
-    rw [Waiting.size_eq, h.items, List.length_map]
-    cases l.waiting <;> rfl
+theorem sizes_noted (events : List Session.Event) :
+    ((events.map fun e => note [e]).map (·.size)).sum =
+      (events.map fun e => (eventNotes.note [e]).size).sum := by
+  rw [List.map_map]
+  rfl
+
+theorem Keeps.sizes {s : State} {l : Ledger} (h : Keeps s l) :
+    s.held =
+      ((l.waiting.take l.told).map fun e => (eventNotes.note [e]).size).sum +
+        (s.untold.toList.map (·.size)).sum := by
+  rw [h.held, h.untold, sizes_noted, Ledger.held, Ledger.untold, ← List.sum_append, ←
+    List.map_append, List.take_append_drop]
+
+theorem Keeps.read {s : State} {l : Ledger} (h : Keeps s l) (e : Session.Event) :
+    Keeps (s.read (note [e]))
+      { l with
+        waiting := l.waiting.take l.told ++ l.keeps eventNotes e,
+        told := if l.talking && !l.late then l.told + 1 else l.told } := by
+  have taken : (l.waiting.take l.told).length = l.told := by
+    rw [List.length_take]
+    exact Nat.min_eq_left h.within
+  by_cases late : l.late = true
+  · have shed := s.untold.shed_sheds s.held h.ahead h.stuck
+    have kept := shed.keeps h.untold h.stuck
+    have state :
+      s.read (note [e]) =
+        { s with
+          untold := (s.untold.shed s.held).1.push (note [e]),
+          held := (s.untold.shed s.held).2 + (note [e]).size } := by
+      simp only [State.read, h.late, late, ↓reduceIte]
+    have keeps :
+      l.keeps eventNotes e =
+        ((Ledger.sheds eventNotes l.untold).flatMap gapOf).take 1 ++
+          Ledger.spares eventNotes l.untold ++
+          [e] := by
+      simp only [Ledger.keeps, late, ↓reduceIte]
+    have same : (if l.talking && !l.late then l.told + 1 else l.told) = l.told := by simp [late]
+    rw [state, keeps, same]
+    exact
+      { h with
+        told := by
+          show s.told.toList = ((l.waiting.take l.told ++ _).take l.told).map _
+          rw [List.take_left' taken]
+          exact h.told
+        untold := by
+          show
+            ((s.untold.shed s.held).1.push (note [e])).toList =
+              ((l.waiting.take l.told ++ _).drop l.told).map _
+          rw [List.drop_left' taken, Untold.toList_push, kept]
+          simp only [List.map_append, List.map_cons, List.map_nil]
+        ahead := by
+          show (s.untold.shed s.held).1.ahead + (note [e]).size = _
+          rw [shed.ahead]
+          simp only [Untold.push, List.map_append, List.sum_append, List.reverse_cons,
+            List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+          omega
+        stuck := shed.stuck
+        within := by
+          show l.told ≤ (l.waiting.take l.told ++ _).length
+          rw [List.length_append, taken]
+          omega
+        fresh := fun _ early => absurd late (by simp [show l.late = false from early])
+        held := by
+          show (s.untold.shed s.held).2 + (note [e]).size = Ledger.held eventNotes _
+          rw [shed.held _ h.sizes, kept, sizes_noted]
+          simp only [Ledger.held, List.map_append, List.sum_append, List.map_cons, List.map_nil,
+            List.sum_cons, List.sum_nil, eventNotes]
+          omega }
+  · have early : l.late = false := by simpa using late
+    have keeps : l.keeps eventNotes e = l.untold ++ [e] := by
+      simp only [Ledger.keeps, early, Bool.false_eq_true, ↓reduceIte]
+    have waiting : l.waiting.take l.told ++ l.keeps eventNotes e = l.waiting ++ [e] := by
+      rw [keeps, ← List.append_assoc, Ledger.untold, List.take_append_drop]
+    have weighs :
+      s.held + (note [e]).size = Ledger.held eventNotes { l with waiting := l.waiting ++ [e] } := by
+      rw [h.held]
+      simp [Ledger.held, List.sum_append, eventNotes]
+    rw [waiting]
+    by_cases talking : l.talking = true
+    · have all := h.fresh talking early
+      have none : s.untold.toList = [] := by
+        rw [h.untold, Ledger.untold, all, List.drop_length]
+        rfl
+      have state :
+        s.read (note [e]) =
+          { s with
+            told := s.told.push (note [e]), held := s.held + (note [e]).size } := by
+        simp only [State.read, h.late, early, h.talking, talking, Bool.false_eq_true, ↓reduceIte]
+      have more : (if l.talking && !l.late then l.told + 1 else l.told) = l.told + 1 := by
+        simp [talking, early]
+      rw [state, more]
+      exact
+        { h with
+          told := by
+            show (s.told.push (note [e])).toList = ((l.waiting ++ [e]).take (l.told + 1)).map _
+            rw [Waiting.toList_push, h.told, all, List.take_length,
+              List.take_of_length_le (by simp), List.map_append]
+            rfl
+          untold := by
+            show s.untold.toList = ((l.waiting ++ [e]).drop (l.told + 1)).map _
+            rw [none, List.drop_of_length_le (by simp [all])]
+            rfl
+          within := by
+            show l.told + 1 ≤ (l.waiting ++ [e]).length
+            simp [all]
+          fresh := fun _ _ => by
+            show l.told + 1 = (l.waiting ++ [e]).length
+            simp [all]
+          held := weighs }
+    · have quiet : l.talking = false := by simpa using talking
+      have state :
+        s.read (note [e]) =
+          { s with
+            untold := s.untold.push (note [e]), held := s.held + (note [e]).size } := by
+        simp only [State.read, h.late, early, h.talking, quiet, Bool.false_eq_true, ↓reduceIte]
+      have same : (if l.talking && !l.late then l.told + 1 else l.told) = l.told := by simp [quiet]
+      rw [state, same]
+      exact
+        { h with
+          told := by
+            show s.told.toList = ((l.waiting ++ [e]).take l.told).map _
+            rw [List.take_append_of_le_length h.within]
+            exact h.told
+          untold := by
+            show (s.untold.push (note [e])).toList = ((l.waiting ++ [e]).drop l.told).map _
+            rw [Untold.toList_push, h.untold, List.drop_append_of_le_length h.within,
+              List.map_append]
+            rfl
+          ahead := by
+            show s.untold.ahead + (note [e]).size = _
+            rw [h.ahead]
+            simp only [Untold.push, List.map_append, List.sum_append, List.reverse_cons,
+              List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+            omega
+          within := by
+            show l.told ≤ (l.waiting ++ [e]).length
+            have := h.within
+            simp only [List.length_append, List.length_cons, List.length_nil]
+            omega
+          fresh := fun talks _ => absurd talks (by simp [quiet])
+          held := weighs }
+
+theorem take_drop_min {α : Type} (w : List α) (n : Nat) {t : Nat} (within : t ≤ w.length) :
+    (w.take t).drop n ++ w.drop t = w.drop (min n t) := by
+  by_cases le : n ≤ t
+  · rw [Nat.min_eq_left le, ←
+      List.drop_append_of_le_length
+        (by
+          rw [List.length_take]; omega),
+      List.take_append_drop]
+  · rw [Nat.min_eq_right (by omega),
+      List.drop_of_length_le
+        (by
+          rw [List.length_take]; omega),
+      List.nil_append]
+
+theorem take_drop_took {α : Type} (w : List α) (n : Nat) {t : Nat} (within : t ≤ w.length) :
+    (w.take t).drop n = (w.drop (min n t)).take (t - min n t) := by
+  rw [← List.drop_take]
+  by_cases le : n ≤ t
+  · rw [Nat.min_eq_left le]
+  · rw [Nat.min_eq_right (by omega),
+      List.drop_of_length_le
+        (by
+          rw [List.length_take]; omega),
+      List.drop_of_length_le
+        (by
+          rw [List.length_take]; omega)]
+
+theorem Keeps.left {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
+    s.left r = { l with waiting := l.waiting.drop (l.takes r) }.held eventNotes := by
   have split :
     (l.waiting.map fun e => (note [e]).size).sum =
-      ((l.waiting.take r.took).map fun e => (note [e]).size).sum +
-        ((l.waiting.drop r.took).map fun e => (note [e]).size).sum := by
+      ((l.waiting.take (l.takes r)).map fun e => (note [e]).size).sum +
+        ((l.waiting.drop (l.takes r)).map fun e => (note [e]).size).sum := by
     rw [← List.sum_append, ← List.map_append, List.take_append_drop]
   have taken :
-    (s.items.first r.took).foldl (fun n item => n + item.size) 0 =
-      ((l.waiting.take r.took).map fun e => (note [e]).size).sum := by
-    rw [sizes_folded, Waiting.first_eq, h.items]
-    simp [← List.map_take, Function.comp_def]
-  have left : (s.round r).held = { l with waiting := l.waiting.drop r.took }.held eventNotes := by
-    have whole := h.held
-    simp only [Ledger.held, eventNotes] at whole
-    simp only [State.round, Ledger.held, eventNotes, taken, whole, split]
-    omega
+    (s.told.first r.took).foldl (fun n item => n + item.size) 0 =
+      ((l.waiting.take (l.takes r)).map fun e => (note [e]).size).sum := by
+    rw [sizes_folded, Waiting.first_eq, h.told, ← List.map_take, List.take_take, List.map_map,
+      Nat.zero_add]
+    rfl
+  have whole := h.held
+  simp only [Ledger.held, eventNotes] at whole
+  simp only [State.left, Ledger.held, eventNotes, taken, whole, split]
+  omega
+
+theorem Keeps.stays {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
+    s.stays r = l.stays eventNotes r := by
+  simp only [State.stays, Ledger.stays, Ledger.full, h.late, h.left]
+
+theorem Keeps.flushes {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
+    s.flushes r = l.flushes eventNotes r := by
+  simp only [State.flushes, Ledger.flushes, h.talking, h.size, h.stays]
+
+theorem Keeps.round {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
+    Keeps (s.round r) (l.hear eventNotes (.said (.round r))) := by
+  have within := h.within
+  have flushes := h.flushes r
+  have advances : (r.took != 0 || s.idle) = l.advances r := by
+    rw [h.idle]
+    rfl
   have short := h.short
   refine
     { base := h.base
       short := ?_
       notes := ?_
-      items := ?_
-      held := left
+      told := ?_
+      untold := ?_
+      ahead := ?_
+      stuck := ?_
+      within := ?_
+      fresh := ?_
+      held := h.left r
       own := rfl
       ended := h.ended
       discarded := by simp only [State.round, Ledger.hear, h.discarded]
@@ -1307,16 +1869,15 @@ theorem Keeps.round {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
       talking := h.talking
       served := rfl
       alone := rfl
-      deaths := by
-        simp only [State.round, Ledger.hear, Ledger.advances, h.deaths, waiting]; rfl
-      late := by
-        simp only [Ledger.hear, Ledger.full]
-        rw [← left, ← h.late]
-        rfl
+      deaths := by simp only [State.round, Ledger.hear, advances, h.deaths]
+      late := h.stays r
       failed := h.failed
       here := h.here
       exe := by simp only [State.round, Ledger.hear, h.here, h.exe]
-      over := h.over }
+      over := h.over
+      asked := by simp only [State.round, Ledger.hear, advances, h.asked]
+      stalls := by simp only [State.round, Ledger.hear, advances, h.talking, h.stalls]
+      waits := by simp only [State.round, Ledger.hear, advances, h.talking, h.waits] }
   · simp only [Ledger.hear]
     split
     · exact short
@@ -1328,12 +1889,79 @@ theorem Keeps.round {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
     · rw [List.length_append, List.length_singleton,
         show l.noted.length + 1 - (l.since + 1) = l.noted.length - l.since by omega,
         List.drop_append_of_le_length (by omega), ← h.notes, Array.toList_push]
-  · simp only [State.round, Ledger.hear, Waiting.toList_drop, h.items, List.map_drop]
+  · by_cases flush : l.flushes eventNotes r = true
+    · simp only [State.round, Ledger.hear, flushes, flush, ↓reduceIte, Waiting.toList_pushed,
+        Waiting.toList_drop, h.told, h.untold, Ledger.untold, List.take_length]
+      rw [← List.map_drop, ← List.map_append, take_drop_min _ _ within]
+      rfl
+    · simp only [State.round, Ledger.hear, flushes, flush, Bool.false_eq_true, ↓reduceIte,
+        Waiting.toList_drop, h.told]
+      rw [← List.map_drop, take_drop_took _ _ within]
+      rfl
+  · by_cases flush : l.flushes eventNotes r = true
+    · simp only [State.round, Ledger.hear, Ledger.untold, flushes, flush, ↓reduceIte,
+        List.drop_length]
+      rfl
+    · simp only [State.round, Ledger.hear, Ledger.untold, flushes, flush, Bool.false_eq_true,
+        ↓reduceIte, h.untold, List.drop_drop]
+      rw [show l.takes r + (l.told - l.takes r) = l.told by
+          simp only [Ledger.takes]; omega]
+  · by_cases flush : l.flushes eventNotes r = true
+    · simp only [State.round, flushes, flush, ↓reduceIte]
+      rfl
+    · simp only [State.round, flushes, flush, Bool.false_eq_true, ↓reduceIte]
+      exact h.ahead
+  · by_cases flush : l.flushes eventNotes r = true
+    · simp only [State.round, flushes, flush, ↓reduceIte]
+      exact fun _ mem => absurd mem (by simp)
+    · simp only [State.round, flushes, flush, Bool.false_eq_true, ↓reduceIte]
+      exact h.stuck
+  · by_cases flush : l.flushes eventNotes r = true
+    · simp only [Ledger.hear, flush, ↓reduceIte]
+      exact Nat.le_refl _
+    · simp only [Ledger.hear, flush, Bool.false_eq_true, ↓reduceIte, List.length_drop, Ledger.takes]
+      omega
+  · intro talking early
+    have flush : l.flushes eventNotes r = true := by
+      have talks : l.talking = true := talking
+      have leaves : l.stays eventNotes r = false := early
+      simp [Ledger.flushes, talks, leaves]
+    simp only [Ledger.hear, flush, ↓reduceIte]
+
+theorem Keeps.weighs {s : State} {l : Ledger} (h : Keeps s l) :
+    s.held = (s.items.map (·.size)).sum := by
+  rw [h.held, h.items, sizes_noted]
+  rfl
+
+theorem Keeps.unheard {s : State} {l : Ledger} (h : Keeps s l) :
+    Keeps s.unheard
+      { l with
+        talking := false, asked := false, waits := l.waits + 1, told := 0 } :=
+  { h with
+    told := rfl
+    untold := by
+      show (Untold.after s.told.toList s.untold s.held).toList = (l.waiting.drop 0).map _
+      rw [Untold.toList_after, ← State.items, h.items]
+      rfl
+    ahead := by
+      show
+        s.held =
+          ((s.told.toList ++ (if s.untold.gapped then [gapItem] else []) ++ s.untold.stuck.toList ++
+                  s.untold.front ++
+                  s.untold.back.reverse).map
+              (·.size)).sum
+      rw [h.weighs]
+      simp only [State.items, Untold.toList, List.append_assoc]
+    stuck := fun _ mem => absurd mem (by simp [State.unheard, Untold.after])
+    within := Nat.zero_le _
+    fresh := fun (talking : false = true) _ => absurd talking (by simp)
+    talking := rfl
+    asked := rfl
+    waits := congrArg (· + 1) h.waits }
 
 theorem Keeps.died {s : State} {l : Ledger} (h : Keeps s l) (soon : Bool) :
     Keeps (s.died soon) (l.hear eventNotes (.died soon)) :=
-  { h with
-    talking := rfl
+  { h.unheard with
     served := rfl
     alone := rfl
     here := rfl
@@ -1345,24 +1973,31 @@ theorem Keeps.step {s : State} {l : Ledger} (h : Keeps s l) (e : Event) :
   cases e with
   | read item =>
     exact
-      { h with
-        items := by
-          simp only [Hold.step, Ledger.hear, Waiting.toList_pushed, h.items, h.keeps,
-            List.map_append]
-        held := by
-          simp only [Hold.step, Ledger.hear, sizes_folded, h.keeps, h.held, Ledger.held, eventNotes,
-            List.map_append, List.sum_append, List.map_map, Function.comp_def]
+      { h.read item with
         ended := by simp only [Hold.step, Ledger.hear, h.ended]
-        lines := by simp only [Hold.step, Ledger.hear, h.lines] }
+        lines := by simp only [Hold.step, Ledger.hear, h.lines]
+        waits := by simp only [Hold.step, Ledger.hear, h.awaits, h.waits] }
   | said word =>
     cases word with
     | here exe =>
       exact
         { h with
+          told := by
+            show s.all.toList = (l.waiting.take l.waiting.length).map _
+            rw [State.all, Waiting.toList_pushed, ← State.items, h.items, List.take_length]
+          untold := by
+            show ({} : Untold).toList = (l.waiting.drop l.waiting.length).map _
+            rw [List.drop_length]
+            rfl
+          ahead := rfl
+          stuck := fun _ mem => absurd mem (by simp [Hold.step])
+          within := Nat.le_refl _
+          fresh := fun _ _ => rfl
           talking := rfl
           served := rfl
           alone := rfl
-          here := rfl }
+          here := rfl
+          waits := congrArg (· + 1) h.waits }
     | alone => exact { h with alone := rfl }
     | round r => exact h.round r
     | base after packed =>
@@ -1381,7 +2016,7 @@ theorem Keeps.step {s : State} {l : Ledger} (h : Keeps s l) (e : Event) :
         h.notes, List.drop_drop]
       congr 1
       omega
-    | pause => exact { h with talking := rfl }
+    | pause => exact h.unheard
     | over => exact { h with over := rfl }
   | took bytes =>
     exact
@@ -1389,29 +2024,27 @@ theorem Keeps.step {s : State} {l : Ledger} (h : Keeps s l) (e : Event) :
         queue := by simp only [Hold.step, Ledger.hear, (spread_readOf bytes s.queue).1, h.queue] }
   | died soon => exact h.died soon
   | opened line =>
-    by_cases over : l.ended = true
-    · have same : (Hold.step s (.opened line)).1 = s := by simp [Hold.step, h.ended, over]
-      have still : l.hear eventNotes (.opened line) = l := by simp [Ledger.hear, over]
-      rw [same, still]
-      exact h
-    · have more : (Hold.step s (.opened line)).1 = { s with lines := s.lines ++ [(line, 0)] } := by
-        simp only [Hold.step]
-        rw [ite_eq_right
-            (by
-              rw [h.ended]; exact over)]
-      have heard :
-        l.hear eventNotes (.opened line) = { l with lines := l.lines ++ [(line, 0)] } := by
-        simp only [Ledger.hear]
-        rw [ite_eq_right over]
-      rw [more, heard]
-      exact { h with lines := congrArg (· ++ [(line, 0)]) h.lines }
+    exact
+      { h with
+        lines := by simp only [Hold.step, Ledger.hear, h.ended, h.lines]
+        asked := by simp only [Hold.step, Ledger.hear, Ledger.nudges, h.asked, h.awaits, h.over]
+        waits := by simp only [Hold.step, Ledger.hear, h.awaits, h.waits] }
   | typed line input =>
     exact
       { h with
         queue := by simp only [Hold.step, Ledger.hear, spread_queued, h.queue]
         lines := by simp only [Hold.step, Ledger.hear, h.lines] }
   | left line => exact { h with lines := by simp only [Hold.step, Ledger.hear, h.lines] }
-  | late => exact { h with late := h.full }
+  | late =>
+    exact
+      { h with
+        late := by simp only [Hold.step, Ledger.hear, h.late, h.full]
+        fresh := fun talking early => h.fresh talking (Bool.or_eq_false_iff.mp early).1 }
+  | silent =>
+    exact
+      { h with
+        stalls := by simp only [Hold.step, Ledger.hear, h.awaits, h.over, h.stalls]
+        waits := congrArg (· + 1) h.waits }
 
 theorem Keeps.trace {s : State} {l : Ledger} (h : Keeps s l) (heard : List Event) :
     Keeps (Session.trace Hold.step s heard).1 (heard.foldl (Ledger.hear eventNotes) l) := by
@@ -1438,15 +2071,19 @@ theorem step_does {s : State} {l : Ledger} (kept : Keeps s l) (e : Event) :
     simp [List.count_eq_zero]
   cases e with
   | read item =>
-    cases talking : l.talking <;>
+    cases talking : l.talking <;> cases late : l.late <;>
       simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
-        kept.keeps, kept.talking, kept.lines, talking, eventNotes]
+        kept.talking, kept.late, kept.lines, talking, late, eventNotes]
   | said word =>
     cases word with
     | here exe =>
       simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
         kept.start, kept.items, eventNotes]
-    | round r => simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs]
+    | round
+      r =>
+      simp only [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+        kept.flushes, kept.untold, List.map_nil, List.append_nil]
+      cases l.flushes eventNotes r <;> simp [eventNotes]
     | alone
     | base _ _
     | pause
@@ -1461,21 +2098,23 @@ theorem step_does {s : State} {l : Ledger} (kept : Keeps s l) (e : Event) :
     simp only [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
       List.map_nil, List.nil_append, after.next, after.failed, after.over]
     rfl
-  | opened
-    line =>
-    simp only [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
-      kept.ended]
-    split <;> rfl
+  | opened line =>
+    cases awaits : l.awaits <;> cases over : l.over <;> cases ended : l.ended <;>
+      simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+        Ledger.nudges, kept.ended, kept.awaits, kept.over, awaits, over, ended]
   | typed line input =>
     simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs]
   | left line =>
     simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs, kept.lines]
   | late => rfl
+  | silent =>
+    simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs, kept.awaits,
+      kept.over]
 
 theorem holder_exact_holds : HolderExact eventNotes holder :=
   ⟨rfl, fun exe own base heard =>
     have kept := keeps_after exe own base heard
-    ⟨kept.hears, kept.reads, step_does kept⟩⟩
+    ⟨kept.hears, kept.reads, kept.wait, step_does kept⟩⟩
 
 /-! ## No item sticks -/
 
@@ -1653,14 +2292,11 @@ theorem Tells.step {s₀ : M.State} {l : Ledger} (h : Tells M s₀ l) {e : Event
     | _ => exact ⟨h.short, h.reads, h.base, h.running⟩
   | took bytes => exact ⟨h.short, h.reads, h.base, h.running⟩
   | died soon => exact ⟨h.short, h.reads, h.base, h.running⟩
-  | opened line =>
-    simp only [Ledger.hear]
-    split
-    · exact h
-    · exact ⟨h.short, h.reads, h.base, h.running⟩
+  | opened line => exact ⟨h.short, h.reads, h.base, h.running⟩
   | typed line input => exact ⟨h.short, h.reads, h.base, h.running⟩
   | left line => exact ⟨h.short, h.reads, h.base, h.running⟩
   | late => exact ⟨h.short, h.reads, h.base, h.running⟩
+  | silent => exact ⟨h.short, h.reads, h.base, h.running⟩
 
 theorem Tells.trace {s₀ : M.State} {l : Ledger} (h : Tells M s₀ l) (heard : List Event)
     (honest : AllHonest M eventNotes s₀ l heard) :
@@ -1828,7 +2464,7 @@ theorem HolderExact.does {H : Holder} (h : HolderExact eventNotes H) (heard : Li
     (e : Event) :
     (H.step (H.after "" false .empty heard) e).2 =
       (Ledger.after eventNotes "" false .empty heard).does eventNotes e :=
-  (h.2 "" false .empty heard).2.2 e
+  (h.2 "" false .empty heard).2.2.2 e
 
 /-- The lines a holder held to its ledger reads after `heard`. -/
 theorem HolderExact.hears {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
@@ -1840,6 +2476,11 @@ theorem HolderExact.reads {H : Holder} (h : HolderExact eventNotes H) (heard : L
     H.reads (H.after "" false .empty heard) =
       (Ledger.after eventNotes "" false .empty heard).reads eventNotes :=
   (h.2 "" false .empty heard).2.1
+
+/-- The wait of a holder held to its ledger for its worker after `heard`. -/
+theorem HolderExact.awaits {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
+    H.awaits (H.after "" false .empty heard) =
+      (Ledger.after eventNotes "" false .empty heard).wait := (h.2 "" false .empty heard).2.2.1
 
 theorem holder_exact_rejects_repeating_holds : ¬HolderExact eventNotes (Holder.repeats holder) :=
   fun h => absurd (h.does [] (.died false)) (by decide +kernel)
@@ -1908,7 +2549,9 @@ theorem holder_exact_rejects_forgetting_items_holds :
 
 theorem holder_exact_rejects_telling_taken_holds :
     ¬HolderExact eventNotes (Holder.tellsTaken holder) := fun h =>
-  absurd (h.does [.read .checkpointLate, .said (.round { took := 1 })] (.said (.here "")))
+  absurd
+    (h.does [.said (.here ""), .read .checkpointLate, .said (.round { took := 1 })]
+      (.said (.here "")))
     (by decide +kernel)
 
 theorem holder_exact_rejects_telling_typed_holds :
@@ -1945,27 +2588,35 @@ theorem large_item (n : Nat) : ∃ e, n < (note [e]).size ∧ isGap e = false :=
       exact List.mem_cons_self
     exact absurd (List.eq_of_mem_replicate can) (by decide)
 
-/-- What a holder does as it loses output, while an item waits for its worker that comes to as much
-as it keeps for one that is late: it tells it the line that stands in its place. -/
-theorem lost_told {e : Session.Event} (large : lateAhead < (note [e]).size)
-    (other : isGap e = false) :
-    (Ledger.after eventNotes "" false .empty [.said (.here ""), .read e, .late]).does eventNotes
-        (.read (.ptyOut [])) =
-      [.tell (.item (note [.ptyOut gapLine]))] := by
+/-- Output may come to as much as a holder keeps for a worker that is late. -/
+theorem large_output (n : Nat) : ∃ chunk : List UInt8, n < (note [.ptyOut chunk]).size :=
+  ⟨List.replicate n 0, by simpa using output_size (List.replicate n 0)⟩
+
+/-- What a holder tells a worker that comes once it lost output, of which as much waited as it keeps
+for a worker that is late: the line that stands in its place, before what it read since. -/
+theorem lost_told {chunk : List UInt8} (large : lateAhead < (note [.ptyOut chunk]).size) :
+    Effect.tell (.item (note [.ptyOut gapLine])) ∈
+      (Ledger.after eventNotes "" false .empty
+            [.read (.ptyOut chunk), .late, .read (.ptyOut [])]).does
+        eventNotes (.said (.here "")) := by
   have ahead : readAhead ≤ lateAhead := by decide
-  have full : readAhead ≤ (note [e]).size := by omega
-  have most : lateAhead ≤ (note [e]).size := by omega
-  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.does, Ledger.tells, Ledger.gives,
-    Ledger.answers, Ledger.staffs, Ledger.keeps, Ledger.loses, Ledger.full, Ledger.held, losable,
-    gapOf, isEnd, eventNotes, full, most, other]
+  have full : readAhead ≤ (note [.ptyOut chunk]).size := by omega
+  have most : lateAhead ≤ (note [.ptyOut chunk]).size := by omega
+  have waiting :
+    (Ledger.after eventNotes "" false .empty
+          [.read (.ptyOut chunk), .late, .read (.ptyOut [])]).waiting =
+      [.ptyOut gapLine, .ptyOut []] := by
+    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.keeps, Ledger.untold, Ledger.sheds,
+      Ledger.spares, Ledger.full, Ledger.held, losable, gapOf, eventNotes, full, most]
+  simp only [Ledger.does, Ledger.tells, waiting]
+  simp [eventNotes]
 
 theorem holder_exact_rejects_losing_untold_holds :
     ¬HolderExact eventNotes (Holder.losesUntold eventNotes holder) := by
   intro h
-  obtain ⟨e, large, other⟩ := large_item lateAhead
-  have told := h.does [.said (.here ""), .read e, .late] (.read (.ptyOut []))
-  rw [lost_told large other] at told
-  have among := List.mem_singleton_self (Effect.tell (.item (note [.ptyOut gapLine])))
+  obtain ⟨chunk, large⟩ := large_output lateAhead
+  have told := h.does [.read (.ptyOut chunk), .late, .read (.ptyOut [])] (.said (.here ""))
+  have among := lost_told large
   rw [← told] at among
   exact absurd (List.mem_filter.mp among).2 (by simp [eventNotes])
 
@@ -1999,7 +2650,7 @@ late: nothing. -/
 theorem held_up {e : Session.Event} (large : readAhead < (note [e]).size) :
     (Ledger.after eventNotes "" false .empty [.read e]).reads eventNotes = false := by
   have full : readAhead ≤ (note [e]).size := by omega
-  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.reads, Ledger.keeps, Ledger.loses,
+  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.reads, Ledger.keeps, Ledger.untold,
     Ledger.full, Ledger.held, eventNotes, full]
 
 theorem holder_exact_rejects_reading_always_holds :
@@ -2033,15 +2684,15 @@ theorem holder_exact_rejects_late_for_good_holds :
   intro h
   obtain ⟨e, large, -⟩ := large_item readAhead
   have full : readAhead ≤ (note [e]).size := by omega
-  have reads := h.reads [.read e, .late, .said (.round { took := 1 }), .read e]
+  have reads := h.reads [.said (.here ""), .read e, .late, .said (.round { took := 1 }), .read e]
   have caught :
     (Ledger.after eventNotes "" false .empty
-            [.read e, .late, .said (.round { took := 1 }), .read e]).reads
+            [.said (.here ""), .read e, .late, .said (.round { took := 1 }), .read e]).reads
         eventNotes =
       false := by
     have none : ¬readAhead ≤ 0 := by decide
-    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.reads, Ledger.keeps, Ledger.loses,
-      Ledger.full, Ledger.held, eventNotes, full, none]
+    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.reads, Ledger.keeps, Ledger.untold,
+      Ledger.takes, Ledger.stays, Ledger.flushes, Ledger.full, Ledger.held, eventNotes, full, none]
   rw [caught] at reads
   cases reads
 
@@ -2309,6 +2960,9 @@ theorem holder_patience : holder.patience = Hold.heldMs := rfl
 
 /-- linger's holder reads the lines `Hold.State.hears` lists. -/
 theorem holder_hears : holder.hears = Hold.State.hears := rfl
+
+/-- linger's holder waits for its worker as `Hold.State.wait` says. -/
+theorem holder_awaits : holder.awaits = Hold.State.wait := rfl
 
 /-- linger's worker takes a session up as `Hold.resume` does. -/
 theorem worker_resume {V Plan : Type} (M : Machine V Plan) : worker.resume M = Hold.resume M := rfl

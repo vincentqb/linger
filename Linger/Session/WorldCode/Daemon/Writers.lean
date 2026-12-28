@@ -39,6 +39,17 @@ that stays at its limit costs it a try a second; its log tells the tries that fa
 failed rounds (`Failures.tells`), and the thread that starts once it could not, and the daemon
 gives its session up for them only as the process says (`Failures.givesUp`), which never does
 (`restart`).
+
+Two of those calls a loop never makes itself, since nothing bounds them and a loop held up by one
+is a worker its holder ends, or a holder that keeps its program waiting. The lines of its log wait
+in their queue while the log's thread is absent, within `Process.logCap` as while it is busy, for
+that thread to start (`restart`) or for the image's end (`stop`), and an exec waits for them as for
+lines a thread has yet to write (`logBusy`). And an upgrade's probe, which may run its binary for
+`probeMs` and take as long to kill it, is not run: the upgrade is refused (`unprobed`), and its
+client goes on with the image that answers. A write of the session's files, a refresh of their
+times and a look at the foreground the loop does make itself, for as long as the disk or the
+foreground's process takes, which no clock bounds: a worker one of them holds for longer than its
+holder waits for it is ended as any that hangs, and the next makes the call again.
 -/
 
 namespace Linger.Session.Shell.Daemon
@@ -245,9 +256,17 @@ private def drain (log : Std.Mutex Log) : IO Unit := do
       | .dropped n =>
         writeLine (droppedLine n)
 
+/-- Whether the image whose writers are `rt` has a thread for the call `c` now
+(`Process.callOn`). -/
+private def threaded (rt : Runtime) (c : Linger.Session.Loop.Call) : Bool :=
+  ((Linger.Session.process.callOn c).bind (List.lookup · rt.workers)).isSome
+
 /-- Offer the line `l` to the log's thread, as the session's process offers it (`Process.offer`):
 it joins the lines held when it fits beside them within `Process.logCap` bytes, and is dropped
-otherwise, which the log tells; the log's thread writes them as it can (`drain`). -/
+otherwise, which the log tells; the log's thread writes them as it can (`drain`). While that thread
+is absent the lines wait as they would for a thread that is busy, and the loop writes none itself,
+whose write a log that takes no more would hold for good: the thread writes them once it starts
+(`restart`), and else the image's end does (`stop`). -/
 private def offer (rt : Runtime) (l : Line) : IO Unit := do
   let idle ←
     rt.log.atomically do
@@ -256,7 +275,8 @@ private def offer (rt : Runtime) (l : Line) : IO Unit := do
             { now with
               lines := Linger.Session.process.offer Line.size now.lines l, draining := true }
         return !now.draining
-  if idle then
+  -- the threads as they are once the line is held: one that starts meanwhile is handed all of them
+  if idle && ((← current.get).any (threaded · (.write .log))) then
     discard <| call (.write .log) (drain rt.log)
 
 /-- Say `l` in the daemon's log: once its loop has begun, by offering it to the log's thread
@@ -274,8 +294,10 @@ def beginLoop : IO Unit := do
   if let some rt← current.get then
     rt.looping.set true
 
-/-- Whether the log's thread holds lines it has yet to write, or is writing them: a write of the log
-in flight, which the end of the image, by an upgrade's exec too, waits for (`Disk.Fence.exit`). -/
+/-- Whether this image holds lines its log has yet to take, or its log's thread is writing them: a
+write of the log in flight, which the end of the image, by an upgrade's exec too, waits for
+(`Disk.Fence.exit`). Lines that wait for a thread that could not start are in flight until it starts
+and has written them. -/
 def logBusy : IO Bool := do
   let some rt ← current.get | return false
   rt.log.atomically do
@@ -416,11 +438,21 @@ private def probeRun (exe : String) (args : Array String) : IO (Except String By
   | _ =>
     return .error "ended with no status"
 
+/-- Why a daemon whose probe's thread could not start gives an upgrade's binary no answer
+(`probe`). -/
+def unprobed : String := "cannot be run now: the daemon has no thread to run it on"
+
 /-- Probe the binary at `exe` with `args` on the probe's thread (`Process.callOn`): the task of its
 answer, or of why it gave none, which ends within its answer's `probeMs` and its kill's
-(`probeRun`). -/
+(`probeRun`). A daemon whose image started its threads and has none for a probe now runs none
+(`unprobed`): its loop would stand still for as long as the probe takes, twice `probeMs` at worst,
+which is longer than its holder waits for a worker. -/
 def probe (exe : String) (args : Array String) :
-    IO (Task (Except IO.Error (Except String ByteArray))) := call .probe (probeRun exe args)
+    IO (Task (Except IO.Error (Except String ByteArray))) := do
+  if (← current.get).any (!threaded · .probe) then
+    ring
+    return .pure (.ok (.error unprobed))
+  call .probe (probeRun exe args)
 
 /-- What a writer's thread is named for. -/
 private def whose : Linger.Session.Loop.Writer → String
@@ -454,10 +486,19 @@ private structure Missing where
 private initialize missing : IO.Ref Missing ←
   IO.mkRef {}
 
-/-- The line a daemon's log says of a writer's thread that could not start, of `err`: the loop
-makes its calls itself, and tries again to start it (`restart`). -/
-private def missingLine (err : IO.Error) : String :=
-  s!"linger: {err}, so the daemon's loop makes its calls itself and tries again"
+/-- What a daemon does while the thread of its writer `w` is absent, as its log says after why that
+thread could not start (`start`, `restart`): its loop makes that thread's calls itself, but for the
+two it never makes, the lines of its log, which wait for the thread (`offer`), and an upgrade's
+probe, which it refuses (`probe`); and it tries again to start the thread. -/
+def without : Linger.Session.Loop.Writer → String
+  | .log => "the lines of the daemon's log wait for it, and its loop tries again"
+  | .probe => "the daemon refuses an upgrade meanwhile, and its loop tries again"
+  | _ => "the daemon's loop makes its calls itself and tries again"
+
+/-- The line a daemon's log says of the thread of its writer `w` that could not start, of `err`, and
+of what it does without it (`without`). -/
+private def missingLine (w : Linger.Session.Loop.Writer) (err : IO.Error) : String :=
+  s!"linger: {err}, so {without w}"
 
 /-- A count of the tries to start a writer's thread that failed, as a line of the log says it. -/
 private def startsText (n : Nat) : String :=
@@ -465,8 +506,9 @@ private def startsText (n : Nat) : String :=
 
 /-- Start this image's writers, the session's process's (`Process.writers`), each on a thread of
 its own, before the daemon's first round, once: one that cannot start is absent, the loop makes
-its calls itself, which the log says at once, and the loop tries again to start it as long after
-this first try as the session's process says (`Process.restartAfter`, `restart`). -/
+its calls itself, but those it never makes (`without`), which the log says at once, and the loop
+tries again to start it as long after this first try as the session's process says
+(`Process.restartAfter`, `restart`). -/
 def start : IO Unit := do
   if (← current.get).isSome then
     return
@@ -478,7 +520,7 @@ def start : IO Unit := do
       workers := workers ++ [(w, worker)]
     | .error err =>
       absent := absent ++ [w]
-      writeLine (missingLine err)
+      writeLine (missingLine w err)
   current.set
       (some
         { workers, log := ← Std.Mutex.new {}, looping := ← IO.mkRef false,
@@ -494,12 +536,13 @@ def start : IO Unit := do
 /-- Try again, at `now`, to start the writers this image could not (`start`), once the try is due,
 giving back when the next try is due while one is still missing: a deadline of the loop's poll,
 never a nap. Each that starts takes the calls handed to its kind from then on (`call`), which the
-log says. While one cannot, the loop makes its calls itself and tries again as long after this
-try as the session's process says, of how long it let pass before it (`Process.restartAfter`), as
-long as it naps after a failed round (`Failures.nap`); the log tells the tries that failed as it
-tells failed rounds (`Failures.tells`), the first and then a line at most each `failedLogMs`,
-saying how many failed since the line before, and the daemon gives its session up for them only
-as the process says (`Failures.givesUp`), which never does. -/
+log says, and the log's takes the lines that waited for it (`offer`). While one cannot, the loop
+makes its calls itself, but those it never makes (`offer`, `probe`), and tries again as long after
+this try as the session's process says, of how long it let pass before it
+(`Process.restartAfter`), as long as it naps after a failed round (`Failures.nap`); the log tells
+the tries that failed as it tells failed rounds (`Failures.tells`), the first and then a line at
+most each `failedLogMs`, saying how many failed since the line before, and the daemon gives its
+session up for them only as the process says (`Failures.givesUp`), which never does. -/
 def restart (now : Nat) : IO (Option Nat) := do
   let P := Linger.Session.process
   let m ← missing.get
@@ -510,15 +553,17 @@ def restart (now : Nat) : IO (Option Nat) := do
     return some m.due
   let mut workers := rt.workers
   let mut still : List Linger.Session.Loop.Writer := []
-  let mut failures : List IO.Error := []
+  let mut failures : List (Linger.Session.Loop.Writer × IO.Error) := []
   for w in m.writers do
     match ← (Worker.start s!"the daemon's {whose w} thread").toBaseIO with
     | .ok worker =>
       workers := workers ++ [(w, worker)]
     | .error err =>
       still := still ++ [w]
-      failures := failures ++ [err]
+      failures := failures ++ [(w, err)]
   current.set (some { rt with workers })
+  if m.writers.contains .log && !still.contains .log then
+    discard <| call (.write .log) (drain rt.log)
   for w in m.writers do
     unless still.contains w do
       say (.text s!"linger: the daemon's {whose w} thread runs after {startsText m.count}")
@@ -531,8 +576,8 @@ def restart (now : Nat) : IO (Option Nat) := do
   let tell := Linger.Session.Failures.tells P m.told now
   if tell then
     let more := if untold == 1 then "" else s!" ({untold} failed since the line before)"
-    for err in failures do
-      say (.text s!"{missingLine err}{more}")
+    for (w, err) in failures do
+      say (.text s!"{missingLine w err}{more}")
   let waits := P.restartAfter (some m.waits)
   missing.set
       { m with
@@ -543,14 +588,16 @@ def restart (now : Nat) : IO (Option Nat) := do
 /-- Stop this image's writers as its daemon ends: wait until its log holds every line its loop
 offered it, however long the log takes, as the session's process says of the end of a daemon's image
 (`Process.fenceDecides`, `Disk.Fence.exit`): the log's thread makes its calls in the order handed,
-so that one handed now is over once it wrote each line; every other write is over by then, which
-giving the name up waited for. Then let each writer end, and wait for the
+so that one handed now, which writes what lines are held, is over once each line is written, and
+where that thread could not start, the lines that waited for it are written here; every other write
+is over by then, which giving the name up waited for. Then let each writer end, and wait for the
 threads of those at rest, which end at once. Whether every thread ended: one whose call is not over,
 as a refresh a disk holds up or a look a stopped process does, ends with the process, which then
-exits without it. From then on the daemon's log takes each line at once. -/
+exits without it. From then on the daemon's log takes each line at once. Nothing but the log holds
+it up: a session is over, and its name free, before its daemon stops its writers. -/
 def stop : IO Bool := do
   let some rt ← current.get | return true
-  let last ← call (.write .log) (pure ())
+  let last ← call (.write .log) (drain rt.log)
   let over : IO Bool := do
     let lines : Linger.Session.Disk.Stands := if ← IO.hasFinished last then .landed else .running
     let stands : Linger.Session.Disk.Kind → Linger.Session.Disk.Stands := fun

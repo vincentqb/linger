@@ -65,6 +65,25 @@ def Holder.starts (H : Holder) (s : H.State) (heard : List Event) : List Start :
     | .tell (.start start) => some start
     | _ => none
 
+/-! ## What a holder keeps for its workers -/
+
+/-- The note of the item an effect of a holder's tells its worker. -/
+@[expose]
+def Effect.item : Effect → List ByteArray
+  | .tell (.item note) => [note]
+  | _ => []
+
+/-- The notes of the items a holder would tell a worker that came now, in order: all that waits. -/
+@[expose]
+def Holder.owes (H : Holder) (s : H.State) (here : String) : List ByteArray :=
+  (H.step s (.said (.here here))).2.flatMap Effect.item
+
+/-- Whether a thing a holder hears is that its workers are late. -/
+@[expose]
+def Event.isLate : Event → Bool
+  | .late => true
+  | _ => false
+
 /-! ## What waits for what -/
 
 /-- Whether a thing a holder hears is its keyboard's: a line's opening, what is typed on it, its
@@ -79,6 +98,48 @@ def Event.ofKeys : Event → Bool
 @[expose]
 def Event.isRead : Event → Bool
   | .read _ => true
+  | _ => false
+
+/-! ## What a holder awaits of its worker -/
+
+/-- Whether a worker hears a holder after all it heard: one said that it is here, and has neither
+ended nor said that its image is replaced since. -/
+@[expose]
+def staffed (heard : List Event) : Bool :=
+  heard.foldl
+    (fun was e =>
+      match e with
+      | .said (.here _) => true
+      | .said .pause | .died _ => false
+      | _ => was)
+    false
+
+/-- Whether a thing a holder hears is a word of its worker's. -/
+@[expose]
+def Event.isSaid : Event → Bool
+  | .said _ => true
+  | _ => false
+
+/-- Whether a thing a holder hears is its worker's word that the session is over. -/
+@[expose]
+def Event.isOver : Event → Bool
+  | .said .over => true
+  | _ => false
+
+/-- Whether a thing a holder hears can have it begin to await its worker: something it read, a
+client that comes, a worker's end, and a worker's word that its image is replaced. -/
+@[expose]
+def Event.needs : Event → Bool
+  | .read _ | .opened _ | .died _ | .said .pause => true
+  | _ => false
+
+/-- Whether a thing a holder hears can begin a wait for its worker anew: a worker's word that it is
+here, that its image is replaced, or a round that took an item, a worker's end, and the end of a
+wait. -/
+@[expose]
+def Event.gets : Event → Bool
+  | .said (.here _) | .said .pause | .died _ | .silent => true
+  | .said (.round r) => r.took != 0
   | _ => false
 
 end Linger.Session.Hold
@@ -178,6 +239,29 @@ def ViewsTrue (N : Hold.Notes) (H : Hold.Holder) (W : Hold.Worker) {V Plan : Typ
       fun start => (W.resume M start).map (·.st))
     false
 
+/-- **What a program wrote last is never what a session loses** (`newest_kept`), of linger's notes
+(`N`) and a holder's machine (`H`), after every history: whatever the holder read last, a worker
+that comes is told last, however much the holder read ahead of its workers and whatever it shed. A
+worker that took all it was told is told, as it says so, all that waits; and a worker that hears a
+holder whose workers were never late is told each thing as the holder reads it. -/
+@[expose, reducible]
+def NewestKept (N : Hold.Notes) (H : Hold.Holder) : Prop :=
+  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Hold.Event) (here : String),
+    (∀ e : Session.Event,
+        (H.owes (H.after exe own base (heard ++ [Hold.Event.read e])) here).getLast? =
+          some (N.note [e])) ∧
+      (∀ r : Hold.Round,
+        Hold.staffed heard = true →
+          (H.owes (H.after exe own base heard) here).length ≤ r.took →
+          (H.step (H.after exe own base heard) (Hold.Event.said (.round r))).2.flatMap
+              Hold.Effect.item =
+            H.owes (H.after exe own base (heard ++ [Hold.Event.said (.round r)])) here) ∧
+      ∀ e : Session.Event,
+        Hold.staffed heard = true →
+          heard.all (fun e => !e.isLate) = true →
+          (H.step (H.after exe own base heard) (Hold.Event.read e)).2.flatMap Hold.Effect.item =
+            [N.note [e]]
+
 /-! ## 4. What waits for what -/
 
 /-- **Nothing waits for anything less important than itself** (`nothing_waits_below`), of the wire
@@ -190,7 +274,7 @@ it typed, and ends once its leaving took `leaveMs`. A holder gives the program w
 hears it, and what it reads of its lines changes only with its keyboard (`Event.ofKeys`), never with
 a worker or with what the program writes; and it reads what the program writes again once it has
 waited `heldMs` for a worker (`Event.late`), and nothing but what the program writes stops it
-reading. -/
+reading. How long a worker that gets nowhere may keep what is shown is `NoWorkerKeeps`'s to say. -/
 @[expose, reducible]
 def NothingWaitsBelow {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (C : Attach.Machine P) (H : Hold.Holder) : Prop :=
@@ -231,5 +315,72 @@ def NothingWaitsBelow {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
           e.isRead = false →
             H.reads (H.after exe own base heard) = true →
             H.reads (H.after exe own base (heard ++ [e])) = true
+
+/-- **No worker keeps a session** (`no_worker_keeps`), of a holder's machine (`H`), after every
+history of a session that no worker said over: the holder awaits a worker while none hears it, once
+it read anything of the program, and once a client came, of which it asks its worker for a round
+(`nudge`) exactly when it awaited nothing; nothing else has it begin to wait (`Event.needs`),
+nothing but a word of its worker's ends a wait, and a round that takes all it read since it awaited
+nothing does, as any round once a client came. A wait lasts `stallMs` at least and
+`stallMs * 2 ^ stallDoublings` at most, twice as long once one ended in silence; its time begins
+anew for a worker that takes an item, and for nothing that is not the worker's (`Event.gets`). A
+worker that got nowhere through a wait the holder ends, then and never else, and one that ended it
+replaces at once. -/
+@[expose, reducible]
+def NoWorkerKeeps (H : Hold.Holder) : Prop :=
+  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Hold.Event),
+    heard.all (fun e => !e.isOver) = true →
+      (Hold.staffed heard = false → (H.awaits (H.after exe own base heard)).isSome = true) ∧
+        (∀ e : Session.Event,
+          (H.awaits (H.after exe own base (heard ++ [Hold.Event.read e]))).isSome = true) ∧
+        (∀ line : Nat,
+          (H.awaits (H.after exe own base (heard ++ [Hold.Event.opened line]))).isSome = true ∧
+            (Hold.Effect.tell Hold.nudge ∈
+                (H.step (H.after exe own base heard) (Hold.Event.opened line)).2 ↔
+              H.awaits (H.after exe own base heard) = none)) ∧
+        (∀ e : Hold.Event,
+          e.needs = false →
+            H.awaits (H.after exe own base heard) = none →
+            H.awaits (H.after exe own base (heard ++ [e])) = none) ∧
+        (∀ e : Hold.Event,
+          e.isSaid = false →
+            (H.awaits (H.after exe own base heard)).isSome = true →
+            (H.awaits (H.after exe own base (heard ++ [e]))).isSome = true) ∧
+        (∀ (reads : List Session.Event) (r : Hold.Round),
+          reads.length ≤ r.took →
+            H.awaits (H.after exe own base heard) = none →
+            H.awaits
+                (H.after exe own base
+                  (heard ++ reads.map Hold.Event.read ++ [Hold.Event.said (.round r)])) =
+              none) ∧
+        (∀ (line : Nat) (r : Hold.Round),
+          H.awaits (H.after exe own base heard) = none →
+            H.awaits
+                (H.after exe own base
+                  (heard ++ [Hold.Event.opened line, Hold.Event.said (.round r)])) =
+              none) ∧
+        (∀ w : Hold.Wait,
+          H.awaits (H.after exe own base heard) = some w →
+            Hold.stallMs ≤ w.ms ∧
+              w.ms ≤ Hold.stallMs * 2 ^ Hold.stallDoublings ∧
+              (H.awaits (H.after exe own base (heard ++ [Hold.Event.silent]))).map (·.ms) =
+                some (min (2 * w.ms) (Hold.stallMs * 2 ^ Hold.stallDoublings)) ∧
+              (∀ (e : Hold.Event) (next : Hold.Wait),
+                e.gets = false →
+                  H.awaits (H.after exe own base (heard ++ [e])) = some next → next.nth = w.nth) ∧
+              ∀ (r : Hold.Round) (next : Hold.Wait),
+                r.took ≠ 0 →
+                  Hold.staffed heard = true →
+                  H.awaits (H.after exe own base (heard ++ [Hold.Event.said (.round r)])) =
+                    some next →
+                  next.nth ≠ w.nth) ∧
+        (H.step (H.after exe own base heard) Hold.Event.silent).2 =
+          (if (H.awaits (H.after exe own base heard)).isSome then [Hold.Effect.bury] else []) ∧
+        (∀ e : Hold.Event,
+          Hold.Effect.bury ∈ (H.step (H.after exe own base heard) e).2 → e = Hold.Event.silent) ∧
+        ∀ soon : Bool,
+          ∃ (image : Option String) (failed : Nat),
+            (H.step (H.after exe own base heard) (Hold.Event.died soon)).2 =
+              [Hold.Effect.run image failed]
 
 end Linger.Session.Laws

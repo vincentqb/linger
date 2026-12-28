@@ -161,6 +161,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Delivery.floodProbe trigger stop
   | ["--delivery-signals", dir] =>
     Linger.Session.Suites.Delivery.signalProbe dir
+  | "--stalled-worker" :: goes :: args =>
+    Linger.Session.Suites.Delivery.stalledWorker goes args
   | "--api-probe" :: rest =>
     Linger.App.Suites.Api.probe rest
   | "--wait-probe" :: rest =>

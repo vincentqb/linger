@@ -279,6 +279,8 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   stepped : Array Event := #[]
   /-- Whether it has said a round. -/
   said : Bool := false
+  /-- Whether its holder asked it for a round (`Hold.nudge`) that it has yet to say (`settle`). -/
+  nudged : Bool := false
   /-- How many bytes of notes its holder keeps, and how many of the base they follow. -/
   noted : Nat × Nat := (0, 0)
   /-- The session as it was packed while that runs, off the loop, and how many rounds the worker
@@ -946,7 +948,9 @@ def Rt.say (rt : Rt M) (word : Hold.Said) : IO (Rt M) := do
     return { rt with lost := true }
 
 /-- What the worker keeps of a word its holder told: an item waits for a round, and a start, which
-says again what no round took, comes before the items it says. -/
+says again what no round took, comes before the items it says. The word that the program read
+nothing more is how its holder asks it for a round (`Hold.nudge`): it changes nothing of what the
+program has yet to read, and the round at hand says a round, whatever it did (`settle`). -/
 def Rt.hears (rt : Rt M) : Hold.Told → Rt M
   | .start s =>
     { rt with
@@ -955,7 +959,7 @@ def Rt.hears (rt : Rt M) : Hold.Told → Rt M
   | .took bytes =>
     let owed := rt.owed - bytes
     { rt with
-      owed, ptyInFull := rt.ptyInFull && owed != 0 }
+      owed, ptyInFull := rt.ptyInFull && owed != 0, nudged := rt.nudged || bytes == 0 }
   | .mark => { rt with marked := true }
 
 /-- Read what the holder's channel holds, waiting when it holds nothing. A channel that closed, or
@@ -1213,14 +1217,17 @@ anyone outside see any of it: each client's outbox is written, and a connection 
 once it is owed nothing or its time to read what it is owed is over (`Conn.closeBy`), so that the
 round that lets the last one go is the last one a drain waits for (`drain`). A worker that ends
 before that word leaves the session as its last round did, and what it had taken is told to the next
-one. A client whose transport failed is the next round's event. -/
+one. A client whose transport failed is the next round's event. A round in which it did nothing it
+says only as its first, and when its holder asked for one (`Hold.nudge`), which it answers at once,
+whatever it does with its clients and whether or not its session has ended. -/
 def settle (rt : Rt M) : IO (Rt M) := do
   let note := if rt.stepped.isEmpty then .empty else Session.eventNotes.note rt.stepped.toList
   let round := { rt.round with note }
+  let asked := rt.nudged
   let mut rt :=
     { rt with
-      round := {}, stepped := #[] }
-  if !rt.said || round != {} then
+      round := {}, stepped := #[], nudged := false }
+  if !rt.said || round != {} || asked then
     rt ← rt.say (.round round)
     unless note.isEmpty do
       rt :=

@@ -655,18 +655,21 @@ private def heldBack (e : Env) : IO Unit := do
     e.killAll #[name]
 
 /-- A program that writes ten megabytes while its session's worker is stopped writes them all, and
-reads what is typed at an attach, before that worker does anything more. The session keeps the first
-of what it wrote and shows one line in place of the rest. With `ends`, the program ends meanwhile
-too, and the worker is killed, so that the next one tells how it ended; otherwise the worker goes
-on, and what the program writes next follows that line. -/
+reads what is typed at an attach, before that worker does anything more. The session keeps what its
+worker was told of it, the first, and what the program wrote last, and shows one line in place of
+the rest, between them: each row ends with sequences that show nothing, 1250 bytes in all, so that
+the history holds all the session keeps. With `ends`, the program ends meanwhile too, and the worker
+is killed, so that the next one tells how it ended; otherwise the worker goes on, and what the
+program writes next follows what it wrote last. -/
 private def runsOn (e : Env) (ends : Bool) : IO Unit := do
   let name := if ends then "ends-unheard" else "runs-on"
   let wrote := s!"{e.dir}/{name}.wrote"
   let typed := s!"{e.dir}/{name}.typed"
   let row := "a row of its output"
+  let quiet := String.join (List.replicate 410 "\\033[m")
   let script :=
     s!"stty -echo; : > {shellQuote typed}; echo up; read -r line\n" ++
-      s!"yes '{row}' | head -c 10000000; : > {shellQuote wrote}\n" ++
+      s!"yes \"$(printf '{row}{quiet}')\" | head -c 10000000; : > {shellQuote wrote}\n" ++
       s!"while read -r line; do echo \"$line\" >> {shellQuote typed}\n" ++
       "[ \"$line\" = after ] && echo \"read $line\"; done; exit 7"
   try
@@ -698,26 +701,27 @@ private def runsOn (e : Env) (ends : Bool) : IO Unit := do
               stopped {still})"
         discard <| worker.signal (if ends then sigkill else sigcont)
         unless ends do
-          -- the holder keeps what the program writes again once the worker took what it kept
+          -- once the worker took what it was told, it is told the rest, that line first
           discard <| attach.says Crash.skipped
           attach.client.type "after\r"
           discard <| attach.says "read after"
           attach.client.type "\x04"
         let (code, shown) ← attach.ends s!"the attach of {name} to exit"
         let told := hasText shown s!"session '{name}' ended (status 7)"
-        -- the rows it kept, of which the loss cut the last, the line in place of the rest, and what
-        -- the program wrote then
+        -- the rows its worker was told, after `up` and of which the loss cut the last, the line in
+        -- place of what the session lost, the rows the program wrote last, of which the loss cut
+        -- the first, and what it wrote then
         let (kept, rest) :=
           ((lines (← e.out #["capture", "--history", name])).filter (· != "")).span
             (· != Crash.skipped)
-        let whole :=
-          kept.length > 1000 && kept.dropLast.all (· == row) && kept.all (row.startsWith ·)
-        expect
-            (whole && rest == Crash.skipped :: (if ends then [] else ["read after"]) && code == 7 &&
-              told)
+        let last := (rest.drop 2).takeWhile (· == row)
+        let next := rest.drop (2 + last.length)
+        let whole := kept.length > 10 && (kept.drop 1).dropLast.all (· == row) && last.length > 1000
+        expect (whole && next == (if ends then [] else ["read after"]) && code == 7 && told)
             s!"{if ends then "the next worker" else "that worker, once it goes on,"} shows one \
-              line in place of the output that the session lost, and tells how the program ended \
-              ({kept.length} rows kept, whole {whole}, then {rest.take 5}; exit {code})"
+              line in place of the output that the session lost, before what the program wrote \
+              last, and tells how the program ended ({kept.length} rows before it and \
+              {last.length} after, whole {whole}, then {next.take 5}; exit {code})"
       finally
         attach.bye
         program.close

@@ -288,10 +288,6 @@ def Waiting.first (w : Waiting) (n : Nat) : List ByteArray :=
 /-- All that wait. -/
 def Waiting.toList (w : Waiting) : List ByteArray := w.first w.size
 
-/-- The last that waits, none when none does. -/
-def Waiting.last? (w : Waiting) : Option ByteArray :=
-  if w.all.size ≤ w.gone then .none else w.all.back?
-
 /-- What waits once `item` came too. -/
 def Waiting.push (w : Waiting) (item : ByteArray) : Waiting :=
   { all := w.all.push item, gone := w.gone,
@@ -327,6 +323,83 @@ def readOf : Nat → List (Bool × Nat) → List (Bool × Nat) × Nat
 def countOf (typed : Bool) (runs : List (Bool × Nat)) : Nat :=
   runs.foldl (fun n run => if run.1 = typed then n + run.2 else n) 0
 
+/-! ## What waits untold -/
+
+/-- Whether a session can lose the item of this note (`losable`), by the tag of its event's frame:
+output's or a notification's. -/
+def lost (item : ByteArray) : Bool := item.data[0]? == some 4 || item.data[0]? == some 13
+
+/-- Whether the loss of this note's item leaves a gap: it is output, whose loss a session shows
+(`gapOf`). -/
+def gaps (item : ByteArray) : Bool := item.data[0]? == some 4
+
+/-- The item that stands in place of output a session lost. -/
+def gapItem : ByteArray := note [.ptyOut gapLine]
+
+/-- What a holder has yet to tell of what it read, the oldest first: the item that says output was
+lost, once it shed some; then those it passed over as it shed, none of which a session can lose;
+then the rest, a queue, the first of `front` the oldest of it and the first of `back` the newest, so
+that neither reading one more nor shedding the oldest costs what waits. -/
+structure Untold where
+  /-- Whether the item that says output was lost comes first. -/
+  gapped : Bool := false
+  /-- Those it passed over as it shed, in order. -/
+  stuck : Array ByteArray := #[]
+  /-- The oldest of the rest, in order. -/
+  front : List ByteArray := []
+  /-- The newest of the rest, the last first. -/
+  back : List ByteArray := []
+  /-- How many bytes the rest is. -/
+  ahead : Nat := 0
+
+/-- All of it, the oldest first. -/
+def Untold.toList (u : Untold) : List ByteArray :=
+  (if u.gapped then [gapItem] else []) ++ u.stuck.toList ++ u.front ++ u.back.reverse
+
+/-- Whether it is nothing. -/
+def Untold.isEmpty (u : Untold) : Bool :=
+  !u.gapped && u.stuck.isEmpty && u.front.isEmpty && u.back.isEmpty
+
+/-- It, once `item` came too. -/
+def Untold.push (u : Untold) (item : ByteArray) : Untold :=
+  { u with
+    back := item :: u.back, ahead := u.ahead + item.size }
+
+/-- What a holder keeps of `items`, the oldest of the rest of what it has yet to tell, as it sheds
+(`Ledger.sheds`), and how many bytes then wait, of `held`: while the rest comes to `lateAhead` or
+more, it drops the oldest of it when a session can lose that, the item that says so in place of the
+first output it drops, and passes over any other. -/
+def Untold.shedOf (u : Untold) (held : Nat) : List ByteArray → Untold × Nat
+  | [] => ({ u with front := [] }, held)
+  | item :: rest =>
+    if lateAhead ≤ u.ahead then
+      if lost item then
+        shedOf
+          { u with
+            gapped := u.gapped || gaps item, ahead := u.ahead - item.size }
+          (held - item.size + if gaps item && !u.gapped then gapItem.size else 0) rest
+      else
+        shedOf
+          { u with
+            stuck := u.stuck.push item, ahead := u.ahead - item.size }
+          held rest
+    else ({ u with front := item :: rest }, held)
+
+/-- What a holder has yet to tell once it shed (`Ledger.sheds`), and how many bytes then wait, of
+`held`: it sheds the oldest of its queue, and, once those are gone, the others in the order they
+came. -/
+def Untold.shed (u : Untold) (held : Nat) : Untold × Nat :=
+  let first := u.shedOf held u.front
+  if first.1.front.isEmpty && decide (lateAhead ≤ first.1.ahead) then
+    Untold.shedOf { first.1 with back := [] } first.2 first.1.back.reverse
+  else first
+
+/-- What a holder has yet to tell once no worker hears it: `told`, which the one that heard it was
+told, and then what it had yet to tell that one, `held` bytes in all. -/
+def Untold.after (told : List ByteArray) (u : Untold) (held : Nat) : Untold :=
+  { front := told ++ (if u.gapped then [gapItem] else []) ++ u.stuck.toList ++ u.front,
+    back := u.back, ahead := held }
+
 /-! ## The holder -/
 
 /-- What a holder keeps. -/
@@ -335,9 +408,11 @@ structure State where
   base : ByteArray
   /-- The note of each round since, the oldest first. -/
   notes : Array ByteArray := #[]
-  /-- What it read that no round has taken. -/
-  items : Waiting := .none
-  /-- How many bytes those are. -/
+  /-- What it read that no round has taken and that the worker that hears it was told. -/
+  told : Waiting := .none
+  /-- What it read that it has yet to tell a worker. -/
+  untold : Untold := {}
+  /-- How many bytes what it read that no round has taken is, told or not. -/
   held : Nat := 0
   /-- Whether the checkpoint at the session's path is the session's own. -/
   own : Bool
@@ -370,6 +445,13 @@ structure State where
   exe : String
   /-- Whether the session is over. -/
   over : Bool := false
+  /-- Whether it asked the worker that hears it for a round, and none of that one's got somewhere
+  since. -/
+  asked : Bool := false
+  /-- How many workers in a row it ended for getting nowhere. -/
+  stalls : Nat := 0
+  /-- How many times its wait for a worker began anew. -/
+  waits : Nat := 0
 
 /-- What a holder keeps as it begins. -/
 def State.begin (exe : String) (own : Bool) (base : ByteArray) : State := { base, own, exe }
@@ -380,24 +462,33 @@ def State.full (s : State) : Bool := decide (readAhead ≤ s.held)
 /-- Whether it reads the program's output. -/
 def State.reads (s : State) : Bool := !s.full || s.late
 
-/-- The item that stands in place of output it lost. -/
-def gapItem : ByteArray := note [.ptyOut gapLine]
+/-- Whether nothing it read waits. -/
+def State.idle (s : State) : Bool := s.told.size == 0 && s.untold.isEmpty
 
-/-- The items it keeps of an event it reads: the event's own, or, of one it loses, what stands in
-its place, once for all it loses in a row. -/
-def State.keeps (s : State) (e : Session.Event) : List ByteArray :=
-  if losable e && s.late && decide (lateAhead ≤ s.held) then
-    if s.items.last?.any (· == gapItem) then [] else (gapOf e).map fun e => note [e]
-  else [note [e]]
+/-- Whether it awaits its worker: one to say that it is here, a round that takes an item, or the
+round it asked for. -/
+def State.awaits (s : State) : Bool := !s.talking || s.asked || !s.idle
+
+/-- Its wait for its worker now, none while it awaits nothing of it or the session is over. -/
+def State.wait (s : State) : Option Wait :=
+  if s.awaits && !s.over then
+    some { nth := s.waits, ms := stallMs * 2 ^ min s.stalls stallDoublings }
+  else none
 
 /-- The lines it reads what is typed on. -/
 def State.hears (s : State) : List Nat :=
   if typeAhead ≤ countOf true s.queue then [] else s.lines.map (·.1)
 
+/-- All that waits, told or not, the oldest first. -/
+def State.items (s : State) : List ByteArray := s.told.toList ++ s.untold.toList
+
+/-- All that waits as what a worker was told. -/
+def State.all (s : State) : Waiting := s.untold.toList.foldl .push s.told
+
 /-- Where a worker starts now. -/
 def State.start (s : State) : Start :=
   { deaths := s.deaths, own := s.own, ended := s.ended, discarded := s.discarded,
-    owed := countOf false s.queue, waiting := s.items.size, base := s.base,
+    owed := countOf false s.queue, waiting := s.items.length, base := s.base,
     notes := s.notes.toList }
 
 /-- The binary the next worker runs: the last one that said a round, and, once two workers in a row
@@ -405,48 +496,89 @@ failed, the holder's own image and that one, each in turn. -/
 def State.next (s : State) : Option String :=
   if s.failed < 2 || s.failed % 2 = 1 then some s.exe else none
 
+/-- What the holder keeps of what waits once it read `item`: that, told at once to a worker that
+hears it and is not late, and else after what it had yet to tell, less what it sheds of that while
+its workers are late (`Untold.shed`). -/
+def State.read (s : State) (item : ByteArray) : State :=
+  if s.late then
+    let shed := s.untold.shed s.held
+    { s with
+      untold := shed.1.push item, held := shed.2 + item.size }
+  else
+    if s.talking then
+      { s with
+        told := s.told.push item, held := s.held + item.size }
+    else
+      { s with
+        untold := s.untold.push item, held := s.held + item.size }
+
+/-- How many bytes wait once a round took what it says, of what its worker was told. -/
+def State.left (s : State) (r : Round) : Nat :=
+  s.held - (s.told.first r.took).foldl (fun n item => n + item.size) 0
+
+/-- Whether its workers are late still once one said this round. -/
+def State.stays (s : State) (r : Round) : Bool := s.late && decide (readAhead ≤ s.left r)
+
+/-- Whether it tells its worker, as that one says this round, all it had yet to tell it: once the
+worker took all it was told, and once its workers are late no more. -/
+def State.flushes (s : State) (r : Round) : Bool :=
+  s.talking && (decide (s.told.size ≤ r.took) || !s.stays r)
+
 /-- What the holder keeps once a round of its worker's is done. -/
 def State.round (s : State) (r : Round) : State :=
-  let taken := (s.items.first r.took).foldl (fun n item => n + item.size) 0
-  let held := s.held - taken
+  let told := s.told.drop r.took
   let notes := if r.note.isEmpty then s.notes else s.notes.push r.note
-  let advances := r.took != 0 || s.items.size == 0
+  let advances := r.took != 0 || s.idle
   { s with
-    items := s.items.drop r.took, held, notes, own := true, discarded := s.discarded || r.discards,
-    queue := queued false r.input.size s.queue, served := true, alone := false,
-    deaths := if advances then 0 else s.deaths, late := s.late && decide (readAhead ≤ held),
-    exe := s.here.getD s.exe }
+    told := if s.flushes r then s.untold.toList.foldl .push told else told,
+    untold := if s.flushes r then {} else s.untold, held := s.left r, notes, own := true,
+    discarded := s.discarded || r.discards, queue := queued false r.input.size s.queue,
+    served := true, alone := false, deaths := if advances then 0 else s.deaths, late := s.stays r,
+    exe := s.here.getD s.exe, asked := s.asked && !advances,
+    stalls := if s.talking && advances then 0 else s.stalls,
+    waits := if s.talking && advances then s.waits + 1 else s.waits }
+
+/-- What the holder keeps once no worker hears it: all that waits is yet to tell, and its wait for
+one begins anew. -/
+def State.unheard (s : State) : State :=
+  { s with
+    told := .none, untold := .after s.told.toList s.untold s.held, talking := false, asked := false,
+    waits := s.waits + 1 }
 
 /-- What the holder keeps once its worker ended, `soon` after its start or not. -/
 def State.died (s : State) (soon : Bool) : State :=
-  { s with
-    talking := false, served := false, alone := false, here := none,
+  { s.unheard with
+    served := false, alone := false, here := none,
     deaths := if s.alone then s.deaths + 1 else s.deaths,
     failed := if soon || !s.served then s.failed + 1 else 0 }
 
 /-- What a holder does about what it hears. -/
 def step (s : State) : Event → State × List Effect
   | .read e =>
-    let kept := s.keeps e
+    let item := note [e]
     let ends := isEnd e
     let closed := if ends then s.lines else []
-    ({ s with
-        items := kept.foldl .push s.items, held := kept.foldl (fun n item => n + item.size) s.held,
-        ended := s.ended || ends, lines := if ends then [] else s.lines },
-      (if s.talking then kept.map fun item => .tell (.item item) else []) ++
+    ({ s.read item with
+        ended := s.ended || ends, lines := if ends then [] else s.lines,
+        waits := if s.awaits then s.waits else s.waits + 1 },
+      (if s.talking && !s.late then [.tell (.item item)] else []) ++
         closed.map fun line => .answer line.1 line.2)
   | .said (.here exe) =>
     ({ s with
-        talking := true, served := false, alone := false, here := some exe },
-      .tell (.start s.start) :: s.items.toList.map fun item => .tell (.item item))
+        told := s.all, untold := {}, talking := true, served := false, alone := false,
+        here := some exe, waits := s.waits + 1 },
+      .tell (.start s.start) :: s.items.map fun item => .tell (.item item))
   | .said .alone => ({ s with alone := true }, [])
   | .said (.round r) =>
-    (s.round r, r.asks.map .ask ++ if r.input.isEmpty then [] else [.give r.input])
+    (s.round r,
+      (if s.flushes r then s.untold.toList.map fun item => .tell (.item item) else []) ++
+        r.asks.map .ask ++
+        if r.input.isEmpty then [] else [.give r.input])
   | .said (.base after packed) =>
     ({ s with
         base := packed, notes := s.notes.extract (s.notes.size - after) s.notes.size },
       [])
-  | .said .pause => ({ s with talking := false }, [.tell .mark])
+  | .said .pause => (s.unheard, [.tell .mark])
   | .said .over => ({ s with over := true }, [.over])
   | .took bytes =>
     let (queue, others) := readOf bytes s.queue
@@ -455,7 +587,11 @@ def step (s : State) : Event → State × List Effect
     let s := s.died soon
     (s, if s.over then [] else [.run s.next s.failed])
   | .opened line =>
-    if s.ended then (s, [.answer line 0]) else ({ s with lines := s.lines ++ [(line, 0)] }, [])
+    let nudges := !s.awaits && !s.over
+    ({ s with
+        lines := if s.ended then s.lines else s.lines ++ [(line, 0)], asked := s.asked || nudges,
+        waits := if s.awaits then s.waits else s.waits + 1 },
+      (if nudges then [.tell nudge] else []) ++ if s.ended then [.answer line 0] else [])
   | .typed line input =>
     ({ s with
         queue := queued true input.size s.queue,
@@ -466,7 +602,12 @@ def step (s : State) : Event → State × List Effect
   | .left line =>
     ({ s with lines := s.lines.filter (·.1 != line) },
       (s.lines.filter (·.1 == line)).map fun typed => .answer typed.1 typed.2)
-  | .late => ({ s with late := s.full }, [])
+  | .late => ({ s with late := s.late || s.full }, [])
+  | .silent =>
+    let stalled := s.awaits && !s.over
+    ({ s with
+        stalls := if stalled then s.stalls + 1 else s.stalls, waits := s.waits + 1 },
+      if stalled then [.bury] else [])
 
 /-! ## A worker's start -/
 
@@ -533,6 +674,7 @@ def holder : Hold.Holder where
   reads := Hold.State.reads
   patience := Hold.heldMs
   hears := Hold.State.hears
+  awaits := Hold.State.wait
 
 /-- **linger's worker**, as it takes a session up and what its holder tells it. -/
 @[expose]
