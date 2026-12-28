@@ -1554,7 +1554,10 @@ of the record's temporary file (`plantFifo`), and the bell, which changes what t
 asks the record to say so (`Shell.Daemon.publish`), a write that blocks in its open of the FIFO and
 that every later write of the record waits for, the one that says how the session ended among
 them, which lands once the FIFO is read (`readFifo`). Whether the session started, the FIFO was
-made, the line was sent, and the daemon said that it saw the bell. -/
+made, the line was sent, the daemon said that it saw the bell, and a write of its then waited in its
+open of the FIFO (`awaitOpen`): one that has yet to open it would open a file in its place once a
+check moves it aside, whose reader would wait for good. The daemon is found through its program
+(`Env.daemon`), which `rest` keeps running. -/
 private def stallRecord (e : Env) (name rest : String) : IO Bool := do
   let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", s!"read x; printf '\\007'; {rest}"]
   let made ← plantFifo s!"{e.dir}/{name}.end.tmp"
@@ -1562,7 +1565,8 @@ private def stallRecord (e : Env) (name rest : String) : IO Bool := do
   let asked ←
     await s!"the daemon of {name} to say that it saw the bell"
         (return (← e.info name "asks") == some "true")
-  return startRc == 0 && made && sendRc == 0 && asked
+  let waits := (← e.withDaemon name fun daemon => awaitOpen daemon.pid).getD false
+  return startRc == 0 && made && sendRc == 0 && asked && waits
 
 /-- A kill of a session whose end record the disk holds up (`stallRecord`) ends the session, and its
 daemon holds the name until the record is on disk, answering as its ended session meanwhile
@@ -1814,9 +1818,9 @@ landed, and the real-time clock has passed the second it was asked in, its end r
 did not have asks a save, which waits behind that write. No sooner than `Disk.lateMs` after the
 detach, the daemon wakes with nobody asking it anything, where `/proc` counts its wakeups from
 before then, and the first `info` after that says that the save is late and that none failed, as the
-session still says as the record's write is let go; once that write goes on and fails (`readFifo`),
-the save lands: the record says that it is no longer late and that none failed, and dates the last
-save later than the first. -/
+session still says as the record's write, which waits in its open of the FIFO by then (`awaitOpen`),
+is let go; once that write goes on and fails (`readFifo`), the save lands: the record says that it
+is no longer late and that none failed, and dates the last save later than the first. -/
 private def lateSaveTold (e : Env) : IO Unit := do
   let name := "late-save"
   let fifo := s!"{e.dir}/{name}.end.tmp"
@@ -1833,7 +1837,7 @@ private def lateSaveTold (e : Env) : IO Unit := do
   let asked ←
     await s!"the daemon of {name} to say that it saw the bell"
         (return (← e.info name "asks") == some "true")
-  holding e name fifo what fun _ => do
+  holding e name fifo what fun daemon => do
       let client ← e.spawn #["attach", name] 100 30
       let began ← Os.Shell.monotonicMs
       let detached ←
@@ -1862,6 +1866,9 @@ private def lateSaveTold (e : Env) : IO Unit := do
               (return (← e.info name "savelate") == some "true")
       let failedLate ← e.info name "savefailed"
       let still ← e.info name "savelate"
+      -- a write that has yet to open the FIFO would open a file in its place once it is moved
+      -- aside, and the reader would wait for good
+      let writes ← awaitOpen daemon.pid
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
       let landed ←
         await s!"the save of {name} to land" (return (← e.info name "savelate") == some "false")
@@ -1875,12 +1882,14 @@ private def lateSaveTold (e : Env) : IO Unit := do
             lateMs ≥ Linger.Session.Disk.lateMs &&
             failedLate == some "false" &&
             still == some "true" &&
+            writes &&
             read == some 0 &&
             landed &&
             failedLanded == some "false" &&
             after > before)
           s!"{what} (late={late} after {lateMs} ms, failed={failedLate}, still={still}, \
-          read={read}, landed={landed}, failed={failedLanded}, last save {before} then {after})"
+          writes={writes}, read={read}, landed={landed}, failed={failedLanded}, last save \
+          {before} then {after})"
 
 /-- A save at a session's cadence that fails is told in an attached client's title, and so is the
 one after it that lands (`saves_shown`): with a client attached, a session's checkpoint saves on its
@@ -2245,13 +2254,16 @@ private def lateClaim (e : Env) : IO Unit := do
       let waits ←
         await s!"the start of {name} to wait for its daemon"
             (return has (← e.log name) (claimWaitLine name))
+      -- a write that has yet to open the FIFO would open a file in its place once it is moved
+      -- aside, and the reader would wait for good
+      let writes ← awaitOpen daemon.pid
       let read ← readFifo fifo fifo
       let ((againRc, _, againErr), _) ← IO.ofExcept (← IO.wait start)
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
       let recorded ← recordEnded s!"{e.dir}/{name}.end" 3
       let kept ← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt"
       expect
-          (startRc == 0 && made && ended && waits && read == some 0 &&
+          (startRc == 0 && made && ended && waits && writes && read == some 0 &&
             againRc == Linger.Os.Answer.code .notDone &&
             has againErr
               s!"session '{name}' ended (status 3); attach to see it, which discards it, or kill \
@@ -2259,8 +2271,8 @@ private def lateClaim (e : Env) : IO Unit := do
             freed &&
             recorded &&
             kept)
-          s!"{what} (waits={waits}, read={read}, start {againRc} {againErr.quote}, \
-          freed={freed}, recorded={recorded}, kept={kept})"
+          s!"{what} (waits={waits}, writes={writes}, read={read}, start {againRc} \
+          {againErr.quote}, freed={freed}, recorded={recorded}, kept={kept})"
 
 /-- The two commands that begin a session again right after one ended wait for the ended one's last
 write, which the disk holds up (`stallRecord`), and go on once it is over (`last_write_decides`): a
@@ -2611,10 +2623,10 @@ private def ownedLine (name verb : String) : String :=
 program runs sooner than a write is called late (`Session.Disk.lateMs`), the program reads what a
 `send` gives it and a capture shows what it wrote, while no checkpoint is on disk; the session's
 first save, which its loop asks for and which blocks in its open of the FIFO, is told late
-(`saves_told`), no sooner than `Disk.lateMs` after the start began. Once that write is over, failed
-here (`readFifo`), which the daemon's log reports, the session saves again, by a save that makes its
-temporary file afresh, and then tells no save late or failed, and the checkpoint on disk holds what
-the program wrote. -/
+(`saves_told`), no sooner than `Disk.lateMs` after the start began. Once that write, which waits
+there by then (`awaitOpen`), is over, failed here (`readFifo`), which the daemon's log reports, the
+session saves again, by a save that makes its temporary file afresh, and then tells no save late or
+failed, and the checkpoint on disk holds what the program wrote. -/
 private def unheldStart (e : Env) : IO Unit :=
   inTime fun play tell => do
     let name := s!"unheld-start{play}"
@@ -2628,7 +2640,7 @@ private def unheldStart (e : Env) : IO Unit :=
     let (startRc, _, startErr) ←
       e.cli #["start", name, "/bin/sh", "-c", "read x; echo begun-$((40+2)); exec sleep 1000"]
     let startMs := (← Os.Shell.monotonicMs) - began
-    holding e name fifo what fun _ => do
+    holding e name fifo what fun daemon => do
         let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
         let shown ← e.awaitCapture name "begun-42"
         let late ←
@@ -2636,6 +2648,9 @@ private def unheldStart (e : Env) : IO Unit :=
               (return (← e.info name "savelate") == some "true")
         let lateMs := (← Os.Shell.monotonicMs) - began
         let unsaved := !(← System.FilePath.pathExists ckpt) && (← e.info name "lastsave").isNone
+        -- a save that has yet to open the FIFO would open a file in its place once it is moved
+        -- aside, and the reader would wait for good
+        let writes ← awaitOpen daemon.pid
         let read ← readFifo fifo s!"{e.dir}/{name}.read"
         let landed ←
           await s!"a save of {name} to land"
@@ -2648,14 +2663,15 @@ private def unheldStart (e : Env) : IO Unit :=
             (made && startRc == 0 && sendRc == 0 && shown && late &&
               lateMs ≥ Linger.Session.Disk.lateMs &&
               unsaved &&
+              writes &&
               read == some 0 &&
               landed &&
               logged &&
               kept)
             (expect ·
               s!"{what} (start {startRc} in {startMs} ms {startErr.quote}, send {sendRc}, \
-          shown={shown}, late={late} after {lateMs} ms, unsaved={unsaved}, read={read}, \
-          landed={landed}, logged={logged}, kept={kept})")
+          shown={shown}, late={late} after {lateMs} ms, unsaved={unsaved}, writes={writes}, \
+          read={read}, landed={landed}, logged={logged}, kept={kept})")
 
 /-- A start whose first write, its running record, the disk holds up, a FIFO at the record's
 temporary file (`plantFifo`), waits for it however long it takes, saying so in its session's log,

@@ -1378,6 +1378,8 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
     e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); read x; exit 7"]
   let fifo := s!"{e.dir}/over.end.tmp"
   let held := (← awaitPath s!"{e.dir}/over.end") && (← plantFifo fifo)
+  -- pinned while its program runs, which leads to it
+  let overDaemon ← e.daemon "over"
   let ended ←
     try
       let (sendRc, _, _) ← e.cli #["send", "over", "go\n"]
@@ -1397,14 +1399,24 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
                   some (Linger.Display.Status.attentionName .unread) &&
                 textAt? record ["state"] == some "resumable")
           s!"sessions/list of an ended session's name lists the row of its ending, as ls --porcelain does ({answerOf overListed}, {overRecords.length} records)"
+      -- a write that has yet to open the FIFO would open a file in its place once it is moved
+      -- aside, and the reader would wait for good
+      let waits ←
+        match overDaemon with
+        | some daemon =>
+          awaitOpen daemon.pid
+        | none =>
+          pure false
       -- its daemon answers an attach until its last writes land, and what the attach says once it
       -- ended comes too late for `closed` then, whose `ending` gives it: the attach finds the save
       let landed ← readFifo fifo fifo
       let gone ←
         await "over's daemon to be gone"
             (return !(← System.FilePath.pathExists s!"{e.dir}/over.sock"))
-      pure (startRc == 0 && held && sendRc == 0 && waitRc == 7 && landed == some 0 && gone)
+      pure (startRc == 0 && held && sendRc == 0 && waitRc == 7 && waits && landed == some 0 && gone)
     finally
+      if let some daemon := overDaemon then
+        daemon.close
       freeFifo fifo
   let kept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
   p.say (request 93 "session/attach" (named "over"))

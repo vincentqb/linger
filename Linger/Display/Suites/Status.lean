@@ -461,7 +461,8 @@ private def EndedLook.unseen (look : EndedLook) : Bool :=
 /-- A session in a directory of its own, `slug`, whose program reads a line and exits with 7, and
 which `ends` ends while the disk holds up its next end record (`plantFifo`), the one on disk saying
 that it runs: what its listings give then, what they give once its daemon's last writes landed
-(`readFifo`) and it is gone, and whether each step on the way was taken. -/
+(`readFifo`), which are let go on once one waits in its open of the FIFO (`awaitOpen`), and it is
+gone, and whether each step on the way was taken. -/
 private def endedHeld (e : Env) (slug : String) (ends : Env → IO Bool) :
     IO (EndedLook × EndedLook × Bool) := do
   let own ← e.apart slug
@@ -469,16 +470,28 @@ private def endedHeld (e : Env) (slug : String) (ends : Env → IO Bool) :
   let fifo := s!"{own.dir}/s.end.tmp"
   let (started, _, _) ← own.cli #["start", "s", "/bin/sh", "-c", "read x; exit 7"]
   let made := (← awaitPath s!"{own.dir}/s.end") && (← plantFifo fifo)
+  -- pinned while its program runs, which leads to it
+  let daemon ← own.daemon "s"
   try
     let ended ← ends own
     let told ← endedLook own
     let held ← System.FilePath.pathExists socket
+    -- a write that has yet to open the FIFO would open a file in its place once it is moved aside,
+    -- and the reader would wait for good
+    let waits ←
+      match daemon with
+      | some daemon =>
+        awaitOpen daemon.pid
+      | none =>
+        pure false
     let landed ← readFifo fifo fifo
     let gone ←
       await s!"the daemon of {slug} to be gone" (return !(← System.FilePath.pathExists socket))
     return (told, ← endedLook own,
-        started == 0 && made && ended && held && landed == some 0 && gone)
+        started == 0 && made && ended && held && waits && landed == some 0 && gone)
   finally
+    if let some daemon := daemon then
+      daemon.close
     freeFifo fifo
     own.killAll #["s"]
 

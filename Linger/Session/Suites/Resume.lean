@@ -1079,10 +1079,11 @@ in `a`, which runs `verb` (`requestDaemon`), while a FIFO at the end record's te
 that daemon in its session's first write, the record that says that the session runs, which comes
 before the daemon's commit point (`Daemon.serve`). No clock ends the daemon's wait for that write
 (`last_write_decides`), so the check finds the daemon there however slow the host is, for as long as
-the command waits. `check` is given the daemon too, pinned once judged one of this suite's own
-(`Env.owns`), and the FIFO; a daemon no pin reaches fails `what`. Whatever `check` did, the daemon
-then runs on (SIGCONT), its write goes on (`freeFifo`), the command ends as `ends` ends it, and the
-sessions of `a` end. -/
+the command waits, and runs once the daemon waits in its open of the FIFO (`awaitOpen`). `check` is
+given the daemon too, pinned once judged one of this suite's own (`Env.owns`), and the FIFO; a
+daemon no pin reaches, or one that does not come to wait there, fails `what`. Whatever `check` did,
+the daemon then runs on (SIGCONT), its write goes on (`freeFifo`), the command ends as `ends` ends
+it, and the sessions of `a` end. -/
 private def atFirstWrite {α : Type} (a : Env) (verb name what : String) (ask : IO α)
     (ends : α → IO Unit) (check : α → Os.Shell.Pin → String → IO Unit) : IO Unit := do
   let fifo := s!"{a.dir}/{name}.end.tmp"
@@ -1095,7 +1096,12 @@ private def atFirstWrite {α : Type} (a : Env) (verb name what : String) (ask : 
     match ← pinned.get with
     | some daemon =>
       if made then
-        check asked daemon fifo
+        -- a write that has yet to open the FIFO would open a file in its place once a check moves
+        -- it aside, and the reader would wait for good
+        if ← awaitOpen daemon.pid then
+          check asked daemon fifo
+        else
+          expect false s!"{what} (the daemon of {name} did not wait in its first write)"
       else
         expect false s!"{what} (no FIFO at {fifo})"
     | none =>
@@ -2331,10 +2337,16 @@ private def signalChecks (e : Env) : IO Unit := do
     await s!"a capture of {name} to show SIGTERM-42"
         (return has (← e.out #["capture", name]) "SIGTERM-42")
   let gone := (← e.withDaemon name (signalEnds · 15 s!"the daemon of {name} to end")).getD false
-  let socketGone := !(← e.dirNames ".sock").contains s!"{name}.sock"
+  -- the session's holder lets its socket go after its worker, the daemon signalled, has ended
+  let freed ← e.letGo name
+  let sockets ← e.dirNames ".sock"
   let saved ← e.out #["capture", name]
-  expect (first && shown && gone && socketGone && has saved "SIGTERM-42")
-      "SIGTERM to a daemon saves the screen as of the signal, keeps it and removes the socket"
+  expect
+      (first && shown && gone && freed && !sockets.contains s!"{name}.sock" &&
+        has saved "SIGTERM-42")
+      s!"SIGTERM to a daemon saves the screen as of the signal, keeps it and removes the socket \
+        (first save={first}, shown={shown}, ended={gone}, let go={freed}, sockets {sockets}, \
+        saved screen={has saved "SIGTERM-42"})"
   let record := (← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption.map (·.toList)
   let (waitRc, _, waitErr) ← e.cli #["wait", name]
   let status ← e.state name
@@ -2561,14 +2573,17 @@ private def mainChecks (e : Env) : IO Unit := do
   -- detach (last attached client): the machine checkpoints here
   boot.detach
   -- the save runs on its own thread, so the daemon answers at once: it is on disk once the
-  -- checkpoint holds the description given just before the detach
+  -- checkpoint holds the marker in its history, which neither the checkpoint written above nor
+  -- the session's first save, of its boot, does
   let _ ← e.awaitClients "boot" 0
-  let _ ←
-    await "the checkpoint of boot to hold its description" do
+  let saved ←
+    await "the checkpoint of boot to hold the marker in its history" do
         match ← (IO.FS.readBinFile s!"{e.dir}/boot.ckpt").toBaseIO with
         | .ok bytes =>
-          return (Linger.Session.Checkpoint.loadBytes bytes).any
-              (·.fields.contains ("description", "kept across"))
+          return (Linger.Session.Checkpoint.loadBytes bytes).any fun ckpt =>
+              let history := ByteArray.mk (Terminal.Render.history ckpt.vt).toArray
+              ckpt.fields.contains ("description", "kept across") &&
+                (lines ((String.fromUTF8? history).getD "")).contains marker
         | .error _ =>
           return false
   boot.bye (sendDetach := false) -- fd and zombie only; the client already left
@@ -2584,7 +2599,8 @@ private def mainChecks (e : Env) : IO Unit := do
         pure (startsWithBytes bytes Linger.Session.Checkpoint.magic)
     else
       pure false
-  expect (ckptOk && magicOk) s!"checkpoint written on last detach ({ckpts})"
+  expect (saved && ckptOk && magicOk)
+      s!"checkpoint written on last detach ({ckpts}, holds the marker={saved})"
   -- simulate reboot: SIGKILL the DAEMON (the pid in `list` is the shell —
   -- killing that ends the program, which leaves an ended session, not an
   -- interrupted one). Aborts the

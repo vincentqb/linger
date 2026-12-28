@@ -1741,8 +1741,9 @@ attaches. Once the directory is gone, the next image's save lands, and it tells 
 that the session's saves keep up: the client's title says nothing of saves, and a client of protocol
 level 8, which knows no tag of level 9, skips the frame that tells it whole and stays attached,
 shown the session's output after it (`shownAsLevel8`). Then the next image's save goes into a FIFO
-that nothing reads, as into a disk that holds it up: the title says `(save late)` until the save
-lands, once the FIFO is read (`readFifo`), and then nothing of saves. -/
+that nothing reads, as into a disk that holds it up: the title says `(save late)` until the save,
+which waits in its open of the FIFO by then (`awaitOpen`), lands, once the FIFO is read
+(`readFifo`), and then nothing of saves. -/
 private def savesShown (e : Env) (next : String) : IO Unit := do
   let name := "saves"
   let socket := s!"{e.dir}/{name}.sock"
@@ -1850,15 +1851,18 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     expect (fifoMade && held.isNone && late)
         s!"while the disk holds up the save of an upgrade's new image, an attached client's title \
           says that the save is late ({held}; title {(← title)})"
+    -- a save that has yet to open the FIFO would open a file in its place once it is moved aside,
+    -- and the reader would wait for good
+    let writes := (← e.withDaemon name fun daemon => awaitOpen daemon.pid).getD false
     let read ← readFifo tmp "/dev/null"
     let landed ←
       if late then
         untitled s!"the title of {name} to say nothing of saves once the late one landed"
       else
         pure false
-    expect (read == some 0 && landed)
+    expect (writes && read == some 0 && landed)
         s!"once the late save lands, the attached client's title says nothing of saves \
-          ({read}; title {(← title)})"
+          (in its open={writes}, {read}; title {(← title)})"
   finally
     client.bye
     if let some fd := older then
@@ -1908,6 +1912,9 @@ private def unsavedUpgrade (e : Env) (next : String) : IO Unit := do
       let (rc, _, _) ← e.cli #["send", name, s!"line {i}\n"]
       sent := sent && rc == 0
     let shown ← e.awaitCapture name "line 11"
+    -- a save that has yet to open the FIFO would open a file in its place once it is moved aside,
+    -- and the reader would wait for good
+    let writes := (← e.withDaemon name fun daemon => awaitOpen daemon.pid).getD false
     let waited := !(← IO.hasFinished asked)
     let during ← imageOf ((← e.daemonPid name).getD 0)
     let read ← readFifo tmp "/dev/null"
@@ -1920,6 +1927,7 @@ private def unsavedUpgrade (e : Env) (next : String) : IO Unit := do
           answered &&
           sent &&
           shown &&
+          writes &&
           waited &&
           during == image &&
           read == some 0 &&
@@ -1928,26 +1936,29 @@ private def unsavedUpgrade (e : Env) (next : String) : IO Unit := do
           served &&
           (← imageOf (after.getD 0)).all (· == next))
         s!"an upgrade asked while the disk holds the session's save up waits for that save, and the \
-          session serves on meanwhile (waited={waited}, {during}, {read}, {answer})"
+          session serves on meanwhile (in its open={writes}, waited={waited}, {during}, {read}, \
+          {answer})"
   finally
     freeFifo tmp
     e.killAll #[name]
 
 /-- An upgrade that waited for a write goes on as soon as that write ends, however quiet the session
 is and though the write's end tells the session nothing: the record the program's bell asks goes
-into a FIFO that nothing reads (`plantFifo`), and once it is read the upgrade is answered, before
-the session's next save, the one thing left to wake its daemon (`State.nextTick`). -/
+into a FIFO that nothing reads (`plantFifo`), and once it is read the upgrade is answered before
+the session's next save, the one thing left to wake its daemon (`State.nextTick`), falls due: that
+is `ckptIntervalMs` after the session asked its last, which it did after the check began it, so the
+answer comes sooner than `ckptIntervalMs` after the check began the session. The checkpoint's time
+does not tell: the image the upgrade starts saves as it takes the session up, before it answers,
+and that save may land before a check looks. -/
 private def unrecordedUpgrade (e : Env) (next : String) : IO Unit := do
   let name := "unrecorded"
   let tmp := s!"{e.dir}/{name}.end.tmp"
-  let ckpt : System.FilePath := s!"{e.dir}/{name}.ckpt"
-  let savedAt : IO (Option IO.FS.SystemTime) :=
-    return (← ckpt.metadata.toBaseIO).toOption.map (·.modified)
   try
     let (target, probed) ← telling e name next
+    let began ← monotonicMs
     let (startRc, _, _) ←
       e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\007'; exec sleep 1000"]
-    let first ← awaitPath ckpt.toString
+    let first ← awaitPath s!"{e.dir}/{name}.ckpt"
     let planted ← plantFifo tmp
     let (sentRc, _, _) ← e.cli #["send", name, "go\n"]
     let rung ←
@@ -1958,22 +1969,27 @@ private def unrecordedUpgrade (e : Env) (next : String) : IO Unit := do
       await s!"{target} to answer its probe" (return has (← readText probed) "answered")
     -- the daemon hears of the answer before the write ends
     let served ← (List.range 5).mapM fun _ => return (← e.info name "asks") == some "true"
+    -- a write that has yet to open the FIFO would open a file in its place once it is moved aside,
+    -- and the reader would wait for good
+    let writes := (← e.withDaemon name fun daemon => awaitOpen daemon.pid).getD false
     let waited := !(← IO.hasFinished asked)
-    let before ← savedAt
     let read ← readFifo tmp tmp
     let answer ← IO.ofExcept (← IO.wait asked)
-    let soon := before.isSome && (← savedAt) == before
+    -- the session's next save falls due `ckptIntervalMs` after it asked its last, after `began`
+    let answeredMs := (← monotonicMs) - began
+    let soon : Bool := answeredMs < Linger.Session.ckptIntervalMs
     let after ← e.daemonPid name
     expect
         (startRc == 0 && first && planted && sentRc == 0 && rung && answered && served.all id &&
+          writes &&
           waited &&
           read == some 0 &&
           answer.isNone &&
           soon &&
           (← imageOf (after.getD 0)).all (· == next))
         s!"an upgrade asked while the disk holds the session's record up goes on as that write \
-          ends, though nothing else wakes the daemon (waited={waited}, {read}, {answer}, before \
-          its next save={soon})"
+          ends, though nothing else wakes the daemon (in its open={writes}, waited={waited}, \
+          {read}, {answer}, before its next save={soon}, {answeredMs} ms after its start began)"
   finally
     freeFifo tmp
     e.killAll #[name]

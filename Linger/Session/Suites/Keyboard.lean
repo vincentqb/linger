@@ -398,6 +398,17 @@ private def sentUntold (e : Env) : IO Unit := do
 
 /-! ## An attach whose session's worker stops, and ends -/
 
+/-- Wait for the attach `a` of the session `name` to be in: the session counts it, and then the
+attach shows `mark`, which it types once counted, so that the session's worker showed it on the
+connection it counted, after that connection's repaint and its saves' flags, which make it whole
+(`Attach.whole`). An attach gives up once `futileCap` connections in a row ended before the
+session's repaint on them was whole, so a check that ends one worker after another waits for this
+before each. -/
+private def Attached.isIn (a : Attached) (e : Env) (name mark : String) : IO Bool := do
+  let counted ← e.awaitClients name 1
+  a.client.type mark
+  return counted && (← a.says mark)
+
 /-- A person types at an attach while the workers of its session are stopped and killed under it:
 the program reads what they type while no worker answers, in order and once, and the attach stays,
 showing what the program writes after, until its person detaches. -/
@@ -413,7 +424,10 @@ private def typedAcross (e : Env) : IO Unit := do
       let attached ← e.awaitClients name 1
       let mut text := ""
       let mut reached := true
+      let mut inside := true
       for k in [1:4] do
+        inside := inside && (← attach.isIn e name s!"[{k}]")
+        text := text ++ s!"[{k}]"
         let some worker ← e.daemon name | throw (IO.userError s!"no worker of '{name}'")
         try
           -- more than a terminal holds for its reader
@@ -432,6 +446,8 @@ private def typedAcross (e : Env) : IO Unit := do
         text := text ++ s!"<{k}>"
       let mut killed := 0
       for k in [1:9] do
+        inside := inside && (← attach.isIn e name s!"|{k}|")
+        text := text ++ s!"|{k}|"
         attach.client.type s!"({k})"
         text := text ++ s!"({k})"
         if (← Crash.killWorker e holder).isSome then
@@ -444,10 +460,11 @@ private def typedAcross (e : Env) : IO Unit := do
       attach.client.detach
       let (code, shown) ← attach.ends s!"the attach of {name} to exit"
       let got ← readText typed
-      expect (up && attached && reached && killed == 8 && read && got == text)
+      expect (up && attached && inside && reached && killed == 8 && read && got == text)
           s!"what is typed at an attach reaches the program in order and once, while its session's \
             worker is stopped and as one after another is killed (typed {text.length}, read \
-            {got.length}, the same: {got == text}; while stopped {reached}, {killed} killed)"
+            {got.length}, the same: {got == text}; while stopped {reached}, {killed} killed, each \
+            once the attach was in: {inside})"
       expect (shows && back && code == 0 && hasText shown s!"detached from '{name}'")
           s!"an attach stays through the ends of its session's workers, showing what the program \
             writes after, until its person detaches (shows {shows}, exit {code})"
