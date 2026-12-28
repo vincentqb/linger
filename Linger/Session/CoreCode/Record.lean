@@ -53,6 +53,17 @@ def endingFields : Ending → List (String × String)
   | .saved signal => [("saved", toString signal.toNat)]
   | .dismissed => []
 
+/-- How a session ended, as the fields `endingFields` gives of its ending tell it, among any others:
+none where none of them says so. -/
+def Ending.ofFields (fields : List (String × String)) : Option Ending :=
+  let small (key : String) : Option UInt8 :=
+    ((fields.lookup key).bind (·.toNat?)).bind fun n => if n < 256 then some n.toUInt8 else none
+  (small "saved").map .saved <|>
+    if fields.lookup "outcome" == some "unknown" then some (.program .unknown)
+    else
+      (small "signal").map (fun signal => .program (.signaled signal)) <|>
+        (small "exit").map fun code => .program (.exited code)
+
 namespace Record
 
 /-- A declared progress state's number in ConEmu's report, 0 for none. -/
@@ -102,6 +113,13 @@ def published (bytes : List UInt8) : Option Seen :=
   match decode bytes with
   | some (.running seen) => seen
   | _ => none
+
+/-- What the fields of a daemon's `info` answer tell that its last writes leave of its session once
+it ended: its end record, and whether its checkpoint is kept, as `kept` says; none while the session
+runs. An older linger's daemon says no `kept`, and its session is told kept, so that no listing
+hides a result nobody saw. -/
+def told (fields : List (String × String)) : Option (Record × Bool) :=
+  (Ending.ofFields fields).map fun ending => (ending.record, fields.lookup "kept" != some "false")
 
 /-- What a reader learns from the record file without holding the name: that no session took the
 name when there is no file, and how the session ended when its record says so, the ending of the

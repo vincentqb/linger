@@ -63,11 +63,9 @@
 # user with its process (SO_PEERCRED's uid, getpeereid), in place of the process alone, so that a
 # command acts on a daemon of its own user only; a pidfd (pidfd_open), and a signal through it
 # (pidfd_send_signal), which reach the process the daemon was and never one that took its id
-# after it (`Pidfd.Pins`); a descriptor of the stopped daemon's, its terminal's master and its
-# listener, by pidfd_getfd (`Getfd.Shares`); and the daemon's image, opened by its
-# /proc/<pid>/exe and run by fexecve(3), so that a command it cannot take runs that build on
-# the user's words (`Exe.Opens`). Lean core has no pidfd, no descriptor of another process and
-# no exec.
+# after it (`Pidfd.Pins`); and a descriptor of the stopped daemon's, its terminal's master and its
+# listener, by pidfd_getfd (`Getfd.Shares`). Lean core has no pidfd and no descriptor of another
+# process.
 # 40: the process's environment as its exec gave it, each entry's bytes as they are, so that a
 # session's program starts with its command's entries byte for byte, one with no `=` and one that
 # is not UTF-8 among them (`environment_exact`, `Os.Env.Lists`), which Lean core lists only as
@@ -122,7 +120,9 @@
 # 54: no more written on a connected socket that still reads (shutdown(2)'s SHUT_WR), so that a send
 # ends what it types on a session's keyboard and then reads how much of it the program was given
 # (`Os.Shell.shutWrite`); Lean core shuts no descriptor it did not open.
-SHIM_CAP=54
+# 52: the image of a session's daemon, opened by /proc/<pid>/exe and run by fexecve(3), goes: no
+# command runs another linger in its place.
+SHIM_CAP=52
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

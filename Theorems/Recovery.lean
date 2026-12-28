@@ -573,7 +573,7 @@ private theorem upgrade_continues_rejects_trusting_pid_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.trustsPid Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 []
   have wrong : (Process.trustsPid Session.process).takeover [] = .run .state := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -593,7 +593,7 @@ private theorem upgrade_continues_rejects_any_user_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.anyUser Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 []
   have wrong : (Process.anyUser Session.process).takeover [] = .run .listener := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -613,7 +613,7 @@ private theorem upgrade_continues_rejects_any_terminal_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.anyTerminal Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 [true, true, true]
   have wrong :
       (Process.anyTerminal Session.process).takeover [true, true, true] =
         .run .state := rfl
@@ -635,7 +635,7 @@ private theorem upgrade_continues_rejects_taking_early_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.takesEarly Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 [true, true, true, true, true]
   have wrong :
       (Process.takesEarly Session.process).takeover [true, true, true, true, true] =
         .run .take := rfl
@@ -658,7 +658,7 @@ private theorem upgrade_continues_rejects_killing_first_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have step :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, true, true]
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2 [true, true, true, true, true, true, true, true]
   have wrong :
       (Process.killsFirst Session.process).takeover
           [true, true, true, true, true, true, true, true] =
@@ -681,7 +681,7 @@ private theorem upgrade_continues_rejects_leaving_stopped_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.leavesStopped Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, false]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 [true, true, true, true, true, true, false]
   have wrong :
       (Process.leavesStopped Session.process).takeover [true, true, true, true, true, true, false] =
         .quit := rfl
@@ -703,7 +703,7 @@ private theorem upgrade_continues_rejects_continuing_others_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.continuesOthers Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 [false]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 [false]
   have wrong : (Process.continuesOthers Session.process).takeover [false] = .resume := rfl
   have right : Takeover.next [false] = .quit := rfl
   rw [wrong, right] at step
@@ -723,7 +723,7 @@ private theorem upgrade_continues_rejects_giving_up_parts :
             State.boot Handoff.load Session.step Handoff.save (Process.givesUp Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2 []
   have wrong : (Process.givesUp Session.process).takeover [] = .quit := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -744,7 +744,7 @@ private theorem upgrade_continues_rejects_reading_late_parts :
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have step :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2
       [true, true, true, true, true, true, true, true, true, true]
   have wrong :
       (Process.readsLate Session.process).takeover
@@ -824,106 +824,6 @@ theorem upgrade_continues_rejects_takes_handing :
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Session.impl Session.process (App.Client.takesHanding App.client) exec :=
   upgrade_continues_rejects_takes_handing_parts
-
-private theorem upgrade_continues_rejects_running_any_words_parts :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            State.boot Handoff.load Session.step Handoff.save Session.process (App.Client.runsAnyWords App.client) exec := by
-  intro h
-  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2
-      { reach := .older, verified := true, argv := some ["rename", "a", "b"], id := "a",
-        misread := false, self := false, images := true }
-  exact absurd ran (by decide)
-
-theorem upgrade_continues_rejects_running_any_words :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsAnyWords App.client) exec :=
-  upgrade_continues_rejects_running_any_words_parts
-
-private theorem upgrade_continues_rejects_running_itself_parts :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            State.boot Handoff.load Session.step Handoff.save Session.process (App.Client.runsItself App.client) exec := by
-  intro h
-  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2
-      { reach := .newer, verified := true, argv := some ["ls"], id := "a",
-        misread := false, self := true, images := true }
-  exact absurd ran (by decide)
-
-theorem upgrade_continues_rejects_running_itself :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsItself App.client) exec :=
-  upgrade_continues_rejects_running_itself_parts
-
-private theorem upgrade_continues_rejects_running_unverified_parts :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            State.boot Handoff.load Session.step Handoff.save Session.process (App.Client.runsUnverified App.client) exec := by
-  intro h
-  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2
-      { reach := .newer, verified := false, argv := some ["ls"], id := "a",
-        misread := false, self := false, images := true }
-  exact absurd ran (by decide)
-
-theorem upgrade_continues_rejects_running_unverified :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsUnverified App.client) exec :=
-  upgrade_continues_rejects_running_unverified_parts
-
-private theorem upgrade_continues_rejects_running_misread_parts :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            State.boot Handoff.load Session.step Handoff.save Session.process (App.Client.runsMisread App.client) exec := by
-  intro h
-  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2
-      { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
-        misread := true, self := false, images := true }
-  exact absurd ran (by decide)
-
-theorem upgrade_continues_rejects_running_misread :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsMisread App.client) exec :=
-  upgrade_continues_rejects_running_misread_parts
-
-private theorem upgrade_continues_rejects_running_nothing_parts :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            State.boot Handoff.load Session.step Handoff.save Session.process (App.Client.runsNothing App.client) exec := by
-  intro h
-  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2
-      { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
-        misread := false, self := false, images := true }
-  exact absurd ran (by decide)
-
-theorem upgrade_continues_rejects_running_nothing :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsNothing App.client) exec :=
-  upgrade_continues_rejects_running_nothing_parts
 
 private theorem resume_restores_parts :
     App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce

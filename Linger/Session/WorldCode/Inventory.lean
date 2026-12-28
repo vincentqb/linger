@@ -267,8 +267,8 @@ daemon, its connection lost or its queue of connections full (`Process.again`), 
 `askAgainMs` later, until the deadline, so that a daemon that ends as the listing asks it is listed
 as it is, and not as live. `none` of a session whose socket no daemon listens on, so that its caller
 may take the socket for a dead session's; one that was not heard by the deadline, or, when
-`retainUnavailable`, that took no connection, is an unavailable one, as its failure says. Results
-keep their positions in `names`; every connection is closed, even on error. -/
+`retainUnavailable`, whose socket is there and took no connection, is an unavailable one, as its
+failure says. Results keep their positions in `names`; every connection is closed, even on error. -/
 private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnavailable : Bool) :
     IO (Array (Option (Except IO.Error (List (String × String))))) := do
   let unknown := some (.error (IO.userError "overview deadline reached"))
@@ -299,7 +299,9 @@ private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnav
             again := again ++ [(index, now + Client.askAgainMs)]
           results :=
             results.set! index
-              (if retainUnavailable || Linger.Session.process.heard look != some .nobody then
+              (if
+                  retainUnavailable && failure != .missing ||
+                    Linger.Session.process.heard look != some .nobody then
                 unavailable
               else none)
         | .ok fd =>
@@ -415,16 +417,32 @@ private def ckptHead (listed : Paths.Listed) : IO (List UInt8) := do
   catch _ =>
     return []
 
-/-- What a session's end record says its daemon saw, while that daemon holds the name, so a
-summary need not wake it; `none` leaves the summary to ask. A name lock held by a daemon is one that
-holds the name, which wrote the record: one that ended said so in it before giving the name up.
-Another process may hold the lock while it reads, so it is tried again until `deadline`, the
-summary's (`Paths.Listed.withLockBy`), and one still held then is taken for the daemon's. -/
+/-- Whether the daemon of a session a listing named says that the session ended, by leaving its
+program's notification socket, which its holder closes as the session ends and before anyone is told
+(`Holding.hush`). The connect wakes nobody: a datagram socket takes none, and the system says so. -/
+private def hushed (listed : Paths.Listed) : IO Bool := do
+  match ← (unixConnect (← listed.notifyPath) true).toBaseIO with
+  | .ok (.error .refused) =>
+    return true
+  | .ok (.ok fd) =>
+    close fd
+    return false
+  | _ =>
+    return false
+
+/-- What a session's end record says its daemon saw, while that daemon holds the name and the
+session has not ended (`hushed`), so a summary need not wake it; `none` leaves the summary to ask. A
+name lock held by a daemon is one that holds the name, which wrote the record: one that ended said
+so in it before giving the name up. Another process may hold the lock while it reads, so it is tried
+again until `deadline`, the summary's (`Paths.Listed.withLockBy`), and one still held then is taken
+for the daemon's. -/
 private def publishedSeen (listed : Paths.Listed) (deadline : Nat) :
     IO (Option Linger.Session.Seen) := do
   let some seen :=
     (← (Record.loadListed listed).toBaseIO).toOption.bind
       (·.bind Linger.Session.store.published) | return none
+  if ← hushed listed then
+    return none
   let free ←
     try
       listed.withLockBy deadline (pure true)
@@ -458,7 +476,10 @@ saved session is listed as linger's store lists what a read of its end record fo
 bytes of its checkpoint (`Session.Record.savedRow`, `saved_listed`), both read while holding its ID,
 which another process may hold while it reads, so its locks are tried again until the deadline its
 daemons share (`Paths.Listed.withSessionLockBy`), and one still held then is listed live with its
-status unknown. A description an older linger saved shows only while the session's name is its ID,
+status unknown. A session whose daemon tells that it ended (`Session.Record.told`), as it does until
+its last writes land, is listed by the end record they leave, as a saved session is, where they keep
+its checkpoint; one they keep none of has no row, and its name and end record come beside the rows.
+A description an older linger saved shows only while the session's name is its ID,
 so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live
 session whose end record says what its daemon saw is read from the record without waking the daemon
 (`rowStatus_published`), with when its ask began, when the record dates it
@@ -469,7 +490,7 @@ tidies the state directory once its rows are shown (`tidy`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none)
     (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
-    IO (List (List (String × String))) := do
+    IO (List (List (String × String)) × List (String × Linger.Session.Record)) := do
   let deadline := stopAt.getD ((← monotonicMs) + waitMs)
   let table ← Names.load
   let named (ids : List Paths.Listed) : IO (List (Paths.Listed × String)) :=
@@ -480,8 +501,6 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
   let sockets :=
     (Linger.Display.View.byName Linger.Display.listing.before (·.2)
         (← named (← Paths.listSocketNames))).toArray
-  let ckpts :=
-    Linger.Display.View.byName Linger.Display.listing.before (·.2) (← named (← Paths.listCkptNames))
   -- a description an older linger saved says what the session was called until it was renamed:
   -- a session whose name is not its ID shows none
   let liveRow := fun (listed : Paths.Listed) name info =>
@@ -489,11 +508,19 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
         (if listed.name == name then info else info.filter (·.1 != "description")) ++
       ("state", "live") ::
         Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus (.live info))
+  let savedFields := fun name (row, ending) =>
+    Linger.Display.listing.rowFields name
+      (("state", "resumable") ::
+          Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus row) ++
+        ending)
   -- how the caller reaches a daemon that answered, never what the daemon gave as `reach`
   let reached := fun (info : List (String × String)) =>
     info.filter (·.1 != "reach") ++ ((reach info).map (("reach", ·))).toList
   let mut confirmedLive : List String := []
   let mut rows : List (List (String × String)) := []
+  -- the rows of the sessions no daemon runs, by name, and the sessions that ended and left nothing
+  let mut saved : List (String × List (String × String)) := []
+  let mut gone : List (String × Linger.Session.Record) := []
   let mut asked := sockets
   if statusOnly then
     asked := #[]
@@ -516,14 +543,23 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     match result with
     | some info =>
       confirmedLive := confirmedLive ++ [listed.name]
-      rows := rows ++ [liveRow listed name ((info.toOption.map reached).getD [])]
+      match info.toOption.bind Linger.Session.store.told with
+      | none =>
+        rows := rows ++ [liveRow listed name ((info.toOption.map reached).getD [])]
+      | some (record, true) =>
+        let ending := Linger.Session.store.writeRecord record
+        let row := Linger.Session.store.savedRow (.found ending) []
+        saved := saved ++ [(name, savedFields name row)]
+      | some (record, false) =>
+        gone := gone ++ [(name, record)]
     | none =>
       if !(← removeStaleSocket listed deadline) then
         -- Failed connect while another process owns (or may own) the ID: keep
         -- the rendezvous path and list the identity as live/unknown.
         confirmedLive := confirmedLive ++ [listed.name]
         rows := rows ++ [liveRow listed name []]
-  for (listed, name) in ckpts do
+  -- read once the daemons were asked: one that is gone by then made its last writes before
+  for (listed, name) in ← named (← Paths.listCkptNames) do
     if !confirmedLive.contains listed.name then
       -- Another runtime directory may share this checkpoint namespace.
       -- A busy or unreadable lock cannot establish that the session is offline: one another
@@ -541,19 +577,15 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
               return some (found, ← ckptHead listed)
         catch _ =>
           pure none
-      let savedFields := fun (row : Linger.Display.Listing.Row) extra =>
-        Linger.Display.listing.rowFields name
-          (("state", "resumable") ::
-              Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus row) ++
-            extra)
-      rows :=
-        rows ++
-          [match record with
-            | none => liveRow listed name []
-            | some (loaded, head) =>
-              let (row, ending) := Linger.Session.store.savedRow loaded head
-              savedFields row ending]
-  return rows
+      saved :=
+        saved ++
+          [(name,
+              match record with
+              | none => liveRow listed name []
+              | some (loaded, head) =>
+                savedFields name (Linger.Session.store.savedRow loaded head))]
+  return (rows ++ (Linger.Display.View.byName Linger.Display.listing.before (·.1) saved).map (·.2),
+      gone)
 
 /-- **Tidy the state directory**, as a listing of every session does once its rows are shown: prune
 the entries of the sessions that are not there (`Names.prune`), sweep the files of each session no

@@ -1493,77 +1493,6 @@ def Refusal.says (name : String) (fields : List (String × String)) : String :=
     s!"session '{name}' was started by a newer linger (wire {level}), which this one does not \
       speak; use that linger, or end the session with `linger kill {name}`"
 
-/-! ## Whether a command runs the image of a daemon it cannot reach -/
-
-/-- What a command that must speak a session's wire knows of the session once it can neither hand
-its daemon over nor take the session over: how it reaches the daemon; whether the daemon proved
-to be the session's; the words the person gave the command; the session's ID; and what the
-command's environment and the system allow. -/
-structure Stranded where
-  /-- How this linger reaches the daemon (`Reach.of`). -/
-  reach : Reach
-  /-- Whether the daemon proved to be the session's: this user's process that called listen(2) on
-  the session's socket, answered there and holds the socket, pinned by a pidfd; and of an older
-  daemon also, as a takeover found before it stopped the daemon, its program's parent and the
-  holder of the master of its program's terminal, neither stopped, traced nor ending
-  (`Session.Takeover.order`). -/
-  verified : Bool
-  /-- The words the person gave the command after `linger`, `none` for a request of `serve` or of
-  the Lean API. -/
-  argv : Option (List String)
-  /-- The session's ID. -/
-  id : String
-  /-- Whether an older linger reads the command's environment as another namespace than this one:
-  as one that sets `XDG_RUNTIME_DIR` empty and no `LINGER_DIR`, which an older linger reads as the
-  directory `/linger`, a relative XDG base directory, which an older linger takes as a directory
-  where this one ignores it, or, with no `LINGER_DIR` and no absolute `XDG_STATE_HOME`, a `HOME`
-  that is not an absolute path, below which, or below `/tmp` where it is unset or empty, an older
-  linger keeps its state where this one keeps it in the account's home or nowhere
-  (`Os.Env.stateOf`). -/
-  misread : Bool
-  /-- Whether the daemon's image is the command's own binary. -/
-  self : Bool
-  /-- Whether the system shows a process's image by `/proc`, as Linux does and macOS does not. -/
-  images : Bool
-  deriving Repr, DecidableEq
-
-/-- Whether an older linger reads `name` as the name of a session: 1 to 80 ASCII letters, digits
-or `-_.+`, not starting with `.`, and not with `-`, which it would read as an option. -/
-@[expose]
-def oldName (name : String) : Bool :=
-  0 < name.length && name.length ≤ 80 &&
-    name.toList.all (fun c => c.isAlphanum || c == '-' || c == '_' || c == '.' || c == '+') &&
-    name.toList.head? != some '.' &&
-    name.toList.head? != some '-'
-
-/-- **Whether every older linger reads the words `argv` as this one does, of the session with ID
-`id`**: as a writable attach of it, with any command, an attach that makes a session only when
-none holds the name in every linger; or as a send of one text to it, other than `-`, which an
-older linger sent as it is; its ID a name an older linger reads as one (`oldName`). A read-only
-attach, which an older linger read as a session named `--read-only`, a target after `--`, a send
-of standard input, a send of more than one word, which an older linger joined and this one refuses
-(`Input.text`), and a rename, which no older linger had, are read otherwise. -/
-@[expose]
-def sameAct (id : String) : List String → Bool
-  | "attach" :: target :: _ => target == id && oldName id
-  | ["send", target, text] => target == id && oldName id && text != "-"
-  | _ => false
-
-/-- **Whether a command runs the image of a session's daemon in its own place**, the words it was
-given unchanged, once it can neither hand the daemon over nor take the session over (`Stranded`):
-on a system that shows a process's image by `/proc`, of a daemon that proved to be the session's
-and whose image is not the command's own binary, for a command line alone; of a newer daemon for
-any words, which that image reads with the meaning this one does (`commands_minimal`); and of an
-older one only for words every older linger reads as this one does (`sameAct`), and where it
-reads the environment's directories as this one does. -/
-@[expose]
-def runsImage (s : Stranded) : Bool :=
-  s.images && s.verified && !s.self &&
-    match s.reach, s.argv with
-    | .newer, some _ => true
-    | .older, some argv => !s.misread && sameAct s.id argv
-    | _, _ => false
-
 end Linger.App.Handover
 
 namespace Linger.App
@@ -1576,11 +1505,10 @@ terminals `V`: how long a held name is looked at, what `wait` and `kill` do afte
 answers for keeps and what `kill` discards of it, what a command does with a name no live session
 holds and an attach with a saved session, whether an attach that found no session begins a daemon,
 the steps of a capture of a saved session, the phases it runs them in and what it shows, what a
-command does with the session's daemon before it speaks to it, how it reaches the daemon, what it
-says when it refuses it and whether it runs the daemon's image in its place, what `send` answers and
-says of what it heard, what a command says as it waits for its session's daemon, what an attach says
-of what it typed that its daemon did not take, and how long its commands wait for a daemon. linger's
-is `Linger.App.client`. -/
+command does with the session's daemon before it speaks to it, how it reaches the daemon and what it
+says when it refuses it, what `send` answers and says of what it heard, what a command says as it
+waits for its session's daemon, what an attach says of what it typed that its daemon did not take,
+and how long its commands wait for a daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait`, which looks again after each look, and every command whose answer rests on the name's
@@ -1637,9 +1565,6 @@ structure Client.Policy (V : Type) where
   /-- What a command says when it refuses the daemon of the session of a name for its wire level,
   whose `info` answer gave these fields (`Handover.Refusal.says`). -/
   refusal : String → List (String × String) → String
-  /-- Whether a command runs the image of a session's daemon in its own place once it can neither
-  hand the daemon over nor take the session over (`Handover.runsImage`). -/
-  runsImage : Handover.Stranded → Bool
   /-- What `send` answers of the bytes it was to send and of what it heard of the session's keyboard
   (`Send.decide`). -/
   send : Nat → Send.Heard → Api.Found

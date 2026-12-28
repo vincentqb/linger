@@ -32,10 +32,6 @@ open Terminal.Replay (Plan)
 /-- How far a takeover went, as the daemon that runs it tells the command that began it, a line
 each, in the report the command named (`Paths.takeoverReportPath`). -/
 inductive Mark where
-  /-- Every step before the stop passed: the process is the session's daemon, this user's, holds
-  the session's socket and the master of its program's terminal, is its program's parent, and is
-  neither stopped, traced nor ending (`Session.Takeover.order`). -/
-  | checked
   /-- The daemon that runs the takeover is about to stop the session's daemon: should it end
   before it says that it continued it or serves the session, the command continues it. -/
   | stopped
@@ -49,7 +45,6 @@ inductive Mark where
 
 /-- The line of a report that tells `m`, one line whatever the reason says. -/
 def Mark.line : Mark → String
-  | .checked => "checked"
   | .stopped => "stopped"
   | .resumed => "resumed"
   | .served => "served"
@@ -58,7 +53,6 @@ def Mark.line : Mark → String
 /-- The mark a report's line tells, if any (`Mark.line`). -/
 def Mark.read (line : String) : Option Mark :=
   match line with
-  | "checked" => some .checked
   | "stopped" => some .stopped
   | "resumed" => some .resumed
   | "served" => some .served
@@ -440,10 +434,7 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
       | .error why =>
         fail why
     | .state =>
-      unless ← check (stateStep d) do
-        return false
-      discard <| tell .checked
-      return true
+      check (stateStep d)
     | .stop =>
       -- told before the signal: should this daemon end once it is sent, the command continues `D`
       unless ← tell .stopped do

@@ -442,8 +442,8 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
   | msg cid m =>
     rw [step_msg]
     exact
-      feedMsgs_preserves _ _ _ (P := (·.ended = none))
-        (fun s c m _ h => (onMsg_ended s c m).trans h) unended
+      feedMsgs_preserves _ _ _ (P := (·.ended = none)) (fun _ c m _ h => onMsg_unended h c m)
+        unended
   | malformed cid =>
     simp only [step]
     split
@@ -3402,13 +3402,12 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     rcases List.mem_cons.mp resized with h | h
     · cases h
     · exact absurd h (conclude_no_resize s _ _ cols rows)
-  | stopped o =>
-    exact absurd (step_stopped_sub s o resized) (conclude_no_resize s _ false cols rows)
+  | stopped o => exact absurd (step_stopped_sub s o resized) (conclude_no_resize s _ _ cols rows)
   | signal n =>
     replace resized := step_signal_sub s n resized
     rcases List.mem_cons.mp resized with h | h
     · cases h
-    · exact absurd h (conclude_no_resize s _ true cols rows)
+    · exact absurd h (conclude_no_resize s _ _ cols rows)
   | tick now =>
     simp only [step] at resized
     split at resized <;> simp at resized

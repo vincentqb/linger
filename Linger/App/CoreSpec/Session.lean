@@ -89,6 +89,15 @@ def UpgradeContinues.of {V Plan : Type} (init : Nat → Nat → V) (feed : V →
     (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   UpgradeContinues init feed resize quiesce decodable M.boot M.load M.step M.save P K exec
 
+/-- **A listing shows a session that ended as an attach finds it, from the moment it ended**
+(`SavedListed`), of a session machine `M`: the record fields a program's outcome and a session's
+ending give, how it boots, loads a handoff and steps, its record, which its `info` answer lists, and
+the metadata that begins it. -/
+@[expose, reducible]
+def SavedListed.of {V Plan : Type} (store : Session.Checkpoint.Store V)
+    (M : Session.Machine V Plan) : Prop :=
+  SavedListed store M.outcomeFields M.endingFields M.boot M.load M.step M.record M.metadata
+
 /-- **A view changes only on an event that changes its meaning** (`ViewsStable`), of a session
 machine `M`: how it steps and its status. -/
 @[expose, reducible]

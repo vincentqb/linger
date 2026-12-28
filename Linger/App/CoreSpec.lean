@@ -2185,23 +2185,21 @@ and saves a handoff, the session's process (`P`), which tells whether a binary t
 whether an upgrade proceeds, the descriptors an upgrade's exec keeps, and what a binary's probes
 print and how a daemon reads what one printed, linger's client (`K`), whose `handover` plans what a
 command does with a daemon before it speaks to it, whose `reach` tells how the command reaches the
-daemon, whose `refusal` what it says when it refuses one for its wire level and whose `runsImage`
-whether it runs the image of a daemon it can neither hand over nor take over, and how an exec treats
-the descriptors it keeps (`exec`): a daemon saves a handoff exactly when its session is unended,
-between any two bytes its program writes, within a sequence or a character, and any two pieces of a
-paste; from a boot whose terminal a live session can hold, or from a handoff, the bytes it saves
-load as the very state it saved and the world it saved it with, so that the new image asks for the
-effects the old one would ask for on every later trace of events and shows after it what the old one
-would show; a binary takes a handoff exactly when its own load resumes a session from it; an upgrade
-proceeds exactly when the binary names the format this version writes; the exec keeps every
+daemon and whose `refusal` what it says when it refuses one for its wire level, and how an exec
+treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when its session is
+unended, between any two bytes its program writes, within a sequence or a character, and any two
+pieces of a paste; from a boot whose terminal a live session can hold, or from a handoff, the bytes
+it saves load as the very state it saved and the world it saved it with, so that the new image asks
+for the effects the old one would ask for on every later trace of events and shows after it what the
+old one would show; a binary takes a handoff exactly when its own load resumes a session from it; an
+upgrade proceeds exactly when the binary names the format this version writes; the exec keeps every
 descriptor the handoff names; a command hands a daemon over exactly when it must speak the session's
 wire and may, and takes the session over exactly when it must and the daemon hands nothing over
 (`Handover.Exact`), tells how it reaches the daemon as `Handover.Reach.of` does, and says why it
 refuses one as `Handover.Refusal.says` does; a binary prints the formats it reads and whether it
 takes a handoff as `Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon
-reads the formats a binary printed as `Session.Upgrade.readFormats` does; a takeover runs its steps
-as `Session.Takeover.next` orders them; and a command runs the image of a daemon it can neither hand
-over nor take over as `Handover.runsImage` decides. -/
+reads the formats a binary printed as `Session.Upgrade.readFormats` does; and a takeover runs its
+steps as `Session.Takeover.next` orders them. -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
@@ -2228,8 +2226,7 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     K.refusal = Handover.Refusal.says ∧
     P.formatsText = Session.Upgrade.formatsText ∧
     P.readFormats = Session.Upgrade.readFormats ∧
-    P.takesLine = Session.Upgrade.takesLine ∧
-    P.takeover = Session.Takeover.next ∧ K.runsImage = Handover.runsImage
+    P.takesLine = Session.Upgrade.takesLine ∧ P.takeover = Session.Takeover.next
 
 /-! ## What each listing shows -/
 
@@ -2433,25 +2430,39 @@ def NamedAsListed {V : Type} (K : Client.Policy V) (L : Display.Listings) (S : D
     (∀ name, K.named name (.recorded none) = .answer .missing) ∧
     ∀ name, K.named name .held = .answer .refused
 
-/-- **A listing shows a saved session as an attach finds it** (`saved_listed`), given linger's
-store (`store`) and the fields a program's outcome (`outcomeFields`) and a session's ending
-(`endingFields`) give, of what a read of the name's end record found (`Os.Found`) and of the first
-bytes of its checkpoint (`head`), no daemon answering for it: of a read that failed, which tells
-nothing of what is there, the row that says the saved session cannot be read
-(`Display.Listing.Row.broken`) and no field, never a row that says what an attach would do; and of
-no record or its bytes, a row that says what a typist's attach does (`Recovery.visit`): resumable
-exactly where the attach runs it again, ended with a status exactly where it shows the result of a
-program that exited with that status by itself, and no other row; with the fields of how its
-program ended or of the signal that saved it, as the record says (`Session.Record.listedFields`),
-and then, where the attach resumes it, when its daemon asked for its checkpoint, as a count of
-seconds since the epoch (`lastsave`), exactly where the checkpoint's first `askedSpan` bytes say
-so (`Session.Checkpoint.Store.asked`), which a listing reads without the rest of the checkpoint.
-No other row says when. -/
+/-- **A listing shows a session that ended as an attach finds it, from the moment it ended**
+(`saved_listed`), given linger's store (`store`), the fields a program's outcome (`outcomeFields`)
+and a session's ending (`endingFields`) give, and how a session boots, loads a handoff and steps,
+the fields its `info` answer lists and the metadata that begins them. Of what a read of the name's
+end record found (`Os.Found`) and of the first bytes of its checkpoint (`head`), no daemon answering
+for it: of a read that failed, which tells nothing of what is there, the row that says the saved
+session cannot be read (`Display.Listing.Row.broken`) and no field, never a row that says what an
+attach would do; and of no record or its bytes, a row that says what a typist's attach does
+(`Recovery.visit`): resumable exactly where the attach runs it again, ended with a status exactly
+where it shows the result of a program that exited with that status by itself, and no other row;
+with the fields of how its program ended or of the signal that saved it, as the record says
+(`Session.Record.listedFields`), and then, where the attach resumes it, when its daemon asked for
+its checkpoint, as a count of seconds since the epoch (`lastsave`), exactly where the checkpoint's
+first `askedSpan` bytes say so (`Session.Checkpoint.Store.asked`), which a listing reads without the
+rest of the checkpoint. No other row says when. And while the daemon of a session that ended still
+answers, as it does until its last writes land, its answer tells the end record and whether the
+checkpoint those writes leave (`Session.Effect.leaves`), so that the listing shows it by the same
+row before they land as after, or by none where nothing of it is kept; and at every state before the
+session ended, that it runs; where the metadata names no field of an ending's
+(`Session.Ending.keys`), as no start's does. -/
 @[expose, reducible]
-def SavedListed {V : Type} (store : Session.Checkpoint.Store V)
+def SavedListed {V S W Plan : Type} (store : Session.Checkpoint.Store V)
     (outcomeFields : Session.Outcome → List (String × String))
-    (endingFields : Session.Ending → List (String × String)) : Prop :=
-  (∀ why head, store.savedRow (.failed why) head = (.broken, [])) ∧
+    (endingFields : Session.Ending → List (String × String))
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List (Session.Effect Plan))
+    (infoFields metaKv : S → List (String × String)) : Prop :=
+  (∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
+      Session.reach boot load step o pre = some s →
+        (∀ kv ∈ metaKv s, kv.1 ∉ Session.Ending.keys) →
+        store.told (infoFields s) =
+          (Session.traceAfter boot load step o [] pre).bind Session.Effect.leaves) ∧
+    (∀ why head, store.savedRow (.failed why) head = (.broken, [])) ∧
     ∀ (record : Option (List UInt8)) (head : List UInt8),
       ((store.savedRow (Os.Found.ofOption record) head).1 = .stale ↔
           Recovery.visit .typist record = [.resume]) ∧

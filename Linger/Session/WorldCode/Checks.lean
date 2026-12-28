@@ -1329,44 +1329,4 @@ public def checkKillSpares : IO Unit := do
         p.close
         q.close
 
-/-- A process's image opens by its `/proc` entry: a copy of `/bin/sleep`, linked at a second name,
-runs from the first, which then names another file; the image opened by `/proc/<pid>/exe` is the
-file the second name names, not the one the first names now. On macOS an image is refused as
-unsupported. -/
-@[tests Exe.Opens]
-public def checkExeOpens : IO Unit := do
-  if System.Platform.isOSX then
-    match ← openImage (← getpid) with
-    | .error .unsupported =>
-      return
-    | _ =>
-      refute "macOS opened a process's image, or failed to for another reason than that it has none"
-  IO.FS.withTempDir fun dir => do
-      let first := (dir / "image").toString
-      let second := (dir / "image.link").toString
-      IO.FS.writeBinFile first (← IO.FS.readBinFile "/bin/sleep")
-      chmod first 0o700
-      unless ← linkNew first second do
-        refute s!"could not link {first} at {second}"
-      let child ← startPiped first #["60"] false
-      let pid := child.pid
-      try
-        await "the copy of /bin/sleep to run" do
-            return (← (readLink s!"/proc/{pid}/exe").toBaseIO).toOption.join == some first
-        IO.FS.removeFile first
-        IO.FS.writeFile first "another file\n"
-        match ← openImage pid with
-        | .ok fd =>
-          try
-            unless ← namesHeld fd second do
-              refute "the image opened by /proc is not the file the process runs"
-            if ← namesHeld fd first then
-              refute "the image opened by /proc is the file that took its path"
-          finally
-            close fd
-        | .error why =>
-          refute s!"no image of the running process {pid}: {repr why}"
-      finally
-        retirePiped child "the copy of /bin/sleep"
-
 end Linger.Session.Checks

@@ -342,7 +342,7 @@ holds it while it reads, whose locks the export tries again until then
 (`Paths.withSessionLockBy`). -/
 private def snapshot : IO (List (String × String)) := do
   let deadline := (← Os.Shell.monotonicMs) + Linger.Import.impl.exportMs
-  let rows ← Inventory.localRows (waitMs := Linger.Import.impl.exportMs)
+  let (rows, _) ← Inventory.localRows (waitMs := Linger.Import.impl.exportMs)
   rows.mapM fun row => do
       let name := (row.lookup "name").getD ""
       let dir ←

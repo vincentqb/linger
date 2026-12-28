@@ -256,14 +256,14 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
             { dirs, client := "cli", exe := (← IO.appPath).toString, source,
               remote := some { config := remoteConfig, terminal := true },
               say := fun said => IO.eprint (Linger.App.cli.render said),
-              tell := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
+              tell := fun said => IO.eprint (Linger.App.cli.render said) }
           -- `serve` and `serve-table` perform requests in this namespace and reach the remote
           -- hosts, as this command line would, but no transport of theirs shares their terminal,
-          -- which is their client's, none is a command line, and none tells what a listing's
-          -- sweep read or what a kill waits for (`Env.tell`)
+          -- which is their client's, and none tells what a listing's sweep read or what a kill
+          -- waits for (`Env.tell`)
           let served :=
             { env with
-              remote := some { config := remoteConfig }, argv := none, tell := fun _ => pure () }
+              remote := some { config := remoteConfig }, tell := fun _ => pure () }
           let env :=
             { env with
               serve := some (server served), table := some (peer served) }

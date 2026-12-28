@@ -216,8 +216,8 @@ structure Holding where
   every poll round then asks whether the program has ended, and a stop signal has its default
   action. -/
   signals : Option UInt32 := none
-  /-- The datagram socket at the path the program's `NOTIFY_SOCKET` names, or `none` when it could
-  not be made. -/
+  /-- The datagram socket at the path the program's `NOTIFY_SOCKET` names, which the holder closes,
+  or `none` when it could not be made and once the session ended (`Holding.hush`). -/
   notifyFd : Option UInt32 := none
   /-- The session's keyboard, the nonblocking socket on which each client that types opens a line of
   its own, or `none` when it could not be made: what people type then comes through the worker. -/
@@ -300,6 +300,14 @@ private def Holding.owe (h : Holding) (bytes : ByteArray) : Holding :=
     { h with out := h.out.modify (h.out.size - 1) (· ++ bytes) }
   else { h with out := h.out.push bytes }
 
+/-- Stop listening for the program's notifications, as the session ends: a summary that finds nobody
+there asks the session's daemon, since the end record may say yet that the session runs
+(`Inventory.publishedSeen`). -/
+private def Holding.hush (h : Holding) : IO Holding := do
+  if let some fd := h.notifyFd then
+    close fd
+  return { h with notifyFd := none }
+
 /-- Do what the holder's machine says. -/
 private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
   | .tell word => do
@@ -321,7 +329,7 @@ private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
   | .ask .hangUp => do
     if h.ending.isNone then
       askProgram h.program .hangUp
-    return h
+    h.hush
   | .run exe failed => do
     let napped :=
       if failed < 2 then none
@@ -673,8 +681,12 @@ def Holding.round (h : Holding) : IO Holding := do
       -- the output it left in the terminal comes first
       h ← { h with ending := some outcome }.drain (last := true)
       ended := [P.programEnd h.killed outcome]
-  -- a stop that came before every child's end comes first
-  for e in (P.endOfRound (P.stopOf heard) ended).2 do
+  -- a stop that came before every child's end comes first, and either ends the session, which is
+  -- hushed before its worker tells anyone
+  let told := (P.endOfRound (P.stopOf heard) ended).2
+  unless told.isEmpty do
+    h ← h.hush
+  for e in told do
     h ← h.hear (.read e)
   let gone ← h.gone.filterM fun pid => return (← reapNohang pid) == .running
   h := { h with gone }
@@ -720,6 +732,7 @@ def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteAr
       h := { h with rounds := ← h.rounds.after }
     for fd in h.lines do
       close fd
+    discard <| h.hush
   finally
     close h.ptyFd
     if let some fd := peer then

@@ -243,15 +243,6 @@ as its parent ends, by `prctl(PR_SET_PDEATHSIG)`, is outside it. -/
 @[expose, reducible]
 def Kill.Spares (runs : Bool → Bool) : Prop := runs true = true
 
-/-- A process's image opens by its `/proc` entry, whatever a path names now. `opened pid` is the
-file linger opens (`Os.Shell.openImage`) of the process `pid` by its link `/proc/<pid>/exe`, by its
-device and inode numbers, and `runs pid` the file the process runs: the same, even once the path it
-was started from names another file or none. An open that gives another file falsifies it. macOS
-has no `/proc`, and opens none. -/
-@[expose, reducible]
-def Exe.Opens (opened runs : Nat → Option Nat) : Prop :=
-  ∀ pid image, opened pid = some image → runs pid = some image
-
 end Linger.Session
 
 namespace Linger.Session.Driver

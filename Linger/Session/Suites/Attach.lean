@@ -1489,8 +1489,9 @@ private def waitChecks (e : Env) : IO Unit := do
   -- stays listed as ended with its status.
   e.typeIn "w5" #["exec sh -c 'exit 37'"]
   let ended ←
-    await "w5 to be listed as ended with status 37" do
-        return (← e.state "w5") == .exitedBad && (← e.field "w5" "exit") == some "37"
+    await "w5 to be listed as ended with status 37, its daemon gone" do
+        return (← e.state "w5") == .exitedBad && (← e.field "w5" "exit") == some "37" &&
+            !(← System.FilePath.pathExists s!"{e.dir}/w5.sock")
   let (lateRc, _, _) ← e.cli #["wait", "w5"]
   let (infoRc, lateInfo, _) ← e.cli #["ls", "--porcelain", "w5"]
   expect (ended && lateRc == 37 && infoRc == 0 && has lateInfo "\"exit\":37")

@@ -188,10 +188,6 @@ structure Env where
   follows, whose subscriber may leave it before the daemon answers, and for each watch
   (`Watched.connect`): none for every other request, which its caller ends by ending its process. -/
   left : Option UInt32 := none
-  /-- The words the person gave the command line after `linger`, with which a command that can
-  neither hand a session's daemon over nor take the session over runs that daemon's image in its
-  place (`Handover.runsImage`): none for a request of `serve` or of the Lean API. -/
-  argv : Option (List String) := none
 
 /-- What a request shows besides what it found. -/
 inductive Shown where
@@ -1482,7 +1478,8 @@ daemons it asks, all of them together, are given the client's `summaryMs`, the h
 (`patient`), since a summary counts attention and has no unknown count to show for a daemon that
 has not answered. A daemon whose end record says what it saw is not asked. -/
 private def summaryText : IO String := do
-  let rows ← localRows (some ((← monotonicMs) + Linger.App.client.summaryMs)) (statusOnly := true)
+  let (rows, _) ←
+    localRows (some ((← monotonicMs) + Linger.App.client.summaryMs)) (statusOnly := true)
   return Linger.Display.status.summary
       (rows.map fun info => (Linger.Display.Listing.statusOf info).attention)
 
@@ -1516,13 +1513,13 @@ private def attentionSample (own : String) (since : Nat)
     (previous : Option (List (String × Linger.Display.Status.Attention)))
     (known : List (String × Nat)) : IO Client.Sample := do
   let stopAt := (← monotonicMs) + titleSampleMs
-  let rows ← localRows (some stopAt) (statusOnly := true)
+  let (rows, _) ← localRows (some stopAt) (statusOnly := true)
   let statuses := Linger.Display.listing.held Linger.Display.Listing.statusOf previous rows
   let starts := Linger.Display.Alert.starts rows
   let announced := Linger.Display.listing.announce since known starts own
-  let told ←
+  let (told, _) ←
     if announced.isEmpty then
-      pure []
+      pure ([], [])
     else
       localRows (some stopAt) (only := some announced)
   let alerts :=
@@ -1643,57 +1640,13 @@ def noKeyboard (name : String) : String :=
   s!"session '{name}' has no keyboard, as one that an older linger began may have none: attach to \
     it to type there"
 
-/-- What a command says as it runs the image that started the daemon of the session `name` in its
-own place (`Handover.runsImage`). -/
-def runsImageSaid (name : String) : String :=
-  s!"session '{name}': running the linger that started its daemon in this one's place"
-
-/-- **What a command does with a daemon it can neither hand over nor take the session over from**,
-whose `info` answer gave `fields`, as linger's client decides it (`Handover.runsImage`): of a
-daemon that proved to be the session's, this user's, pinned by `pin` and holding the session's
-socket (`holds`), and, of an older one, `checked`, as the takeover found before it stopped it, on
-a command line whose words the daemon's linger reads as this one does, it runs the daemon's image,
-`/proc/<pid>/exe`, in this process's place with those words unchanged, once it opened that image
-while the pinned daemon was not reaped, so that it is that daemon's, and not this binary. Otherwise,
-or when that exec fails, saying why, the daemon is refused. -/
-private def stranded (env : Env) (s : Names.Ref) (fields : List (String × String))
-    (reach : Handover.Reach) (checked : Bool) (pin : Pin) : IO Reached := do
-  let (some argv, some p) := (env.argv, pin.pidfd?) | return .refused fields
-  -- no image on a system without `/proc`, as macOS, and none of a daemon that ended
-  let .ok image ← openImage p.pid | return .refused fields
-  try
-    let verified := checked && (← holds s p)
-    let self ←
-      try
-        namesHeld image "/proc/self/exe"
-      catch _ =>
-        pure true
-    let stuck : Handover.Stranded :=
-      { reach, verified, argv := some argv, id := s.id, misread := ← Paths.misreadByOlder, self,
-        images := true }
-    if Linger.App.client.runsImage stuck then
-      let name := ((← cmdlineOf (← getpid)).head?).getD "linger"
-      say env (runsImageSaid s.name)
-      try
-        execFd image name argv.toArray
-      catch err =>
-        say env s!"session '{s.name}': running the linger that started its daemon failed: {err}"
-    return .refused fields
-  finally
-    close image
-
-/-- The daemon whose `info` answer on `fd` gave `fields`, pinned by `pin`, once any handover or
-takeover is over: spoken to when it says that it speaks this version's wire level, and otherwise,
-`fd` closed, one of a newer level gone on with as a command does with a daemon it cannot reach
-(`stranded`), and any other refused. -/
-private def spokenOn (env : Env) (s : Names.Ref) (fd : UInt32) (fields : List (String × String))
-    (pin : Pin) : IO Reached := do
-  let level := (fields.lookup "wire").bind String.toNat?
-  if Linger.Session.wire.admits level then
+/-- The daemon whose `info` answer on `fd` gave `fields`, once any handover or takeover is over:
+spoken to when it says that it speaks this version's wire level, and otherwise refused, `fd`
+closed. -/
+private def spokenOn (fd : UInt32) (fields : List (String × String)) : IO Reached := do
+  if Linger.Session.wire.admits ((fields.lookup "wire").bind String.toNat?) then
     return .spoken fd fields
   close fd
-  if Linger.App.client.reach Linger.App.cli.build fields == .newer then
-    return ← stranded env s fields .newer true pin
   return .refused fields
 
 /-- Meet the daemon of `s` (`meet`), pinned on each connection before it answers there (`pinPeer`),
@@ -1725,8 +1678,8 @@ private def pinnedMeet (s : Names.Ref) (waiting : Client.Waiting)
 
 /-- Meet the daemon of `s` anew, on a new connection, once a handover or a takeover is over, and go
 on with it as `spokenOn` does. -/
-private def reconnect (env : Env) (s : Names.Ref) (waiting : Client.Waiting) : IO Reached :=
-  pinnedMeet s waiting fun fd fields pin => spokenOn env s fd fields pin
+private def reconnect (s : Names.Ref) (waiting : Client.Waiting) : IO Reached :=
+  pinnedMeet s waiting fun fd fields _ => spokenOn fd fields
 
 /-- The marks the daemon this command began to take a session over told at `report`
 (`Takeover.Mark`), looked for every 10 ms until it serves the session or gives up, ends, or
@@ -1759,9 +1712,9 @@ request's (`holdWait`, `endWait`), and wait for it as long as `upgradeWaitMs` (`
 it serves the session, hear the session's daemon anew on a new connection (`reconnect`). Otherwise
 say why, end that daemon when it has not ended in that time,
 continue the session's daemon when that daemon said it stopped it and did not say it continued it,
-once it has ended, and the session's daemon is still stopped and the session's, and go on as a
-command does with a daemon it cannot reach (`stranded`). On a system with no pidfd, as macOS, the
-takeover is unsupported, and the daemon refused. -/
+once it has ended, and the session's daemon is still stopped and the session's, and refuse the
+session's daemon. On a system with no pidfd, as macOS, the takeover is unsupported, and the daemon
+refused. -/
 private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × String)) (pin : Pin)
     (waiting : Client.Waiting) : IO Reached := do
   let unable (why : String) : IO Unit := say env (takeoverFailed s.name why)
@@ -1771,7 +1724,7 @@ private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × Strin
     return .refused fields
   | .unpinned false why =>
     unable why
-    stranded env s fields .older false pin
+    return .refused fields
   | .pinned d =>
     unless ← d.alive do
       return .gone
@@ -1782,19 +1735,19 @@ private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × Strin
         holdWait report
       catch err =>
         unable s!"its daemon could not begin: {err}"
-        return ← stranded env s fields .older false pin
+        return .refused fields
     let taker ←
       try
         beginDaemon env log ["__take-over", report, s.id, toString d.pid]
       catch err =>
         endWait report wait
         unable s!"its daemon could not begin: {err}"
-        return ← stranded env s fields .older false pin
+        return .refused fields
     let takerFd := (← pidfdOpen taker).toOption
     try
       let (marks, ended) ← awaitMarks takerFd taker report
       if marks.contains .served then
-        return ← reconnect env s waiting
+        return ← reconnect s waiting
       -- one that did not end in that time is ended, so that the daemon it stopped goes on alone
       if !ended then
         if let some t := takerFd then
@@ -1828,7 +1781,7 @@ private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × Strin
         if takerEnded then s!"its daemon ended without saying why (see {log})"
         else s!"its daemon did not finish within {waited} s (see {log})"
       unable (said.getD why)
-      stranded env s fields .older (marks.contains .checked) pin
+      return .refused fields
     finally
       if let some t := takerFd then
         t.close
@@ -1847,8 +1800,7 @@ asking it on the connection on which it answered, saying on one line why when th
 own image, and meet the daemon that answers then on a new connection; take the session over from a
 daemon of an older wire that cannot hand it over when the plan says so (`takeOver`); then go on over
 the connection only when the daemon says that it speaks this version's wire level (`Wire.admits`),
-as linger's client reaches it (`Handover.Reach.of`), and otherwise close it and find why
-(`spokenOn`). -/
+as linger's client reaches it (`Handover.Reach.of`), and otherwise refuse it (`spokenOn`). -/
 private def reachOn (env : Env) (s : Names.Ref) (act : Act) (waiting : Client.Waiting) :
     IO Reached :=
   pinnedMeet s waiting fun fd fields pin => do
@@ -1861,12 +1813,12 @@ private def reachOn (env : Env) (s : Names.Ref) (act : Act) (waiting : Client.Wa
           close fd
       if let some why := kept then
         say env s!"kept the older daemon: {why}"
-      reconnect env s waiting
+      reconnect s waiting
     | .takeOver =>
       close fd
       takeOver env s fields pin waiting
     | .keep =>
-      spokenOn env s fd fields pin
+      spokenOn fd fields
 
 /-- A connection a watch attaches over, to the daemon of the session `s` names, reached as a
 read-only attach reaches it (`reachOn`), which hands an older daemon over or takes its session over
@@ -2375,7 +2327,7 @@ thread of their own while it asks the hosts, and, where none can start (`Os.Shel
 first. -/
 private def cmdList (env : Env) (porcelain : Bool)
     (remotes : List (String × Linger.Target.Remote.Transport)) : IO Reply := do
-  let (locals, remote) ←
+  let ((locals, _), remote) ←
     if remotes.isEmpty then
       pure (← localRows (reach := reachWord), (.ok #[] : Except UInt8 (Array Listed)))
     else
@@ -3552,19 +3504,27 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
       say env said
     return .refused
 
-/-- What `ls NAME` found of the local name `name` (`Named.Heard`), given the rows the listing of
-every session gave the names it lists, `rows`: the row it gives the name, of its live or saved
-session; else what the session the name leads to keeps says (`keptOf`, `Kept.answer`), read
+/-- What `ls NAME` found of the local name `name` (`Named.Heard`), given what the listing of every
+session found of the names it lists, `listing` (`Inventory.localRows`): the row it gives the name,
+of its live or saved session, or how the session ended whose daemon tells it that and that nothing
+of it is kept; else what the session the name leads to keeps says (`keptOf`, `Kept.answer`), read
 holding the name when the answer depends on it, for up to `Wait.heldNameMs` while another process
 holds it, `none` when the name leads to no session, and of a pane, the row of the latest
 tmux-resurrect save's pane of the name, which that listing lists while no record names it; or that
-another process held the name throughout, with why, once that listing, asked again, still gives the
-name no row, as it gives one of a daemon that came up meanwhile. A name with no row that a read of
-the names directory tells nothing of is refused, as every command refuses it (`findNamed`). -/
-private def namedHeard (env : Env) (rows : List (List (String × String))) (name : String) :
-    IO (Except Found (Linger.App.Named.Heard × String)) := do
-  if let some row := rows.find? (·.lookup "name" == some name) then
-    return .ok (.listed row, "")
+another process held the name throughout, with why, once that listing, asked again, still tells
+nothing of the name, as it tells of a daemon that came up meanwhile. A name it tells nothing of that
+a read of the names directory tells nothing of is refused, as every command refuses it
+(`findNamed`). -/
+private def namedHeard (env : Env)
+    (listing : List (List (String × String)) × List (String × Linger.Session.Record))
+    (name : String) : IO (Except Found (Linger.App.Named.Heard × String)) := do
+  let listed := fun (rows, gone) =>
+    ((rows.find? (·.lookup "name" == some name)).map .listed) <|>
+      (gone.lookup name).map fun record =>
+        let ending := Linger.Session.store.writeRecord record
+        .recorded (Linger.App.client.kept (some ending) false false false).answer
+  if let some heard := listed listing then
+    return .ok (heard, "")
   let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
   let found ←
     match ← findNamed env name with
@@ -3587,19 +3547,16 @@ private def namedHeard (env : Env) (rows : List (List (String × String))) (name
     -- the look ends once a daemon answers for the name, as one that came up meanwhile does:
     -- its row is the name's
     let again ← localRows (reach := reachWord) (only := some [name])
-    match again.find? (·.lookup "name" == some name) with
-    | some row =>
-      return .ok (.listed row, "")
-    | none =>
-      return .ok (.held, why)
+    return .ok (((listed again).map (·, "")).getD (.held, why))
 
 /-- `ls name...`: the named sessions' listing rows, as `ls` lists them, in the order named, each a
 session's fields as its daemon reports them, with how this linger reaches the daemon
 (`reachWord`), then its name, state and status, or the row of the latest tmux-resurrect save's pane
-of that name, which `ls` lists while no record names it; with no daemon or checkpoint for a name,
-what the command line's client does with what its end record says (`Linger.App.client.named`):
-the row of how the last session to hold it ended, its name, status and attention and its
-program's ending, or, for a name no session holds, as `resume` finds it, no row, `missing`. A
+of that name, which `ls` lists while no record names it; of a name that keeps no checkpoint, with no
+daemon or with one that tells that its session ended, what the command line's client does with what
+its end record says (`Linger.App.client.named`): the row of how the last session to hold it ended,
+its name, status and attention and its program's ending, or, for a name no session holds, as
+`resume` finds it, no row, `missing`. A
 `name@host` target is listed by its host's `serve`, its record every field the host gave, named
 `name@host`. A name another process holds with no daemon answering is looked at for up to
 `Wait.heldNameMs` (`namedHeard`), and one still held then says why and is `refused`; a name a read
@@ -3609,7 +3566,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
   let some targets := names.mapM Linger.Target.Remote.parseTarget |
     do
       return { found := ← invalidTarget env }
-  let rows ←
+  let listing ←
     localRows (reach := reachWord) (only :=
         some (targets.filterMap fun t => if t.host.isNone then some t.name else none))
   let mut found : Found := .done
@@ -3621,7 +3578,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
         shown := shown ++ rows
       found := Linger.App.cli.worse found remote.found
     else
-      match ← namedHeard env rows target.name with
+      match ← namedHeard env listing target.name with
       | .error refusal =>
         found := Linger.App.cli.worse found refusal
       | .ok (heard, why) =>

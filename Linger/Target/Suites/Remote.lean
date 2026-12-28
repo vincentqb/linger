@@ -1338,7 +1338,8 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let stays ← System.FilePath.pathExists farCkpt
   expect (overRc == 0 && overWaitRc == 7 && kept && final && overAttachRc == 7 && stays)
       s!"an attach on name@host of a far session that ended shows its final screen, ends as its \
-        program did and stays saved there ({overWaitRc}, {overAttachRc})"
+        program did and stays saved there (wait {overWaitRc}, kept={kept}, final={final}, attach \
+        {overAttachRc}, stays={stays})"
   discard <| e.cliEnv h.procPath #["kill", "over@far"]
   IO.FS.writeFile h.sshLog ""
   let s ← e.spawnEnv h.ptyPath #["attach", s!"term@{devHost}"] 100 24

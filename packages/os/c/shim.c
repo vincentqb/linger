@@ -1699,30 +1699,6 @@ LEAN_EXPORT lean_obj_res linger_exec_image(b_lean_obj_arg prog, b_lean_obj_arg a
     return io_err_code("execve", e);
 }
 
-/* linger_exec_fd : UInt32 -> @& String -> @& Array String -> IO Unit
- * Replace this process's image with the program the descriptor fd holds open, by fexecve(3),
- * with `name` as its first word, `args` after it and this process's environment. The exec keeps
- * the process's id, the calling thread's signal mask and every descriptor not marked
- * close-on-exec; fd itself may close on exec, as the image of a program, which the kernel opens
- * before it closes those, needs no path. Returns only when the exec fails, with its errno. macOS
- * has no image of a process to open, and fails with ENOSYS. */
-LEAN_EXPORT lean_obj_res linger_exec_fd(uint32_t fd, b_lean_obj_arg name, b_lean_obj_arg args) {
-#ifdef __APPLE__
-    (void)fd;
-    (void)name;
-    (void)args;
-    return io_err_code("fexecve", ENOSYS);
-#else
-    char **argv = exec_argv(name, args);
-    if (!argv) return io_msg("exec: out of memory");
-    extern char **environ;
-    fexecve((int)fd, argv, environ);
-    int e = errno;
-    free(argv);
-    return io_err_code("fexecve", e);
-#endif
-}
-
 /* -------------------------------------------------------------------- */
 /* process handles                                                       */
 
@@ -1796,22 +1772,6 @@ LEAN_EXPORT lean_obj_res linger_pidfd_getfd(uint32_t pidfd, uint32_t fd) {
 #else
     long got = syscall(SYS_pidfd_getfd, (int)pidfd, (int)fd, 0);
     return fd_or_why(got, got < 0 ? errno : 0);
-#endif
-}
-
-/* linger_open_image : UInt32 -> IO (Except (UInt8 × String) UInt32)
- * A read-only descriptor, which closes on exec, of the file the process pid runs, by its link
- * /proc/<pid>/exe, which opens that file even once its path names another file or none. macOS
- * has no /proc (ENOSYS). */
-LEAN_EXPORT lean_obj_res linger_open_image(uint32_t pid) {
-#ifdef __APPLE__
-    (void)pid;
-    return fd_or_why(-1, ENOSYS);
-#else
-    char path[32];
-    snprintf(path, sizeof path, "/proc/%u/exe", (unsigned)pid);
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    return fd_or_why(fd, fd < 0 ? errno : 0);
 #endif
 }
 

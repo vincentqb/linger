@@ -156,7 +156,7 @@ with what `w` names: first saying in the daemon's log what the host keeps from i
 (`Os.Shell.lacks`). `own` says whether the checkpoint at the session's path is the session's own.
 Each worker holds the listener, the terminal and the locks `w` names, and the first the connections,
 if any; what `w` owes the program the holder gives it, which alone holds the keyboard `keysFd` and
-the socket `notifyFd`. -/
+the socket `notifyFd`, which it closes. -/
 private def holdSession (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (own : Bool)
     (st : M.State) (w : Linger.Session.Handoff.World) (program : Program)
     (signals keysFd notifyFd : Option UInt32) : IO Unit := do
@@ -387,7 +387,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record :
     if let some fd := daemonLock then
       close fd
     unbind keysPath keysFd
-    unbind notifyPath notifyFd
+    unbind notifyPath none
     unbind sockPath (some listenFd)
     for fd in locks do
       close fd
@@ -868,7 +868,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           if let some fd := daemonLock then
             close fd
           unbind keysPath keysFd
-          unbind notifyPath notifyFd
+          unbind notifyPath none
           unbind sockPath (some listenFd)
       finally
         unless ← started.get do

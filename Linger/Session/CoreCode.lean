@@ -89,7 +89,8 @@ structure StateRec where
   fields : List (String × String) := []
   /-- name/pid/created/cwd…, set once by the runtime at boot. -/
   metaKv : List (String × String) := []
-  private ended : Option Ending := none
+  /-- How the session ended, once it did, and whether the save its ending left is kept since. -/
+  private ended : Option (Ending × Bool) := none
   /-- Persistent screen or record changes since the last checkpoint? A boot is one
   (`State.boot`): no save of its daemon holds the session yet. -/
   private dirty : Bool := false
@@ -480,8 +481,9 @@ def infoFields (s : State) : List (String × String) :=
       ("alt", toString s.vt.inAlt), ("outseq", toString s.outSeq)] ++
     -- what the session tells of its saves, as it heard them (`saves_told`)
     s.told.fields ++
+    -- how the session ended, and whether what it left is kept (`saved_listed`)
     (match s.ended with
-    | some ending => endingFields ending
+    | some ended => endingFields ended.1 ++ [("kept", toString ended.2)]
     | none => []) ++
     -- what the program owns, each from its one source (`fields_from_owners`)
     titleFields s.owned.title ++
@@ -683,14 +685,14 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
           attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
           finished := none, unseenLines := false }
       match s.ended with
-      | some ending =>
+      | some ended =>
         -- an ended session's terminal keeps its size, the attach is told the ending and nothing
         -- else, and nothing the ending kept is discarded: the daemon cannot tell a person's attach
         -- from a program's, and once the name is free a visit does with it what its viewer may
         -- (`ended_answers`)
         (s,
           .send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt) ::
-            .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id))
+            .replay c.id (Replay.start s.vt) :: ended.1.told.map (Effect.send c.id))
       | none =>
         let (s, effs) := resizeOwned s c
         -- the repaint is of the screen as the attach's resize leaves it, after its size, and
@@ -701,10 +703,10 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
               .replay c.id (Replay.start s.vt), .send c.id (.saving s.told.failed s.told.late)])
   | .input bytes =>
     match s.ended with
-    | some ending =>
+    | some ended =>
       -- keys reach no program once the session ended: a control connection is told the ending,
       -- and an attached one is asked nothing
-      (s, if c.attached then [] else ending.told.map (Effect.send c.id))
+      (s, if c.attached then [] else ended.1.told.map (Effect.send c.id))
     | none =>
       -- a watcher's keystrokes are dropped; a control connection (not attached, as an older
       -- linger's `send` opens) is writable, and an attached writer's input makes it the one active
@@ -718,9 +720,9 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         (r.1.setClient { r.2.1 with held := "" }, r.2.2 ++ [.typePty c.id (held ++ bytes)])
   | .keys ks =>
     match s.ended with
-    | some ending =>
+    | some ended =>
       -- as input: keys reach no program once the session ended
-      (s, if c.attached then [] else ending.told.map (Effect.send c.id))
+      (s, if c.attached then [] else ended.1.told.map (Effect.send c.id))
     | none =>
       -- a watcher's keys are dropped; an attached writer's that take the size make it the one
       -- active last, and the program reads them at the size that leaves
@@ -732,7 +734,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
           r.2.2 ++ if bytes.isEmpty then [] else [.typePty c.id bytes])
   | .resize cols rows =>
     match s.ended with
-    | some ending =>
+    | some ended =>
       -- an ended session's terminal keeps its size: a control connection is told the ending, and
       -- an attached one is asked nothing
       if c.attached then
@@ -740,7 +742,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
             { c with
               cols, rows },
           [])
-      else (s, ending.told.map (Effect.send c.id))
+      else (s, ended.1.told.map (Effect.send c.id))
     | none =>
       if c.attached then
         let r :=
@@ -774,13 +776,14 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else
       match s.ended with
-      | some ending =>
+      | some ended =>
         -- a kill of a session that ended discards what it left, as a kill with no daemon does,
         -- and is told the ending; one that a signal to its daemon ended may still run its program,
         -- which the kill asks to end as any kill does
-        (s,
-          (if ending.outlived then [.stopProgram] else []) ++ [.dropCheckpoint, .dropFinalScreen] ++
-            ending.told.map (Effect.send c.id) ++
+        ({ s with ended := some (ended.1, false) },
+          (if ended.1.outlived then [.stopProgram] else []) ++
+            [.dropCheckpoint, .dropFinalScreen] ++
+            ended.1.told.map (Effect.send c.id) ++
             [.close c.id])
       | none => (s, [.stopProgram, .close c.id])
   | .info => (s, infoMsgs c.id (infoText s) c.dropped)
@@ -805,7 +808,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done])
   | .wait =>
     match s.ended with
-    | some ending => (s, ending.told.map (Effect.send c.id))
+    | some ended => (s, ended.1.told.map (Effect.send c.id))
     | none => (s.setClient { c with waiting := true }, [])
   | .upgrade exe =>
     -- a watcher may not replace the daemon, nor may a client that streams the session; the
@@ -816,7 +819,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       else
         match s.ended with
         -- an ended session has no image to replace: the upgrade is told the ending
-        | some ending => (s, ending.told.map (Effect.send c.id))
+        | some ended => (s, ended.1.told.map (Effect.send c.id))
         | none => (s, [.upgrade c.id exe])
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
@@ -837,7 +840,7 @@ private def conclude (s : State) (ending : Ending) (keep : Bool) : State × List
       (fun c => ending.told.map (Effect.send c.id))
   let closes := s.clients.map (fun c => Effect.close c.id)
   ({ s with
-      ended := some ending, scan := flushed.2,
+      ended := some (ending, keep), scan := flushed.2,
       clients := s.clients.map fun c => { c with joined := false } },
     flush ++ notify ++ closes ++
       [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit])
@@ -912,18 +915,21 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- leaves its session saved to resume, seen or not; either way the terminal it left is the
     -- name's final screen, which the daemon saves once it has told how the session ended and
     -- answers with until then; once the session ended, the first ending stands (`flushOnly`)
-    let r := conclude s (s.ended.getD (.program outcome)) (!seenBy s.clients || outcome.interrupts)
+    let ended := s.ended.getD (.program outcome, !seenBy s.clients || outcome.interrupts)
+    let r := conclude s ended.1 ended.2
     (r.1, if s.ended.isSome then flushOnly s else .finalScreen :: r.2)
   | .stopped outcome =>
     -- a program that ended after a kill asked it to ends the session the same way, and it is
     -- discarded, leaving no final screen
-    let r := conclude s (s.ended.getD (.program outcome)) false
+    let ended := s.ended.getD (.program outcome, false)
+    let r := conclude s ended.1 ended.2
     (r.1, if s.ended.isSome then flushOnly s else r.2)
   | .signal signal =>
     -- the environment stopping linger, not the program ending: the program is hung up, and the
     -- session ends the same way at once, saving the screen the signal found, to resume, while the
     -- program ends in its own time
-    let r := conclude s (s.ended.getD (.saved signal)) true
+    let ended := s.ended.getD (.saved signal, true)
+    let r := conclude s ended.1 ended.2
     (r.1, if s.ended.isSome then flushOnly s else .hangUp :: r.2)
   | .tick now =>
     -- the activity fields are refreshed in both branches by one helper: a `let` before the

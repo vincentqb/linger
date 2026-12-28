@@ -420,6 +420,144 @@ def checkEndings (e : Env) : IO Unit := do
       "a shell that marks nothing reports no ending"
   e.killAll #["mk", "plain"]
 
+/-- What three listings give of a directory whose one session is `s`, without `lastsave`. -/
+structure EndedLook where
+  /-- The rows of `ls --porcelain s`. -/
+  named : List (List (String × String))
+  /-- The rows of `ls --porcelain`. -/
+  every : List (List (String × String))
+  /-- What `ls --summary` prints. -/
+  summary : String
+  deriving BEq
+
+/-- A look as a check's line says it: of each row, how its session stands. -/
+private def EndedLook.said (look : EndedLook) : String :=
+  let stands := fun (rows : List (List (String × String))) =>
+    rows.map fun row =>
+      row.filter fun kv => ["state", "status", "attention", "exit", "signal", "saved"].contains kv.1
+  s!"ls s {stands look.named}, ls {stands look.every}, summary {look.summary.trimAscii}"
+
+/-- The three listings of the directory of `e`, asked at once. -/
+private def endedLook (e : Env) : IO EndedLook := do
+  let asked ←
+    [#["ls", "--porcelain", "s"], #["ls", "--porcelain"], #["ls", "--summary"]].mapM fun args =>
+        (e.cli args).asTask .dedicated
+  let read ← asked.mapM fun task => return (← IO.ofExcept (← IO.wait task)).2.1
+  let rows := fun (text : String) =>
+    (listingRecords text).map fun row => row.filter (·.1 != "lastsave")
+  return { named := rows (read.getD 0 ""), every := rows (read.getD 1 ""),
+           summary := read.getD 2 "" }
+
+/-- Whether a look finds the session `s` ended with status 7, a result nobody saw, saved. -/
+private def EndedLook.unseen (look : EndedLook) : Bool :=
+  look.named == look.every && look.every.length == 1 &&
+    look.every.all
+      (fun row =>
+        row.lookup "name" == some "s" && row.lookup "state" == some "resumable" &&
+          row.lookup "exit" == some "7" &&
+          Linger.Display.Listing.statusOf row == ⟨.unread, .exitedBad⟩) &&
+    look.summary == Linger.Display.Status.summary [.unread] ++ "\n"
+
+/-- A session in a directory of its own, `slug`, whose program reads a line and exits with 7, and
+which `ends` ends while the disk holds up its next end record (`plantFifo`), the one on disk saying
+that it runs: what its listings give then, what they give once its daemon's last writes landed
+(`readFifo`) and it is gone, and whether each step on the way was taken. -/
+private def endedHeld (e : Env) (slug : String) (ends : Env → IO Bool) :
+    IO (EndedLook × EndedLook × Bool) := do
+  let own ← e.apart slug
+  let socket := s!"{own.dir}/s.sock"
+  let fifo := s!"{own.dir}/s.end.tmp"
+  let (started, _, _) ← own.cli #["start", "s", "/bin/sh", "-c", "read x; exit 7"]
+  let made := (← awaitPath s!"{own.dir}/s.end") && (← plantFifo fifo)
+  try
+    let ended ← ends own
+    let told ← endedLook own
+    let held ← System.FilePath.pathExists socket
+    let landed ← readFifo fifo fifo
+    let gone ←
+      await s!"the daemon of {slug} to be gone" (return !(← System.FilePath.pathExists socket))
+    return (told, ← endedLook own,
+        started == 0 && made && ended && held && landed == some 0 && gone)
+  finally
+    freeFifo fifo
+    own.killAll #["s"]
+
+/-- From the moment a session ended, and while the disk still holds up its daemon's last writes,
+each listing shows it as it does once they landed (`saved_listed`): one nobody saw end is a saved
+result nobody saw, which the summary counts; one an attach saw end, or a kill ended, has no row, and
+`ls` of its name says how it ended; and one a signal to its daemon saved is saved. -/
+def checkEndedHeld (e : Env) : IO Unit :=
+  together
+    [do
+      let (told, after, whole) ←
+        endedHeld e "unseen" fun own => do
+            let (sent, _, _) ← own.cli #["send", "s", "go\n"]
+            return sent == 0 && (← own.cli #["wait", "s"]).1 == 7
+      expect (whole && told.unseen && told == after)
+          s!"a session nobody saw end lists as saved, its result unread, from the moment it ended \
+            ({whole}: {told.said}; then {after.said})",
+      do
+      let (told, after, whole) ←
+        endedHeld e "seen" fun own => do
+            let viewer ← own.spawn #["attach", "s"]
+            try
+              let watching ← own.awaitClients "s" 1
+              viewer.type "go\r"
+              return watching && (← viewer.awaitExit) == 7
+            finally
+              viewer.bye (sendDetach := false)
+      expect
+          (whole && told.every.isEmpty && told.summary.isEmpty && told.named.length == 1 &&
+            told.named.all (Linger.Display.Listing.statusOf · == ⟨.none, .exitedBad⟩) &&
+            told == after)
+          s!"a session an attach saw end has no row from the moment it ended, and ls of its name \
+            says how it ended ({whole}: {told.said}; then {after.said})",
+      do
+      let (told, after, whole) ←
+        endedHeld e "killed" fun own => return (← own.cli #["kill", "s"]).1 == 0
+      expect (whole && told.every.isEmpty && told.summary.isEmpty && told == after)
+          s!"a session a kill ended has no row from the moment it ended \
+            ({whole}: {told.said}; then {after.said})",
+      do
+      let (told, after, whole) ←
+        endedHeld e "signaled" fun own => do
+            let some signaled ← own.withDaemon "s" (·.signal 15) | return false
+            discard <| own.cli #["wait", "s"]
+            return signaled
+      expect
+          (whole && told.every.length == 1 && told.named == told.every &&
+            told.every.all
+              (fun row =>
+                row.lookup "state" == some "resumable" && row.lookup "saved" == some "15") &&
+            told == after)
+          s!"a session a signal to its daemon saved lists as saved from the moment it ended \
+            ({whole}: {told.said}; then {after.said})"]
+
+/-- How many sessions end in `checkEndedRounds`, eight of them at a time. -/
+def endedRounds : Nat := 24
+
+/-- However a listing falls among a daemon's last writes, it shows a session nobody saw end as a
+saved result nobody saw: each of `endedRounds` sessions exits with 7, and as soon as `wait` tells
+it, each listing says so. -/
+def checkEndedRounds (e : Env) : IO Unit := do
+  let wrong ← IO.mkRef ([] : List String)
+  parallel 8
+      ((List.range endedRounds).map fun round => do
+        let own ← e.apart s!"{round}"
+        let (started, _, _) ← own.cli #["start", "s", "/bin/sh", "-c", "exit 7"]
+        let (waited, _, _) ← own.cli #["wait", "s"]
+        let look ← endedLook own
+        own.killAll #["s"]
+        return if started == 0 && waited == 7 && look.unseen then none
+          else some s!"{round}: start {started}, wait {waited}, {look.said}")
+      fun
+      | .ok said => wrong.modify (said.toList ++ ·)
+      | .error err => wrong.modify (toString err :: ·)
+  let wrong ← wrong.get
+  expect wrong.isEmpty
+      s!"each of {endedRounds} sessions that exit with 7 lists as a saved result nobody saw as \
+        soon as wait tells it ({wrong.length} do not: {"; ".intercalate (wrong.take 3)})"
+
 /-- How many times a status check reads a session's status while its program holds still. -/
 def statusSamples : Nat := 10
 
@@ -548,7 +686,7 @@ def checkRedraw (e : Env) : IO Unit := do
       #["i=0;", "while", "[", "!", "-e", shellQuote read, "];", "do", "printf", "'\\r t-%s'",
         "$((i+100));", "printf", "'\\033]0;spin %s\\007'", "$i;", "sleep", "0.2;", "i=$((i+1));",
         "done;", "echo;", "echo", "redrawn-$((1+1));", "sleep", "600"]
-  let started ← printed e "redraw" "t-10"
+  let started ← printed e "redraw" "t-1"
   let during ← sampleStatus e "redraw" 4000
   IO.FS.writeFile read ""
   let finished ← printed e "redraw" "redrawn-2"
@@ -822,10 +960,10 @@ def run : IO UInt32 :=
           await s!"{e.dir}/failed.ready to exist"
               (System.FilePath.pathExists s!"{e.dir}/failed.ready") do
         throw (IO.userError "failed info server did not become ready")
-      let failed := (← e.state "failed") == .exitedBad
-      let mixed := Linger.Display.Status.summary [.unread] ++ "\n"
+      let failed := (← e.status "failed") == ⟨.unread, .exitedBad⟩
+      let mixed := Linger.Display.Status.summary [.unread, .unread] ++ "\n"
       expect (failed && (← summaryBecomes e mixed))
-          "summary counts unread output and not a failed exit its daemon reports, a state"
+          "summary counts unread output and a result nobody saw that its daemon reports"
     finally
       reapOrKill failedServer 0
       -- a daemon removes its socket when it ends; the fixture's own is removed here
@@ -857,6 +995,7 @@ def run : IO UInt32 :=
           checkDeclared (← e.apart "declared"), checkRedraw (← e.apart "redraw"),
           checkLines (← e.apart "lines"), checkStates (← e.apart "states"),
           checkEndings (← e.apart "endings"), checkDeadline (← e.apart "deadline"),
-          checkBacklog (← e.apart "full")]
+          checkBacklog (← e.apart "full"), checkEndedHeld (← e.apart "held"),
+          checkEndedRounds (← e.apart "ended")]
 
 end Linger.Display.Suites.Status

@@ -90,11 +90,11 @@ it: `~/.claude/sessions`, the file of its conversation that Codex holds open, an
 `linger ls --summary` prints how many sessions ask for you, as `2⚑`, and how many have output you
 have not seen, as `1∙`, the way a prompt shows them ([recipes](recipes/README.md)); a client
 attached to a session shows the same counts in its title, once a second. A session's
-daemon writes what it saw to its end record, which the count reads. The daemon of a session whose
-record does not say is asked, and `ls --summary` waits up to 10 s for it, all such daemons
-together, since it has no unknown count to show: a stopped or hung daemon makes it take that
-long. A title gives them a second, and counts a session whose daemon has not answered as it last
-did.
+daemon writes what it saw to its end record, which the count reads. The daemon of a session that
+just ended, or whose record does not say, is asked, and `ls --summary` waits up to 10 s for it, all
+such daemons together, since it has no unknown count to show: a stopped or hung daemon makes it take
+that long. A title gives them a second, and counts a session whose daemon has not answered as it
+last did.
 
 ## Waiting
 
@@ -130,12 +130,12 @@ alike, in the system's words, with 125. So is a name whose entry in the state di
 for them and then removes nothing, and which sessions it keeps whole though no name leads to
 them; its exit status stays as the listing has it.
 
-Everyone waiting hears how a session ended as soon as its program does, and linger ends no program
-by itself, however long one takes. `linger kill NAME` asks the program to end as closing its
-terminal would, with SIGHUP to its process group, and answers once it has ended, so a program that
-saves its work on SIGHUP saves all of it. After a second the kill says what it waits for; leaving
-it, as with Ctrl-C, leaves the program ending. A second `linger kill NAME` ends the program by
-force, with SIGKILL.
+Everyone waiting hears how a session ended as soon as its program does, and from then on no listing
+shows it running, however slow the disk is. linger ends no program by itself, however long one
+takes. `linger kill NAME` asks the program to end as closing its terminal would, with SIGHUP to its
+process group, and answers once it has ended, so a program that saves its work on SIGHUP saves all
+of it. After a second the kill says what it waits for; leaving it, as with Ctrl-C, leaves the
+program ending. A second `linger kill NAME` ends the program by force, with SIGKILL.
 
 A signal to a session's daemon, as a host that shuts down sends, saves the session at once, to
 resume, and hangs its program up as a kill does; no such signal ends a program by force. The
@@ -538,14 +538,12 @@ blank, up to that daemon's checkpoint interval old, until the program redraws or
 resized, and a client attached to the old daemon loses its connection. A takeover that fails
 continues the daemon it stopped. A daemon whose wire this linger does not speak, as one it could not
 take over, or one a newer linger started, is refused by every command that must speak its wire, exit
-1, saying which linger started it, at which wire level, and to use that linger or end the session
-with `linger kill NAME`, unless the linger that started it reads the command line as this one does:
-of a newer linger any command line, and of an older one `linger attach NAME` and `linger send NAME
-TEXT`, which then run that linger in this one's place, with the same words. Its record's `reach` is
-`older` or `newer`, and its row in `ls` says `(older linger)` or `(newer linger)`. A daemon this
-linger speaks to has `reach` `this`, and one that a command would move first `handover`. A takeover
-needs Linux 5.6 or later, with Yama's `ptrace_scope` at 0 where the kernel has Yama; on macOS it is
-unsupported, and the command is refused.
+1, and by `serve`, in the same words: which linger started it, at which wire level, and to use that
+linger or end the session with `linger kill NAME`. Its record's `reach` is `older` or `newer`, and
+its row in `ls` says `(older linger)` or `(newer linger)`. A daemon this linger speaks to has
+`reach` `this`, and one that a command would move first `handover`. A takeover needs Linux 5.6 or
+later, with Yama's `ptrace_scope` at 0 where the kernel has Yama; on macOS it is unsupported, and
+the command is refused.
 
 Before a worker replaces its image, it asks that binary which forms of a session it reads, and on
 anything but an answer within ten seconds that names its own it keeps running and says why. The

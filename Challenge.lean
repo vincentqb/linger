@@ -6791,46 +6791,6 @@ theorem upgrade_continues_rejects_takes_handing :
             Session.impl Session.process (App.Client.takesHanding App.client) exec := by
   sorry
 
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_running_any_words :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsAnyWords App.client) exec := by
-  sorry
-
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_running_itself :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsItself App.client) exec := by
-  sorry
-
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_running_unverified :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsUnverified App.client) exec := by
-  sorry
-
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_running_misread :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsMisread App.client) exec := by
-  sorry
-
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_running_nothing :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl Session.process (App.Client.runsNothing App.client) exec := by
-  sorry
-
 theorem resume_restores :
     App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
       Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl := by
@@ -8484,38 +8444,41 @@ theorem named_as_listed_rejects_edited :
         Session.impl.outcomeFields := by
   sorry
 
-theorem saved_listed :
-    App.SavedListed Session.store Session.impl.outcomeFields Session.impl.endingFields := by sorry
+theorem saved_listed : App.SavedListed.of Session.store Session.impl := by sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_told_running :
+    ¬App.SavedListed.of (Checkpoint.Store.tellsRunning Session.store) Session.impl := by sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_told_kept :
+    ¬App.SavedListed.of (Checkpoint.Store.tellsKept Session.store) Session.impl := by sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_untold_keep :
+    ¬App.SavedListed.of Session.store (Machine.omits "kept" Session.impl) := by sorry
 
 @[kills saved_listed]
 theorem saved_listed_rejects_interrupted :
-    ¬App.SavedListed (Checkpoint.Store.listsInterruptedEnded Session.store)
-        Session.impl.outcomeFields Session.impl.endingFields := by
+    ¬App.SavedListed.of (Checkpoint.Store.listsInterruptedEnded Session.store) Session.impl := by
   sorry
 
 @[kills saved_listed]
 theorem saved_listed_rejects_bare :
-    ¬App.SavedListed (Checkpoint.Store.listsBare Session.store) Session.impl.outcomeFields
-        Session.impl.endingFields := by
-  sorry
+    ¬App.SavedListed.of (Checkpoint.Store.listsBare Session.store) Session.impl := by sorry
 
 @[kills saved_listed]
 theorem saved_listed_rejects_failed :
-    ¬App.SavedListed (Checkpoint.Store.listsFailedAsMissing Session.store)
-        Session.impl.outcomeFields Session.impl.endingFields := by
+    ¬App.SavedListed.of (Checkpoint.Store.listsFailedAsMissing Session.store) Session.impl := by
   sorry
 
 @[kills saved_listed]
 theorem saved_listed_rejects_undated :
-    ¬App.SavedListed (Checkpoint.Store.listsUndated Session.store) Session.impl.outcomeFields
-        Session.impl.endingFields := by
-  sorry
+    ¬App.SavedListed.of (Checkpoint.Store.listsUndated Session.store) Session.impl := by sorry
 
 @[kills saved_listed]
 theorem saved_listed_rejects_ended_dated :
-    ¬App.SavedListed (Checkpoint.Store.listsEndedDated Session.store) Session.impl.outcomeFields
-        Session.impl.endingFields := by
-  sorry
+    ¬App.SavedListed.of (Checkpoint.Store.listsEndedDated Session.store) Session.impl := by sorry
 
 theorem kept_alike : App.KeptAlike App.client Session.process := by sorry
 

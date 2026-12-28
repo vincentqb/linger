@@ -1173,6 +1173,21 @@ def listsEndedDated {V : Type} (S : Store V) : Store V :=
           fields ++ (S.asked (head.take askedSpan)).toList.map fun t => ("lastsave", toString t))
       | row => row }
 
+/-- A wrong store: `S`, but a daemon's answer never tells that its session ended, as a listing that
+took every session whose daemon answers for one that runs would, until the daemon's last writes
+land. The headline that a listing shows a session that ended as an attach finds it is shown to
+reject it. -/
+@[expose]
+def tellsRunning {V : Type} (S : Store V) : Store V := { S with told := fun _ => none }
+
+/-- A wrong store: `S`, but every session a daemon's answer tells ended is told kept, so that a
+listing would show one its viewer saw end, or a kill discarded, until its daemon's last writes land.
+The headline that a listing shows a session that ended as an attach finds it is shown to reject
+it. -/
+@[expose]
+def tellsKept {V : Type} (S : Store V) : Store V :=
+  { S with told := fun fields => (S.told fields).map fun left => (left.1, true) }
+
 /-- A wrong store: `S`, but the 1 in the byte of an end record of format 3 publishes progress
 under way, as linger build 215 meant it, and no command running, as every later build means it.
 The headline that every format reads as it meant then is shown to reject it. -/

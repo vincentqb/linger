@@ -425,7 +425,7 @@ def rSaves : R Saves := fun l => do
 /-- Every field of the session's state but its terminal, in the order the state declares them. -/
 def wRest (s : State) : List UInt8 :=
   wScan s.scan ++ wList wClient s.clients ++ wFields s.fields ++ wFields s.metaKv ++
-    wOpt wEnding s.ended ++
+    wOpt (wPair wEnding wBool) s.ended ++
     wBool s.dirty ++
     wNat s.lastCkptMs ++
     wNat s.attachSeq ++
@@ -457,7 +457,7 @@ def rRest (v : Nat) (vt : Vt.Vt) : R State := fun l => do
   let (clients, l) ← rList (rClient v) l
   let (fields, l) ← rFields l
   let (metaKv, l) ← rFields l
-  let (ended, l) ← rOpt rEnding l
+  let (ended, l) ← rOpt (rPair rEnding rBool) l
   let (dirty, l) ← rBool l
   let (lastCkptMs, l) ← rNat l
   let (attachSeq, l) ← rNat l

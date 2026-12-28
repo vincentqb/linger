@@ -127,10 +127,6 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Robust.restartProbe
   | ["--ancient-daemon", socketPath, readyPath, socketLock, stateLock, mode] =>
     Linger.Session.Suites.Takeover.ancientDaemon socketPath readyPath socketLock stateLock mode
-  -- Not a suite: the image of the ancient daemon, which a command runs in its own place with the
-  -- words of a send (`Linger.Session.Suites.Takeover.fallbackProbe`).
-  | "send" :: words =>
-    Linger.Session.Suites.Takeover.fallbackProbe words
   | ["--handing-daemon", dir, id] =>
     Linger.Session.Suites.Upgrade.handingDaemon dir id
   | "--keeping" :: kept :: next :: args =>

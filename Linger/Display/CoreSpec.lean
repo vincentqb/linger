@@ -223,17 +223,18 @@ was correct. Booleans a caller has to get right are the hazard; each
 constructor here carries exactly the facts its case has, so there is no
 argument left to pass wrongly. -/
 inductive Row where
-  /-- A socket accepted the connection; `info` is whatever it replied (possibly
-  nothing, if it was too busy). -/
+  /-- A socket accepted the connection, and did not tell that its session ended; `info` is whatever
+  it replied (possibly nothing, if it was too busy). -/
   | live (info : List (String × String))
-  /-- No socket, but a checkpoint file is there, and its program did not end by itself: a signal
-  to its daemon saved it, it was interrupted, as by a reboot, with no end record saying how its
-  program ended, or a signal that linger did not send ended its program, or linger did not see
-  how it ended (`Session.Outcome.interrupts`): an attach resumes it. -/
+  /-- No socket, or a daemon that tells its session ended, and a checkpoint is kept, and its program
+  did not end by itself: a signal to its daemon saved it, it was interrupted, as by a reboot, with
+  no end record saying how its program ended, or a signal that linger did not send ended its
+  program, or linger did not see how it ended (`Session.Outcome.interrupts`): an attach resumes
+  it. -/
   | stale
-  /-- No socket, a checkpoint, and an end record saying its program exited with this status by
-  itself: the session's result, nobody saw it end, until a typist's attach shows it or `kill`
-  discards it. -/
+  /-- No socket, or a daemon that tells its session ended, a checkpoint, and an end record saying
+  its program exited with this status by itself: the session's result, nobody saw it end, until a
+  typist's attach shows it or `kill` discards it. -/
   | ended (status : Nat)
   /-- No socket and no checkpoint, and an end record saying its program ended with this status, as
   a shell reports it: no session is left to look at, so nothing of it is unread. The listing of

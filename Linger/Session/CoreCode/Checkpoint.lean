@@ -1657,8 +1657,8 @@ public def Record.savedRow :
 /-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
 `Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, of a terminal within the bounds of
 `Checkpoint.within`, and a name's end record written by `Record.encode`, which every reader
-decodes as `Record.decode` does, read for what its daemon saw by `Record.published` and listed as
-`Record.savedRow` says. -/
+decodes as `Record.decode` does, read for what its daemon saw by `Record.published`, told of a
+daemon's answer by `Record.told` and listed as `Record.savedRow` says. -/
 @[expose]
 public def store : Checkpoint.Store Terminal.Vt.Vt where
   save := Checkpoint.saveBytes
@@ -1666,6 +1666,7 @@ public def store : Checkpoint.Store Terminal.Vt.Vt where
   within := Checkpoint.within
   writeRecord := Record.encode
   published := Record.published
+  told := Record.told
   savedRow := Record.savedRow
   asked := Checkpoint.askedOf
 

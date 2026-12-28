@@ -2071,23 +2071,6 @@ def withPin {α : Type} (pid : UInt32) (judge : IO Bool) (f : Pin → IO α) : I
   finally
     p.close
 
-/-- A read-only descriptor, which closes on exec, of the file the process `pid` runs, by its link
-`/proc/<pid>/exe`, which opens that file even once a path names another file or none in its place:
-`gone` for a process that has ended, `denied` for one this user may not trace, and `unsupported` on
-macOS. -/
-def openImage (pid : UInt32) : IO (Except Withheld UInt32) := do
-  let ⟨valid⟩ ← checkPid "openImage" pid
-  return withheld (← Boundary.openImage pid valid)
-
-/-- Replace this process's program with the one the descriptor `fd` holds open, by fexecve(3), run
-with `name` as its first word, `args` after it and this process's environment: the exec keeps the
-process's id, the calling thread's signal mask and every descriptor not marked close-on-exec, and
-`fd` may close on exec. Returns only when the exec fails, and throws with the reason, so the process
-carries on as it was; on macOS it always fails. -/
-def execFd (fd : UInt32) (name : String) (args : Array String) : IO Unit := do
-  checkCommand "execFd" name args
-  Boundary.execFd fd name args
-
 /-- The hexadecimal number on the line of a Linux `/proc/self/status` that begins with `key`, as it
 writes each of a process's signal masks, in lowercase. -/
 private def statusHex (status key : String) : Option Nat :=

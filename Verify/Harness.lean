@@ -481,6 +481,13 @@ def waitsInOpen (pid : UInt32) : IO (Option Bool) := do
       return some true
   return if read then some false else none
 
+/-- Wait for a thread of the process `pid` to wait in an open (`waitsInOpen`), as a daemon's write
+does in its open of a FIFO a check planted, so that a check lets that write go on (`readFifo`) and
+does not go ahead of it: true at once where no thread's call can be read. -/
+def awaitOpen (pid : UInt32) : IO Bool :=
+  await s!"a thread of process {pid} to wait in its open of a FIFO"
+    (return (← waitsInOpen pid) != some false)
+
 /-- How long a check holds what a patient wait waits on (`whileHeld`): longer than the two seconds
 a listing gave a live daemon, the longest deadline such a wait gave up after before it waited for
 the hang bound, and well within that bound, ten seconds. -/

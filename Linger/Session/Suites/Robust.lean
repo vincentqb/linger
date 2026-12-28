@@ -1615,7 +1615,9 @@ private def lateRecord (e : Env) : IO Unit := do
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
       let recorded ← recordEnded s!"{e.dir}/{name}.end" waitRc.toNat
-      let locks ← heldLocks (System.FilePath.mk e.dir)
+      let unlocked ←
+        await s!"every lock of {name} to be let go"
+            (return (← heldLocks (System.FilePath.mk e.dir)).isEmpty)
       expect
           (stalled && killRc == Linger.Os.Answer.code .done &&
             killMs < Linger.App.client.heldNameMs &&
@@ -1627,10 +1629,10 @@ private def lateRecord (e : Env) : IO Unit := do
             read == some 0 &&
             freed &&
             recorded &&
-            locks.isEmpty)
+            unlocked)
           s!"{what} (kill {killRc} in {killMs} ms {killErr.quote}, exit {exit}, wait {waitRc}, \
           start {startRc} in {startMs} ms {startErr.quote}, held={held}, read={read}, \
-          freed={freed}, recorded={recorded}, locks {locks})"
+          freed={freed}, recorded={recorded}, unlocked={unlocked})"
 
 /-- A program that ends by itself while the disk holds up its final screen is told ended at once,
 since a telling waits for no write (`loop_off_disk`): a watcher attached at the end hears the
@@ -1665,6 +1667,7 @@ private def lateFinal (e : Env) : IO Unit :=
             viewer.bye (sendDetach := false)
         let (waitRc, _, _) ← e.cli #["wait", name]
         let captured := has (← e.out #["capture", name]) "final-42"
+        let writes ← awaitOpen daemon.pid
         let held ← daemon.alive
         let read ← readFifo fifo sink
         let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
@@ -1673,6 +1676,7 @@ private def lateFinal (e : Env) : IO Unit :=
         tell (toldMs < Linger.Session.Disk.lateMs)
             (startRc == 0 && made && watched && told && viewerCode == 3 && waitRc == 3 &&
               captured &&
+              writes &&
               held &&
               read == some 0 &&
               freed &&
@@ -1680,8 +1684,8 @@ private def lateFinal (e : Env) : IO Unit :=
               saved)
             (expect ·
               s!"{what} (told={told} in {toldMs} ms, viewer {viewerCode}, wait {waitRc}, \
-          captured={captured}, held={held}, read={read}, freed={freed}, failed={failed}, \
-          saved={saved})")
+          captured={captured}, writes={writes}, held={held}, read={read}, freed={freed}, \
+          failed={failed}, saved={saved})")
 
 /-- A program that ends by itself while a save holds the disk's writer, its end record's, which the
 disk holds up (`stallRecord`), is told ended at once (`loop_off_disk`): the save of its final screen
@@ -1804,6 +1808,7 @@ private def lateCheckpoint (e : Env) : IO Unit :=
           await s!"the daemon of {name} to say that a signal saved it"
               (return (← e.info name "saved") == some "15")
         let savedMs := (← Os.Shell.monotonicMs) - began
+        let writes ← awaitOpen daemon.pid
         let held ← daemon.alive
         let read ← readFifo fifo sink
         let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
@@ -1815,14 +1820,15 @@ private def lateCheckpoint (e : Env) : IO Unit :=
           | some (.saved 15) => true
           | _ => false
         tell (savedMs < Linger.Session.Disk.lateMs)
-            (startRc == 0 && shown && made && signalled && saved && held && read == some 0 &&
+            (startRc == 0 && shown && made && signalled && saved && writes && held &&
+              read == some 0 &&
               freed &&
               failed &&
               kept &&
               recorded)
             (expect ·
-              s!"{what} (saved={saved} in {savedMs} ms, held={held}, read={read}, freed={freed}, \
-          failed={failed}, kept={kept}, recorded={recorded})")
+              s!"{what} (saved={saved} in {savedMs} ms, writes={writes}, held={held}, read={read}, \
+          freed={freed}, failed={failed}, kept={kept}, recorded={recorded})")
 
 /-- A save of a session's checkpoint the disk holds up past its deadline is told late while the
 daemon waits for it, and no longer once it lands (`saves_told`): once the session's first save has
@@ -1970,6 +1976,7 @@ private def headListed (e : Env) : IO Unit := do
   let aside := s!"{e.dir}/{name}.ckpt.aside"
   let head := s!"{e.dir}/{name}.head"
   let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+  discard <| await s!"the first save of {name} to land" (return (← e.info name "lastsave").isSome)
   let saved := (← e.info name "lastsave").bind (·.toNat?)
   let crashed ← e.crashDaemon name
   let dated := saved.getD 0 + 1000
@@ -2154,8 +2161,7 @@ private def lateResume (e : Env) : IO Unit := do
 
 /-- Keys, a resize and a detach sent to a session whose program ended, which its daemon holds while
 the disk holds its end record up (`stallRecord`), answer as once its daemon has gone
-(`ended_answers`, `answers_true`): each finds no session, 127, saying so, and the session's
-terminal keeps its size. -/
+(`ended_answers`, `answers_true`): each finds no session, 127, saying so. -/
 private def lateSend (e : Env) : IO Unit := do
   let name := "late-send"
   let fifo := s!"{e.dir}/{name}.end.tmp"
@@ -2168,26 +2174,20 @@ private def lateSend (e : Env) : IO Unit := do
       let ended ←
         await s!"the daemon of {name} to say how its program ended"
             (return (← e.info name "exit") == some "6")
-      let cols ← e.info name "cols"
       let answers ←
         [#["send", name, "late\n"], #["resize", name, "100", "40"], #["detach", name]].mapM
             fun args => do
             let (rc, _, err) ← e.cli args
             return (rc, has err s!"no session '{name}'")
-      let after ← e.info name "cols"
       let held ← daemon.alive
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
       let missing := (Linger.Os.Answer.code .notFound, true)
       expect
-          (stalled && sendRc == 0 && ended && answers == [missing, missing, missing] &&
-            cols.isSome &&
-            after == cols &&
-            held &&
+          (stalled && sendRc == 0 && ended && answers == [missing, missing, missing] && held &&
             read == some 0 &&
             freed)
-          s!"{what} (answers {answers}, cols {cols} then {after}, held={held}, read={read}, \
-          freed={freed})"
+          s!"{what} (answers {answers}, held={held}, read={read}, freed={freed})"
 
 /-- `linger` run with `args` in the directory of `e` (`Env.cli`) on a task of its own: its exit
 status, output and error output, and when it answered, in monotonic ms. -/

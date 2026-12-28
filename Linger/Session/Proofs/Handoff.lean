@@ -179,10 +179,10 @@ theorem rRest_wRest (s : State) (rest : List UInt8) :
   have observed := rt_opt rt_observation
   unfold version at clients observed
   unfold rRest wRest
-  simp only [List.append_assoc, version, rt_scan, clients, rt_fields, rt_opt rt_ending, rt_bool,
-    rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline, rt_opt rt_finished, rt_opt rt_nat,
-    rt_opt rt_progress, observed, rt_saves, Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind,
-    Option.bind_some]
+  simp only [List.append_assoc, version, rt_scan, clients, rt_fields,
+    rt_opt (rt_pair rt_ending rt_bool), rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline,
+    rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress, observed, rt_saves, Nat.reduceLT,
+    ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 /-- The state of a live session comes back as it was, every field. -/
 theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (rest : List UInt8) :
@@ -475,7 +475,7 @@ theorem ended_after_load :
     { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
       ptyIn := [], login := false, asker := 0 }
   let e := (step s (.childExited .unknown)).1
-  have ended : e.ended = some (.program .unknown) := rfl
+  have ended : e.ended = some (.program .unknown, true) := rfl
   have hc : e.client? 1 = some { id := 1 } := rfl
   have loaded : load (encode s w) = some (s, w) :=
     reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := [.connected 1])

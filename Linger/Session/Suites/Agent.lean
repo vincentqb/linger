@@ -592,15 +592,6 @@ private def startChecks (e : Env) : IO Unit := do
         (← IO.FS.readBinFile savedPath).toList == saved.toList)
       "start refuses a name a saved session holds, without resuming it"
   IO.FS.removeFile savedPath
-  -- `wait` answers as a program ends, before its daemon has saved the session and gone, and the
-  -- listing shows an ended session as saved only then: the listing the failed starts must leave
-  -- as it is, is the one those daemons leave
-  let settled ←
-    await "st0, st2 and st3 to list as saved, their daemons gone" do
-        let records := listingRecords (← e.out #["ls", "--porcelain"])
-        return ["st0", "st2", "st3"].all fun name =>
-            records.any fun r =>
-              r.lookup "name" == some name && r.lookup "state" == some "resumable"
   let before ← listed e
   -- each start answers once nothing of its session is left, so the files are looked at at once
   let (missingRc, missingErr) ← startIn e work #[] #["stm", "linger-no-such-program-42"]
@@ -611,7 +602,7 @@ private def startChecks (e : Env) : IO Unit := do
   expect
       (missingRc == 127 && has missingErr "not found" && deniedRc == 126 &&
         has deniedErr "cannot be run" &&
-        settled &&
+        ["st0", "st2", "st3"].all before.contains &&
         before == after &&
         missingLeft.isEmpty &&
         deniedLeft.isEmpty)
@@ -877,14 +868,19 @@ private def endedChecks (e : Env) : IO Unit := do
         (← e.attention "end-sig") == .none)
       "a session whose program a signal from outside linger ended stays listed, resumable, with \
         the signal and nothing new to see"
-  -- a reader of each name's end record reads the last record its daemon saved, whole
+  -- a reader of each name's end record reads the last record its daemon saved, whole, once it has
+  -- gone
+  let gone ←
+    await "the daemons of end-ok, end-bad and end-sig to be gone" do
+        ["end-ok", "end-bad", "end-sig"].allM fun name =>
+            return !(← System.FilePath.pathExists s!"{e.dir}/{name}.sock")
   let recordOf (name : String) : IO (Option (List UInt8)) := do
     return ((← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption.map (·.toList))
   let records ← ["end-ok", "end-bad", "end-sig"].mapM recordOf
   let saved :=
     [Linger.Session.Outcome.exited 0, .exited 3, .signaled 15].map fun o =>
       some (Linger.Session.Record.encode (.ended o))
-  expect (ended && records == saved)
+  expect (ended && gone && records == saved)
       s!"each ended session's end record holds exactly the record of its ending, byte for byte \
         ({records})"
   let human := lines (← e.out #["ls"])

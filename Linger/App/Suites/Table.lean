@@ -1001,7 +1001,7 @@ private def everySessionChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit 
   try
     let code ← awaitProcess r.child "serve-table of over to end"
     let final ← awaitShown r "final-42"
-    let kept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
+    let kept ← awaitPath s!"{e.dir}/over.ckpt"
     expect (startRc == 0 && waitRc == 7 && code == some 7 && final && kept)
         s!"a table of an ended session shows its final screen, then ends with its ending, 7, and keeps its checkpoint ({code})"
   finally

@@ -219,37 +219,6 @@ def stateDir : IO String := do
 def dirs : IO Dirs := do
   return { sockets := ← socketDir, state := ← stateDir }
 
-/-- The namespace a linger of a build before this one works in, run with this process's
-environment: such a build read each variable as `IO.getEnv` does, one whose bytes are not UTF-8 as
-another text, with U+FFFD, a relative XDG base directory or HOME as the directory it names from the
-invocation's, and an unset or empty HOME as no home, with its state below `/tmp/linger-$UID`, and
-one before the build that read an empty `XDG_RUNTIME_DIR` as unset, `early`, read that as the
-directory `/linger`. No such build reads a named namespace (`withDirs`). -/
-private def olderDirs (early : Bool) : IO Dirs := do
-  if let some d← IO.getEnv "LINGER_DIR" then
-    return { sockets := d, state := d }
-  let uid ← Os.Shell.getuid
-  let host := sanitize (← Os.Shell.gethostname)
-  let runtime := (← IO.getEnv "XDG_RUNTIME_DIR").filter fun d => early || !d.isEmpty
-  let stateHome := (← IO.getEnv "XDG_STATE_HOME").filter (!·.isEmpty)
-  let home := (← IO.getEnv "HOME").filter (!·.isEmpty)
-  let sockets := (runtime.map (s!"{·}/linger")).getD s!"/tmp/linger-{uid}"
-  let state :=
-    match stateHome, home with
-    | some d, _ => s!"{d}/linger/{host}"
-    | none, some home => s!"{home}/.local/state/linger/{host}"
-    | none, none => s!"/tmp/linger-{uid}/state/{host}"
-  return { sockets, state }
-
-/-- Whether a linger of a build before this one, run with this process's environment, would work
-in another namespace than this process (`olderDirs`): one of a build before the one that read an
-empty `XDG_RUNTIME_DIR` as unset, or of one after it, which read a relative XDG base directory or
-HOME as a directory, an unset or empty HOME as no home and a variable whose bytes are not UTF-8 as
-another text. -/
-def misreadByOlder : IO Bool := do
-  let now ← dirs
-  return (← olderDirs true) != now || (← olderDirs false) != now
-
 /-- Run `action` in the namespace `d`, whatever the environment names, and then in the one named
 before. A process works in one namespace at a time. -/
 def withDirs {α : Type} (d : Dirs) (action : IO α) : IO α := do

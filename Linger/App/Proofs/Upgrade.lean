@@ -60,7 +60,7 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
       Upgrade.proceeds_iff, fun pid w => ?_, fun act b info took =>
       ⟨Handover.plan_eq_handOver act b info, Handover.plan_eq_takeOver act b info,
         Handover.after_plan act b info took⟩,
-      rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      rfl, rfl, rfl, rfl, rfl, rfl⟩
   · refine saveAt_loads (fun vt fields metadata booted => ?_) saved
     subst booted
     exact live

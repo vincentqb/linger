@@ -201,13 +201,6 @@ private opaque pidfdSignal (pidfd sig : UInt32) : IO Bool
 @[extern "linger_pidfd_getfd"]
 private opaque pidfdGetfd (pidfd fd : UInt32) : IO (Except (UInt8 × String) UInt32)
 
-@[extern "linger_open_image"]
-private opaque openImage (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) :
-    IO (Except (UInt8 × String) UInt32)
-
-@[extern "linger_exec_fd"]
-private opaque execFd (fd : UInt32) (name : @& String) (args : @& Array String) : IO Unit
-
 end Os.Boundary
 
 namespace Os.Wait

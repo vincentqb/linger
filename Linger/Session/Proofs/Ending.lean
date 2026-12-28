@@ -504,7 +504,7 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     exact
       (feedMsgs_induct _ _ _ (P := fun acc => acc.1.ended = none ∧ Effect.send id m ∉ acc.2)
           (fun acc c m'' _ _ _ _ hacc =>
-            ⟨(onMsg_ended _ _ _).trans hacc.1, fun h => by
+            ⟨onMsg_unended hacc.1 _ _, fun h => by
               rcases List.mem_append.mp h with h | h
               · exact hacc.2 h
               · exact onMsg_untold acc.1 c m'' hacc.1 id m tells h⟩)
@@ -616,37 +616,43 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
   | checkpointLate => simpa [Event.ends] using step_untold s .checkpointLate unended rfl id m tells
   | dropped i n => simpa [Event.ends] using step_untold s (.dropped i n) unended rfl id m tells
 
-/-- An event that does not end the session leaves its ending as it was, ended or not. -/
-theorem step_ended_eq (s : State) (ev : Event) (quiet : (ev.ends true).isNone) :
-    (step s ev).1.ended = s.ended := by
+/-- Once the session ended, every event leaves how it ended as it was, since the first ending
+stands, and what the ending left kept as it was unless the event drops the save. -/
+theorem step_ended_stays {s : State} {e : Ending × Bool} (he : s.ended = some e) (ev : Event) :
+    (step s ev).1.ended = some (e.1, e.2 && !(step s ev).2.any Effect.drops) := by
+  have flushed : ∀ bytes after, (broadcast s bytes after).any Effect.drops = false :=
+    fun bytes after =>
+    List.any_eq_false.mpr fun eff mem => by
+      obtain ⟨_, _, rfl⟩ := broadcast_sends s bytes after eff mem
+      simp [Effect.drops]
   cases ev with
-  | childExited o => simp [Event.ends] at quiet
-  | stopped o => simp [Event.ends] at quiet
-  | signal n => simp [Event.ends] at quiet
+  | childExited o => simp [step, conclude, he, flushOnly, flushed]
+  | stopped o => simp [step, conclude, he, flushOnly, flushed]
+  | signal n => simp [step, conclude, he, flushOnly, flushed]
   | msg cid m =>
-    rw [step_msg]
-    exact
-      feedMsgs_preserves _ _ _ (P := (·.ended = s.ended))
-        (fun s c m _ h => (onMsg_ended s c m).trans h) rfl
+    cases hc : s.client? cid with
+    | none => simp [step, hc, he]
+    | some c =>
+      rw [step_msg_some hc, onMsg_ended, he]
+      rfl
   | malformed cid =>
-    simp only [step]
-    split
-    · rfl
-    · exact closeClient_ended _ _
-  | closed cid => exact closeClient_ended _ _
+    cases hc : s.client? cid with
+    | none => simp [step_malformed_none s cid hc, he]
+    | some c => simp [step_malformed s cid c hc, closeClient_ended, he, Effect.drops]
+  | closed cid => simp [step, closeClient_ended, he]
   | connected cid =>
     simp only [step]
-    split <;> (try split) <;> rfl
-  | ptyOut chunk => rfl
+    split <;> (try split) <;> simp [he]
+  | ptyOut chunk => simp [step, he, flushed]
   | tick now =>
     simp only [step]
-    split <;> rfl
-  | checkpointFailed => rfl
-  | observed o => rfl
-  | notified d => rfl
-  | checkpointSaved w => rfl
-  | checkpointLate => rfl
-  | dropped i n => rfl
+    split <;> simp [show (s.ticked now).ended = s.ended from rfl, he]
+  | checkpointFailed
+  | checkpointSaved w
+  | checkpointLate => simp [step, showSaves, he]
+  | observed o => simp [step, he]
+  | notified d => simp [step, he]
+  | dropped i n => simp [step, show (s.countDrop i n).ended = s.ended from rfl, he]
 
 /-- An event that ends the session leaves it ended. -/
 theorem step_ends_ended (s : State) (ev : Event) (ends : (ev.ends true).isSome) :
@@ -671,8 +677,9 @@ theorem trace_ended_isNone (s : State) (evs : List Event) :
     · have ended := step_ends_ended s ev (by simpa using h)
       simp [Option.isSome_iff_ne_none, Option.isNone_iff_eq_none] at ended ⊢
       simp [ended]
-    · rw [step_ended_eq s ev h]
-      simp
+    · cases he : s.ended with
+      | none => simp [step_unended s ev he h]
+      | some e => simp [step_ended_stays he ev]
 
 /-- **A client hears how a session ended exactly when its end record is written**: along a trace
 from boot whose events end nothing, the next event tells a connection how the session ended, by
@@ -845,7 +852,7 @@ theorem feedMsgs_wait (id : Nat) (msgs : List Msg) (s : State) {c : Peer}
       ⟨c, hc⟩
   have still : (feedMsgs id before (s, [])).1.ended = none :=
     feedMsgs_preserves id before (s, []) (P := fun s => s.ended = none)
-      (fun s c m _ h => (onMsg_ended s c m).trans h) unended
+      (fun _ c m _ h => onMsg_unended h c m) unended
   have live : Effect.exit ∉ (feedMsgs id before (s, [])).2 :=
     feedMsgs_induct id before (s, []) (P := fun acc => Effect.exit ∉ acc.2)
       (fun acc c m _ _ _ _ h => by
@@ -1749,7 +1756,7 @@ theorem step_saves_only (s : State) (ev : Event) :
     (feedMsgs_induct id msgs acc
         (P := fun acc => acc.1.ended = none ∧ acc.2.all (fun e => !e.drops) = true)
         (fun acc c m _ _ _ _ quiet =>
-          ⟨(onMsg_ended _ _ _).trans quiet.1, by
+          ⟨onMsg_unended quiet.1 _ _, by
             simp only [List.all_append, quiet.2, Bool.true_and]
             exact onMsg_undrops acc.1 c m quiet.1⟩)
         ⟨unended, quiet⟩).2
@@ -1891,9 +1898,10 @@ theorem step_kill_msg (s : State) (id : Nat) (m : Msg) (unended : s.ended = none
       simp [writable, hid]
     | _ => simp [Kill.reached] at kills
 
-/-- A writer's kill leaves the session as it was, whether the session ended or not. -/
-theorem step_kill_state (s : State) (id : Nat) (m : Msg)
-    (kills : (Event.msg id m).kills s.client? = true) : (step s (.msg id m)).1 = s := by
+/-- A writer's kill leaves the session's terminal as it was, whether the session ended or not. -/
+theorem step_kill_terminal (s : State) (id : Nat) (m : Msg)
+    (kills : (Event.msg id m).kills s.client? = true) :
+    (step s (.msg id m)).1.terminal = s.terminal := by
   cases hc : s.client? id with
   | none => simp [Event.kills, hc] at kills
   | some c =>
@@ -2001,7 +2009,7 @@ theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W
       congr 1
       cases kills : (Event.msg id m).kills s.client?
       · rfl
-      · exact congrArg State.terminal (step_kill_state s id m kills)
+      · exact step_kill_terminal s id m kills
   · cases reach State.boot load step o pre with
     | none => rfl
     | some s => exact step_closed_closeOnly s id
@@ -2023,10 +2031,10 @@ told (`Ending.told`). -/
 as it stands and its repaint, then the messages that tell the ending, and discards nothing the
 ending kept. -/
 theorem onMsg_attach_ended (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
-    (h : c.attached = false) (e : Ending) (he : s.ended = some e) :
+    (h : c.attached = false) (e : Ending × Bool) (he : s.ended = some e) :
     (onMsg s c (.attach mode cols rows)).2 =
       .send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt) ::
-        .replay c.id (Replay.start s.vt) :: e.told.map (Effect.send c.id) := by
+        .replay c.id (Replay.start s.vt) :: e.1.told.map (Effect.send c.id) := by
   unfold onMsg
   dsimp only
   simp only [h, Bool.false_eq_true, ↓reduceIte, setClient_ended, he]
@@ -2125,41 +2133,27 @@ theorem Event.ends_told {ev : Event} {e : Ending} (ends : (ev.ends true).map Pro
   | signal n => exact .inr ⟨n, by simpa [Event.ends] using ends.symm⟩
   | _ => simp [Event.ends] at ends
 
-/-- An event that ends a session that had not ended leaves it ended as the event says. -/
-theorem step_ends_with {s : State} {ev : Event} {e : Ending} (unended : s.ended = none)
-    (ends : (ev.ends true).map Prod.fst = some e) : (step s ev).1.ended = some e := by
+/-- An event that ends a session that had not ended leaves it ended as the event says, and what it
+left kept as the event says. -/
+theorem step_ends_with {s : State} {ev : Event} {e : Ending × Bool} (unended : s.ended = none)
+    (ends : ev.ends (seenBy s.peers) = some e) : (step s ev).1.ended = some e := by
   cases ev with
-  | childExited o =>
-    simp [Event.ends] at ends
-    subst ends
-    simp [step, conclude, unended]
-  | stopped o =>
-    simp [Event.ends] at ends
-    subst ends
-    simp [step, conclude, unended]
+  | childExited o
+  | stopped o
   | signal n =>
-    simp [Event.ends] at ends
+    simp only [Event.ends, Option.some.injEq] at ends
     subst ends
-    simp [step, conclude, unended]
+    simp [step, conclude, unended, State.peers]
   | _ => simp [Event.ends] at ends
 
-/-- Once the session ended, every event leaves its ending as it was: the first ending stands. -/
-theorem step_ended_stays {s : State} {e : Ending} (he : s.ended = some e) (ev : Event) :
-    (step s ev).1.ended = some e := by
-  cases quiet : (ev.ends true).isNone
-  · cases ev with
-    | childExited o => simp [step, conclude, he]
-    | stopped o => simp [step, conclude, he]
-    | signal n => simp [step, conclude, he]
-    | _ => simp [Event.ends] at quiet
-  · rw [step_ended_eq s ev quiet, he]
-
-/-- Once the session ended, every trace leaves its ending as it was. -/
-theorem trace_ended_stays (s : State) (evs : List Event) {e : Ending} (he : s.ended = some e) :
-    (trace step s evs).1.ended = some e := by
+/-- Once the session ended, every trace leaves how it ended as it was: the first ending stands. -/
+theorem trace_ended_stays (s : State) (evs : List Event) {e : Ending}
+    (he : s.ended.map (·.1) = some e) : (trace step s evs).1.ended.map (·.1) = some e := by
   induction evs generalizing s with
   | nil => exact he
-  | cons ev evs ih => exact ih _ (step_ended_stays he ev)
+  | cons ev evs ih =>
+    obtain ⟨ended, was, rfl⟩ := Option.map_eq_some_iff.mp he
+    exact ih _ (by simp [step_ended_stays was ev])
 
 /-- Every state the machine reaches by a trace whose first ending is an event's holds that event's
 ending, whatever it booted or loaded, so long as a handoff loads no ended session. -/
@@ -2167,15 +2161,19 @@ theorem reach_ends_with {W : Type} {load : List UInt8 → Option (State × W)}
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) {o : Origin Vt.Vt}
     {pre post : List Event} {ev : Event} {e : Ending} (fresh : Trace.unended pre = true)
     (ends : (ev.ends true).map Prod.fst = some e) {s : State}
-    (reached : reach State.boot load step o (pre ++ ev :: post) = some s) : s.ended = some e := by
+    (reached : reach State.boot load step o (pre ++ ev :: post) = some s) :
+    s.ended.map (·.1) = some e := by
   rw [reach_append] at reached
   cases before : reach State.boot load step o pre with
   | none => simp [before] at reached
   | some s0 =>
     rw [before, Option.map_some, Option.some.injEq] at reached
     subst reached
-    exact
-      trace_ended_stays (step s0 ev).1 post (step_ends_with (reach_unended unended fresh before) ends)
+    rw [Event.ends_fst ev true (seenBy s0.peers)] at ends
+    obtain ⟨ended, now, rfl⟩ := Option.map_eq_some_iff.mp ends
+    refine trace_ended_stays (step s0 ev).1 post ?_
+    rw [step_ends_with (reach_unended unended fresh before) now]
+    rfl
 
 /-- **A session that ended answers every request and touches nothing** (`EndedAnswers`), whatever
 a handoff loads, so long as it loads no ended session, as `Handoff.load` does not
@@ -2195,7 +2193,8 @@ theorem ended_answers_holds {W : Type} (load : List UInt8 → Option (State × W
     | none => rfl
     | some s =>
       simp only [Option.all_some]
-      have he := reach_ends_with unended fresh ends reached
+      obtain ⟨⟨e, keep⟩, he, rfl⟩ :=
+        Option.map_eq_some_iff.mp (reach_ends_with unended fresh ends reached)
       cases hc : s.client? id with
       | none => rfl
       | some c =>

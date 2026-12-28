@@ -62,6 +62,7 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
+import all Linger.Session.Proofs.Leaves
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Status
@@ -2523,9 +2524,10 @@ theorem named_as_listed_rejects_edited :
   have row := h.1 "x" [("attention", "none")]
   simp [App.Client.editsListed] at row
 
-theorem saved_listed :
-    App.SavedListed Session.store Session.impl.outcomeFields Session.impl.endingFields := by
-  refine ⟨fun _ _ => rfl, fun record head => ?_⟩
+theorem saved_listed : App.SavedListed.of Session.store Session.impl := by
+  refine
+    ⟨Session.told_leaves Handoff.load fun _ _ _ h => Handoff.load_unended h, fun _ _ => rfl,
+      fun record head => ?_⟩
   have row :
     Session.store.savedRow (Os.Found.ofOption record) head =
       match record.bind Session.Record.decode with
@@ -2550,48 +2552,78 @@ theorem saved_listed :
   · exact ⟨by simp, fun _ => by simp, by simp, by simp [Session.Record.lastsave]⟩
   · exact ⟨by simp, fun _ => by simp, by simp, by simp [Session.Record.lastsave]⟩
 
-theorem saved_listed_rejects_interrupted :
-    ¬App.SavedListed (Checkpoint.Store.listsInterruptedEnded Session.store)
-        Session.impl.outcomeFields Session.impl.endingFields := by
+theorem saved_listed_rejects_told_running :
+    ¬App.SavedListed.of (Checkpoint.Store.tellsRunning Session.store) Session.impl := by
   intro h
-  have stale := (h.2 (some (Session.Record.encode (.ended (.signaled 15)))) []).1
+  have told := h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited (.exited 7)] _ rfl nofun
+  have left :=
+    (Session.leaves_reached (load := Handoff.load) (o := .boot (Vt.Vt.init 1 1) [] []) (pre :=
+        [.childExited (.exited 7)]) (fun _ _ _ h => Handoff.load_unended h) rfl).1
+  have wrong : none = some (Session.Record.ended (.exited 7), true) := told.trans left
+  cases wrong
+
+theorem saved_listed_rejects_told_kept :
+    ¬App.SavedListed.of (Checkpoint.Store.tellsKept Session.store) Session.impl := by
+  intro h
+  have left :=
+    (Session.leaves_reached (load := Handoff.load) (o := .boot (Vt.Vt.init 1 1) [] []) (pre :=
+        [.stopped (.exited 0)]) (fun _ _ _ h => Handoff.load_unended h) rfl).1
+  exact
+    Session.kept_ne_dropped (ending := .ended (.exited 0))
+      ((saved_listed.1 (.boot (Vt.Vt.init 1 1) [] []) [.stopped (.exited 0)] _ rfl nofun).trans
+        left)
+      ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [.stopped (.exited 0)] _ rfl nofun).trans left)
+
+theorem saved_listed_rejects_untold_keep :
+    ¬App.SavedListed.of Session.store (Machine.omits "kept" Session.impl) := by
+  intro h
+  have left :=
+    (Session.leaves_reached (load := Handoff.load) (o := .boot (Vt.Vt.init 1 1) [] []) (pre :=
+        [.stopped (.exited 0)]) (fun _ _ _ h => Handoff.load_unended h) rfl).1
+  exact
+    Session.kept_ne_dropped (ending := .ended (.exited 0))
+      ((saved_listed.1 (.boot (Vt.Vt.init 1 1) [] []) [.stopped (.exited 0)] _ rfl nofun).trans
+        left)
+      ((Session.told_omits_kept _).symm.trans
+        ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [.stopped (.exited 0)] _ rfl nofun).trans left))
+
+theorem saved_listed_rejects_interrupted :
+    ¬App.SavedListed.of (Checkpoint.Store.listsInterruptedEnded Session.store) Session.impl := by
+  intro h
+  have stale := (h.2.2 (some (Session.Record.encode (.ended (.signaled 15)))) []).1
   simp [Checkpoint.Store.listsInterruptedEnded, Session.Record.decode_encode, App.Recovery.visit,
     Session.Outcome.interrupts, Os.Found.ofOption] at stale
 
 theorem saved_listed_rejects_bare :
-    ¬App.SavedListed (Checkpoint.Store.listsBare Session.store) Session.impl.outcomeFields
-        Session.impl.endingFields := by
+    ¬App.SavedListed.of (Checkpoint.Store.listsBare Session.store) Session.impl := by
   intro h
-  have fields := (h.2 (some (Session.Record.encode (.ended (.exited 0)))) []).2.2.2
+  have fields := (h.2.2 (some (Session.Record.encode (.ended (.exited 0)))) []).2.2.2
   simp [Checkpoint.Store.listsBare, Session.Record.decode_encode, Session.Record.listedFields,
     Os.Found.ofOption, Session.outcomeFields, App.Recovery.visit,
     Session.Outcome.interrupts] at fields
 
 theorem saved_listed_rejects_failed :
-    ¬App.SavedListed (Checkpoint.Store.listsFailedAsMissing Session.store)
-        Session.impl.outcomeFields Session.impl.endingFields := by
+    ¬App.SavedListed.of (Checkpoint.Store.listsFailedAsMissing Session.store) Session.impl := by
   intro h
-  have row := h.1 "" []
+  have row := h.2.1 "" []
   simp [Checkpoint.Store.listsFailedAsMissing, Session.store, Session.Record.savedRow] at row
 
 theorem saved_listed_rejects_undated :
-    ¬App.SavedListed (Checkpoint.Store.listsUndated Session.store) Session.impl.outcomeFields
-        Session.impl.endingFields := by
+    ¬App.SavedListed.of (Checkpoint.Store.listsUndated Session.store) Session.impl := by
   intro h
   have dated := Checkpoint.askedOf_saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩ (by decide)
   have fields :=
-    (h.2 none (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩).data.toList).2.2.2
+    (h.2.2 none (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩).data.toList).2.2.2
   simp [Checkpoint.Store.listsUndated, Os.Found.ofOption, Session.Record.savedRow,
     Session.Record.lastsave, Session.Record.listedFields, App.Recovery.visit, dated,
     Checkpoint.askedOf_unheaded (b := []) rfl] at fields
 
 theorem saved_listed_rejects_ended_dated :
-    ¬App.SavedListed (Checkpoint.Store.listsEndedDated Session.store) Session.impl.outcomeFields
-        Session.impl.endingFields := by
+    ¬App.SavedListed.of (Checkpoint.Store.listsEndedDated Session.store) Session.impl := by
   intro h
   have dated := Checkpoint.askedOf_saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩ (by decide)
   have fields :=
-    (h.2 (some (Session.Record.encode (.ended (.exited 0))))
+    (h.2.2 (some (Session.Record.encode (.ended (.exited 0))))
         (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩).data.toList).2.2.2
   simp [Checkpoint.Store.listsEndedDated, Session.Record.decode_encode, Os.Found.ofOption,
     Session.Record.savedRow, Session.Record.listedFields, App.Recovery.visit,

@@ -429,15 +429,45 @@ theorem freshen_unsized (s : State) (c : Peer)
   rw [h]
   exact ⟨rfl, rfl⟩
 
-/-- No message changes whether the session has ended: only an ending does. -/
-theorem onMsg_ended (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.ended = s.ended := by
-  cases m
-  all_goals
-    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
-      outputMsgs
-    dsimp only
-    repeat' split
-  all_goals rfl
+/-- Of values none of which passes a test, none is found. -/
+theorem any_never {α : Type} (l : List α) : (l.any fun _ => false) = false :=
+  List.any_eq_false.mpr fun _ _ => Bool.false_ne_true
+
+/-- No message ends the session, or changes how it ended: only an ending does, and what the ending
+left stays kept as it was until a message drops the save. -/
+theorem onMsg_ended (s : State) (c : Peer) (m : Msg) :
+    (onMsg s c m).1.ended =
+      s.ended.map fun e => (e.1, e.2 && !(onMsg s c m).2.any Effect.drops) := by
+  cases he : s.ended with
+  | none =>
+    cases m
+    all_goals
+      unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+        outputMsgs
+      dsimp only
+      repeat' split
+    all_goals
+      first
+      | exact he
+      | simp_all
+  | some e =>
+    cases m
+    case detachAll =>
+      unfold onMsg State.detachSaves
+      dsimp only
+      split <;> simp [he, any_never, Effect.drops, show (detachEvery s).ended = s.ended from rfl]
+    all_goals
+      unfold onMsg infoMsgs Effect.dropsTold outputMsgs
+      dsimp only
+      try simp only [setClient_ended, he]
+      repeat' split
+    all_goals simp_all [any_never, Effect.drops, setClient_ended, Function.comp_def]
+
+/-- Before the session ends, no message ends it. -/
+theorem onMsg_unended {s : State} (unended : s.ended = none) (c : Peer) (m : Msg) :
+    (onMsg s c m).1.ended = none := by
+  rw [onMsg_ended, unended]
+  rfl
 
 /-- A disconnect leaves the session's ending as it was. -/
 theorem closeClient_ended (s : State) (id : Nat) : (closeClient s id).1.ended = s.ended := by
@@ -652,8 +682,8 @@ theorem step_childExited_effects (s : State) (outcome : Outcome) (unended : s.en
 /-- …in the state the first ending leaves, which an ending after it leaves as it was. -/
 theorem step_childExited_state (s : State) (outcome : Outcome) :
     (step s (.childExited outcome)).1 =
-      (conclude s (s.ended.getD (.program outcome)) (!seenBy s.peers || outcome.interrupts)).1 :=
-  rfl
+      (conclude s (s.ended.getD (.program outcome, !seenBy s.peers || outcome.interrupts)).1
+          (s.ended.getD (.program outcome, !seenBy s.peers || outcome.interrupts)).2).1 := rfl
 
 /-- A stopped session ends the same way, before the session ended, discarding itself where an
 unseen ended one is kept. -/
@@ -669,7 +699,9 @@ theorem step_signal_effects (s : State) (signal : UInt8) (unended : s.ended = no
 
 /-- …in the state the first ending leaves. -/
 theorem step_signal_state (s : State) (signal : UInt8) :
-    (step s (.signal signal)).1 = (conclude s (s.ended.getD (.saved signal)) true).1 := rfl
+    (step s (.signal signal)).1 =
+      (conclude s (s.ended.getD (.saved signal, true)).1
+          (s.ended.getD (.saved signal, true)).2).1 := rfl
 
 /-- Once a session ended, an event that would end it asks only what every ending asks first: the
 scanner's pending bytes, to the attached clients. -/
@@ -683,7 +715,8 @@ theorem flushOnly_prefix (s : State) (ending : Ending) (keep : Bool) :
 theorem step_childExited_sub (s : State) (o : Outcome) :
     (step s (.childExited o)).2 ⊆
       .finalScreen ::
-        (conclude s (s.ended.getD (.program o)) (!seenBy s.peers || o.interrupts)).2 := by
+        (conclude s (s.ended.getD (.program o, !seenBy s.peers || o.interrupts)).1
+            (s.ended.getD (.program o, !seenBy s.peers || o.interrupts)).2).2 := by
   intro eff h
   simp only [step] at h
   split at h
@@ -692,7 +725,8 @@ theorem step_childExited_sub (s : State) (o : Outcome) :
 
 /-- Every effect a stopped program's end asks is one its first ending asks. -/
 theorem step_stopped_sub (s : State) (o : Outcome) :
-    (step s (.stopped o)).2 ⊆ (conclude s (s.ended.getD (.program o)) false).2 := by
+    (step s (.stopped o)).2 ⊆
+      (conclude s (s.ended.getD (.program o, false)).1 (s.ended.getD (.program o, false)).2).2 := by
   intro eff h
   simp only [step] at h
   split at h
@@ -701,7 +735,9 @@ theorem step_stopped_sub (s : State) (o : Outcome) :
 
 /-- Every effect a stop signal asks is one its first ending asks, after the hang-up. -/
 theorem step_signal_sub (s : State) (n : UInt8) :
-    (step s (.signal n)).2 ⊆ .hangUp :: (conclude s (s.ended.getD (.saved n)) true).2 := by
+    (step s (.signal n)).2 ⊆
+      .hangUp ::
+        (conclude s (s.ended.getD (.saved n, true)).1 (s.ended.getD (.saved n, true)).2).2 := by
   intro eff h
   simp only [step] at h
   split at h

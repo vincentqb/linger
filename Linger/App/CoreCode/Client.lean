@@ -23,9 +23,8 @@ keeps (`Kept.of`) and what `kill` discards of it (`Kill.discard`), what a comman
 no live session holds, an attach with a saved session and whether an attach that found no session
 begins a daemon (`Recovery`), the steps of a capture of a saved session, the phases it runs them in
 and what it shows (`Capture`), what a command does with the session's daemon before it speaks to it
-(`Handover.plan`), how it reaches the daemon (`Handover.Reach.of`), what it says when it refuses one
-(`Handover.Refusal.says`) and whether it runs the image of a daemon it can neither hand over nor
-take over (`Handover.runsImage`), what `send` answers and says of what it heard (`Send`), what a
+(`Handover.plan`), how it reaches the daemon (`Handover.Reach.of`) and what it says when it refuses
+one (`Handover.Refusal.says`), what `send` answers and says of what it heard (`Send`), what a
 command says as it waits for its session's daemon (`Connect.says`), and how long its commands wait
 for a daemon they begin or hand over (`Patience`). -/
 
@@ -56,7 +55,6 @@ def client : Client.Policy Terminal.Vt.Vt where
   handover := Handover.plan
   reach := Handover.Reach.of
   refusal := Handover.Refusal.says
-  runsImage := Handover.runsImage
   send := Send.decide
   sendSays := Send.says
   waitingSays := Connect.says

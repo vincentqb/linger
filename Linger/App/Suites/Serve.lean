@@ -1328,12 +1328,43 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   let live ← await "kept to run its program" (return (← e.info "kept" "pid").isSome)
   expect (answerOf resumed == some ("done", "0") && shown && typed && live)
       s!"session/attach of a saved session resumes it, as attach does, and streams it ({answerOf resumed})"
-  let (startRc, _, _) ← e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); exit 7"]
-  let (waitRc, _, _) ← e.cli #["wait", "over"]
-  -- its daemon tells who waits how it ended, and then saves it and goes
-  let kept ←
-    await "over to be saved, its daemon gone"
-        (return (← e.field "over" "state") == some "resumable")
+  -- `over` ends while the disk holds up its daemon's next end record, the one on disk saying that it
+  -- runs: from then on a client learns how it ended from `sessions/list` of its name as from
+  -- `ls --porcelain`, the row of its ending, a failure nobody saw, saved (`named_as_listed`,
+  -- `saved_listed`)
+  let (startRc, _, _) ←
+    e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); read x; exit 7"]
+  let fifo := s!"{e.dir}/over.end.tmp"
+  let held := (← awaitPath s!"{e.dir}/over.end") && (← plantFifo fifo)
+  let ended ←
+    try
+      let (sendRc, _, _) ← e.cli #["send", "over", "go\n"]
+      let (waitRc, _, _) ← e.cli #["wait", "over"]
+      p.say (request 96 "sessions/list" (.obj [("names", .arr [.str "over"])]))
+      let overListed ← p.answer 96
+      let overRecords :=
+        match overListed.bind (at? · ["result", "records"]) with
+        | some (.arr items) => items
+        | _ => []
+      expect
+          (answerOf overListed == some ("done", "0") && overRecords.length == 1 &&
+            overRecords.all fun record =>
+              textAt? record ["name"] == some "over" &&
+                textAt? record ["status"] == some (Linger.Display.Status.name .exitedBad) &&
+                textAt? record ["attention"] ==
+                  some (Linger.Display.Status.attentionName .unread) &&
+                textAt? record ["state"] == some "resumable")
+          s!"sessions/list of an ended session's name lists the row of its ending, as ls --porcelain does ({answerOf overListed}, {overRecords.length} records)"
+      -- its daemon answers an attach until its last writes land, and what the attach says once it
+      -- ended comes too late for `closed` then, whose `ending` gives it: the attach finds the save
+      let landed ← readFifo fifo fifo
+      let gone ←
+        await "over's daemon to be gone"
+            (return !(← System.FilePath.pathExists s!"{e.dir}/over.sock"))
+      pure (startRc == 0 && held && sendRc == 0 && waitRc == 7 && landed == some 0 && gone)
+    finally
+      freeFifo fifo
+  let kept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
   p.say (request 93 "session/attach" (named "over"))
   let opened ← p.answer 93
   let final ← await "stream 93 to show final-42" (return hasText (← p.stream 93) "final-42")
@@ -1349,28 +1380,11 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   let stillKept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
   let (_, record, _) ← e.cli #["ls", "--porcelain", "over"]
   expect
-      (startRc == 0 && waitRc == 7 && kept && answerOf opened == some ("done", "0") && final &&
-        closed &&
+      (ended && kept && answerOf opened == some ("done", "0") && final && closed &&
         saidOver.any (has · "session 'over' ended") &&
         stillKept &&
         has record "\"exit\":7")
       s!"session/attach of an ended session shows its final screen, closes with how it ended and what its request said, and keeps it ({answerOf opened}, {saidOver})"
-  -- a client learns how it ended from `sessions/list` of its name as from `ls --porcelain`: the
-  -- row of its ending, a failure nobody saw, saved (`named_as_listed`)
-  p.say (request 96 "sessions/list" (.obj [("names", .arr [.str "over"])]))
-  let overListed ← p.answer 96
-  let overRecords :=
-    match overListed.bind (at? · ["result", "records"]) with
-    | some (.arr items) => items
-    | _ => []
-  expect
-      (answerOf overListed == some ("done", "0") && overRecords.length == 1 &&
-        overRecords.all fun record =>
-          textAt? record ["name"] == some "over" &&
-            textAt? record ["status"] == some (Linger.Display.Status.name .exitedBad) &&
-            textAt? record ["attention"] == some (Linger.Display.Status.attentionName .unread) &&
-            textAt? record ["state"] == some "resumable")
-      s!"sessions/list of an ended session's name lists the row of its ending, as ls --porcelain does ({answerOf overListed}, {overRecords.length} records)"
   e.killAll #["over"]
   saved "glimpsed" "GLIMPSED-MARK"
   p.say (request 94 "session/attach" (named "glimpsed" [("readOnly", .bool true)]))
@@ -1390,7 +1404,7 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
       s!"a read-only session/attach of a saved session shows its screen until the subscriber detaches, and keeps it saved ({answerOf viewing})"
 
 /-- Shake hands with the peer, giving the client's name `name`. -/
-private def Peer.greet (q : Peer) (name : String) : IO Unit := do
+def Peer.greet (q : Peer) (name : String) : IO Unit := do
   q.say
       (request 1 "initialize"
         (.obj
@@ -1400,7 +1414,7 @@ private def Peer.greet (q : Peer) (name : String) : IO Unit := do
   q.say (notification "initialized")
 
 /-- A second client of `serve` that has shaken hands, giving the client's name `name`. -/
-private def Peer.ready (e : Env) (name : String) : IO Peer := do
+def Peer.ready (e : Env) (name : String) : IO Peer := do
   let q ← Peer.start e
   q.greet name
   return q

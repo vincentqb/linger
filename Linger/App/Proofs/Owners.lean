@@ -6,6 +6,7 @@ import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Fields
 import all Linger.App.Proofs.Owned
 import all Linger.App.Proofs.Status
+import all Linger.Session.Proofs.Leaves
 import all Linger.Session.Proofs.Present
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Status
@@ -173,9 +174,8 @@ theorem started_by_kept
     (infoFields (trace step (boot v fs md) es).1).lookup "started_by" =
       ((fs.filter (recordField ·.1)).take maxFields).lookup "started_by" := by
     obtain ⟨rest, info, records⟩ := h.2.2.2.2.2.1 v fs md es
-    rw [info, List.lookup_append, unnamed, Option.none_or, ←
-      Fields.lookup_filter_recordField rest own, records, Fields.lookup_filter_recordField _ own,
-      kept]
+    rw [info, List.lookup_append, unnamed, Option.none_or, ← lookup_filter recordField rest own,
+      records, lookup_filter recordField _ own, kept]
   have unstarted (pid created : String) (saved : Option String) :
     (Q.metadata name pid created cmd dir saved).lookup "started_by" = none := by
     rw [asked.2.2.1]

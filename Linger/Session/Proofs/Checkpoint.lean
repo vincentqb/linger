@@ -3416,6 +3416,10 @@ theorem store_writeRecord : store.writeRecord = Record.encode := rfl
 @[simp]
 theorem store_published : store.published = Record.published := rfl
 
+/-- linger's store reads what a daemon's answer tells that it leaves as `Record.told` does. -/
+@[simp]
+theorem store_told : store.told = Record.told := rfl
+
 /-- linger's store lists a saved session as `Record.savedRow` says. -/
 @[simp]
 theorem store_savedRow : store.savedRow = Record.savedRow := rfl

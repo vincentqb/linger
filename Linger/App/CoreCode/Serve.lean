@@ -1609,21 +1609,8 @@ def Remote.listing (hosts : List (String × Option (List Record))) : List Record
 /-- How a session ended, of the record a host's answer gives of it (`Session.endingFields`): none
 for a record no ending gives. -/
 def Remote.endingOf (fields : Record) : Option Linger.Session.Ending :=
-  let small (field : Option Linger.Display.Listing.Field) : Option UInt8 :=
-    match field with
-    | some (.count n) => if n < 256 then some n.toUInt8 else none
-    | _ => none
-  match fields["saved"]? with
-  | some n => (small (some n)).map .saved
-  | none =>
-    if fields.text? "outcome" == some "unknown" then some (.program .unknown)
-    else
-      match fields["signal"]? with
-      | some n => (small (some n)).map fun signal => .program (.signaled signal)
-      | none =>
-        match fields["exit"]? with
-        | some n => (small (some n)).map fun code => .program (.exited code)
-        | none => if fields.isEmpty then some .dismissed else none
+  if fields.isEmpty then some .dismissed
+  else Linger.Session.Ending.ofFields (Linger.Display.Listing.Record.fields fields)
 
 /-- **What a remote command found**, of the host's answer and what its result shows: how the
 session ended, when the result says it and its answer is the host's, and otherwise the host's

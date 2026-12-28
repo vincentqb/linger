@@ -1189,8 +1189,9 @@ def importDescription (labels : List (String × String)) : List (String × Strin
 /-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
 written (`save`) and read (`load`), and the terminals whose checkpoints it keeps (`within`), and
 how a name's end record is written (`writeRecord`), what a summary reads from it of what the
-session's daemon saw (`published`), the row a listing shows a saved session with (`savedRow`) and
-when a checkpoint's daemon asked for it, read from its first bytes (`asked`); every reader of the
+session's daemon saw (`published`), what a daemon's answer tells that its session leaves once it
+ended (`told`), the row a listing shows a saved session with (`savedRow`) and when a checkpoint's
+daemon asked for it, read from its first bytes (`asked`); every reader of the
 file at a name's end record path reads it as the spec decodes it (`Record.decode`). -/
 structure Store (V : Type) where
   /-- The bytes a checkpoint is saved as. -/
@@ -1207,6 +1208,10 @@ structure Store (V : Type) where
   would otherwise ask the daemon: `none` for a record that publishes nothing, or bytes that are no
   record, so that the summary asks. -/
   published : List UInt8 → Option Seen
+  /-- What the fields of a daemon's `info` answer tell that its last writes leave of its session
+  once it ended (`Effect.leaves`): its end record and whether its checkpoint is kept, so that a
+  listing shows the session by the row it has once they land; none while the session runs. -/
+  told : List (String × String) → Option (Record × Bool)
   /-- The row a listing shows a saved session with, no daemon answering for it, and the fields it
   adds to the row, of what a read of its end record found, no record, its bytes, or a failure,
   which tells nothing of what is there, and of the first bytes of its checkpoint, of which it reads

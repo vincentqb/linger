@@ -128,23 +128,6 @@ theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaK
     simp only [trace]
     rw [ih, step_metaKv]
 
-/-- Of a list filtered to the record's own fields, a key of the record's own reads as in the
-list. -/
-theorem lookup_filter_recordField (l : List (String × String)) {key : String}
-    (own : recordField key = true) : (l.filter (recordField ·.1)).lookup key = l.lookup key := by
-  induction l with
-  | nil => rfl
-  | cons kv l ih =>
-    obtain ⟨k, v⟩ := kv
-    by_cases same : k = key
-    · subst same
-      simp [List.lookup, own]
-    · have other : (key == k) = false := beq_eq_false_iff_ne.mpr fun e => same e.symm
-      by_cases kept : recordField k = true
-      · simp only [List.filter, kept, List.lookup_cons, other, ih]
-      · simp only [Bool.not_eq_true] at kept
-        simp only [List.filter, kept, List.lookup_cons, other, ih]
-
 /-- The entries `info` reports under the record's own keys are the boot metadata's and then the
 record's fields: what linger tells and what the program owns holds none. -/
 theorem infoFields_records (s : State) :

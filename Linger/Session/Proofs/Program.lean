@@ -313,11 +313,20 @@ theorem step_mediated (s : State) (ev : Event) :
     rfl
   | stopped
     outcome =>
-    show (s.vt, (conclude s (s.ended.getD (.program outcome)) false).1.scan) = _
+    show
+      (s.vt,
+          (conclude s (s.ended.getD (.program outcome, false)).1
+              (s.ended.getD (.program outcome, false)).2).1.scan) =
+        _
     simp only [conclude, Terminal.Mediation.finish]
     rfl
-  | signal signal =>
-    show (s.vt, (conclude s (s.ended.getD (.saved signal)) true).1.scan) = _
+  | signal
+    signal =>
+    show
+      (s.vt,
+          (conclude s (s.ended.getD (.saved signal, true)).1
+              (s.ended.getD (.saved signal, true)).2).1.scan) =
+        _
     simp only [conclude, Terminal.Mediation.finish]
     rfl
   | msg id
@@ -3210,7 +3219,10 @@ theorem step_joinedAs (s : State) (held : Held s) (ev : Event) {id : Nat} {c : P
   | stopped o =>
     simp only [Output.joinedAfter, Output.continues, Bool.and_false]
     intro r mem _
-    have state : (step s (.stopped o)).1 = (conclude s (s.ended.getD (.program o)) false).1 := rfl
+    have state :
+      (step s (.stopped o)).1 =
+        (conclude s (s.ended.getD (.program o, false)).1 (s.ended.getD (.program o, false)).2).1 :=
+      rfl
     rw [state, conclude_clients] at mem
     obtain ⟨r0, -, rfl⟩ := List.mem_map.mp mem
     rfl

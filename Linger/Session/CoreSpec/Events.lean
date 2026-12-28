@@ -658,6 +658,26 @@ def Effect.drops {Plan : Type} : Effect Plan → Bool
   | .dropCheckpoint => true
   | _ => false
 
+/-- **What the effects a daemon asked for, in order, leave of its session on disk once it ended**:
+the end record the last of them to write one wrote, and whether its checkpoint is kept, as the last
+of them to keep or drop one since says; none while none wrote an end record, as while the session's
+program runs. -/
+@[expose]
+def Effect.leaves {Plan : Type} (effs : List (Effect Plan)) : Option (Record × Bool) :=
+  effs.foldl
+    (fun left eff =>
+      match eff with
+      | .record ending => some (ending, false)
+      | .checkpoint => left.map fun l => (l.1, true)
+      | .dropCheckpoint => left.map fun l => (l.1, false)
+      | _ => left)
+    none
+
+/-- The keys of the fields an `info` answer tells a session's ending by: how it ended, and whether
+its checkpoint is kept, `kept`. -/
+@[expose]
+def Ending.keys : List String := ["saved", "signal", "outcome", "exit", "kept"]
+
 /-- Whether an effect asks the daemon to exit. -/
 @[expose]
 def Effect.exits {Plan : Type} : Effect Plan → Bool
