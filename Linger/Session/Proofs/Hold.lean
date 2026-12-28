@@ -21,9 +21,8 @@ their kills, which `Theorems/Workers.lean` states.
 * `talk_exact`, `talk_frozen`, `talk_refuses`: what a position of the bytes holds (`At`), each
   reader of the format at it, a note of any events a connection's bytes brought read back, a word
   whole and a word cut short, each word's bytes and each event's, and bytes of no kind known.
-* `asked_done_once`, `typing_waits_for_program`, `lines_answered`, `holder_tells`, `worker_follows`,
-  `program_never_held`: the holder's machine keeps to the ledger of what it heard (`Ledger.hear`),
-  step by step (`Keeps`).
+* `holder_exact`: the holder's machine keeps to the ledger of what it heard (`Ledger.hear`), step by
+  step (`Keeps`).
 * `workers_cost_nothing`: a base and the notes since lead to the session that every round said led
   to (`Tells`).
 * `no_item_sticks`: how much a worker takes, and what it steps of it. -/
@@ -985,126 +984,6 @@ theorem talk_refuses_holds : TalkRefuses talk eventNotes worker := by
 
 /-! ## The holder -/
 
-/-- What closes lines does nothing to the program. -/
-theorem answers_deeds (lines : List (Nat × Nat)) :
-    (lines.map fun line => Effect.answer line.1 line.2).flatMap Effect.deeds = [] := by
-  induction lines with
-  | nil => rfl
-  | cons line lines ih => simpa [Effect.deeds] using ih
-
-/-- Bytes that are none give no byte. -/
-theorem empty_list {b : ByteArray} (none : b.isEmpty = true) : b.data.toList = [] := by
-  rw [← List.length_eq_zero_iff, bytes_length]
-  simpa [ByteArray.isEmpty] using none
-
-/-- What closes lines tells no worker anything. -/
-theorem answers_told (lines : List (Nat × Nat)) :
-    (lines.map fun line => Effect.answer line.1 line.2).filterMap Effect.told? = [] := by
-  induction lines with
-  | nil => rfl
-  | cons line lines ih =>
-    rw [List.map_cons, List.filterMap_cons]
-    exact ih
-
-/-- What closes lines starts no worker and does not end the holder. -/
-theorem answers_staffs (lines : List (Nat × Nat)) :
-    (lines.map fun line => Effect.answer line.1 line.2).filter Effect.staffs = [] := by
-  induction lines with
-  | nil => rfl
-  | cons line lines ih => simpa [Effect.staffs] using ih
-
-/-- What closes lines answers each of them. -/
-theorem answers_answered (lines : List (Nat × Nat)) :
-    (lines.map fun line => Effect.answer line.1 line.2).filterMap Effect.answer? = lines := by
-  induction lines with
-  | nil => rfl
-  | cons line lines ih => simpa [Effect.answer?] using ih
-
-/-- What tells a worker items does nothing to the program. -/
-theorem items_deeds (items : List ByteArray) :
-    (items.map fun item => Effect.tell (.item item)).flatMap Effect.deeds = [] := by
-  simp [Effect.deeds]
-
-/-- What tells a worker items tells it each of them. -/
-theorem items_told (items : List ByteArray) :
-    (items.map fun item => Effect.tell (.item item)).filterMap Effect.told? =
-      items.map Told.item := by
-  induction items with
-  | nil => rfl
-  | cons item items ih => simpa [Effect.told?] using ih
-
-/-- What tells a worker items starts no worker and does not end the holder. -/
-theorem items_staffs (items : List ByteArray) :
-    (items.map fun item => Effect.tell (.item item)).filter Effect.staffs = [] := by
-  simp [Effect.staffs]
-
-/-- What tells a worker items answers no line. -/
-theorem items_answered (items : List ByteArray) :
-    (items.map fun item => Effect.tell (.item item)).filterMap Effect.answer? = [] := by
-  simp [Effect.answer?]
-
-/-- **What is asked of the program is done as it is heard, once**, whatever state the holder is in.
--/
-theorem step_deeds (s : State) (e : Event) : (step s e).2.flatMap Effect.deeds = e.deeds := by
-  cases e with
-  | read item =>
-    simp only [step]
-    rw [List.flatMap_append, answers_deeds, List.append_nil]
-    split
-    · exact items_deeds _
-    · rfl
-  | said word =>
-    cases word with
-    | here
-      exe =>
-      simp only [step, List.flatMap_cons, Effect.deeds, List.nil_append, List.flatMap_map]
-      simp [Event.deeds]
-    | alone => rfl
-    | round
-      r =>
-      have asks : (r.asks.map Effect.ask).flatMap Effect.deeds = r.asks.map Sum.inl := by
-        induction r.asks with
-        | nil => rfl
-        | cons a asks ih => simp [Effect.deeds, ih]
-      simp only [step, List.flatMap_append, asks]
-      split
-      · rename_i none
-        simp [Event.deeds, Round.deeds, empty_list none]
-      · simp [Event.deeds, Round.deeds, Effect.deeds]
-    | base after packed => rfl
-    | pause => rfl
-    | over => rfl
-  | took bytes =>
-    simp only [step]
-    split <;> rfl
-  | died soon =>
-    simp only [step]
-    split <;> rfl
-  | opened line =>
-    simp only [step]
-    split <;> rfl
-  | typed line input =>
-    simp only [step]
-    split
-    · rename_i none
-      simp [Event.deeds, empty_list none]
-    · simp [Event.deeds, Effect.deeds]
-  | left line =>
-    simp only [step]
-    rw [answers_deeds]
-    rfl
-  | late => rfl
-
-theorem asked_done_once_holds : AskedDoneOnce holder := by
-  intro exe own base heard
-  change (trace step (State.begin exe own base) heard).2.flatMap Effect.deeds = _
-  generalize State.begin exe own base = s
-  induction heard generalizing s with
-  | nil => rfl
-  | cons e heard ih =>
-    rw [List.flatMap_cons, ← ih (step s e).1, ← step_deeds s e]
-    simp only [trace, List.flatMap_append]
-
 /-- The bytes that runs stand for: of each, whether it was typed. -/
 def spread (runs : List (Bool × Nat)) : List Bool :=
   runs.flatMap fun run => List.replicate run.2 run.1
@@ -1473,201 +1352,58 @@ theorem keeps_after (exe : String) (own : Bool) (base : ByteArray) (heard : List
     Keeps (holder.after exe own base heard) (Ledger.after eventNotes exe own base heard) :=
   (Keeps.begin exe own base).trace heard
 
-/-! ## A holder tells its next worker all that none before it finished -/
+/-! ## A holder does what its ledger says -/
 
-theorem holder_tells_holds : HolderTells eventNotes holder := by
-  intro exe own base heard e
-  have kept := keeps_after exe own base heard
-  generalize holder.after exe own base heard = s at kept ⊢
-  generalize Ledger.after eventNotes exe own base heard = l at kept ⊢
-  change (step s e).2.filterMap Effect.told? = _
+theorem Keeps.reads {s : State} {l : Ledger} (h : Keeps s l) : s.reads = l.reads eventNotes := by
+  simp only [State.reads, Ledger.reads, h.full, h.late]
+
+/-- **What a holder that keeps what its history comes to does as it hears a thing is what its ledger
+says**, in the same order. -/
+theorem step_does {s : State} {l : Ledger} (kept : Keeps s l) (e : Event) :
+    (step s e).2 = l.does eventNotes e := by
+  have some_ (l : List Bool) : (l.count false != 0) = l.contains false := by
+    rw [Bool.eq_iff_iff]
+    simp [List.count_eq_zero]
   cases e with
-  | read
-    item =>
-    simp only [step, Ledger.tells, kept.keeps, kept.talking, List.filterMap_append, answers_told,
-      List.append_nil]
-    split
-    · rw [items_told, List.map_map]
-      rfl
-    · rfl
+  | read item =>
+    cases talking : l.talking <;>
+      simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+        kept.keeps, kept.talking, kept.lines, talking, eventNotes]
   | said word =>
     cases word with
-    | here
-      exe =>
-      simp only [step, Ledger.tells, List.filterMap_cons, Effect.told?, kept.items, List.map_map,
-        List.filterMap_map, Function.comp_def, kept.start]
-      rw [← List.filterMap_eq_map]
-      rfl
-    | round r =>
-      simp only [step, Ledger.tells, List.filterMap_eq_nil_iff, List.mem_append]
-      intro x mem
-      rcases mem with mem | mem
-      · obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
-        rfl
-      · split at mem
-        · cases mem
-        · rw [List.mem_singleton] at mem
-          subst mem
-          rfl
+    | here exe =>
+      simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+        kept.start, kept.items, eventNotes]
+    | round r => simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs]
     | alone
     | base _ _
     | pause
     | over => rfl
   | took
     bytes =>
-    have some_ (l : List Bool) : (l.count false != 0) = l.contains false := by
-      rw [Bool.eq_iff_iff]
-      simp [List.count_eq_zero]
-    simp only [step, Ledger.tells, kept.talking, (spread_readOf bytes s.queue).2, kept.queue, some_]
-    split <;> rfl
-  | died soon =>
-    simp only [step, Ledger.tells]
-    split <;> rfl
-  | opened line =>
-    simp only [step, Ledger.tells]
-    split <;> rfl
-  | typed line input =>
-    simp only [step, Ledger.tells]
-    split <;> rfl
-  | left line => exact answers_told _
-  | late => rfl
-
-/-! ## A worker follows each that ends -/
-
-theorem worker_follows_holds : WorkerFollows eventNotes holder := by
-  intro exe own base heard e
-  have kept := keeps_after exe own base heard
-  generalize holder.after exe own base heard = s at kept ⊢
-  generalize Ledger.after eventNotes exe own base heard = l at kept ⊢
-  change (step s e).2.filter Effect.staffs = _
-  cases e with
-  | read
-    item =>
-    simp only [step, Ledger.staffs, List.filter_append, answers_staffs, List.append_nil]
-    split
-    · exact items_staffs _
-    · rfl
-  | said word =>
-    cases word with
-    | here
-      exe =>
-      simp only [step, Ledger.staffs, List.filter_cons, Effect.staffs, Bool.false_eq_true,
-        ↓reduceIte, List.filter_eq_nil_iff]
-      intro x mem
-      obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
-      simp
-    | round r =>
-      simp only [step, Ledger.staffs, List.filter_eq_nil_iff, List.mem_append]
-      intro x mem
-      rcases mem with mem | mem
-      · obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
-        simp [Effect.staffs]
-      · split at mem
-        · cases mem
-        · rw [List.mem_singleton] at mem
-          subst mem
-          simp [Effect.staffs]
-    | alone
-    | base _ _
-    | pause
-    | over => rfl
-  | took bytes =>
-    simp only [step, Ledger.staffs]
+    simp only [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+      kept.talking, (spread_readOf bytes s.queue).2, kept.queue, some_]
     split <;> rfl
   | died soon =>
     have after := kept.died soon
-    change
-      (if (s.died soon).over then []
-            else [Effect.run (s.died soon).next (s.died soon).failed]).filter
-          Effect.staffs =
-        if l.over then []
-        else [.run (l.hear eventNotes (.died soon)).next (l.hear eventNotes (.died soon)).failed]
-    rw [after.next, after.failed, after.over]
-    change
-      (if l.over then [] else [Effect.run _ _]).filter Effect.staffs =
-        if l.over then [] else [.run _ _]
-    split <;> rfl
-  | opened line =>
-    simp only [step, Ledger.staffs]
+    simp only [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+      List.map_nil, List.nil_append, after.next, after.failed, after.over]
+    rfl
+  | opened
+    line =>
+    simp only [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs,
+      kept.ended]
     split <;> rfl
   | typed line input =>
-    simp only [step, Ledger.staffs]
-    split <;> rfl
-  | left line => exact answers_staffs _
+    simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs]
+  | left line =>
+    simp [step, Ledger.does, Ledger.tells, Ledger.gives, Ledger.answers, Ledger.staffs, kept.lines]
   | late => rfl
 
-/-! ## What is typed -/
-
-theorem typing_waits_for_program_holds : TypingWaitsForProgram eventNotes holder :=
-  fun exe own base heard => (keeps_after exe own base heard).hears
-
-theorem lines_answered_holds : LinesAnswered eventNotes holder := by
-  intro exe own base heard e
-  have kept := keeps_after exe own base heard
-  generalize holder.after exe own base heard = s at kept ⊢
-  generalize Ledger.after eventNotes exe own base heard = l at kept ⊢
-  change (step s e).2.filterMap Effect.answer? = _
-  cases e with
-  | read
-    item =>
-    simp only [step, Ledger.answers, List.filterMap_append, answers_answered, kept.lines]
-    split
-    · rw [items_answered, List.nil_append]
-    · rfl
-  | said word =>
-    cases word with
-    | here
-      exe =>
-      simp only [step, Ledger.answers, List.filterMap_cons, Effect.answer?,
-        List.filterMap_eq_nil_iff]
-      intro x mem
-      obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
-      rfl
-    | round r =>
-      simp only [step, Ledger.answers, List.filterMap_eq_nil_iff, List.mem_append]
-      intro x mem
-      rcases mem with mem | mem
-      · obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
-        rfl
-      · split at mem
-        · cases mem
-        · rw [List.mem_singleton] at mem
-          subst mem
-          rfl
-    | alone
-    | base _ _
-    | pause
-    | over => rfl
-  | took bytes =>
-    simp only [step, Ledger.answers]
-    split <;> rfl
-  | died soon =>
-    simp only [step, Ledger.answers]
-    split <;> rfl
-  | opened line =>
-    simp only [step, Ledger.answers, kept.ended]
-    split <;> rfl
-  | typed line input =>
-    simp only [step, Ledger.answers]
-    split <;> rfl
-  | left line => simp only [step, Ledger.answers, answers_answered, kept.lines]
-  | late => rfl
-
-/-! ## No worker holds the program up -/
-
-/-- **A holder reads all but what a worker that is not late has yet to take.** -/
-theorem reads_after (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) :
-    holder.reads (holder.after exe own base heard) =
-      (!(Ledger.after eventNotes exe own base heard).full eventNotes ||
-        (Ledger.after eventNotes exe own base heard).late) := by
-  have kept := keeps_after exe own base heard
-  rw [← kept.full, ← kept.late]
-  rfl
-
-theorem program_never_held_holds : ProgramNeverHeld eventNotes holder := by
-  refine ⟨rfl, fun exe own base heard => ⟨reads_after exe own base heard, ?_⟩⟩
-  rw [reads_after, Ledger.after, List.foldl_append]
-  exact Bool.not_or_self ((Ledger.after eventNotes exe own base heard).full eventNotes)
+theorem holder_exact_holds : HolderExact eventNotes holder :=
+  ⟨rfl, fun exe own base heard =>
+    have kept := keeps_after exe own base heard
+    ⟨kept.hears, kept.reads, step_does kept⟩⟩
 
 /-! ## No item sticks -/
 
@@ -2015,53 +1751,58 @@ theorem talk_refuses_rejects_events_guess_holds :
 
 /-! ## The wrong holders and workers -/
 
-theorem asked_done_once_rejects_repeating_holds : ¬AskedDoneOnce (Holder.repeats holder) := by
-  intro h
-  exact absurd (h "" false .empty [.said (.round { asks := [.stop] })]) (by decide +kernel)
+/-- What a holder held to its ledger does as it hears `e` after `heard`, from an empty base. -/
+theorem HolderExact.does {H : Holder} (h : HolderExact eventNotes H) (heard : List Event)
+    (e : Event) :
+    (H.step (H.after "" false .empty heard) e).2 =
+      (Ledger.after eventNotes "" false .empty heard).does eventNotes e :=
+  (h.2 "" false .empty heard).2.2 e
 
-theorem asked_done_once_rejects_hanging_up_holds : ¬AskedDoneOnce (Holder.hangsUp holder) := by
-  intro h
-  exact absurd (h "" false .empty [.died false]) (by decide +kernel)
+/-- The lines a holder held to its ledger reads after `heard`. -/
+theorem HolderExact.hears {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
+    H.hears (H.after "" false .empty heard) =
+      (Ledger.after eventNotes "" false .empty heard).hears := (h.2 "" false .empty heard).1
 
-theorem asked_done_once_rejects_asking_nothing_holds :
-    ¬AskedDoneOnce (Holder.asksNothing holder) := by
-  intro h
-  exact absurd (h "" false .empty [.said (.round { asks := [.stop] })]) (by decide +kernel)
+/-- Whether a holder held to its ledger reads the program's output after `heard`. -/
+theorem HolderExact.reads {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
+    H.reads (H.after "" false .empty heard) =
+      (Ledger.after eventNotes "" false .empty heard).reads eventNotes :=
+  (h.2 "" false .empty heard).2.1
 
-theorem asked_done_once_rejects_giving_nothing_holds :
-    ¬AskedDoneOnce (Holder.givesNothing holder) := by
-  intro h
-  exact absurd (h "" false .empty [.said (.round { input := ⟨#[13]⟩ })]) (by decide +kernel)
+theorem holder_exact_rejects_repeating_holds : ¬HolderExact eventNotes (Holder.repeats holder) :=
+  fun h => absurd (h.does [] (.died false)) (by decide +kernel)
 
-theorem asked_done_once_rejects_typing_nothing_holds :
-    ¬AskedDoneOnce (Holder.typesNothing holder) := by
-  intro h
-  exact absurd (h "" false .empty [.typed 0 ⟨#[13]⟩]) (by decide +kernel)
+theorem holder_exact_rejects_hanging_up_holds : ¬HolderExact eventNotes (Holder.hangsUp holder) :=
+  fun h => absurd (h.does [] (.died false)) (by decide +kernel)
 
-theorem asked_done_once_rejects_typing_through_workers_holds :
-    ¬AskedDoneOnce (Holder.typesThroughWorkers holder) := by
-  intro h
-  exact absurd (h "" false .empty [.typed 0 ⟨#[13]⟩]) (by decide +kernel)
+theorem holder_exact_rejects_asking_nothing_holds :
+    ¬HolderExact eventNotes (Holder.asksNothing holder) := fun h =>
+  absurd (h.does [] (.said (.round { asks := [.stop] }))) (by decide +kernel)
 
-theorem typing_waits_for_program_rejects_through_workers_holds :
-    ¬TypingWaitsForProgram eventNotes (Holder.typesThroughWorkers holder) := by
-  intro h
-  exact absurd (h "" false .empty [.opened 0]) (by decide +kernel)
+theorem holder_exact_rejects_giving_nothing_holds :
+    ¬HolderExact eventNotes (Holder.givesNothing holder) := fun h =>
+  absurd (h.does [] (.said (.round { input := ⟨#[13]⟩ }))) (by decide +kernel)
 
-theorem typing_waits_for_program_rejects_unturned_holds :
-    ¬TypingWaitsForProgram eventNotes (Holder.keepsTurns holder) := by
-  intro h
-  exact absurd (h "" false .empty [.opened 0, .opened 1, .typed 0 ⟨#[13]⟩]) (by decide +kernel)
+theorem holder_exact_rejects_typing_nothing_holds :
+    ¬HolderExact eventNotes (Holder.typesNothing holder) := fun h =>
+  absurd (h.does [] (.typed 0 ⟨#[13]⟩)) (by decide +kernel)
+
+theorem holder_exact_rejects_typing_through_workers_holds :
+    ¬HolderExact eventNotes (Holder.typesThroughWorkers holder) := fun h =>
+  absurd (h.does [] (.typed 0 ⟨#[13]⟩)) (by decide +kernel)
+
+theorem holder_exact_rejects_unturned_holds : ¬HolderExact eventNotes (Holder.keepsTurns holder) :=
+  fun h => absurd (h.hears [.opened 0, .opened 1, .typed 0 ⟨#[13]⟩]) (by decide +kernel)
 
 /-- A byte array of as many bytes as a holder keeps typed for its program. -/
 theorem typed_much : ∃ input : ByteArray, typeAhead ≤ input.size :=
   ⟨⟨Array.replicate typeAhead 0⟩, by simp [ByteArray.size]⟩
 
-theorem typing_waits_for_program_rejects_unbounded_holds :
-    ¬TypingWaitsForProgram eventNotes (Holder.hearsAlways holder) := by
+theorem holder_exact_rejects_unbounded_holds :
+    ¬HolderExact eventNotes (Holder.hearsAlways holder) := by
   intro h
   obtain ⟨input, much⟩ := typed_much
-  have held := h "" false .empty [.opened 0, .typed 0 input]
+  have held := h.hears [.opened 0, .typed 0 input]
   have full : (Ledger.after eventNotes "" false .empty [.opened 0, .typed 0 input]).hears = [] := by
     simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.hears, much]
   rw [full] at held
@@ -2073,62 +1814,47 @@ theorem typing_waits_for_program_rejects_unbounded_holds :
   rw [one] at held
   cases held
 
-theorem lines_answered_rejects_none_holds :
-    ¬LinesAnswered eventNotes (Holder.answersNone holder) := by
-  intro h
-  exact absurd (h "" false .empty [.opened 0] (.left 0)) (by decide +kernel)
+theorem holder_exact_rejects_answering_none_holds :
+    ¬HolderExact eventNotes (Holder.answersNone holder) := fun h =>
+  absurd (h.does [.opened 0] (.left 0)) (by decide +kernel)
 
-theorem lines_answered_rejects_uncounted_holds :
-    ¬LinesAnswered eventNotes (Holder.countsNothing holder) := by
-  intro h
-  exact absurd (h "" false .empty [.opened 0, .typed 0 ⟨#[13]⟩] (.left 0)) (by decide +kernel)
+theorem holder_exact_rejects_uncounted_holds :
+    ¬HolderExact eventNotes (Holder.countsNothing holder) := fun h =>
+  absurd (h.does [.opened 0, .typed 0 ⟨#[13]⟩] (.left 0)) (by decide +kernel)
 
-theorem lines_answered_rejects_left_open_holds :
-    ¬LinesAnswered eventNotes (Holder.leavesOpen holder) := by
-  intro h
-  exact
-    absurd (h "" false .empty [.opened 0] (.read (.childExited (.exited 0)))) (by decide +kernel)
+theorem holder_exact_rejects_left_open_holds : ¬HolderExact eventNotes (Holder.leavesOpen holder) :=
+  fun h => absurd (h.does [.opened 0] (.read (.childExited (.exited 0)))) (by decide +kernel)
 
-/-- A round that noted an event. -/
-def noted : Event := .said (.round { note := note [.checkpointLate] })
+theorem holder_exact_rejects_forgetting_notes_holds :
+    ¬HolderExact eventNotes (Holder.forgetsNotes holder) := fun h =>
+  absurd (h.does [.said (.round { note := note [.checkpointLate] })] (.said (.here "")))
+    (by decide +kernel)
 
-theorem holder_tells_rejects_forgetting_notes_holds :
-    ¬HolderTells eventNotes (Holder.forgetsNotes holder) := by
-  intro h
-  exact absurd (h "" false .empty [noted] (.said (.here ""))) (by decide +kernel)
+theorem holder_exact_rejects_forgetting_items_holds :
+    ¬HolderExact eventNotes (Holder.forgetsItems holder) := fun h =>
+  absurd (h.does [.read .checkpointLate] (.said (.here ""))) (by decide +kernel)
 
-theorem holder_tells_rejects_forgetting_items_holds :
-    ¬HolderTells eventNotes (Holder.forgetsItems holder) := by
-  intro h
-  exact absurd (h "" false .empty [.read .checkpointLate] (.said (.here ""))) (by decide +kernel)
+theorem holder_exact_rejects_telling_taken_holds :
+    ¬HolderExact eventNotes (Holder.tellsTaken holder) := fun h =>
+  absurd (h.does [.read .checkpointLate, .said (.round { took := 1 })] (.said (.here "")))
+    (by decide +kernel)
 
-theorem holder_tells_rejects_telling_taken_holds :
-    ¬HolderTells eventNotes (Holder.tellsTaken holder) := by
-  intro h
-  exact
-    absurd
-      (h "" false .empty [.read .checkpointLate, .said (.round { took := 1 })] (.said (.here "")))
-      (by decide +kernel)
+theorem holder_exact_rejects_telling_typed_holds :
+    ¬HolderExact eventNotes (Holder.tellsTyped holder) := fun h =>
+  absurd (h.does [.said (.here ""), .typed 0 ⟨#[13]⟩] (.took 1)) (by decide +kernel)
 
-theorem holder_tells_rejects_talking_on_holds :
-    ¬HolderTells eventNotes (Holder.talksOn holder) := by
-  intro h
-  exact
-    absurd
-      (h "" false .empty [.said (.here ""), .said (.round { input := ⟨#[13]⟩ }), .said .pause]
-        (.took 1))
-      (by decide +kernel)
+theorem holder_exact_rejects_talking_on_holds : ¬HolderExact eventNotes (Holder.talksOn holder) :=
+  fun h =>
+  absurd (h.does [.said (.here ""), .said (.round { input := ⟨#[13]⟩ }), .said .pause] (.took 1))
+    (by decide +kernel)
 
-theorem holder_tells_rejects_forgetting_deaths_holds :
-    ¬HolderTells eventNotes (Holder.forgetsDeaths holder) := by
-  intro h
-  exact
-    absurd (h "" false .empty [.said .alone, .died false] (.said (.here ""))) (by decide +kernel)
+theorem holder_exact_rejects_forgetting_deaths_holds :
+    ¬HolderExact eventNotes (Holder.forgetsDeaths holder) := fun h =>
+  absurd (h.does [.said .alone, .died false] (.said (.here ""))) (by decide +kernel)
 
-theorem holder_tells_rejects_blaming_items_holds :
-    ¬HolderTells eventNotes (Holder.blamesItems holder) := by
-  intro h
-  exact absurd (h "" false .empty [.died false] (.said (.here ""))) (by decide +kernel)
+theorem holder_exact_rejects_blaming_items_holds :
+    ¬HolderExact eventNotes (Holder.blamesItems holder) := fun h =>
+  absurd (h.does [.died false] (.said (.here ""))) (by decide +kernel)
 
 /-- An item of output is larger than the output. -/
 theorem output_size (chunk : List UInt8) : chunk.length < (note [.ptyOut chunk]).size := by
@@ -2147,47 +1873,105 @@ theorem large_item (n : Nat) : ∃ e, n < (note [e]).size ∧ isGap e = false :=
       exact List.mem_cons_self
     exact absurd (List.eq_of_mem_replicate can) (by decide)
 
-/-- What a holder tells its worker of output it loses, while an item waits for the worker that
-comes to as much as it keeps for one that is late: the line that stands in its place. -/
+/-- What a holder does as it loses output, while an item waits for its worker that comes to as much
+as it keeps for one that is late: it tells it the line that stands in its place. -/
 theorem lost_told {e : Session.Event} (large : lateAhead < (note [e]).size)
     (other : isGap e = false) :
-    (Ledger.after eventNotes "" false .empty [.said (.here ""), .read e, .late]).tells eventNotes
+    (Ledger.after eventNotes "" false .empty [.said (.here ""), .read e, .late]).does eventNotes
         (.read (.ptyOut [])) =
-      [.item (note [.ptyOut gapLine])] := by
+      [.tell (.item (note [.ptyOut gapLine]))] := by
   have ahead : readAhead ≤ lateAhead := by decide
   have full : readAhead ≤ (note [e]).size := by omega
   have most : lateAhead ≤ (note [e]).size := by omega
-  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.tells, Ledger.keeps, Ledger.loses,
-    Ledger.full, Ledger.held, losable, gapOf, eventNotes, full, most, other]
+  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.does, Ledger.tells, Ledger.gives,
+    Ledger.answers, Ledger.staffs, Ledger.keeps, Ledger.loses, Ledger.full, Ledger.held, losable,
+    gapOf, isEnd, eventNotes, full, most, other]
 
-theorem holder_tells_rejects_losing_untold_holds :
-    ¬HolderTells eventNotes (Holder.losesUntold eventNotes holder) := by
+theorem holder_exact_rejects_losing_untold_holds :
+    ¬HolderExact eventNotes (Holder.losesUntold eventNotes holder) := by
   intro h
   obtain ⟨e, large, other⟩ := large_item lateAhead
-  have told := h "" false .empty [.said (.here ""), .read e, .late] (.read (.ptyOut []))
+  have told := h.does [.said (.here ""), .read e, .late] (.read (.ptyOut []))
   rw [lost_told large other] at told
-  have among := List.mem_singleton_self (Told.item (note [.ptyOut gapLine]))
+  have among := List.mem_singleton_self (Effect.tell (.item (note [.ptyOut gapLine])))
   rw [← told] at among
-  obtain ⟨eff, kept, is⟩ := List.mem_filterMap.mp among
-  have passed := (List.mem_filter.mp kept).2
-  cases eff with
-  | tell word =>
-    cases is
-    simp [eventNotes] at passed
-  | _ => cases is
+  exact absurd (List.mem_filter.mp among).2 (by simp [eventNotes])
 
-theorem holder_tells_rejects_forgetting_discard_holds :
-    ¬HolderTells eventNotes (Holder.forgetsDiscard holder) := by
-  intro h
-  exact
-    absurd (h "" false .empty [.said (.round { discards := true })] (.said (.here "")))
-      (by decide +kernel)
+theorem holder_exact_rejects_forgetting_discard_holds :
+    ¬HolderExact eventNotes (Holder.forgetsDiscard holder) := fun h =>
+  absurd (h.does [.said (.round { discards := true })] (.said (.here ""))) (by decide +kernel)
 
-theorem holder_tells_rejects_telling_typed_holds :
-    ¬HolderTells eventNotes (Holder.tellsTyped holder) := by
+theorem holder_exact_rejects_starting_none_holds :
+    ¬HolderExact eventNotes (Holder.startsNone holder) := fun h =>
+  absurd (h.does [] (.died false)) (by decide +kernel)
+
+theorem holder_exact_rejects_starting_same_holds :
+    ¬HolderExact eventNotes (Holder.startsSame holder) := fun h =>
+  absurd (h.does [.died true] (.died true)) (by decide +kernel)
+
+theorem holder_exact_rejects_trusting_holds : ¬HolderExact eventNotes (Holder.trusts holder) :=
+  fun h => absurd (h.does [.died false] (.died false)) (by decide +kernel)
+
+theorem holder_exact_rejects_no_nap_holds : ¬HolderExact eventNotes (Holder.napsNever holder) :=
+  fun h => absurd (h.does [] (.died true)) (by decide +kernel)
+
+theorem holder_exact_rejects_ending_too_holds : ¬HolderExact eventNotes (Holder.endsToo holder) :=
+  fun h => absurd (h.does [] (.died false)) (by decide +kernel)
+
+theorem holder_exact_rejects_reading_never_holds :
+    ¬HolderExact eventNotes (Holder.readsNever holder) := fun h =>
+  absurd (h.reads []) (by decide +kernel)
+
+/-- What a holder reads while more waits for its worker than it reads ahead, before the worker is
+late: nothing. -/
+theorem held_up {e : Session.Event} (large : readAhead < (note [e]).size) :
+    (Ledger.after eventNotes "" false .empty [.read e]).reads eventNotes = false := by
+  have full : readAhead ≤ (note [e]).size := by omega
+  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.reads, Ledger.keeps, Ledger.loses,
+    Ledger.full, Ledger.held, eventNotes, full]
+
+theorem holder_exact_rejects_reading_always_holds :
+    ¬HolderExact eventNotes (Holder.readsAlways holder) := by
   intro h
-  exact
-    absurd (h "" false .empty [.said (.here ""), .typed 0 ⟨#[13]⟩] (.took 1)) (by decide +kernel)
+  obtain ⟨e, large, -⟩ := large_item readAhead
+  have reads := h.reads [.read e]
+  rw [held_up large] at reads
+  cases reads
+
+theorem holder_exact_rejects_waiting_for_good_holds :
+    ¬HolderExact eventNotes (Holder.waitsForGood holder) := by
+  intro h
+  obtain ⟨e, large, -⟩ := large_item readAhead
+  have reads := h.reads [.read e, .late]
+  have still :
+    (Holder.waitsForGood holder).reads
+        ((Holder.waitsForGood holder).after "" false .empty [.read e, .late]) =
+      holder.reads (holder.after "" false .empty [.read e]) :=
+    rfl
+  have late : (Ledger.after eventNotes "" false .empty [.read e, .late]).reads eventNotes = true :=
+    Bool.not_or_self ((Ledger.after eventNotes "" false .empty [.read e]).full eventNotes)
+  rw [still, holder_exact_holds.reads, held_up large, late] at reads
+  cases reads
+
+theorem holder_exact_rejects_waiting_long_holds :
+    ¬HolderExact eventNotes (Holder.waitsLong holder) := fun h => absurd h.1 (by decide)
+
+theorem holder_exact_rejects_late_for_good_holds :
+    ¬HolderExact eventNotes (Holder.lateForGood holder) := by
+  intro h
+  obtain ⟨e, large, -⟩ := large_item readAhead
+  have full : readAhead ≤ (note [e]).size := by omega
+  have reads := h.reads [.read e, .late, .said (.round { took := 1 }), .read e]
+  have caught :
+    (Ledger.after eventNotes "" false .empty
+            [.read e, .late, .said (.round { took := 1 }), .read e]).reads
+        eventNotes =
+      false := by
+    have none : ¬readAhead ≤ 0 := by decide
+    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.reads, Ledger.keeps, Ledger.loses,
+      Ledger.full, Ledger.held, eventNotes, full, none]
+  rw [caught] at reads
+  cases reads
 
 /-- What a daemon keeps for a session that keeps nothing. -/
 def noWorld : Handoff.World :=
@@ -2356,108 +2140,6 @@ theorem workers_cost_nothing_applies_holds :
     stepped_honest .checkpointLate
       (by
         intro _ _ is; cases is)⟩
-
-theorem worker_follows_rejects_none_holds :
-    ¬WorkerFollows eventNotes (Holder.startsNone holder) := by
-  intro h
-  exact absurd (congrArg List.length (h "" false .empty [] (.died false))) (by decide +kernel)
-
-theorem worker_follows_rejects_two_holds : ¬WorkerFollows eventNotes (Holder.repeats holder) := by
-  intro h
-  exact absurd (congrArg List.length (h "" false .empty [] (.died false))) (by decide +kernel)
-
-/-- The binaries that the workers a holder starts run, each with how many failed before it. -/
-def Effect.runs : Effect → Option (Option String × Nat)
-  | .run exe failed => some (exe, failed)
-  | _ => none
-
-theorem worker_follows_rejects_same_holds :
-    ¬WorkerFollows eventNotes (Holder.startsSame holder) := by
-  intro h
-  exact
-    absurd (congrArg (List.filterMap Effect.runs) (h "" false .empty [.died true] (.died true)))
-      (by decide +kernel)
-
-theorem worker_follows_rejects_trusting_holds :
-    ¬WorkerFollows eventNotes (Holder.trusts holder) := by
-  intro h
-  exact
-    absurd (congrArg (List.filterMap Effect.runs) (h "" false .empty [.died false] (.died false)))
-      (by decide +kernel)
-
-theorem worker_follows_rejects_no_nap_holds :
-    ¬WorkerFollows eventNotes (Holder.napsNever holder) := by
-  intro h
-  exact
-    absurd (congrArg (List.filterMap Effect.runs) (h "" false .empty [] (.died true)))
-      (by decide +kernel)
-
-theorem worker_follows_rejects_ending_too_holds :
-    ¬WorkerFollows eventNotes (Holder.endsToo holder) := by
-  intro h
-  exact
-    absurd (congrArg (List.filterMap Effect.runs) (h "" false .empty [] (.died false)))
-      (by decide +kernel)
-
-theorem program_never_held_rejects_reading_never_holds :
-    ¬ProgramNeverHeld eventNotes (Holder.readsNever holder) := by
-  intro h
-  exact absurd (h.2 "" false .empty []).1 (by decide +kernel)
-
-/-- What a holder reads while more waits for its worker than it reads ahead, before the worker is
-late: nothing. -/
-theorem held_up {e : Session.Event} (large : readAhead < (note [e]).size) :
-    (!(Ledger.after eventNotes "" false .empty [.read e]).full eventNotes ||
-        (Ledger.after eventNotes "" false .empty [.read e]).late) =
-      false := by
-  have full : readAhead ≤ (note [e]).size := by omega
-  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.keeps, Ledger.loses, Ledger.full,
-    Ledger.held, eventNotes, full]
-
-theorem program_never_held_rejects_reading_always_holds :
-    ¬ProgramNeverHeld eventNotes (Holder.readsAlways holder) := by
-  intro h
-  obtain ⟨e, large, -⟩ := large_item readAhead
-  have reads := (h.2 "" false .empty [.read e]).1
-  rw [held_up large] at reads
-  cases reads
-
-theorem program_never_held_rejects_waiting_for_good_holds :
-    ¬ProgramNeverHeld eventNotes (Holder.waitsForGood holder) := by
-  intro h
-  obtain ⟨e, large, -⟩ := large_item readAhead
-  have reads := (h.2 "" false .empty [.read e]).2
-  have still :
-    (Holder.waitsForGood holder).reads
-        ((Holder.waitsForGood holder).after "" false .empty ([.read e] ++ [.late])) =
-      holder.reads (holder.after "" false .empty [.read e]) :=
-    rfl
-  rw [still, reads_after, held_up large] at reads
-  cases reads
-
-theorem program_never_held_rejects_waiting_long_holds :
-    ¬ProgramNeverHeld eventNotes (Holder.waitsLong holder) := by
-  intro h
-  exact absurd h.1 (by decide)
-
-theorem program_never_held_rejects_late_for_good_holds :
-    ¬ProgramNeverHeld eventNotes (Holder.lateForGood holder) := by
-  intro h
-  obtain ⟨e, large, -⟩ := large_item readAhead
-  have full : readAhead ≤ (note [e]).size := by omega
-  have reads := (h.2 "" false .empty [.read e, .late, .said (.round { took := 1 }), .read e]).1
-  have caught :
-    (!(Ledger.after eventNotes "" false .empty
-                [.read e, .late, .said (.round { took := 1 }), .read e]).full
-            eventNotes ||
-        (Ledger.after eventNotes "" false .empty
-            [.read e, .late, .said (.round { took := 1 }), .read e]).late) =
-      false := by
-    have none : ¬readAhead ≤ 0 := by decide
-    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.keeps, Ledger.loses, Ledger.full,
-      Ledger.held, eventNotes, full, none]
-  rw [caught] at reads
-  cases reads
 
 theorem no_item_sticks_rejects_taking_none_holds : ¬NoItemSticks (Worker.takesNone worker) := by
   intro h

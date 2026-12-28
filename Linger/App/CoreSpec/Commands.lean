@@ -1171,10 +1171,10 @@ end Linger.App.Named
 
 namespace Linger.App.Send
 
-/-- What `send` heard of the keyboard of the session it sends to: it types what it sends on a line of
-its own there, as it is, and then no more, and the session's holder says, as it closes the line, how
-many of those bytes the program was given: every one, unless the program ended first
-(`Session.Hold.LinesAnswered`). -/
+/-- What `send` heard of the keyboard of the session it sends to: it types what it sends on a line
+of its own there, as it is, and then no more, and the session's holder says, as it closes the line,
+how many of those bytes the program was given: every one, unless the program ended first
+(`Session.Hold.HolderExact`). -/
 inductive Heard where
   /-- The holder said that the program was given this many of the bytes `send` typed. -/
   | typed (count : Nat)

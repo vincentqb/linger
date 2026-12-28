@@ -95,7 +95,7 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   client, checkpoint files, state paths, keyed by ID, the names directory and the move of an older
   linger's sessions out of `/tmp` (`WorldCode/Migrate.lean`). `CoreSpec/Hold.lean`, over
   `CoreSpec.lean`, holds what a session's holder and its worker tell each other and what each does
-  about it, with the eleven headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
+  about it, with the six headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
   `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what a move reads of the old place
   and the target and the plan it makes, which `state_moves_whole` states. `CoreSpec/Names.lean`,
   which `CoreSpec.lean` imports, holds how daemons and offline readers claim a session's locks and

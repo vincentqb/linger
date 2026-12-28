@@ -6300,104 +6300,130 @@ theorem talk_refuses_rejects_unread_note :
         (Hold.Worker.skipsUnread Session.eventNotes Session.worker) := by
   sorry
 
-theorem asked_done_once : Hold.AskedDoneOnce Session.holder := by sorry
+theorem holder_exact : Hold.HolderExact Session.eventNotes Session.holder := by sorry
 
-@[kills asked_done_once]
-theorem asked_done_once_rejects_repeating :
-    ¬Hold.AskedDoneOnce (Hold.Holder.repeats Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_repeating :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.repeats Session.holder) := by sorry
 
-@[kills asked_done_once]
-theorem asked_done_once_rejects_hanging_up :
-    ¬Hold.AskedDoneOnce (Hold.Holder.hangsUp Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_hanging_up :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.hangsUp Session.holder) := by sorry
 
-@[kills asked_done_once]
-theorem asked_done_once_rejects_asking_nothing :
-    ¬Hold.AskedDoneOnce (Hold.Holder.asksNothing Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_asking_nothing :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.asksNothing Session.holder) := by sorry
 
-@[kills asked_done_once]
-theorem asked_done_once_rejects_giving_nothing :
-    ¬Hold.AskedDoneOnce (Hold.Holder.givesNothing Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_giving_nothing :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.givesNothing Session.holder) := by sorry
 
-@[kills asked_done_once]
-theorem asked_done_once_rejects_typing_nothing :
-    ¬Hold.AskedDoneOnce (Hold.Holder.typesNothing Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_typing_nothing :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.typesNothing Session.holder) := by sorry
 
-@[kills asked_done_once]
-theorem asked_done_once_rejects_typing_through_workers :
-    ¬Hold.AskedDoneOnce (Hold.Holder.typesThroughWorkers Session.holder) := by sorry
-
-theorem typing_waits_for_program :
-    Hold.TypingWaitsForProgram Session.eventNotes Session.holder := by sorry
-
-@[kills typing_waits_for_program]
-theorem typing_waits_for_program_rejects_through_workers :
-    ¬Hold.TypingWaitsForProgram Session.eventNotes
-        (Hold.Holder.typesThroughWorkers Session.holder) := by
+@[kills holder_exact]
+theorem holder_exact_rejects_typing_through_workers :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.typesThroughWorkers Session.holder) := by
   sorry
 
-@[kills typing_waits_for_program]
-theorem typing_waits_for_program_rejects_unturned :
-    ¬Hold.TypingWaitsForProgram Session.eventNotes (Hold.Holder.keepsTurns Session.holder) := by
-  sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_unturned :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.keepsTurns Session.holder) := by sorry
 
-@[kills typing_waits_for_program]
-theorem typing_waits_for_program_rejects_unbounded :
-    ¬Hold.TypingWaitsForProgram Session.eventNotes (Hold.Holder.hearsAlways Session.holder) := by
-  sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_unbounded :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.hearsAlways Session.holder) := by sorry
 
-theorem lines_answered : Hold.LinesAnswered Session.eventNotes Session.holder := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_answering_none :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.answersNone Session.holder) := by sorry
 
-@[kills lines_answered]
-theorem lines_answered_rejects_none :
-    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.answersNone Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_uncounted :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsNothing Session.holder) := by sorry
 
-@[kills lines_answered]
-theorem lines_answered_rejects_uncounted :
-    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.countsNothing Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_left_open :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.leavesOpen Session.holder) := by sorry
 
-@[kills lines_answered]
-theorem lines_answered_rejects_left_open :
-    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.leavesOpen Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_forgetting_notes :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsNotes Session.holder) := by sorry
 
-theorem holder_tells : Hold.HolderTells Session.eventNotes Session.holder := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_forgetting_items :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsItems Session.holder) := by sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_forgetting_notes :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsNotes Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_telling_taken :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.tellsTaken Session.holder) := by sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_forgetting_items :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsItems Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_telling_typed :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.tellsTyped Session.holder) := by sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_telling_taken :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTaken Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_talking_on :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.talksOn Session.holder) := by sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_telling_typed :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTyped Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_forgetting_deaths :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsDeaths Session.holder) := by sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_talking_on :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.talksOn Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_blaming_items :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.blamesItems Session.holder) := by sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_forgetting_deaths :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsDeaths Session.holder) := by sorry
-
-@[kills holder_tells]
-theorem holder_tells_rejects_blaming_items :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.blamesItems Session.holder) := by sorry
-
-@[kills holder_tells]
-theorem holder_tells_rejects_losing_untold :
-    ¬Hold.HolderTells Session.eventNotes
+@[kills holder_exact]
+theorem holder_exact_rejects_losing_untold :
+    ¬Hold.HolderExact Session.eventNotes
         (Hold.Holder.losesUntold Session.eventNotes Session.holder) := by
   sorry
 
-@[kills holder_tells]
-theorem holder_tells_rejects_forgetting_discard :
-    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsDiscard Session.holder) := by sorry
+@[kills holder_exact]
+theorem holder_exact_rejects_forgetting_discard :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsDiscard Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_starting_none :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.startsNone Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_starting_same :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.startsSame Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_trusting :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.trusts Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_no_nap :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.napsNever Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_ending_too :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.endsToo Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_reading_never :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.readsNever Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_reading_always :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.readsAlways Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_waiting_for_good :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.waitsForGood Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_waiting_long :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.waitsLong Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_late_for_good :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.lateForGood Session.holder) := by sorry
 
 theorem workers_cost_nothing {V Plan : Type} (M : Session.Machine V Plan) (exe : String)
     (own : Bool) (base : ByteArray) (s₀ : M.State) (heard : List Hold.Event)
@@ -6441,54 +6467,6 @@ theorem workers_cost_nothing_applies :
       (s₀ : M.State) (heard : List Hold.Event) (_ : (M.unpack base).map Prod.fst = some s₀),
       Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard := by
   sorry
-
-theorem worker_follows : Hold.WorkerFollows Session.eventNotes Session.holder := by sorry
-
-@[kills worker_follows]
-theorem worker_follows_rejects_none :
-    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.startsNone Session.holder) := by sorry
-
-@[kills worker_follows]
-theorem worker_follows_rejects_two :
-    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.repeats Session.holder) := by sorry
-
-@[kills worker_follows]
-theorem worker_follows_rejects_same :
-    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.startsSame Session.holder) := by sorry
-
-@[kills worker_follows]
-theorem worker_follows_rejects_trusting :
-    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.trusts Session.holder) := by sorry
-
-@[kills worker_follows]
-theorem worker_follows_rejects_no_nap :
-    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.napsNever Session.holder) := by sorry
-
-@[kills worker_follows]
-theorem worker_follows_rejects_ending_too :
-    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.endsToo Session.holder) := by sorry
-
-theorem program_never_held : Hold.ProgramNeverHeld Session.eventNotes Session.holder := by sorry
-
-@[kills program_never_held]
-theorem program_never_held_rejects_reading_never :
-    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.readsNever Session.holder) := by sorry
-
-@[kills program_never_held]
-theorem program_never_held_rejects_reading_always :
-    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.readsAlways Session.holder) := by sorry
-
-@[kills program_never_held]
-theorem program_never_held_rejects_waiting_for_good :
-    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.waitsForGood Session.holder) := by sorry
-
-@[kills program_never_held]
-theorem program_never_held_rejects_waiting_long :
-    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.waitsLong Session.holder) := by sorry
-
-@[kills program_never_held]
-theorem program_never_held_rejects_late_for_good :
-    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.lateForGood Session.holder) := by sorry
 
 theorem no_item_sticks : Hold.NoItemSticks Session.worker := by sorry
 

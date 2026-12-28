@@ -472,6 +472,25 @@ def staffs (N : Notes) (l : Ledger) : Event → List Effect
   | .said .over => [.over]
   | _ => []
 
+/-- Whether the holder reads the program's output now: unless it has read as far ahead of its worker
+as it does (`Ledger.full`), and even then once its workers are late. -/
+@[expose]
+def reads (N : Notes) (l : Ledger) : Bool := !l.full N || l.late
+
+/-- What the holder does to the program as it hears this, in order: what a round asks of it, then
+what a round gives it to read, or what is typed. -/
+@[expose]
+def gives : Event → List Effect
+  | .said (.round r) => r.asks.map .ask ++ if r.input.isEmpty then [] else [.give r.input]
+  | .typed _ input => if input.isEmpty then [] else [.give input]
+  | _ => []
+
+/-- **What the holder does as it hears this**, in order: what it tells its worker, what it does to
+the program, what it says on its lines and what it does about its worker. -/
+@[expose]
+def does (N : Notes) (l : Ledger) (e : Event) : List Effect :=
+  (l.tells N e).map .tell ++ gives e ++ (l.answers e).map (fun a => .answer a.1 a.2) ++ l.staffs N e
+
 /-- All the session went through but the last `n` rounds that stepped an event, a note that is none
 as no event. -/
 @[expose]
@@ -723,84 +742,26 @@ def TalkRefuses (T : Talk) (N : Notes) (W : Worker) : Prop :=
     ∀ {V Plan : Type} (M : Machine V Plan) (s : Start),
       (∃ n ∈ s.notes, N.events n = none) → W.resume M s = none
 
-/-- What a round does to the session's program, in order: each thing it asks of it, and then each
-byte the program is given. -/
-@[expose]
-def Round.deeds (r : Round) : List (Ask ⊕ UInt8) :=
-  r.asks.map Sum.inl ++ r.input.data.toList.map Sum.inr
-
-/-- What an effect of a holder's does to the session's program, in order. -/
-@[expose]
-def Effect.deeds : Effect → List (Ask ⊕ UInt8)
-  | .ask a => [.inl a]
-  | .give input => input.data.toList.map Sum.inr
-  | _ => []
-
-/-- What a holder that hears this is asked to do to the session's program, in order: what a round
-does to it, and to give it what is typed. -/
-@[expose]
-def Event.deeds : Event → List (Ask ⊕ UInt8)
-  | .said (.round r) => r.deeds
-  | .typed _ input => input.data.toList.map Sum.inr
-  | _ => []
-
-/-- **What is asked of the program is done once, in order, whatever becomes of the workers**
-(`asked_done_once`), of a holder's machine (`H`): over everything a holder hears, workers that end
-anywhere among it, what it asks of the program and each byte it gives it are, each as the holder
-hears of it, those of the rounds it heard and those typed on its lines, in order, none lost, none
-repeated and none of its own. -/
+/-- **A session's program and whoever types to it wait for each other alone, whatever becomes of its
+workers** (`holder_exact`), of linger's notes (`N`) and a holder's machine (`H`): over everything a
+holder hears, workers that lag, stop or end anywhere among it, it does at each thing what
+`Ledger.does` says and nothing else. So the program is given all that is typed and all that a round
+gives it or asks of it, once, in order and as the holder hears it; a line is told, as it closes, how
+many bytes were typed on it, all of which the program was given; a worker that comes is told where
+the session stands and then each thing that no round took, once and in order; and another follows
+each that ends, never two at once, of a binary that ran one or of the holder's own. It reads what is
+typed on every open line, each in its turn, unless the program has yet to read `typeAhead` bytes
+typed before, and then leaves it on its line and drops none of it; and it reads what the program
+writes unless it has read as far ahead of its worker as it does, and for `heldMs` at once at most
+does it not. -/
 @[expose, reducible]
-def AskedDoneOnce (H : Holder) : Prop :=
-  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
-    (trace H.step (H.begin exe own base) heard).2.flatMap Effect.deeds = heard.flatMap Event.deeds
-
-/-- **Typing waits for the program alone** (`typing_waits_for_program`), of a holder's machine (`H`)
-and of linger's notes (`N`): whatever becomes of its workers and of what the program writes, a
-holder reads what is typed on every open line, each in its turn, so that no line keeps another
-waiting for more than one read, unless the program has yet to read `typeAhead` bytes typed before;
-what is typed then stays on its line, and none of it is dropped. -/
-@[expose, reducible]
-def TypingWaitsForProgram (N : Notes) (H : Holder) : Prop :=
-  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
-    H.hears (H.after exe own base heard) = (Ledger.after N exe own base heard).hears
-
-/-- What an effect of a holder's says on a line, if anything. -/
-@[expose]
-def Effect.answer? : Effect → Option (Nat × Nat)
-  | .answer line typed => some (line, typed)
-  | _ => none
-
-/-- **Each line is told how much of what was typed on it the program was given** (`lines_answered`),
-of a holder's machine (`H`) and of linger's notes (`N`): over everything a holder hears, workers
-that end anywhere among it, a line is answered once, as its client types no more on it or as the
-program ends, with how many bytes were typed on it, all of which the program was given
-(`asked_done_once`); one opened once the program ended is answered none; and no line is answered
-otherwise (`Ledger.answers`). -/
-@[expose, reducible]
-def LinesAnswered (N : Notes) (H : Holder) : Prop :=
-  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) (e : Event),
-    (H.step (H.after exe own base heard) e).2.filterMap Effect.answer? =
-      (Ledger.after N exe own base heard).answers e
-
-/-- What an effect of a holder's tells its worker, if anything. -/
-@[expose]
-def Effect.told? : Effect → Option Told
-  | .tell word => some word
-  | _ => none
-
-/-- **A holder keeps for its next worker all that none before it finished** (`holder_tells`), of
-linger's notes (`N`) and a holder's machine (`H`): over everything a holder hears, workers that end
-anywhere among it, a worker that says that it is here is told where to start (`Ledger.start`), the
-last base any worker said and the note of each round since, whether the checkpoint is the session's
-own, whether the program ended, whether what the session left was discarded and what the program has
-yet to read of what rounds gave it; then every item that no round took, in order, each once; and
-then each as the holder reads it, until its pause, which a mark answers, or its end
-(`Ledger.tells`). -/
-@[expose, reducible]
-def HolderTells (N : Notes) (H : Holder) : Prop :=
-  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) (e : Event),
-    (H.step (H.after exe own base heard) e).2.filterMap Effect.told? =
-      (Ledger.after N exe own base heard).tells N e
+def HolderExact (N : Notes) (H : Holder) : Prop :=
+  H.patience = heldMs ∧
+    ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
+      H.hears (H.after exe own base heard) = (Ledger.after N exe own base heard).hears ∧
+        H.reads (H.after exe own base heard) = (Ledger.after N exe own base heard).reads N ∧
+        ∀ e : Event,
+          (H.step (H.after exe own base heard) e).2 = (Ledger.after N exe own base heard).does N e
 
 /-- **The end of a worker costs the session nothing** (`workers_cost_nothing`), of linger's notes
 (`N`) and how a worker takes a session up (`W`), of any session machine (`M`) and everything a
@@ -818,40 +779,6 @@ def WorkersCostNothing (N : Notes) (W : Worker) {V Plan : Type} (M : Machine V P
         ending :=
           endingOf M s₀ ((Ledger.after N exe own base heard).before N 0) ++
             if (Ledger.after N exe own base heard).discarded then discard else [] }
-
-/-- Whether an effect starts a worker or ends the holder. -/
-@[expose]
-def Effect.staffs : Effect → Bool
-  | .run .. | .over => true
-  | _ => false
-
-/-- **A session is never without a worker for good** (`worker_follows`), of a holder's machine
-(`H`), of linger's notes (`N`): when a worker ends, however it ended and however many did before it,
-its holder starts another, of the binary that ran the last worker to say a round, and, once two in a
-row failed, each ending soon after its start or saying no round, of the holder's own image and of
-that one in turn (`Ledger.next`), and says how many failed, which it naps for; it starts none at any
-other time, so that a session never has two; and it ends once a worker says that the session is
-over, and never before. -/
-@[expose, reducible]
-def WorkerFollows (N : Notes) (H : Holder) : Prop :=
-  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) (e : Event),
-    (H.step (H.after exe own base heard) e).2.filter Effect.staffs =
-      (Ledger.after N exe own base heard).staffs N e
-
-/-- **No worker holds the program up** (`program_never_held`), of linger's notes (`N`) and a holder's
-machine (`H`): the holder reads the program's output unless it has read as far ahead of its worker
-as it does (`readAhead`), which slows a program that writes faster than linger takes it, as any
-terminal does; and once it has left the output unread for `heldMs` at once, whatever became of its
-workers, stopped, slow or ended one after another, it reads all the program writes, until a round
-catches up. -/
-@[expose, reducible]
-def ProgramNeverHeld (N : Notes) (H : Holder) : Prop :=
-  H.patience = heldMs ∧
-    ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
-      H.reads (H.after exe own base heard) =
-          (!(Ledger.after N exe own base heard).full N ||
-            (Ledger.after N exe own base heard).late) ∧
-        H.reads (H.after exe own base (heard ++ [.late])) = true
 
 /-- **No item keeps a session from its worker for good** (`no_item_sticks`), of how a worker takes
 what it is told (`W`): a worker takes an item each round that one waits, no more than a round's

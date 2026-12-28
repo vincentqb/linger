@@ -177,14 +177,13 @@ end Notes
 namespace Holder
 
 /-- A wrong holder: it does everything twice, so that the program is given each key twice and hung
-up twice for a kill. The headline that what is asked of the program is done once rejects it. -/
+up twice for a kill. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def repeats (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2 ++ (H.step s e).2) }
 
 /-- A wrong holder: it hangs the program up once its worker ends, as the end of its daemon did when
-one process served a session. The headline that what is asked of the program is done once rejects
-it. -/
+one process served a session. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def hangsUp (H : Holder) : Holder :=
   { H with
@@ -194,8 +193,8 @@ def hangsUp (H : Holder) : Holder :=
       | _ => H.step s e }
 
 /-- A wrong holder: it never asks of the program what a round asks, so that a kill whose worker
-ended right after it never ends the program. The headline that what is asked of the program is done
-once rejects it. -/
+ended right after it never ends the program. The headline that a holder does what its ledger says
+rejects it. -/
 @[expose]
 def asksNothing (H : Holder) : Holder :=
   { H with
@@ -206,8 +205,8 @@ def asksNothing (H : Holder) : Holder :=
           | _ => true) }
 
 /-- A wrong holder: it gives the program nothing at all, so that what a program's questions are
-answered is lost, and all that people type. The headline that what is asked of the program is done
-once rejects it. -/
+answered is lost, and all that people type. The headline that a holder does what its ledger says
+rejects it. -/
 @[expose]
 def givesNothing (H : Holder) : Holder :=
   { H with
@@ -217,8 +216,8 @@ def givesNothing (H : Holder) : Holder :=
           | .give _ => false
           | _ => true) }
 
-/-- A wrong holder: it gives the program nothing of what is typed on its lines. The headline that
-what is asked of the program is done once rejects it. -/
+/-- A wrong holder: it gives the program nothing of what is typed on its lines. The headline that a
+holder does what its ledger says rejects it. -/
 @[expose]
 def typesNothing (H : Holder) : Holder :=
   { H with
@@ -229,8 +228,7 @@ def typesNothing (H : Holder) : Holder :=
 
 /-- A wrong holder: it reads its lines only while a worker is here, and gives the program nothing of
 what is typed meanwhile, so that what people type is lost, or waits, once a worker ends or cannot
-start. The headline that what is asked of the program is done once rejects it, and so does the one
-that typing waits for the program alone. -/
+start. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def typesThroughWorkers (H : Holder) : Holder where
   State := Bool × H.State
@@ -246,7 +244,7 @@ def typesThroughWorkers (H : Holder) : Holder where
   hears s := if s.1 then H.hears s.2 else []
 
 /-- A wrong holder: a line that something is typed on keeps its turn, so that one on which much is
-typed keeps every other one waiting. The headline that typing waits for the program alone rejects
+typed keeps every other one waiting. The headline that a holder does what its ledger says rejects
 it. -/
 @[expose]
 def keepsTurns (H : Holder) : Holder where
@@ -261,8 +259,8 @@ def keepsTurns (H : Holder) : Holder where
   hears s := s.1.filter (H.hears s.2).contains
 
 /-- A wrong holder: it reads all that is typed, however much of it the program has yet to read, so
-that what is typed for a program that reads nothing fills its memory. The headline that typing waits
-for the program alone rejects it. -/
+that what is typed for a program that reads nothing fills its memory. The headline that a holder
+does what its ledger says rejects it. -/
 @[expose]
 def hearsAlways (H : Holder) : Holder where
   State := List Nat × H.State
@@ -275,8 +273,9 @@ def hearsAlways (H : Holder) : Holder where
   patience := H.patience
   hears s := s.1
 
-/-- A wrong holder: it answers no line, so that a client that has typed all it had waits for good
-to hear that the program was given it. The headline that each line is answered rejects it. -/
+/-- A wrong holder: it answers no line, so that a client that has typed all it had waits for good to
+hear that the program was given it. The headline that a holder does what its ledger says rejects it.
+-/
 @[expose]
 def answersNone (H : Holder) : Holder :=
   { H with
@@ -293,13 +292,14 @@ def uncounted : Effect → Effect
   | eff => eff
 
 /-- A wrong holder: it says on every line that nothing was typed on it, so that a client takes all
-it typed for lost. The headline that each line is answered rejects it. -/
+it typed for lost. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def countsNothing (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map uncounted) }
 
 /-- A wrong holder: it leaves its lines open once the program ended, so that a client that types for
-a program that is gone waits for good. The headline that each line is answered rejects it. -/
+a program that is gone waits for good. The headline that a holder does what its ledger says rejects
+it. -/
 @[expose]
 def leavesOpen (H : Holder) : Holder :=
   { H with
@@ -320,14 +320,14 @@ def unnoted : Effect → Effect
 
 /-- A wrong holder: it starts a worker from the last base alone, so that every round since then is
 undone by its worker's end, though the program and the clients saw it. The headline that a holder
-keeps for its next worker all that none before it finished rejects it. -/
+does what its ledger says rejects it. -/
 @[expose]
 def forgetsNotes (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map unnoted) }
 
 /-- A wrong holder: it tells a worker that comes where to start and no item before it, so that the
 output its worker had yet to step is lost with it, and the program's end with that. The headline
-that a holder keeps for its next worker all that none before it finished rejects it. -/
+that a holder does what its ledger says rejects it. -/
 @[expose]
 def forgetsItems (H : Holder) : Holder :=
   { H with
@@ -337,8 +337,7 @@ def forgetsItems (H : Holder) : Holder :=
       | _ => H.step s e }
 
 /-- A wrong holder: it counts no item as taken, so that a worker that comes steps again what the
-session stepped. The headline that a holder keeps for its next worker all that none before it
-finished rejects it. -/
+session stepped. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def tellsTaken (H : Holder) : Holder :=
   { H with
@@ -349,7 +348,7 @@ def tellsTaken (H : Holder) : Holder :=
 
 /-- A wrong holder: it tells its worker what it reads after its pause too, so that what it tells
 while the worker's image is replaced is heard as though it came before the start. The headline that
-a holder keeps for its next worker all that none before it finished rejects it. -/
+a holder does what its ledger says rejects it. -/
 @[expose]
 def talksOn (H : Holder) : Holder :=
   { H with
@@ -360,7 +359,7 @@ def talksOn (H : Holder) : Holder :=
 
 /-- A wrong holder: it tells its worker what the program read of what was typed too, as though
 rounds had given it, so that the worker takes what they gave for read and gives more than it may.
-The headline that a holder keeps for its next worker all that none before it finished rejects it. -/
+The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def tellsTyped (H : Holder) : Holder :=
   { H with
@@ -376,15 +375,15 @@ def undied : Effect → Effect
   | eff => eff
 
 /-- A wrong holder: it tells no worker how many ended at the item that waits first, so that output
-that ends a worker is passed over by none and ends every one. The headline that a holder keeps for
-its next worker all that none before it finished rejects it. -/
+that ends a worker is passed over by none and ends every one. The headline that a holder does what
+its ledger says rejects it. -/
 @[expose]
 def forgetsDeaths (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map undied) }
 
 /-- A wrong holder: it takes every worker that ended for one that the item that waits first ended,
 so that output is passed over because workers were killed, whatever they did as they were. The
-headline that a holder keeps for its next worker all that none before it finished rejects it. -/
+headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def blamesItems (H : Holder) : Holder :=
   { H with
@@ -395,7 +394,7 @@ def blamesItems (H : Holder) : Holder :=
 
 /-- A wrong holder: it says nothing to its worker of output that it lost, so that the session shows
 what came before it and what came after it as though nothing were missing. The headline that a
-holder keeps for its next worker all that none before it finished rejects it. -/
+holder does what its ledger says rejects it. -/
 @[expose]
 def losesUntold (N : Notes) (H : Holder) : Holder :=
   { H with
@@ -412,14 +411,14 @@ def undiscarded : Effect → Effect
   | eff => eff
 
 /-- A wrong holder: it tells no worker that what the session left was discarded, so that a session
-killed after its end is on the disk again once its worker ended. The headline that a holder keeps
-for its next worker all that none before it finished rejects it. -/
+killed after its end is on the disk again once its worker ended. The headline that a holder does
+what its ledger says rejects it. -/
 @[expose]
 def forgetsDiscard (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map undiscarded) }
 
 /-- A wrong holder: it starts no worker once one ended, so that a session whose worker crashed is
-served no more. The headline that a worker follows each that ends rejects it. -/
+served no more. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def startsNone (H : Holder) : Holder :=
   { H with
@@ -431,7 +430,7 @@ def startsNone (H : Holder) : Holder :=
 
 /-- A wrong holder: it starts each worker of the same binary, whatever became of the ones before it,
 so that a binary that is gone, or that fails, keeps the session from a worker. The headline that a
-worker follows each that ends rejects it. -/
+holder does what its ledger says rejects it. -/
 @[expose]
 def startsSame (H : Holder) : Holder :=
   { H with
@@ -442,7 +441,7 @@ def startsSame (H : Holder) : Holder :=
 
 /-- A wrong holder: it takes a worker for one that failed only when it ended soon after its start,
 so that a binary whose workers each end before they say a round, however long they take to, keeps
-the session from a worker. The headline that a worker follows each that ends rejects it. -/
+the session from a worker. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def trusts (H : Holder) : Holder :=
   { H with
@@ -458,14 +457,14 @@ def unnapped : Effect → Effect
   | eff => eff
 
 /-- A wrong holder: it starts each worker at once, however many failed in a row, so that a binary
-that fails as it starts keeps a processor busy. The headline that a worker follows each that ends
+that fails as it starts keeps a processor busy. The headline that a holder does what its ledger says
 rejects it. -/
 @[expose]
 def napsNever (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map unnapped) }
 
-/-- A wrong holder: it ends with its worker, and the session with it. The headline that a worker
-follows each that ends rejects it. -/
+/-- A wrong holder: it ends with its worker, and the session with it. The headline that a holder
+does what its ledger says rejects it. -/
 @[expose]
 def endsToo (H : Holder) : Holder :=
   { H with
@@ -475,18 +474,18 @@ def endsToo (H : Holder) : Holder :=
       | _ => H.step s e }
 
 /-- A wrong holder: it reads nothing the program writes, so that a program that writes more than its
-terminal holds stops there. The headline that no worker holds the program up rejects it. -/
+terminal holds stops there. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def readsNever (H : Holder) : Holder := { H with reads := fun _ => false }
 
 /-- A wrong holder: it reads all that the program writes, however far behind its worker is, so that
-of what a program writes faster than its worker steps it, much is lost. The headline that no worker
-holds the program up rejects it. -/
+of what a program writes faster than its worker steps it, much is lost. The headline that a holder
+does what its ledger says rejects it. -/
 @[expose]
 def readsAlways (H : Holder) : Holder := { H with reads := fun _ => true }
 
 /-- A wrong holder: it waits for its worker however late that is, so that a worker that stopped
-stops the program with it. The headline that no worker holds the program up rejects it. -/
+stops the program with it. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def waitsForGood (H : Holder) : Holder :=
   { H with
@@ -496,13 +495,13 @@ def waitsForGood (H : Holder) : Holder :=
       | _ => H.step s e }
 
 /-- A wrong holder: it holds the program up for a minute at once before it takes its worker for
-late. The headline that no worker holds the program up rejects it. -/
+late. The headline that a holder does what its ledger says rejects it. -/
 @[expose]
 def waitsLong (H : Holder) : Holder := { H with patience := 60000 }
 
 /-- A wrong holder: it takes a worker that was late once for late from then on, so that it slows the
-program no more, and loses what a worker that caught up would have shown. The headline that no
-worker holds the program up rejects it. -/
+program no more, and loses what a worker that caught up would have shown. The headline that a holder
+does what its ledger says rejects it. -/
 @[expose]
 def lateForGood (H : Holder) : Holder where
   State := Bool × H.State
