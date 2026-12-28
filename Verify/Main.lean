@@ -143,6 +143,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Attach.cuttingDaemon socketPath readyPath countPath
   | ["--held-daemon", socketPath, readyPath, ckptPath, mode] =>
     Linger.App.Suites.Table.heldDaemon socketPath readyPath ckptPath mode
+  | ["--watchless-daemon", socketPath, readyPath, mode] =>
+    Linger.App.Suites.Table.watchlessDaemon socketPath readyPath mode
   | ["--previous-daemon", socketPath, readyPath, stopPath] =>
     Linger.App.Suites.Serve.previousDaemon socketPath readyPath stopPath
   | ["--notice-probe", dir, bin, ms] =>

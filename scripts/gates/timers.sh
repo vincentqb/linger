@@ -84,11 +84,17 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     clock, noticeMs (30 s) after the connection last wrote a message or the clock last ticked,
 #     ticking then, which writes only while a line it read has yet to be answered, until the
 #     connection drained or failed, and woken at once when `serve` ends (`ticker`); its writer
-#     waits for a message, with no timeout; a watch, its daemon's connection, with no timeout: it
-#     wakes only for the output, the `info` answers and the ending the daemon sends it, and once
-#     its watch closed, which the step that closes it, or the connection's ending, tells it on a
-#     pair of sockets of its own, as each of its waits for the daemon before it attached does
-#     (`leaving`, `heardFrom`), and a table's mirror as a watch; an attach and a table, as any
+#     waits for a message, with no timeout; a watch, as the person of a client of its session
+#     (`Client.run`, below), for its connection, with no timeout of its own but a look that does
+#     not wait once output came of which it has yet to ask a look (`followOn`): it wakes only for
+#     the output, the `info` answers and the ending the daemon sends it, and once its watch
+#     closed, which the step that closes it, or the connection's ending, tells it on a pair of
+#     sockets of its own, as each of its waits for the daemon before it attached does
+#     (`leaving`), and a table's mirror as a watch; a mirror that is over before its table, for
+#     the table's conversation to end or its watch to close, each told it on a pair of its own, at
+#     most the hang bound, hangMs (10 s), after which it ends the table, and a table whose session
+#     ended, for its mirror's last look, told so too, as long at most, after which it parts
+#     without one (`wokenWithin`); an attach and a table, as any
 #     client waits (`Client.run`), for its closing, told so too, and, on another pair, for the
 #     controls the step hands it and for its subscriber's reading on, a wake it takes with a look
 #     that does not wait (`Waker.take`); what is typed to one, as a send waits for its session's
@@ -234,7 +240,7 @@ Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[w.woken] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: if ← nap next sampleMs then
-Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd, woken] #[POLLIN, POLLIN] (-1)
+Linger/App/WorldCode/Serve.lean: let revents ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (deadline - now))
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
 Linger/App/WorldCode/Serve.lean: discard <| poll #[quit.woken] #[POLLIN] Linger.Session.Shell.Client.replySilenceMs

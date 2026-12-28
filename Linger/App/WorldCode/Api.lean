@@ -100,8 +100,8 @@ structure Remote where
   terminal : Bool := false
 
 /-- A session a watch follows: its name, and the way to a connection to its daemon a watch attaches
-over (`watchConnect`), which leads to the session the name led to when the watch began, whatever
-renames follow. -/
+over (`watchConnect`), and to each one after it, which lead to the session the name led to when the
+watch began, whatever renames follow. -/
 structure Watched where
   /-- The session's name, as the watch was given it. -/
   name : String
@@ -109,6 +109,9 @@ structure Watched where
   answer that admitted it, waiting for that daemon until the descriptor given can be read, as it can
   once the watch closed (`Client.Waiting.left`); none, saying why, when there is none. -/
   connect : UInt32 → IO (Option (UInt32 × List (String × String)))
+  /-- Connect to the session's worker once more, one try, as a client's loop does each time its
+  connection ends (`Client.reach`), so that a watch goes on whatever becomes of that worker. -/
+  again : IO (Except Os.Connect.Failure UInt32)
   /-- The screen the session's program left when it ended by itself, its final screen, which its
   daemon writes once it told how the session ended and before it gives the name up; none when there
   is none, as after a kill, or it does not decode. -/
@@ -1889,7 +1892,9 @@ def watch (env : Env) (target : String) (follow : Watched → IO Found) : IO Fou
       | none =>
         match ← findNamed env parsed.name with
         | .ok (some s) =>
-          follow { name := s.name, connect := watchConnect env s, refused := say env }
+          follow
+              { name := s.name, connect := watchConnect env s, again := Client.reach s.id,
+                refused := say env }
         | .ok none =>
           noSession env parsed.name
         | .error refusal =>
@@ -2227,7 +2232,8 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
           -- is answered on its own
           let quiet := { env with say := fun _ => pure () }
           let mirror : Watched :=
-            { name := s.name, connect := watchConnect quiet s, final := finalScreen s }
+            { name := s.name, connect := watchConnect quiet s, again := Client.reach s.id,
+              final := finalScreen s }
           let type (left : UInt32) (bytes : List UInt8) : IO (Nat × Linger.App.Send.Heard) :=
             typeAt { quiet with left := some left } s (.deliver bytes) (some bytes.toByteArray)
           return .ok
@@ -2243,8 +2249,8 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
 
 /-- What an attach to the session `name` says, on the terminal it handed back, of why it ended: that
 its person or a command detached it, how the session ended, what its daemon refused it with, or that
-it lost the session. -/
-private def endSays (name : String) : Linger.Session.Attach.End → String
+it lost the session, which `serve` says too of a table whose mirror lost it. -/
+def endSays (name : String) : Linger.Session.Attach.End → String
   | .left | .detached => s!"detached from '{name}'"
   | .ended (.saved signal) =>
     s!"session '{name}' was saved when signal {signal} stopped its daemon; attach to resume it"

@@ -42,7 +42,9 @@ update carrying only lines that changed and the last one how the session ended; 
 log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them,
 though its `serve` stopped through a burst past what its daemon holds for it, or through its
 session's resizes, its rows and its columns shrunk and grown, each line it reports in its own place
-and none twice. It
+and none twice. A screen's watch outlives its session's worker, killed under it: no update closes
+it, and its grid is the screen `capture` prints once the program printed again; a history's ends
+with that worker, its last update closing it. It
 attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
 with the synchronized repaint, then carry what the session prints; it types into the session, sizes
 it, detaches, and hears the session's end in the stream's last update; an attach that sizes its
@@ -2357,6 +2359,60 @@ private def stoppedWatch (e : Env) : IO Unit := do
     e.killAll #[name]
     discard <| q.close
 
+/-- A screen's watch outlives its session's worker, and a history's ends with it: with the worker
+killed under both, no update closes the screen's watch, an update after the kill carries the line
+the program prints next, and the grid its updates keep is then the screen `capture` prints; the
+history's last update closes it, not done, since a new worker's repaint does not say how many rows
+entered the history. -/
+private def killedWatches (e : Env) : IO Unit := do
+  let name := "watched-on"
+  let q ← Peer.ready e "watched-suite"
+  try
+    let (started, _, _) ←
+      e.cli
+          #["start", name, "/bin/sh", "-c",
+            "stty -echo; echo program-up; while read -r line; do echo \"heard $line\"; done"]
+    let up ← e.awaitCapture name "program-up"
+    q.say (request 2 "session/screen" (named name))
+    let screen ← q.answer 2
+    q.say (request 3 "session/history" (named name))
+    let history ← q.answer 3
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let before := (← q.lines.get).size
+    let killed ← Linger.Session.Suites.Crash.killWorker e holder
+    let (sent, _, _) ← e.cli #["send", name, "go\r"]
+    let closes (note : Json) : Bool := (at? note ["params", "closed"]).isSome
+    let first : Grid :=
+      ({} : Grid).set
+        (match screen.bind (at? · ["result", "rows"]) with
+        | some (.arr rows) => rows
+        | _ => [])
+    let agreed ←
+      await s!"the screen watch of {name} to show heard go as its capture does, or to close" do
+          let updates ← q.screenUpdates 2 0
+          let grid := updates.foldl Grid.apply first
+          return updates.any closes ||
+              (has grid.text "heard go" && grid.text == (← e.out #["capture", name]))
+    let shown := (← q.screenUpdates 2 before).any (carries "heard go")
+    let closed := (← q.screenUpdates 2 0).any closes
+    expect
+        (started == 0 && up && answerOf screen == some ("done", "0") && killed.isSome &&
+          sent == 0 &&
+          agreed &&
+          shown &&
+          !closed)
+        s!"a screen watch whose session's worker is killed goes on: an update after the kill carries what the program printed next, its grid is then what capture prints, and none closes it ({started}, {up}, {answerOf screen}, {killed.isSome}, {sent}, {agreed}, {shown}, closed={closed})"
+    let logged : IO (List Json) := do
+      return (← q.notes "session/history/changed").filter fun note =>
+          textAt? note ["params", "subscription"] == some "3"
+    let ended ← await s!"the history watch of {name} to close" (return (← logged).any closes)
+    let answer := (← logged).getLast?.bind (textAt? · ["params", "closed", "answer"])
+    expect (answerOf history == some ("done", "0") && ended && answer == some "notDone")
+        s!"a history watch whose session's worker is killed ends with it: its last update closes it, not done ({answerOf history}, {ended}, {answer})"
+  finally
+    e.killAll #[name]
+    reapOrKill q.child 1000
+
 /-- A history watch through its session's resizes, its rows grown, then shrunk, then its columns
 shrunk and grown, each by an attach that sizes the session, with 40 lines printed after each: its
 lines and its counted gaps, in order, are still each line that scrolled off, as `capture --history`
@@ -3009,6 +3065,7 @@ private def peerChecks (e : Env) : IO Unit := do
     sendsAcross e
     turnsChecks e
     stoppedWatch e
+    killedWatches e
     resizedWatch e
     sizedTypists e
     offeredAttaches e

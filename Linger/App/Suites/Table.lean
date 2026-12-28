@@ -12,6 +12,7 @@ import Linger.App.WorldCode.Serve
 import Linger.Display.CoreSpec
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
+import Linger.Session.Suites.Crash
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Target.Suites.Remote
@@ -33,7 +34,13 @@ set. The pane's `ui/input` types its text's UTF-8 into the session and its `ui/r
 `read-only: input refused`, and the session receives nothing; and a line that is no request gets
 JSON-RPC 2.0's own error, a notification nothing. Through the session's resizes, its rows and its
 columns shrunk and grown, the history the pane holds once it applied each frame is the one
-`capture --history` prints, row for row. A pane that comes late gets the latest screen in
+`capture --history` prints, row for row. A table outlives its session's worker, killed under it:
+what the pane types next reaches the program, its frames show what the program prints then, and the
+history the pane holds is still the one `capture --history` prints. A table whose mirror gives its
+session up while the table's own connection goes on ends, saying that the connection is lost, as
+`attach` does; and one whose session ends while its mirror has no connection, or has one that a
+worker which says nothing more holds, ends as the session did. A pane that comes late gets the
+latest screen in
 one frame, not what led to it. When the session ends, the last frame shows its last screen, output
 that comes with the ending included, never an older screen a checkpoint holds, and the command
 exits as `attach` does of that ending, at once however long the disk holds up the session's final
@@ -783,6 +790,264 @@ private def detachChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   finally
     reapOrKill p.child 1000
 
+/-- A table outlives its session's worker: with the worker killed under it, what the pane types next
+reaches the program, answered by its id with a frame's number, the frames then show what the program
+prints, and the history the pane holds once it applied each frame is still the history
+`capture --history` prints, row for row, so none of its lines twice. -/
+private def killedChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let name := "outlasted"
+  let script :=
+    "stty -echo; echo outlast-ready; i=0; while read a; do j=0; " ++
+      "while [ $j -lt 40 ]; do i=$((i+1)); echo \"line $i\"; j=$((j+1)); done; done"
+  let ready ← started e name script "outlast-ready"
+  let p ← Pane.start panes e #[name]
+  try
+    let appeared ← awaitShown p "outlast-ready"
+    p.say (request 7 "ui/input" (typing "\r"))
+    let first ← p.answer 7
+    let scrolled ← awaitShown p "line 40"
+    let rows := ((← held p).map (·.rows)).getD 0
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let killed ← Linger.Session.Suites.Crash.killWorker e holder
+    -- a pane whose table ended with the worker takes no line
+    let asked ← (p.say (request 8 "ui/input" (typing "\r"))).toBaseIO
+    let went ←
+      await s!"the frames of {name} to show line 80 over the history capture prints, or to end" do
+          return (← p.ended.get) || (has (← shown p) "line 80" && (← historyHeld e p name rows))
+    let over ← p.ended.get
+    let typed ←
+      if over then
+        pure none
+      else
+        p.answer 8
+    expect
+        (ready && appeared && numbers first && scrolled && killed.isSome && asked.toOption.isSome &&
+          went &&
+          !over &&
+          numbers typed)
+        s!"a table whose session's worker is killed goes on: what is typed next reaches the program, the frames show what it prints, and the pane holds the history capture --history prints, row for row ({ready}, {appeared}, {scrolled}, {killed.isSome}, {went}, ended={over}, {typed.map Json.render}, {(← heldHistory p).length} rows held)"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- How long `watchlessDaemon`'s session goes on, with `end`, once it left a table's mirror with no
+connection: long enough that the mirror gave its session up meanwhile, which takes it one connect
+that finds nothing. -/
+def watchlessMs : Nat := 500
+
+/-- A session's daemon at `socketPath` that answers `info` on every connection as this linger's
+daemon does, of a terminal of 80×24, and takes the attach it reads first, a table's own, and the
+next, the table's mirror's, each at once, with a screen and its word on its saves, the mirror's a
+synchronized repaint of `watchless-ready`. It answers the mirror's first ask for a look, and then
+leaves the mirror with no connection, or ends, as `mode` says. With `lose`, it closes the mirror's
+connection, and each attach that comes after without a word, until the table's own connection
+ends: it ends with 5 when `Attach.futileCap` attaches had come after the mirror's first, as many as
+a client tries before it gives its session up, and with 2 otherwise. With `end`, it removes its
+socket, so that a connect finds nothing, and closes the mirror's connection, and `watchlessMs`
+later the session ends (status 6), which it tells the table's own connection: it ends with 6. With
+`mute`, it removes its socket, tells the table's own connection that the session ended (status 6)
+and closes it, and keeps the mirror's, which it tells nothing, as a worker that a signal stopped
+right at the ending does, until that connection ends: it ends with 7. It ends with 1 when nothing
+of that came before `outlastMs` passed. -/
+def watchlessDaemon (socketPath readyPath mode : String) : IO UInt32 := do
+  let lfd ← Os.Shell.unixListen socketPath
+  Os.Shell.setNonblock lfd
+  -- every connection, with what it sent so far
+  let conns ← IO.mkRef (#[] : Array (UInt32 × Linger.Session.Wire.Decoder))
+  try
+    IO.FS.writeFile readyPath "ready"
+    let fields :=
+      s!"pid\t1\ncmd\tfixture\nwire\t{Linger.Session.Wire.protocol}\ncols\t80\nrows\t24\n"
+    let send (fd : UInt32) (m : Linger.Session.Wire.Msg) : IO Unit := do
+      -- a client that left may close before the last write
+      try
+        Linger.Session.Shell.Client.sendMsg fd m
+      catch _ =>
+        pure ()
+    let drop (fd : UInt32) : IO Unit := do
+      Os.Shell.close fd
+      conns.modify (·.filter (·.1 != fd))
+    let gone : IO Unit := do
+      try
+        IO.FS.removeFile socketPath
+      catch _ =>
+        pure ()
+    let deadline := (← Os.Shell.monotonicMs) + outlastMs
+    -- how many attaches came, the table's own first and its mirror's next
+    let mut attaches := 0
+    -- the table's own connection, and its mirror's until that asked for a look
+    let mut own : Option UInt32 := none
+    let mut mirror : Option UInt32 := none
+    -- when the session ends, with `end`, once the mirror has no connection
+    let mut due : Option Nat := none
+    -- the mirror's connection, with `mute`, once the ending was told
+    let mut muted : Option UInt32 := none
+    while (← Os.Shell.monotonicMs) < deadline do
+      if let some ends := due then
+        if ends ≤ (← Os.Shell.monotonicMs) then
+          if let some fd := own then
+            send fd (.ended (.exited 6))
+          return 6
+      -- a connection or a message, waited for 20 ms at most, so that the session's end is seen
+      let now ← conns.get
+      let revs ←
+        Os.Shell.poll (#[lfd] ++ now.map (·.1))
+            (#[Os.Shell.POLLIN] ++ now.map fun _ => Os.Shell.POLLIN) 20
+      if revs[0]! &&& Os.Shell.POLLIN != 0 then
+        let accepted ← Os.Shell.accept lfd
+        if accepted ≥ 0 then
+          conns.modify (·.push (accepted.toUInt64.toUInt32, {}))
+      for (fd, dec) in now, rev in revs.extract 1 revs.size do
+        if rev &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
+          continue
+        -- a connection this round closed already
+        unless (← conns.get).any (·.1 == fd) do
+          continue
+        -- a client that left closes the connection or resets it
+        let received ←
+          try
+            Os.Shell.read fd 65536
+          catch _ =>
+            pure none
+        let some bytes := received |
+          do
+            if own == some fd then
+              let gaveUp := attaches == Linger.Session.Attach.futileCap + 2
+              return if mode == "lose" && gaveUp then 5 else 2
+            if muted == some fd then
+              return 7
+            drop fd
+            continue
+        let (next, msgs) := dec.feed bytes.toList
+        conns.modify (·.map fun c => if c.1 == fd then (fd, next) else c)
+        for m in msgs do
+          match m with
+          | .info =>
+            send fd (.infoReply fields.toUTF8.toList)
+            send fd .done
+            if mirror == some fd then
+              -- the mirror's first look is answered
+              mirror := none
+              if mode == "mute" then
+                gone
+                muted := some fd
+                if let some first := own then
+                  send first (.ended (.exited 6))
+                  drop first
+                  own := none
+              else
+                if mode == "end" then
+                  gone
+                  due := some ((← Os.Shell.monotonicMs) + watchlessMs)
+                drop fd
+          | .attach _ _ _ =>
+            attaches := attaches + 1
+            if attaches == 1 then
+              own := some fd
+              send fd (.output "\x1b[H\x1b[2Jwatchless-own".toUTF8.toList)
+              send fd (.saving false false)
+            else if attaches == 2 then
+              mirror := some fd
+              send fd
+                  (.output
+                    (Terminal.Render.syncBegin ++ "watchless-ready".toUTF8.toList ++
+                      Terminal.Render.syncEnd))
+              send fd (.saving false false)
+            else
+              drop fd
+          | _ =>
+            pure ()
+    return 1
+  finally
+    for (fd, _) in ← conns.get do
+      Os.Shell.close fd
+    Os.Shell.close lfd
+
+/-- What a table of a session showed beside the fixture daemon `watchlessDaemon`
+(`watchlessRun`). -/
+private structure WatchlessRun where
+  /-- Whether the fixture listened at the session's socket and the pane showed the look the table's
+  mirror took. -/
+  opened : Bool
+  /-- serve-table's exit status; none when it outlived the hang guard. -/
+  code : Option UInt32
+  /-- What serve-table wrote on its standard error. -/
+  err : String
+  /-- How the fixture daemon ended; none when serve-table outlived the hang guard. -/
+  served : Option UInt32
+
+private instance : ToString WatchlessRun where
+  toString r := s!"opened {r.opened}, exit {r.code}, fixture {r.served}, {r.err}"
+
+/-- Run a table of the session `name`, whose daemon is the fixture `watchlessDaemon` in `mode`: what
+the table showed, and how the fixture ended. A session the table began under the name is killed
+after. -/
+private def watchlessRun (panes : IO.Ref (List Peer)) (e : Env) (name mode : String) :
+    IO WatchlessRun := do
+  let socketPath := s!"{e.dir}/{name}.sock"
+  let readyPath := s!"{e.dir}/{name}.ready"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString
+          args := #["--watchless-daemon", socketPath, readyPath, mode]
+          stdout := .null, stderr := .null }
+  try
+    let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+    let p ← Pane.start panes e #[name]
+    try
+      let looked ← awaitShown p "watchless-ready"
+      let code ← awaitProcess p.child s!"serve-table of {name} to end"
+      let err ← errors p
+      -- a fixture whose table goes on goes on with it
+      let served ←
+        if code.isSome then
+          awaitProcess server s!"the fixture daemon of {name} to end"
+        else
+          pure none
+      return { opened := listening && looked, code, err := err.trimAscii.copy, served }
+    finally
+      reapOrKill p.child 1000
+  finally
+    reapOrKill server 0
+    discard <| e.cli #["kill", name]
+    for path in [socketPath, readyPath] do
+      try
+        IO.FS.removeFile path
+      catch _ =>
+        pure ()
+
+/-- A table is its client and its mirror, and goes on while both do. A mirror that gives its
+session up while the table's own connection goes on, as one does once `Attach.futileCap` of its
+connections in a row ended before the session's repaint, ends the table, which says that the
+connection is lost, as an attach that loses its session does, and serve-table exits 1: never a
+table that goes on showing a screen that nothing watches. A session that ends while the table's
+mirror has no connection, so that the mirror gives it up before the table's own connection hears of
+the ending, ends the table as the session ended, exit 6, saying how, never as a loss. And a session
+whose ending the table's own connection alone was told, a worker that says nothing more holding its
+mirror's, as one that a signal stopped right at the ending does, ends the table so too, once the
+hang bound passed, and the mirror leaves that connection then. The daemon is a fixture, which tells
+how many attaches came and that the mirror left the connection it held. -/
+private def watchlessChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let lost ← watchlessRun panes e "watchless-lose" "lose"
+  expect
+      (lost.opened && lost.code == some 1 && has lost.err "connection lost for 'watchless-lose'" &&
+        lost.served == some 5)
+      s!"a table whose mirror gives its session up while the table's own connection goes on ends: exit 1, saying that the connection is lost, as an attach that loses its session does ({lost})"
+  let ended ← watchlessRun panes e "watchless-end" "end"
+  expect
+      (ended.opened && ended.code == some 6 &&
+        has ended.err "session 'watchless-end' ended (status 6)" &&
+        !has ended.err "lost" &&
+        ended.served == some 6)
+      s!"a table whose session ends while its mirror has no connection ends as the session did: exit 6, saying how it ended, never that the connection is lost ({ended})"
+  let held ← watchlessRun panes e "watchless-mute" "mute"
+  expect
+      (held.opened && held.code == some 6 &&
+        has held.err "session 'watchless-mute' ended (status 6)" &&
+        !has held.err "lost" &&
+        held.served == some 7)
+      s!"a table whose session ended, which its own connection alone was told while a worker that says nothing more holds its mirror's, ends as the session did once the hang bound passed, and its mirror leaves: exit 6, saying how it ended ({held})"
+
 /-- A read-only table refuses `ui/input` and `ui/resize` with -32001 by their ids, and the session
 receives nothing: its program reads the next line typed elsewhere, and keeps its size. -/
 private def readOnlyChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
@@ -1364,6 +1629,8 @@ def run : IO UInt32 :=
       heldChecks panes e
       deafChecks e
       detachChecks panes e
+      killedChecks panes e
+      watchlessChecks panes e
       everySessionChecks panes e
       remoteChecks panes e
       serveChecks e

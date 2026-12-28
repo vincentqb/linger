@@ -9,6 +9,7 @@ import Terminal.CoreCode.Mediation
 public import Std.Sync.Mutex
 import Linger.App.CoreCode.Screener
 import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Here
 import Os.CoreCode.Write
 
@@ -52,10 +53,13 @@ leave the top kept for a history's log. Output is the event: after a read that b
 watcher asks the daemon for its `info` on the same connection, whose answer comes after that output,
 and once it comes, outside a repaint, hands the step the screen the mirror renders there and the
 lines that left since (`Event.watched`). The writer sends each watch's update in its turn when
-nothing else waits (`Event.flush`). A watch ends with its session, its connection or its
-subscription: a descriptor each of its waits on its daemon polls wakes it when the step closes it,
-and when standard input ends, so that it ends whatever its daemon does (`leaving`), and so do an
-attach and a table.
+nothing else waits (`Event.flush`). The watcher is the person of a client of its session, which runs
+the loop an attach runs (`Client.run`, `followOn`), so that a screen's watch goes on whatever
+becomes of its session's worker: its client connects again, and the mirror, the same terminal, takes
+the new worker's repaint. A history's watch ends with that worker, whose successor's repaint does
+not say how many rows entered the history. A watch ends with its session or its subscription: a
+descriptor each of its waits on its daemon polls wakes it when the step closes it, and when standard
+input ends, so that it ends whatever its daemon does (`leaving`), and so do an attach and a table.
 
 An attach, `session/attach`, is a client of its session as the command line's is, on a thread of its
 own, through `Api.perform`, as `attach` does, writable unless asked to be read-only, a saved session
@@ -93,9 +97,12 @@ the table does, and again where the session's size changed, each the grid the mi
 anew only in the rows the mirror holds otherwise than at the last look, from the rows that look kept
 (`Table.look`), which is the grid `Table.render` draws whole (`Table.look_exact`), with what passed
 since the last look, the history's edit and the clipboard writes the mirror's mediator heard
-(`lookAt`), and whose frames the writer sends when it is free. A table ends with the connection it
-began on, as its mirror does (`tableOn`). A remote session's table is its host's `session/table`,
-whose looks the bridge hands on (`Remote.tableBridge`).
+(`lookAt`), and whose frames the writer sends when it is free. A table goes on whatever becomes of
+its session's worker, as its mirror does, each over connections of its own, and while both go on: a
+mirror that gave its session up ends the table as an attach that lost its session ends, and one a
+stopped worker tells nothing holds a table's ending for the hang bound at most (`tableOn`). A remote
+session's table is its host's `session/table`, whose looks the bridge hands on
+(`Remote.tableBridge`).
 
 `serve-table` is serve-table 2's peer (`table`): it runs a connection's machine of its own, as
 `serve` does, and speaks to the pane on standard input and output through the peer's state machine
@@ -253,9 +260,6 @@ private structure Shared where
   drained : Bool := false
   /-- Whether `Client.replySilenceMs` passed since input ended with controls awaiting answers. -/
   silent : Bool := false
-  /-- The connections the watches attach over, by the watch's id, while its follow holds it
-  (`holds`): the descriptor, and whether an `info` request on it waits for its answer. -/
-  watchers : List (Id × UInt32 × Bool) := []
   /-- How many watches, attaches and tables are followed, each counted from the step that opened
   it (`Machine.hear`) to the end of its follow, which tells the step how it ended (`unfollow`). -/
   following : Nat := 0
@@ -321,24 +325,6 @@ private def reroom (wake : Std.Condvar) (change : Room → Room) : Std.AtomicT S
   modify fun s => { s with room := change s.room }
   wake.notifyAll
 
-/-- Ask the daemon of the watch under `key` for its `info`, on the watch's connection, unless a
-request waits there for its answer already: the answer wakes the watcher, after the output that came
-before it. -/
-private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
-  match (← get).watchers.lookup key with
-  | some (fd, false) =>
-    modify fun s =>
-        { s with
-          watchers :=
-            s.watchers.map fun (entry : Id × UInt32 × Bool) =>
-              if entry.1 = key then (key, fd, true) else entry }
-    try
-      Linger.Session.Shell.Client.sendMsg fd .info
-    catch _ =>
-      pure ()
-  | _ =>
-    pure ()
-
 /-- Wake the follow that holds the watch under `key`, and its table's mirror, to let their
 connections go (`leaving`). -/
 private def wakeWatch (key : Id) : Std.AtomicT Shared IO Unit := do
@@ -352,9 +338,8 @@ private def wakeWatch (key : Id) : Std.AtomicT Shared IO Unit := do
 step closed, and give back what it performs, each with the client it performs it as. A control the
 step hands the session of an attach or a table waits for whoever says it there (`Room.controls`),
 which it wakes. Each watch, attach or table the step opened is followed under the next number, and
-one it closed is followed no more, nor is the connection its follow registered its own
-(`Shared.followed`), so that nothing a follow that is ending hands the step reaches a later watch,
-attach or table with the same id (`holds`). -/
+one it closed is followed no more (`Shared.followed`), so that nothing a follow that is ending hands
+the step reaches a later watch, attach or table with the same id (`holds`). -/
 private def stepShared (wake : Std.Condvar) (ev : Event) :
     Std.AtomicT Shared IO (List (Asker × Api.Request × List UInt8 × String)) := do
   let shared ← get
@@ -374,10 +359,7 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
   for (key, _) in shared.state.watches do
     if (Linger.App.Serve.impl.watching state key).isNone then
       wakeWatch key
-      modify fun s =>
-          { s with
-            followed := s.followed.filter (·.1 != key)
-            watchers := s.watchers.filter fun (entry : Id × UInt32 × Bool) => entry.1 != key }
+      modify fun s => { s with followed := s.followed.filter (·.1 != key) }
   for (key, _) in state.watches do
     if (Linger.App.Serve.impl.watching shared.state key).isNone then
       modify fun s =>
@@ -539,12 +521,6 @@ private def leaving {α : Type} (conn : Std.Mutex Shared) (id : Id) (number : Na
             leaves := s.leaves.filter fun (entry : Nat × Waker) => entry.2.woken != waker.woken })
     waker.close
 
-/-- Wait until the connection `fd` brings something, or the watch it serves closed, which `woken`
-tells (`leaving`): whether the connection does, which is read first when both do. -/
-private def heardFrom (fd woken : UInt32) : IO Bool := do
-  let revents ← poll #[fd, woken] #[POLLIN, POLLIN] (-1)
-  return (revents[0]?.getD 0) != 0
-
 /-- Hand the step a watch's look, the screen the mirror renders and the lines that left it, while
 the follow numbered `number` holds the watch (`holds`). -/
 private def look (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
@@ -566,165 +542,179 @@ private inductive Mirror where
   /-- A table. -/
   | table
 
-/-- Follow the session of `watched` over the connection `fd`, whose `info` answer gave `fields`:
-attach as the watch does (`Watched.mode`) with no size of its own, as a client that takes the
-session's does, so that its daemon restarts it whenever the session's terminal changes size
-(`Effect.restart`), mirror each repaint and the output that follows it as `kind` keeps them, laid
-out at the size the daemon says the repaint shows (`Wire.Msg.sized`), and, after a read that brought
-output, ask for `info` and take a look once its answer comes, which `onLook` hands the step: the
-mirror, the lines that left it since the last look, for a history, the clipboard writes its program
-asked for since, for a table, and whether the session ended, so that the look is the last, at the
-screen the output before the ending left. Once the daemon tells it that it missed output
-(`Wire.Msg.missed`), having fallen behind or seen the terminal change size, it takes the repaint
-that follows as it takes the first, and a history's watch then keeps the rows the daemon said
-entered the history meanwhile (`Screener.resumed`). What the watch found once it is over, and `done`
-once it closed for that follow, which `woken` tells (`leaving`): the connection is the watch's while
-the follow numbered `number` holds the watch (`holds`), it is registered only then, and one that
-holds it no more leaves it closed. -/
+/-- What a follow keeps of its session's terminal between the calls of its client's loop
+(`followOn`). -/
+private structure Following where
+  /-- The mirror of the session's terminal. -/
+  mirror : Terminal.Vt.Vt
+  /-- Where a table's mediator stands in what the session's program writes. -/
+  scan : Terminal.Mediation.Scan := .ground
+  /-- The clipboard writes a table's mediator told since the last look. -/
+  told : List (Option Terminal.Mediation.Clip) := []
+  /-- The lines that left a history's mirror since the last look. -/
+  left : Log Line := {}
+  /-- Whether a repaint is under way: from the start of each connection, and from each size or loss
+  its daemon tells, to the repaint's closing `Render.syncEnd`. -/
+  painting : Bool := true
+  /-- How many bytes of `Render.syncEnd` the repaint under way matched last (`splitRepaint`). -/
+  matched : Nat := 0
+  /-- A restart's mirror before its repaint, and the counts its daemon told (`Wire.Msg.missed`),
+  until that repaint ends. -/
+  restart : Option (Terminal.Vt.Vt × Nat × Nat) := none
+  /-- A restart's repaint so far. -/
+  repaint : Array UInt8 := #[]
+  /-- Whether output came since the follow last asked its session for a look. -/
+  dirty : Bool := false
+  /-- Whether the follow asked for a look that its session has yet to answer. -/
+  asking : Bool := false
+
+/-- A follow once its client told it that its session said `message`. Output goes to the mirror as
+`kind` keeps it: a repaint up to its closing `Render.syncEnd`, then what follows it, laid out at the
+size the daemon says the repaint shows (`Wire.Msg.sized`). Once the daemon tells the follow that it
+missed output (`Wire.Msg.missed`), having fallen behind or seen the terminal change size, the
+repaint that follows is taken as a connection's first is, and a history's follow then keeps the rows
+the daemon said entered the history meanwhile (`Screener.resumed`). Output takes each part of `f`
+out of it first, so that the mirror is fed in place. -/
+private def Following.hear (kind : Mirror) (f : Following) : Linger.Session.Wire.Msg → Following
+  | .output payload =>
+    let { mirror, scan, told, left, painting, matched, restart, repaint, dirty, asking } := f
+    let (paint, live, matched) :=
+      if painting then splitRepaint matched payload else ([], payload, matched)
+    -- whether the repaint ends in this output
+    let whole := painting && matched == Terminal.Render.syncEnd.length
+    let painting := painting && !whole
+    -- a history's watch keeps, once a restart's repaint ends, the rows its daemon said entered the
+    -- history while the watch fell behind (`Screener.resumed`), before the output after it
+    let (left, restart, repaint) :=
+      match restart with
+      | some (before, entered, kept) =>
+        let repaint := repaint ++ paint.toArray
+        if painting then (left, some (before, entered, kept), repaint)
+        else
+          (if kind matches .history then
+              Linger.App.Serve.screen.resumed before repaint.toList entered kept left
+            else left,
+            none, #[])
+      | none => (left, none, repaint)
+    let dirty := dirty || whole || !live.isEmpty
+    match kind with
+    | .screen =>
+      { mirror := mirror.observe (paint ++ live), scan, told, left, painting, matched, restart,
+        repaint, dirty, asking }
+    | .history =>
+      let (mirror, left) := feedLeaving (mirror.observe paint) live left
+      { mirror, scan, told, left, painting, matched, restart, repaint, dirty, asking }
+    | .table =>
+      let heard := Terminal.Mediation.feed (mirror.feed paint) scan live
+      { mirror := heard.vt, scan := heard.scan, told := told ++ heard.clips, left, painting,
+        matched, restart, repaint, dirty, asking }
+  -- the daemon dropped the output this watch fell behind on, or that followed its terminal's
+  -- change of size, and repaints its session's terminal as it stands, outside any string its
+  -- program writes: the watch looks again once that repaint ends
+  | .missed entered kept =>
+    { f with
+      painting := true, matched := 0, scan := .ground, restart := some (f.mirror, entered, kept),
+      repaint := #[] }
+  -- the repaint that follows shows the session's terminal at this size: the mirror takes it
+  -- first, and so does a restart's mirror before its repaint, which takes that repaint
+  | .sized width height =>
+    { f with
+      mirror := f.mirror.resize width.toNat height.toNat
+      restart :=
+        f.restart.map fun (before, entered, kept) =>
+          (before.resize width.toNat height.toNat, entered, kept)
+      painting := true, matched := 0, scan := .ground }
+  | _ => f
+
+/-- Follow the session of `watched`, whose daemon admitted the watch with an `info` answer of
+`fields`, as the person of a client of that session (`Client.run`): the client attaches as the watch
+does (`Watched.mode`) over the connections `connect` gives, with no size of its own, as one that
+takes the session's does, so that its daemon restarts it whenever the session's terminal changes
+size (`Effect.restart`), and connects again each time its connection ends. The mirror is one
+terminal throughout, which takes what the client tells of the session (`Following.hear`): on each
+connection a repaint, after the CAN the client tells once the connection before ended inside a
+sequence. After a read that brought output, outside a repaint, the follow asks for `info`, unless
+an ask waits already, which the client asks again on a new connection, and once the answer comes,
+outside a repaint, takes a look, which `onLook` hands the step: the mirror, the lines that left it
+since the last look, for a history, the clipboard writes its program asked for since, for a table,
+and whether the session ended, so that the look is the last, at the screen the output before the
+ending left. The follow leaves once the watch closed for the follow numbered `number`, which
+`woken` tells (`leaving`), and one that holds the watch no more attaches to nothing (`holds`). What
+the watch found once it is over is what an attach finds of why its client ended
+(`Client.Policy.attachFound`), `done` once the watch closed, but that a watch its daemon detached,
+or told an exit status alone, finds `refused`, as it does when its daemon refuses it, which
+`Watched.refused` says. -/
 private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mirror)
     (onLook : Terminal.Vt.Vt → Log Line → List (Option Terminal.Mediation.Clip) → Bool → IO Unit)
-    (watched : Api.Watched) (woken fd : UInt32) (fields : List (String × String)) : IO Api.Found :=
-  do
+    (watched : Api.Watched) (woken : UInt32) (fields : List (String × String))
+    (connect : IO (Except Os.Connect.Failure UInt32)) : IO Api.Found := do
   let some cols := (fields.lookup "cols").bind String.toNat? | return .refused
   let some rows := (fields.lookup "rows").bind String.toNat? | return .refused
-  let held ←
-    conn.atomically do
-        let held ← holds id number
-        if held then
-          modify fun s => { s with watchers := s.watchers.filter (·.1 != id) ++ [(id, fd, false)] }
-        return held
-  unless held do
+  unless ← conn.atomically (holds id number) do
     return .done
-  Linger.Session.Shell.Client.sendMsg fd (.attach watched.mode 0 0)
-  let mut mirror := Terminal.Vt.Vt.init cols rows
-  let mut scan : Terminal.Mediation.Scan := .ground
-  let mut told : List (Option Terminal.Mediation.Clip) := []
-  let mut matched := 0
-  let mut painting := true
-  let mut dirty := false
-  let mut left : Log Line := {}
-  let mut ending : Option Api.Found := none
-  let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
-  -- a restart's mirror before its repaint and the counts its daemon told, and the repaint so far
-  let mut restart : Option (Terminal.Vt.Vt × Nat × Nat) := none
-  let mut repaint : Array UInt8 := #[]
-  repeat
-    unless ← heardFrom fd woken do
-      if ← conn.atomically (watchClosed id number) then
-        return .done
-      continue
-    let chunk ←
-      try
-        read fd 65536
-      catch _ =>
-        pure none
-    let some bytes := chunk |
-      do
-        -- the daemon closed the connection: once it has said how the session ended, the last
-        -- look is the screen the output before the ending left
-        if let some found := ending then
-          if !painting then
-            onLook mirror left told true
-          return found
-        return .refused
-    let (next, messages) := Linger.Session.wire.feed dec bytes.toList
-    dec := next
-    if Linger.Session.wire.failed dec then
-      return .refused
-    for message in messages do
-      match message with
-      | .output payload =>
-        let (paint, live) ←
-          if painting then
-            let (paint, live, m) := splitRepaint matched payload
-            matched := m
-            if m = Terminal.Render.syncEnd.length then
-              painting := false
-              dirty := true
-            pure (paint, live)
+  let following ← IO.mkRef ({ mirror := Terminal.Vt.Vt.init cols rows } : Following)
+  let look (over : Bool) : IO Unit := do
+    let f ← following.get
+    unless f.painting do
+      onLook f.mirror f.left f.told over
+      following.modify
+          ({ · with
+            left := {}, told := [] })
+  let person : Linger.Session.Shell.Client.Person :=
+    { connect := do
+        let connected ← connect
+        if connected.toOption.isSome then
+          -- a connection begins with a repaint, outside any string the session's program writes
+          following.modify
+              ({ · with
+                painting := true, matched := 0, scan := .ground, restart := none, repaint := #[] })
+        return connected
+      awaits := fun _ => do
+        let f ← following.get
+        return { fds := #[(woken, POLLIN)], ms := if f.dirty && !f.painting then some 0 else none }
+      did := fun _ say => do
+        if ← conn.atomically (watchClosed id number) then
+          say .left
+        else
+          -- the answer to an ask that waits comes after the output that came since
+          let asks ←
+            following.modifyGet fun f =>
+                if f.dirty && !f.painting then
+                  (!f.asking,
+                    { f with
+                      dirty := false, asking := true })
+                else (false, f)
+          if asks then
+            say .asked
+      tell := fun messages _ => do
+        for message in messages do
+          if message == .done then
+            following.modify ({ · with asking := false })
+            unless ← conn.atomically (watchClosed id number) do
+              look false
           else
-            pure ([], payload)
-        -- a history's watch keeps, once a restart's repaint ends, the rows its daemon said entered
-        -- the history while the watch fell behind (`Screener.resumed`), before the output after it
-        if let some (before, entered, kept) := restart then
-          repaint := repaint ++ paint.toArray
-          if !painting then
-            if kind matches .history then
-              left := Linger.App.Serve.screen.resumed before repaint.toList entered kept left
-            restart := none
-            repaint := #[]
-        match kind with
-        | .screen =>
-          mirror := mirror.observe (paint ++ live)
-        | .history =>
-          mirror := mirror.observe paint
-          let (fed, kept) := feedLeaving mirror live left
-          mirror := fed
-          left := kept
-        | .table =>
-          let heard := Terminal.Mediation.feed (mirror.feed paint) scan live
-          mirror := heard.vt
-          scan := heard.scan
-          told := told ++ heard.clips
-        if !live.isEmpty then
-          dirty := true
-      | .missed entered kept =>
-        -- the daemon dropped the output this watch fell behind on, or that followed its terminal's
-        -- change of size, and repaints its session's terminal as it stands, outside any string its
-        -- program writes: the watch looks again once that repaint ends
-        painting := true
-        matched := 0
-        scan := .ground
-        restart := some (mirror, entered, kept)
-        repaint := #[]
-      -- the repaint that follows shows the session's terminal at this size: the mirror takes it
-      -- first, and so does a restart's mirror before its repaint, which takes that repaint
-      | .sized width height =>
-        mirror := mirror.resize width.toNat height.toNat
-        restart :=
-          restart.map fun (before, entered, kept) =>
-            (before.resize width.toNat height.toNat, entered, kept)
-        painting := true
-        matched := 0
-        scan := .ground
-      | .done =>
-        let closed ←
-          conn.atomically do
-              modify fun s =>
-                  { s with
-                    watchers :=
-                      s.watchers.map fun (entry : Id × UInt32 × Bool) =>
-                        if entry.1 = id ∧ entry.2.1 = fd then (id, fd, false) else entry }
-              watchClosed id number
-        if closed then
-          return .done
-        if !painting then
-          onLook mirror left told false
-          left := {}
-          told := []
-      | .ended outcome =>
-        ending := some (.ended (.program outcome))
-      | .saved signal =>
-        ending := some (.ended (.saved signal))
-      | .err why =>
-        watched.refused (Linger.Session.Shell.Client.replyText "watch refused" why)
-        return .refused
-      | _ =>
-        pure ()
-    if ← conn.atomically (watchClosed id number) then
-      return .done
-    if dirty && !painting && ending.isNone then
-      conn.atomically do
-          if ← holds id number then
-            askWatcher id
-      dirty := false
-  return .refused
+            following.modify (·.hear kind message) }
+  let (why, _) ← Linger.Session.Shell.Client.run watched.mode 0 0 person
+  match why with
+  -- the daemon sends its last output before it tells the ending: the last look is at the screen
+  -- that output left
+  | .ended _ =>
+    look true
+  | .refused text =>
+    watched.refused (Linger.Session.Shell.Client.replyText "watch refused" text)
+  | _ =>
+    pure ()
+  return match why with
+    | .detached | .status _ => .refused
+    | _ => Linger.App.client.attachFound why
 
-/-- Follow the session `watched` leads to, as the follow numbered `number`, over one connection,
-which its daemon restarts whenever the session's terminal changes size, its mirror keeping its
-output as `kind` says, each look as `onLook` hands it the step (`followOn`); what the watch found
-once it is over, and `done` once it closed for that follow, though its daemon answers nothing
-(`leaving`). -/
+/-- Follow the session `watched` leads to, as the follow numbered `number`, its mirror keeping its
+output as `kind` says, each look as `onLook` hands it the step (`followOn`): over the connection its
+daemon admitted the watch on, and then, each time one ends, over another (`Watched.again`), so that
+the watch goes on whatever becomes of its session's worker. A history's watch ends with that worker,
+finding `refused`: a new worker's repaint does not say how many rows entered the history, so the
+watch could not report each once. What the watch found once it is over, and `done` once it closed
+for that follow, though its daemon answers nothing (`leaving`). -/
 private def follow (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mirror)
     (onLook : Terminal.Vt.Vt → Log Line → List (Option Terminal.Mediation.Clip) → Bool → IO Unit)
     (watched : Api.Watched) : IO Api.Found :=
@@ -732,18 +722,14 @@ private def follow (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mi
     let connected ← watched.connect woken
     let closed ← conn.atomically (watchClosed id number)
     let some (fd, fields) := connected | return if closed then .done else .refused
+    -- a connect that fails so is taken for the end of the session (`Client.queued`)
+    let again : IO (Except Os.Connect.Failure UInt32) :=
+      if kind matches .history then pure (.error .missing) else watched.again
     try
-      followOn conn id number kind onLook watched woken fd fields
+      Linger.Session.Shell.Client.beginningWith fd again
+          (followOn conn id number kind onLook watched woken fields)
     catch _ =>
       pure .refused
-    finally
-      conn.atomically
-          (modify fun s =>
-            { s with
-              watchers :=
-                s.watchers.filter fun (entry : Id × UInt32 × Bool) =>
-                  entry.1 != id || entry.2.1 != fd })
-      close fd
 
 /-- End the follow numbered `number` of the watch, the attach or the table `id`, which found `found`
 and said `said`: while the follow holds it (`holds`), tell the step how it ended
@@ -1117,6 +1103,19 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (
         discard <| stepShared wake (.parted id last)
   wake.notifyAll
 
+/-- Wait until one of `fds` can be read, as the end a waker's loop polls can once it woke
+(`Waker.wake`), for the hang bound at most (`Os.hangMs`): whether one could. -/
+private def wokenWithin (fds : Array UInt32) : IO Bool := do
+  let deadline := (← monotonicMs) + Os.hangMs
+  repeat
+    let now ← monotonicMs
+    if deadline ≤ now then
+      break
+    let revents ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (deadline - now))
+    if revents.any (· != 0) then
+      return true
+  return false
+
 /-- Attach to the session `name` as the client of the table `id`'s subscriber, as an attach does
 (`converseOn`), and, for a local session, which a watch reaches as `mirror` says, once its daemon
 let the table in, follow its screen as a watch does (`follow`), over a connection of its own, in the
@@ -1127,8 +1126,17 @@ refuses the table, whose client is told why. So no watch of the table's sees the
 table: a session that ends before its daemon let the table in was seen by none, so its daemon,
 unless another client saw the ending, keeps its checkpoint, which the table looks at again
 (`Api.cmdAttach`), and a detach, which closes every attached client, closes the table's connection
-with its watch's. The table is over with its first connection, `reaches`' first, as its mirror is
-with its own, so that no table stays open on a screen nothing brings up to date. Each look is the
+with its watch's. The table's client and its mirror each connect again when their connection ends,
+so that the table goes on whatever becomes of its session's worker, a look waiting for the repaint
+on the mirror's own connection. A table is its client and its mirror, and goes on while both do: a
+mirror that is over while the table goes on, having given its session up as a client does
+(`Attach.Ledger.ends`), and neither seen it end nor been refused, ends the table, refused, which
+says what an attach that lost its session says (`Api.endSays`), as a daemon's refusal of the mirror
+ends it, so that no table shows a screen that nothing watches. A mirror that had no connection when
+its session ended gives it up so too, a connect that finds nothing being its session's end to it,
+while the table's client is about to hear how the session ended: so the mirror first waits for the
+table's conversation to end or its watch to close, for the hang bound at most (`wokenWithin`), woken
+at once by either, after which it ends nothing. Each look is the
 grid the mirror renders, drawn anew only in the rows the mirror holds otherwise than at the last
 look, from the rows that look kept (`Table.look`), which is the grid `Table.render` draws whole
 (`Table.look_exact`), with what passed since the last look, the history's edit since that look's
@@ -1137,51 +1145,99 @@ terminal, the whole history at the first, and the clipboard writes the mirror's 
 rows it keeps are not marked as shared between threads, as a reference made before the thread starts
 would mark them. When the session ended, the mirror's last look comes first, at the screen the
 output before the ending left, and then the table parts, before it hears how the session ended, so
-the table's last frame is of that screen, whatever the disk that holds its final screen does. Only a
+the table's last frame is of that screen, whatever the disk that holds its final screen does. The
+table waits for that look until its mirror is over: one that has a connection hears the ending its
+daemon tells every client, and one that has none is over once its next connect, within
+`Client.askAgainMs`, finds nothing, so only a mirror whose connection a worker holds and tells
+nothing, as a worker that a signal stopped right at the ending does, would keep the table from
+parting; the table waits for the hang bound at most, and takes no look of its mirror after. Only a
 mirror that did not see the session end, as one that reached the session's daemon too late, parts
 with a look at the screen its program left, the name's final screen (`Watched.final`), with its
 whole history, when it ended by itself, a table not answered yet answered by it; a kill leaves none.
-A mirror for which no thread can start (`Os.Shell.dedicated`) looks at nothing, and the table throws
-the refusal, which its request finds. -/
+A mirror for which no thread can start (`Os.Shell.dedicated`), or no wake be made (`Waker.new`),
+looks at nothing, and the table throws the refusal, which its request finds. -/
 private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
     (said : IO.Ref (Log String)) (woken : UInt32) (name : String)
     (reaches : Linger.Session.Shell.Client.Reaches) (mode : Linger.Session.Mode)
     (types : Option Api.Types) (mirror : Option Api.Watched) : IO Linger.Session.Attach.End := do
-  let mirrored ← IO.mkRef (none : Option (Task (Except IO.Error Unit)))
+  -- the mirror's wakes, once it started: the one that tells it that the table's conversation is
+  -- over, which it closes, and the one it tells that it is over itself, which the table closes
+  let mirrored ← IO.mkRef (none : Option (Waker × Waker))
   -- whether the mirror saw its session end, its last look at the screen the ending left
   let seen ← IO.mkRef false
-  let refused (why : String) : IO Unit := do
+  -- whether the table's conversation is over, and whether the table takes no look of its mirror
+  -- any more, each set under the connection's lock
+  let conversed ← IO.mkRef false
+  let parted ← IO.mkRef false
+  let refuse (why : String) : Std.AtomicT Shared IO Unit := do
     said.modify (Linger.App.Serve.screen.push saidCap · why)
-    conn.atomically do
-        if ← holds id number then
-          discard <| stepShared wake (.unwatched id .refused (← said.get))
+    if ← holds id number then
+      discard <| stepShared wake (.unwatched id .refused (← said.get))
+  let refused (why : String) : IO Unit := do
+    conn.atomically (refuse why)
     wake.notifyAll
+  -- a mirror that is over, having neither seen its session end nor been refused, ends its table,
+  -- unless the table's conversation ends or its watch closes within the hang bound; a wait that
+  -- cannot be made counts as one that passed
+  let alone (over : Waker) : IO Unit := do
+    unless ← seen.get do
+      let ended ←
+        try
+          leaving conn id number fun closed => wokenWithin #[closed, over.woken]
+        catch _ =>
+          pure false
+      unless ended do
+        conn.atomically do
+            unless (← conversed.get) || (← watchClosed id number) do
+              refuse (Api.endSays name .lost)
+        wake.notifyAll
   let watch (watched : Api.Watched) : IO Unit := do
+    let over ← Waker.new
+    let done ←
+      try
+        Waker.new
+      catch err =>
+        over.close
+        throw err
     conn.atomically (modify fun s => { s with mirrors := s.mirrors + 1 })
     let looks : IO Unit := do
       let drawn ← IO.mkRef ([] : Table.Drawn)
       let last ← IO.mkRef (none : Option Terminal.Vt.Vt)
       try
-        discard <|
-            follow conn id number .table
-              (fun vt _ told over => do
-                let grid ←
-                  drawn.modifyGet fun kept =>
-                      let (next, grid) := Table.look kept vt
-                      (grid, next)
-                let prev ← last.swap (some vt)
-                tableLook conn wake id number (lookAt grid prev vt told)
-                if over then
-                  seen.set true)
-              { watched with
-                mode, refused }
+        try
+          discard <|
+              follow conn id number .table
+                (fun vt _ told ending => do
+                  let grid ←
+                    drawn.modifyGet fun kept =>
+                        let (next, grid) := Table.look kept vt
+                        (grid, next)
+                  let prev ← last.swap (some vt)
+                  -- a table that parted takes no look of its mirror, which then has not seen the
+                  -- session end
+                  conn.atomically do
+                      unless ← parted.get do
+                        if ← holds id number then
+                          discard <| stepShared wake (.tabled id (lookAt grid prev vt told))
+                        if ending then
+                          seen.set true
+                  wake.notifyAll)
+                { watched with
+                  mode, refused }
+        catch _ =>
+          pure ()
+        alone over
       finally
+        done.wake
+        over.close
         conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
         wake.notifyAll
     match ← (Os.Shell.dedicated "serve's mirror" looks).toBaseIO with
-    | .ok task =>
-      mirrored.set (some task)
+    | .ok _ =>
+      mirrored.set (some (over, done))
     | .error err =>
+      over.close
+      done.close
       conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
       wake.notifyAll
       throw err
@@ -1190,27 +1246,33 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
     if let some watched := mirror then
       if (← mirrored.get).isNone then
         watch watched
-  let connected ← IO.mkRef false
-  let connect : IO (Except Os.Connect.Failure UInt32) := do
-    if ← connected.swap true then
-      return .error .missing
-    reaches.view
-  let why ← converseOn conn wake id number woken name connect mode types told
-  -- the daemon sends its last output to every client before it closes their connections: the
-  -- mirror's last look is the screen the program left, which only a mirror that did not see the
-  -- session end lacks
-  if why matches .ended _ | .status _ then
-    if let some watched := mirror then
-      if let some task← mirrored.get then
-        discard <| IO.wait task
-      let final ←
-        if ← seen.get then
-          pure none
-        else
-          watched.final
-      tablePart conn wake id number
-          (final.map fun vt => lookAt (Linger.App.Serve.screen.grid vt) none vt [])
-  return why
+  try
+    let why ←
+      try
+        converseOn conn wake id number woken name reaches.view mode types told
+      finally
+        conn.atomically (conversed.set true)
+        if let some (over, _)← mirrored.get then
+          over.wake
+    -- the daemon sends its last output to every client before it closes their connections: the
+    -- mirror's last look is the screen the program left, which only a mirror that did not see the
+    -- session end lacks
+    if why matches .ended _ | .status _ then
+      if let some watched := mirror then
+        if let some (_, done)← mirrored.get then
+          discard <| wokenWithin #[done.woken]
+        conn.atomically (parted.set true)
+        let final ←
+          if ← seen.get then
+            pure none
+          else
+            watched.final
+        tablePart conn wake id number
+            (final.map fun vt => lookAt (Linger.App.Serve.screen.grid vt) none vt [])
+    return why
+  finally
+    if let some (_, done)← mirrored.get then
+      done.close
 
 /-- Show a saved session's screen to the table `id`'s subscriber as the table's parting, with the
 look at it, the grid it renders (`Table.render`) and its whole history (`lookAt`), as an attach

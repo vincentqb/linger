@@ -161,7 +161,8 @@ worker that ends, by an error, a crash or a signal that nothing can hear, costs 
 connections and nothing else: the holder starts another, which goes on from the last round the first
 one finished, with everything the program wrote and was typed, each once and in order, and with the
 session saved again at once. A command that had yet to hear from the first one asks the next, and an
-attached client attaches to the next by itself and shows the session again, ending, its connection
+attached client attaches to the next by itself and shows the session again, as `serve`'s watch of a
+screen and its table do, ending, its connection
 lost, only once three workers in a row ended before they had shown it whole. No worker dumps a core,
 which would hold the next one up. Once two in a row
 failed, ending within ten seconds of their start or before they served, the next one starts after a
@@ -367,7 +368,11 @@ the watch past its cap, reports the lines that left meanwhile that the daemon's 
 and counts the others in `dropped`, never a line twice. A watch follows its session's terminal at
 its size: when that size changes, the daemon repaints the terminal to it at the new size, after the
 output it was sent, and a history's watch reports the rows the change pushed into the history,
-which it was never sent as output. Each update names its subscription, the id of the request that
+which it was never sent as output. A screen's watch goes on when its session's worker ends, as an
+attach does: its updates then bring the client's copy to the screen the next worker serves. A
+history's watch ends with that worker, its last update carrying `closed` with the answer `notDone`,
+since the next worker's repaint does not say how many rows entered the history meanwhile. Each
+update names its subscription, the id of the request that
 opened it, and the last, when the session ends, carries `closed`, the result of the watch's
 request: the answer its ending gives, how the session ended as `ending`, and what the request said
 as `said`; a watch whose session ends before its first look answers its request with that result.
@@ -466,7 +471,10 @@ runs of cells drawn in one pen, each `[PEN,[CELL,...]]`, a pen `[FG,BG,ATTRS]`, 
 dim 2, italic 4, underline 8, reverse 16, strike 32 and blink 64, and a cell `[WIDTH,SCALAR,...]`,
 1 wide, or 2 on a wide character's left half and 0, with no scalar, on its right half, its scalars
 the code points of the character it draws and of its marks, as `capture` prints them. The frames
-take a new size once the session's next output confirms it, as `session/screen`'s rows do. A
+take a new size once the session's next output confirms it, as `session/screen`'s rows do. A table
+goes on when its session's worker ends, as an attach does, and so do its looks at the session's
+screen: once those lost the session, the table ends as an attach that lost it does, `refused`,
+saying `connection lost for 'NAME'`, so that no table stays open on a screen nothing looks at. A
 `name@host` table whose host sends a frame serve-table 2 does not admit, as a host whose `serve`
 speaks serve-table 1 does, ends, saying `the host sent a frame serve-table 2 does not admit`.
 `session/input`, `session/keys`, `session/resize` and `session/detach` work on a table as on an
