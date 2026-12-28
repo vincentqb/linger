@@ -876,8 +876,9 @@ of what this one had open: each waits for as long as a program runs that keeps a
 sentinel of the moment past its exec (`withSentinel`, `Os.Shell.spawnKeeping`), as a child keeps
 every descriptor of its parent's until its own, and returns once the check has ended it
 (`whileHeld`). `lockFree` tells a lock this process holds from one it let go and makes no file
-where none is; all of it runs while no other check starts a process, which would keep the copy as
-well. -/
+where none is, and one attempt at a name (`nameTry`) keeps of its two locks the one that is free
+only until it is let go; all of it runs while no other check starts a process, which would keep the
+copy as well. -/
 def settleWaits : IO Unit := do
   let waits (what : String) (act : IO Unit) : IO Unit := do
     let keeper ← IO.mkRef (none : Option UInt32)
@@ -920,6 +921,22 @@ def settleWaits : IO Unit := do
       waits "the release of a name's locks" do
           if named then
             discard release
+      -- of a name's two locks a process holds the second: an attempt keeps the first until let go
+      let first := s!"{dir}/other.lock"
+      let (attempt, letGo) ← nameTry dir.toString "other"
+      IO.FS.createDirAll (dir / ".locks")
+      let second ← holdLock 0o600 s!"{dir}/.locks/other.lock"
+      let both ← attempt
+      let partly := !(← lockFree first)
+      let heldBoth ← letGo
+      let freed ← lockFree first
+      if second ≥ 0 then
+        closeEverywhere second.toUInt64.toUInt32
+      let whole ← attempt
+      let wholly ← letGo
+      expect (second ≥ 0 && !both && partly && !heldBoth && freed && whole && wholly)
+          "one attempt at a name takes of its two locks the one that is free, says that it holds \
+            not both, and lets it go, and takes both once both are free"
 
 def run : IO UInt32 := do
   -- No `Env`, following `Verify/Coverage.lean`: this is not a pty suite, so it has no

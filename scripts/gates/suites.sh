@@ -101,9 +101,12 @@ env_want="$(printf '%s\n' \
 # system runs, and linger, which looks once, finds it so, as three checks did on 2026-12-28, each
 # once. `Verify.Harness.settle` waits for those processes, and no check sees one that leaves it
 # out, so a suite takes a lock through `Verify.Harness.holdLock`, which `closeEverywhere` lets go,
-# asks whether one is held with `lockFree`, which takes none, and writes a program through
-# `writeProgram`. Each other line of the suites and the verifier that takes a lock or changes a
-# mode is read here:
+# and writes a program through `writeProgram`. It asks whether a lock is held with `lockFree`,
+# which waits for no process: its probe takes the lock, shared, and unlocks it before its
+# descriptor closes, and an unlock lets a lock go in every process that holds a copy of the
+# descriptor, where the close alone would leave it in one forked meanwhile until its exec; the
+# last tie below reads that unlock, which only a race would show gone. Each other line of the
+# suites and the verifier that takes a lock or changes a mode is read here:
 #   the harness's own: the sentinels' locks, the wrappers and the modes of its directories;
 #   Table's and Delivery's lock files, taken for the number of their descriptor, at which linger
 #   never looks;
@@ -148,7 +151,9 @@ held_want="$(printf '%s\n' \
   'Verify/Hygiene.lean: let _ ← git repo #["update-index", "--chmod=-x", "--", "script.sh"]')"
 [ "$held_got" = "$held_want" ] || {
   printf '  lines that take a lock or change a mode:\n%s\n' "$(printf '%s\n' "$held_got" | sed 's/^/    /')" >&2
-  fail "a suite takes a lock or makes a program otherwise than through Verify.Harness.holdLock and closeEverywhere, lockFree or writeProgram, which wait until what a check closed is closed in every process it forked"; }
+  fail "a suite takes a lock or makes a program otherwise than through Verify.Harness.holdLock and closeEverywhere or writeProgram, which wait until what a check closed is closed in every process it forked, or lockFree, which leaves no lock in one"; }
+flat_has "$os_shell_code" 'let shared ← handle[.]tryLock [(]exclusive := false[)] if shared then handle[.]unlock return !shared' \
+  || fail "Os.Shell.lockHeld no longer unlocks the shared lock it took before its descriptor closes: a process forked meanwhile would keep the lock until its exec, for linger to find (Verify.Harness.lockFree)"
 # Every verification executable runs on the allowlist (`Verify.Harness.onAllowlist`), as every
 # program it starts then does: the suites (`Verify/Main.lean`), the checks of linger's world claims
 # (`Verify/Checks.lean`) and the shim's smoke tests (`Linger/Os/Suites/Shim.lean`). Two kinds of

@@ -337,11 +337,12 @@ size: Lean erases proofs regardless of file placement.
   `Env.at`), which refuse one that would keep its sockets or its state outside the suites' scratch
   or in a directory that holds the developer's sessions. A check takes a lock with
   `Verify.Harness.holdLock`, lets it go, as any descriptor whose being open linger can observe, a
-  listener's among them, with `closeEverywhere`, asks whether one is held with `lockFree` and
-  writes a program it or linger runs with `writeProgram`, so that linger looks only once what the
-  check closed is closed in every process the suite forked meanwhile (`settle`), each of which
-  holds a copy of the suite's descriptors until its exec; `scripts/gates.sh` reads every other
-  line there that takes a lock or changes a mode.
+  listener's among them, with `closeEverywhere` and writes a program it or linger runs with
+  `writeProgram`, so that linger looks only once what the check closed is closed in every process
+  the suite forked meanwhile (`settle`), each of which holds a copy of the suite's descriptors
+  until its exec, and asks whether a lock is held with `lockFree`, whose probe unlocks what it
+  took, so that no such process keeps it; `scripts/gates.sh` reads every other line there that
+  takes a lock or changes a mode.
 - No `partial def`, fuel parameter or `set_option` in any Lean file (`scripts/gates.sh`):
   options come from `lakefile.lean`. Proofs add no axioms: `scripts/gates.sh` rejects an axiom
   and native evaluation (`native_decide`, `decide +native`, `bv_decide`) outside the unit tests'

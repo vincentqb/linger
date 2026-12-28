@@ -330,13 +330,15 @@ def closeEverywhere (fd : UInt32) : IO Unit := do
 /-- Take the lock of the file at `path`, made with the mode `mode` if missing, for a check to hold
 as a process of linger's or an offline reader holds it (`Os.Shell.flock`): the descriptor that
 holds it, which the check lets go with `closeEverywhere`, never with `close` alone, or `-1` when a
-process holds it. A check that only asks whether one is held takes none (`lockFree`). -/
+process holds it. A check that only asks whether one is held keeps none (`lockFree`). -/
 def holdLock (mode : UInt32) (path : String) : IO Int64 := flock mode path
 
 /-- Whether no process holds the lock of the file at `path` (`Os.Shell.lockHeld`): a shared attempt
-this process gives up at once, of which a process forked meanwhile keeps nothing, and which makes
-no file, where taking the lock and letting it go would leave it held in such a process until its
-exec, for linger to find. A path that names nothing is free. -/
+that waits for nothing and makes no file, whose lock, once taken, this process unlocks before its
+descriptor closes, which lets it go in a process forked meanwhile as well, where the close alone
+would leave it held there until that process's exec, for linger to find. Between the attempt and
+the unlock, two system calls of one thread, the lock is held, shared; a path that names nothing is
+free. -/
 def lockFree (path : String) : IO Bool := return !(← lockHeld path)
 
 /-- Write `text` to the file at `path`, a program a check or linger then runs, give it the mode
@@ -603,33 +605,43 @@ def whileStopped {α : Type} (held : Pin) (ms : Nat) (action : IO α) : IO (Hold
       await s!"process {held.pid} to run again" (return !(← stopped held.pid)))
     ms action
 
-/-- A hold, for `whileHeld`, of both locks of the session with ID `id` in the state directory
-`dir`, its socket's and its checkpoint's, as an offline reader holds them while it reads the
-session's files (`Paths.withSessionLock`): the first action takes them once they are free, as the
-daemon of a session listed as ended frees them once its last write is over, and says whether it took
-both, and the second lets go of what the first took, as such a reader does once it has read, and
-says whether it held both. What either lets go, the first after an attempt that took one lock of
-the two, it lets go everywhere (`settle`), so that neither its next attempt nor linger finds held a
-lock this process took and let go. -/
-def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
+/-- One attempt at both locks of the session with ID `id` in the state directory `dir`, its
+socket's and its checkpoint's, as an offline reader takes them to read the session's files
+(`Paths.withSessionLock`): the first action tries each once and waits for neither, keeps what it
+took and says whether it took both, and the second lets go of what the first took, everywhere
+(`settle`), and says whether it held both. A caller lets go of an attempt that did not take both
+before its next, so that neither that one nor linger finds held a lock this process took and let
+go. -/
+def nameTry (dir id : String) : IO (IO Bool × IO Bool) := do
   let held ← IO.mkRef ([] : List Int64)
   let release : IO Bool := do
-    let fds ← held.get
-    held.set []
+    let fds ← held.modifyGet fun fds => (fds, [])
     for fd in fds.reverse do
       if fd ≥ 0 then
         close fd.toUInt64.toUInt32
     if fds.any (· ≥ 0) then
       settle
     return !fds.isEmpty && fds.all (· ≥ 0)
-  let hold : IO Bool := do
+  let attempt : IO Bool := do
     IO.FS.createDirAll s!"{dir}/.locks"
+    held.set (← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (holdLock 0o600))
+    return (← held.get).all (· ≥ 0)
+  return (attempt, release)
+
+/-- A hold, for `whileHeld`, of both locks of the session with ID `id` in the state directory
+`dir`, as an offline reader holds them while it reads the session's files (`nameTry`): the first
+action takes them once they are free, as the daemon of a session listed as ended frees them once
+its last write is over, letting go after each attempt that took one lock of the two, and says
+whether it took both, and the second lets go of what the first took, as such a reader does once it
+has read, and says whether it held both. -/
+def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
+  let (attempt, release) ← nameTry dir id
+  let hold : IO Bool :=
     await s!"the locks of {id} to be free" do
-        held.set (← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (holdLock 0o600))
-        if (← held.get).all (· ≥ 0) then
-          return true
-        discard release
-        return false
+      if ← attempt then
+        return true
+      discard release
+      return false
   return (hold, release)
 
 /-- Whether a look at `p` that ended before `deadline`, on the monotonic clock, saw it hold: the

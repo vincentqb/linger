@@ -757,36 +757,91 @@ private def watchedAcross (e : Env) : IO Unit := do
 
 /-- Take the name of the session `name`, which is over, for `stopMs` while `act` runs, as a listing
 may, once an attach that `goesOn` lets go on found it free and before it looks at what the session
-left: it reads the end record in between, a FIFO until then, whose open for writing waits for that
-read. -/
+left: it reads the end record in between, a FIFO until then, whose open for writing waits for a
+reader. The name is tried once for each reader and waited for by none (`nameTry`): one that reads
+holding it, as a listing does and as the check does first, has the record's bytes at once, as the
+file would give them, with another FIFO in the record's place for the next reader, and the one on
+whose read the name is taken read without it, as that attach does; once the hold is let go, the
+next reader finds the file. -/
 private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) (act : IO α) :
     IO (Hold α) := do
   let record := s!"{e.dir}/{name}.end"
-  let (hold, release) ← nameHold e.dir name
+  let gate := s!"{record}.gate"
+  let (attempt, release) ← nameTry e.dir name
   let free ←
     await s!"the session {name} to let its name go" do
-        let taken ← hold
+        let taken ← attempt
         discard release
         return taken
   let bytes ← IO.FS.readBinFile record
-  IO.FS.removeFile record
-  let made ← IO.Process.output { cmd := "mkfifo", args := #[record] }
+  -- put a FIFO in the record's place, which `gate` names too: whether one is there
+  let plant : IO Bool := do
+    try
+      let made ← IO.Process.output { cmd := "mkfifo", args := #[gate] }
+      if made.exitCode != 0 then
+        return false
+      IO.FS.hardLink gate s!"{gate}.link"
+      IO.FS.rename s!"{gate}.link" record
+      return true
+    catch _ =>
+      return false
+  let over ← IO.mkRef false
+  let made ← plant
   let taking ←
     IO.asTask (prio := .dedicated) do
-        IO.FS.withFile record .write fun gate => do
-            let taken ← hold
-            placeFile 0o600 record bytes
-            gate.write bytes
-            return taken
+        let mut planted := made
+        while planted do
+          -- the open waits for a reader of the record, whose FIFO then has no other name
+          let (taken, again) ←
+            IO.FS.withFile gate .write fun writer => do
+                IO.FS.removeFile gate
+                try
+                  let took ←
+                    if ← over.get then
+                      pure false
+                    else
+                      attempt
+                  -- a name taken as the hold was let go counts for nothing, and goes below
+                  let taken := took && !(← over.get)
+                  let again ←
+                    if taken || (← over.get) then
+                      pure false
+                    else
+                      plant
+                  unless again do
+                    placeFile 0o600 record bytes
+                  return (taken, again)
+                finally
+                  writer.write bytes
+                  writer.flush
+          if taken then
+            return true
+          -- only once the reader has its bytes: what an attempt took of the name goes everywhere
+          discard release
+          planted := again
+        return false
   whileHeld
       (do
+        -- first a reader that holds the name: it has the record, and the name is not taken for it
+        let (holds, lets) ← nameTry e.dir name
+        let held ← holds
+        let reading ← IO.asTask (prio := .dedicated) (IO.FS.readBinFile record)
+        let read ←
+          await s!"a reader that holds the name {name} to have its end record"
+              (IO.hasFinished reading)
+        discard lets
+        let whole := if read then reading.get.toOption == some bytes else false
+        let served := held && whole && !(← IO.hasFinished taking)
         let went ← goesOn
         let looked ← await s!"the attach of {name} to read its end record" (IO.hasFinished taking)
-        if free && made.exitCode == 0 && went && looked then
+        if free && made && served && went && looked then
           IO.ofExcept (← IO.wait taking)
         else
           return false)
-      release stopMs act
+      (do
+        over.set true
+        release)
+      stopMs act
 
 /-- A session whose program exits while an attach has no worker to tell it, the one there stopped
 and then killed: the attach shows the screen the program left and tells how it ended, answering as
