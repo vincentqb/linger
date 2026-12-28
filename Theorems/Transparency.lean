@@ -333,6 +333,21 @@ theorem outbox_exact_rejects_unrestarting :
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
   Session.Outbox.outbox_exact_rejects_unrestarting_holds
 
+theorem outbox_exact_rejects_asking_while_owing :
+    ¬Session.Outbox.Exact (Session.Outbox.asksWhileOwing Session.outbox) Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_asking_while_owing_holds
+
+theorem outbox_exact_rejects_asking_only_committed :
+    ¬Session.Outbox.Exact (Session.Outbox.asksOnlyCommitted Session.outbox) Session.wire
+        Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_asking_only_committed_holds
+
+theorem outbox_exact_rejects_asking_only_fresh :
+    ¬Session.Outbox.Exact (Session.Outbox.asksOnlyFresh Session.outbox) Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_asking_only_fresh_holds
+
 theorem framing_exact : Session.FramingExact Session.framer Session.wire :=
   Session.framing_exact_holds
 

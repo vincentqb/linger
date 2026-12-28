@@ -191,8 +191,20 @@ def fill (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 × Repl
 def advance (b : Box) (n : Nat) : Box :=
   { b with committed := b.committed.extract n b.committed.size }
 
-/-- Whether the outbox has anything to write: bytes committed, or an item that is not a mark. -/
+/-- Whether the outbox owes anything: bytes committed, or an item that is not a mark. -/
 def busy (b : Box) : Bool := !b.committed.isEmpty || b.front.any (!·.marks) || b.back.any (!·.marks)
+
+/-- Whether a write gets the outbox somewhere, with the session's terminal at `at?`, none while the
+events at hand run: it has bytes committed, or, past the marks that lead what it holds, a message or
+a repaint comes first, or a restart while the terminal stands, of which a fill commits a frame
+whatever step function streams a repaint. An outbox that owes only a restart that waits for the
+events at hand to end is busy and not ready. -/
+def ready (at? : Option Vt.Vt) (b : Box) : Bool :=
+  !b.committed.isEmpty ||
+    match (skipMarks b.front b.back).1 with
+    | [] | .mark _ :: _ => false
+    | .frame _ _ :: _ | .repaint _ _ :: _ => true
+    | .restart _ :: _ => at?.isSome
 
 /-- Whether the daemon reads the client's requests under the cap `cap`: while the replies and
 notices the outbox holds come to at most the cap. -/
@@ -219,6 +231,7 @@ def outbox : Outbox Terminal.Vt.Vt Terminal.Replay.Plan where
   advance := Outbox.Box.advance
   pending := Outbox.Box.pending
   busy := Outbox.Box.busy
+  ready := Outbox.Box.ready
   reads := Outbox.Box.reads
   held := Outbox.Box.held
   shows := Outbox.Box.shows

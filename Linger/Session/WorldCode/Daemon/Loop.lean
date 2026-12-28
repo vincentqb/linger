@@ -227,8 +227,15 @@ reported, and the transport only drains owed output until `closeBy`. -/
 def Conn.closing (c : Conn) : Bool := c.closeBy.isSome
 
 /-- Whether output is still owed: bytes the client's outbox committed, or anything it holds but a
-mark (`Outbox.busy`). -/
+mark (`Outbox.busy`), which a connection that closed waits to be written, until `closeBy`. -/
 def Conn.pending (c : Conn) : Bool := Session.outbox.busy c.box
+
+/-- Whether a write gets the client's outbox somewhere, with the session's terminal at `at?`
+(`Rt.standing`): it has bytes committed, or a fill commits a frame (`Outbox.ready`). The daemon asks
+whether the client's socket takes bytes, and flushes its outbox, only then: an outbox that owes only
+a restart that waits for the end of a string the program is within is pending and not ready, so that
+a socket that takes bytes wakes no round that has nothing to write it. -/
+def Conn.ready (at? : Option Terminal.Vt.Vt) (c : Conn) : Bool := Session.outbox.ready at? c.box
 
 /-- Whether the daemon reads the client's messages: while the replies and notices its outbox holds
 come to at most `outbufCap` (`Outbox.reads`). -/
@@ -1039,7 +1046,10 @@ it collected before it polls, a transport that failed and what it heard of the s
 release that holds the name (`release`) and a suite that drives the round by hand do. A connection
 is read only while its framer holds nothing, and each gives one release of its framer a round
 (`framing_exact`); while an upgrade waits for the framers, no connection is read and none is
-admitted (`upgradeAsked`).
+admitted (`upgradeAsked`). A connection's socket is asked whether it takes bytes only where a write
+gets its outbox somewhere (`Conn.ready`). A client that hung up is owed nothing more: what its
+outbox holds is dropped where it keeps the round from what the client sent before it went
+(`Conn.reads`), since every poll reports the hang-up, which the round would answer with nothing.
 
 What the program writes and tells, a stop its holder hears and the program's end come from the
 holder, as items, in the order it read them (`Rt.takeItems`), and while one that waited as the
@@ -1092,6 +1102,10 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- snapshot: only these conns are in the poll set; accepts during
   -- this round join the NEXT one (revs stays index-aligned)
   let polled := rt.conns
+  -- a socket is asked whether it takes bytes only where a write gets its outbox somewhere: a
+  -- restart that waits for the end of a string the program is within asks nothing, which the round
+  -- that steps the string's end writes (`settle`)
+  let standing := rt.standing
   let mut fds : Array UInt32 := #[rt.listenFd, rt.chan, rt.signals.getD closedFd, ← Writers.bell]
   let mut evts : Array UInt32 := #[(if accepting then POLLIN else 0), POLLIN, POLLIN, POLLIN]
   for c in polled do
@@ -1100,7 +1114,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       evts.push
         ((if c.closing || Session.framer.holds c.framer || waiting || !c.reads then 0
           else POLLIN) |||
-          (if c.pending then POLLOUT else 0))
+          (if c.ready standing then POLLOUT else 0))
   let mut rt := rt
   -- a poll that fails finds nothing ready but the signal pipe, which the round reads without
   -- waiting, so that the daemon hears its stop
@@ -1147,6 +1161,14 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       if r &&& (POLLHUP ||| POLLERR) != 0 then
         rt ← rt.closeConn c.fd
       continue
+    -- a client that hung up is owed nothing more, as a write to it would find (`flushConn`): what
+    -- its outbox holds no longer keeps the round from what it sent before it went, and a hang-up,
+    -- which every poll reports, wakes no round that does nothing about it
+    let hungUp := r &&& (POLLHUP ||| POLLERR) != 0 && !current.reads
+    let current :=
+      if hungUp then { current with box := Session.outbox.owing .empty false } else current
+    if hungUp then
+      rt := rt.setConn current
     -- A framer reads only once it holds nothing, and not while an upgrade waits. A cancelled
     -- request may reset a socket with an unread reply: retire that peer through the same
     -- transition as EOF.
@@ -1221,9 +1243,10 @@ def settle (rt : Rt M) : IO (Rt M) := do
   if rt.lost then
     return rt
   let now ← monotonicMs
+  let standing := rt.standing
   for c in rt.conns do
-    if c.pending then
-      match ← flushConn rt.paint rt.standing c with
+    if c.ready standing then
+      match ← flushConn rt.paint standing c with
       | none =>
         rt ← rt.closeConn c.fd
         if !c.closing then

@@ -1505,6 +1505,27 @@ reject it. -/
 @[expose]
 def unrestarting (X : Outbox V Plan) : Outbox V Plan := { X with restart := fun o _ => o }
 
+/-- A wrong outbox: `X`, which a write gets somewhere whenever it owes anything, as the daemon asked
+to write before it told the two apart: while a restart waits for the end of a string the program is
+within, the daemon asks to write what no fill commits, and turns for nothing until the string ends.
+The headline that a client that falls behind is never cut is shown to reject it. -/
+@[expose]
+def asksWhileOwing (X : Outbox V Plan) : Outbox V Plan := { X with ready := fun _ o => X.busy o }
+
+/-- A wrong outbox: `X`, which a write gets somewhere only while it holds bytes it committed, so
+that the daemon, once it wrote those, never asks to write what the outbox holds after them. The
+headline that a client that falls behind is never cut is shown to reject it. -/
+@[expose]
+def asksOnlyCommitted (X : Outbox V Plan) : Outbox V Plan :=
+  { X with ready := fun _ o => !(X.pending o).isEmpty }
+
+/-- A wrong outbox: `X`, which a write gets somewhere only once it wrote all it committed, so that
+the daemon never asks to write the rest of a frame the client's socket took part of. The headline
+that a client that falls behind is never cut is shown to reject it. -/
+@[expose]
+def asksOnlyFresh (X : Outbox V Plan) : Outbox V Plan :=
+  { X with ready := fun at? o => X.ready at? o && (X.pending o).isEmpty }
+
 end Linger.Session.Outbox
 
 namespace Linger.Session.Names

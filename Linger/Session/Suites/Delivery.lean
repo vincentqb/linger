@@ -492,6 +492,216 @@ def stallFlood (dir : String) : IO Unit := do
         discard (reapNohang pid)
         close master
 
+/-- The start of a string a program writes that passes through to its clients, a graphics
+command's, which the session's scanner then passes (`Output.passes`) until `stringEnd`. -/
+private def stringStart : List UInt8 := "\x1b_Gabc".toUTF8.toList
+
+/-- The end of the string `stringStart` begins. -/
+private def stringEnd : List UInt8 := "\x1b\\".toUTF8.toList
+
+/-- What a program prints once it ended its string, on a row of its own. -/
+private def stringMark : String := "after-the-string"
+
+/-- One round of the worker's loop as the daemon runs it (`Daemon.run`), its poll sleeping `limitMs`
+at most, with the events it heard: a round that heard nothing, with no tick of the session due,
+steps nothing, and its end writes what its clients are owed (`settle`). -/
+private def loopEvents (rt : Rt Session.impl) (limitMs : Nat) : IO (Rt Session.impl × List Event) :=
+  do
+  let (rt, events) ← pollRound rt (some limitMs)
+  let now ← monotonicMs
+  if events.isEmpty && (Session.impl.wake rt.st).all (now < ·) then
+    return (← settle rt, events)
+  else
+    return (← turn rt (events ++ [.tick now]), events)
+
+/-- The worker after one round of its loop as the daemon runs it (`loopEvents`). -/
+private def loopRound (rt : Rt Session.impl) (limitMs : Nat) : IO (Rt Session.impl) :=
+  return (← loopEvents rt limitMs).1
+
+/-- How many chunks of output, each of `Session.outputChunk` bytes, a client that falls behind is
+sent while it reads nothing: half as much again as its cap, `outbufCap`, of which its socket takes
+little. -/
+private def behindChunks : Nat := 3 * outbufCap / (2 * Session.outputChunk)
+
+/-- The worker `rt` once its client `fd` attached with no size of its own, as one that follows the
+session's, the program began a string that passes through (`stringStart`), and the client was left
+a restart: when `resized`, as a client that sizes the session attached at another size, which the
+check plants in the session only, and else as the output it was sent (`behindChunks`), which it does
+not read, passed its cap. -/
+private def restartIn (rt : Rt Session.impl) (fd : UInt32) (resized : Bool) :
+    IO (Rt Session.impl) := do
+  let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+  rt ← turn rt [.ptyOut stringStart]
+  if resized then
+    let sizer := fd.toNat + 1
+    rt ← turn rt [.connected sizer, .msg sizer (.attach .writable 100 30)]
+  else
+    let chunk := List.replicate Session.outputChunk 0x42
+    for _ in [:behindChunks] do
+      let (rt', feedback) ← runEffect rt (.send fd.toNat (.output chunk))
+      rt ← turn rt' feedback
+  return rt
+
+/-- Whether a restart that waits for the end of a string is all the worker's connection `fd` is
+owed: its outbox holds one and owes (`Conn.pending`), and a write gets it nowhere (`Conn.ready`). -/
+private def restartWaits (rt : Rt Session.impl) (fd : UInt32) : Bool :=
+  (rt.conn? fd).any fun c =>
+    c.pending && !c.ready rt.standing && (Session.outbox.held c.box).any (·.restarts)
+
+/-- Read the client's end `peer` while the worker's rounds write what its connection `fd` is owed
+ahead of the restart it holds, until that restart is all it is owed (`restartWaits`), under the hang
+guard; then what the socket still held. -/
+private def readUp (rt : Rt Session.impl) (peer fd : UInt32) : IO (Rt Session.impl × Received) := do
+  let mut rt := rt
+  let mut got : Received := {}
+  let deadline := (← IO.monoMsNow) + hangMs
+  while !restartWaits rt fd && !got.eof && (← IO.monoMsNow) < deadline do
+    got ← receive peer got
+    rt ← loopRound rt 0
+  unless restartWaits rt fd do
+    hung "the client to read up to the restart it is owed"
+  return (rt, ← receive peer got)
+
+/-- How long the checks of a restart that waits watch the worker's rounds, in milliseconds. -/
+private def restMs : Nat := 600
+
+/-- How long each of those rounds may sleep, in milliseconds. -/
+private def restRoundMs : Nat := 100
+
+/-- The most rounds the worker makes in `restMs` while the restart waits: five times what its
+sleeps come to, `restMs / restRoundMs`, which leaves room for the rounds a save's end or a tick
+wakes. A loop that asks the client's socket whether it takes bytes makes thousands. -/
+private def restRounds : Nat := 30
+
+/-- A client that is owed only a restart that waits for the end of a string costs its daemon no
+round: the worker asks its socket for nothing, so its loop sleeps until an event or a deadline,
+though the socket would take bytes, since a write gets the outbox nowhere while the session passes
+the string (`Outbox.ready`, `outbox_exact`). The restart is the one a client that falls more than
+`outbufCap` behind is left, or, when `resized`, the one a client that follows the session's size is
+left as that size changes. Once the string ends, the round that steps its end writes the restart:
+the client is told once that it missed output, then the size, and is repainted the session's
+terminal as it then stands, where what the program printed after the string shows. -/
+def waitingRestart (dir : String) (resized : Bool) : IO Unit := do
+  let tag := if resized then "resized-restart" else "behind-restart"
+  withPair dir tag (Vt.Vt.init 80 24) fun rt peer fd => do
+      let (rt, got) ← readUp (← restartIn rt fd resized) peer fd
+      expect
+          (restartWaits rt fd && rt.standing.isNone && got.missed.isEmpty && !got.eof &&
+            (resized || got.bytes.size < behindChunks * Session.outputChunk))
+          s!"delivery/{tag}/held"
+      let mut rt := rt
+      let mut got := got
+      let read := got.bytes.size
+      let began ← IO.monoMsNow
+      let mut rounds := 0
+      while (← IO.monoMsNow) < began + restMs && rounds ≤ 100 * restRounds do
+        rt ← loopRound rt restRoundMs
+        got ← receive peer got
+        rounds := rounds + 1
+      expect
+          (rounds ≤ restRounds && restartWaits rt fd && got.bytes.size == read &&
+            got.missed.isEmpty)
+          s!"delivery/{tag}/sleeps ({rounds} rounds in {(← IO.monoMsNow) - began} ms)"
+      -- the program ends its string: the round that steps the end writes the restart
+      rt ← turn rt [.ptyOut (stringEnd ++ ("\r\n" ++ stringMark).toUTF8.toList)]
+      let repaint := ByteArray.mk (Render.synced rt.st.vt).toArray
+      let shown (r : Received) : Bool :=
+        r.missed.any fun (since, _, _) => r.bytes.size ≥ since + repaint.size
+      let deadline := (← IO.monoMsNow) + hangMs
+      while !shown got && !got.eof && (← IO.monoMsNow) < deadline do
+        got ← receive peer got
+        unless shown got do
+          rt ← loopRound rt restRoundMs
+      unless shown got do
+        hung "the restart's repaint to reach the client"
+      rt ← loopRound rt 0
+      let size := (UInt32.ofNat rt.st.vt.colCount, UInt32.ofNat rt.st.vt.rowCount)
+      let exact :=
+        match got.missed with
+        | [(since, _, _)] =>
+          got.bytes.extract since got.bytes.size == repaint &&
+            got.sizes.getLast? == some (since, size.1, size.2)
+        | _ => false
+      expect
+          (exact && hasText repaint stringMark &&
+            size == (if resized then (100, 30) else (80, 24)) &&
+            !got.eof &&
+            !got.decoder.errored &&
+            got.bounded &&
+            !(rt.conn? fd).any (·.pending))
+          s!"delivery/{tag}/repainted"
+
+/-- The most rounds the worker makes while a connection that closed waits out its time to read a
+restart that waits: four times the one a second its sleeps come to until `closeBy`,
+`drainTimeoutMs` away. -/
+private def closeRounds : Nat := 4 * (drainTimeoutMs / 1000)
+
+/-- A connection that closes while it is owed only a restart that waits for the end of a string
+still closes once its time to read what it is owed is over (`Conn.closeBy`), no sooner, and costs
+its daemon no round meanwhile: the worker asks its socket for nothing and sleeps until that
+deadline. -/
+def closingRestart (dir : String) : IO Unit :=
+  withPair dir "closing-restart" (Vt.Vt.init 80 24) fun rt peer fd => do
+    let (rt, got) ← readUp (← restartIn rt fd true) peer fd
+    let held := restartWaits rt fd && rt.standing.isNone && got.missed.isEmpty && !got.eof
+    let (rt', feedback) ← runEffect rt (.close fd.toNat)
+    let mut rt ← turn rt' feedback
+    expect (held && (rt.conn? fd).any fun c => c.closing && c.pending)
+        "delivery/closing-restart/held"
+    let began ← IO.monoMsNow
+    let mut rounds := 0
+    while
+      (rt.conn? fd).isSome && rounds ≤ 100 * closeRounds &&
+        (← IO.monoMsNow) - began < drainTimeoutMs + hangMs do
+      rt ← loopRound rt 1000
+      rounds := rounds + 1
+    let took := (← IO.monoMsNow) - began
+    if (rt.conn? fd).isSome && rounds ≤ 100 * closeRounds then
+      hung "the connection that closed to be let go" (drainTimeoutMs + hangMs)
+    expect ((rt.conn? fd).isNone && rounds ≤ closeRounds && took + 1000 ≥ drainTimeoutMs)
+        s!"delivery/closing-restart/closes-at-deadline ({rounds} rounds in {took} ms)"
+
+/-- The most rounds the worker makes until it lets go of a connection whose client hung up behind
+one request: the round that reads the request and steps it and the one that reads the connection's
+end, with room for the rounds a save's end or a tick wakes. A loop the hang-up wakes for nothing
+makes thousands. -/
+private def leaveRounds : Nat := 8
+
+/-- A client that hangs up while its daemon reads none of what it writes is let go all the same, and
+what it wrote before it went is stepped: a peer that hung up is owed nothing more, so what it was
+owed keeps the round from none of it, and the connection closes at its end. The client is owed a
+restart that waits for the end of a string, so that no write finds it gone, and behind the restart
+more answers than its cap, `outbufCap`, so that its daemon reads it no more (`Conn.reads`); it then
+writes an `info` and hangs up, which every poll reports though the round asks its socket for
+nothing. -/
+def hungUpUnread (dir : String) : IO Unit :=
+  withPair dir "hung-up-unread" (Vt.Vt.init 80 24) (closesPeer := true) fun rt peer fd => do
+    let mut rt := rt
+    let mut held := false
+    try
+      let (next, got) ← readUp (← restartIn rt fd true) peer fd
+      rt := next
+      let answer := List.replicate Session.outputChunk 0x42
+      for _ in [:outbufCap / Session.outputChunk + 1] do
+        let (rt', feedback) ← runEffect rt (.send fd.toNat (.infoReply answer))
+        rt ← turn rt' feedback
+      held := restartWaits rt fd && rt.standing.isNone && !got.eof && (rt.conn? fd).any (!·.reads)
+      writeAll peer (ByteArray.mk (Wire.encode .info).toArray)
+    finally
+      close peer
+    expect held "delivery/hung-up-unread/held"
+    let mut rounds := 0
+    let mut stepped := 0
+    while (rt.conn? fd).isSome && rounds ≤ 100 * leaveRounds do
+      let (next, events) ← loopEvents rt restRoundMs
+      rt := next
+      stepped := stepped + (events.filter fun event => event matches .msg _ .info).length
+      rounds := rounds + 1
+    expect
+        ((rt.conn? fd).isNone && (rt.st.client? fd.toNat).isNone && !rt.exiting && stepped == 1 &&
+          rounds ≤ leaveRounds)
+        s!"delivery/hung-up-unread/let-go ({rounds} rounds, {stepped} of its requests stepped)"
+
 /-- A client that writes requests and reads none of their answers is never cut: once the answers
 it is owed pass its cap, `outbufCap`, its daemon reads no more of what it writes, and once it
 reads again it gets the answer of every request it wrote, each ending `done`, over a connection
@@ -748,6 +958,163 @@ private def serveTail (e : Env) : IO Unit := do
     if let some fd := ← peer.get then
       close fd
     e.killAll #["tail"]
+
+/-- What came for the client at `fd` since `got`, a connection its daemon reset read as one that
+ended. -/
+private def taken (fd : UInt32) (got : Received) : IO Received := do
+  try
+    receive fd got
+  catch _ =>
+    pure { got with eof := true }
+
+/-- A client of the session `name` over a connection of its own, which `peers` keeps for the
+check's cleanup: it attaches in `mode` at `cols` by `rows` and reads until it is told the session's
+saves, the last an attach is told (`saves_shown`), under the hang guard. The connection, and what
+came. -/
+private def attachAs (e : Env) (name : String) (peers : IO.Ref (List UInt32)) (mode : Session.Mode)
+    (cols rows : UInt32) : IO (UInt32 × IO.Ref Received) := do
+  let fd ← connectedOr s!"a client of '{name}'" (← unixConnect s!"{e.dir}/{name}.sock")
+  peers.modify (fd :: ·)
+  setNonblock fd
+  writeAll fd (ByteArray.mk (Wire.encode (.attach mode cols rows)).toArray)
+  let got ← IO.mkRef ({} : Received)
+  discard <|
+      await s!"the attach of a client of '{name}' to end" do
+        let r ← taken fd (← got.get)
+        got.set r
+        return r.eof || !r.saving.isEmpty
+  return (fd, got)
+
+/-- Whether the output a client was sent ends with the start of the string (`stringStart`). -/
+private def endsInString (r : Received) : Bool :=
+  r.bytes.size ≥ stringStart.length &&
+    (r.bytes.extract (r.bytes.size - stringStart.length) r.bytes.size).toList == stringStart
+
+/-- How long a window of a worker's CPU time is, in milliseconds, in the checks of a restart that
+waits in a real session. -/
+private def restWindowMs : Nat := 3000
+
+/-- The most CPU time a worker may use in such a window, in milliseconds: a tenth of it, where a
+loop that spins uses a core's worth, all of it. -/
+private def restCpuMs : Nat := restWindowMs / 10
+
+/-- What the program prints once its flood is over, which a capture of its screen then shows. -/
+private def floodOver : String := "flood-over"
+
+/-- A real session's worker sleeps while a client of it is owed only a restart that waits for the
+end of a string its program is within, and writes the restart once the string ends
+(`waitingRestart`, of the daemon's processes and a program on its terminal). The client attaches
+over a socket with no size of its own. Either it then reads nothing while the program prints half
+as much again as its cap, `outbufCap`, so that its outbox holds a restart, and reads again once the
+program began the string (`stringStart`), which a second client that read all along shows; or, when
+`resized`, it reads all along, and once it was sent the string's start a client that sizes the
+session attaches at another size, which the terminal takes. The client is then sent nothing, and
+its daemon's worker uses at most `restCpuMs` of CPU time in some `restWindowMs` of that, under the
+hang guard, as `/proc` tells (`processUsage`): where there is none, that check says SKIP. Once the
+program ends the string and prints `stringMark`, the client is told once that it missed output and
+the size the repaint shows, and what follows shows the mark. -/
+private def stringRestart (e : Env) (resized : Bool) : IO Unit := do
+  let name := if resized then "resized-string" else "behind-string"
+  let e ← e.apart name
+  let file (what : String) := s!"{e.home}/{name}.{what}"
+  let flood := if resized then 0 else 3 * outbufCap / 2
+  let script :=
+    s!"{untilExists e.home (file "go")}; head -c {flood} /dev/zero | tr '\\0' x; \
+      printf '\\r\\n{floodOver}\\r\\n'; {untilExists e.home (file "mid")}; printf '\\033_Gabc'; \
+      {untilExists e.home (file "fin")}; printf '\\033\\\\'; printf '\\r\\n{stringMark}'; \
+      {untilExists e.home (file "stop")}"
+  let peers ← IO.mkRef ([] : List UInt32)
+  try
+    let (began, _, why) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    if began != 0 then
+      throw (IO.userError s!"delivery: the session '{name}' did not start: {why}")
+    let some worker ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+    try
+      let (client, got) ← attachAs e name peers .readOnly 0 0
+      IO.FS.writeFile (file "go") ""
+      let printed ←
+        await s!"a capture of {name} to show {floodOver}"
+            (return has (← e.out #["capture", name]) floodOver)
+      -- the session passes the string, as a client that reads shows, and the client is left a
+      -- restart: the one that fell behind then reads again
+      let (other, seen, inside) ←
+        if resized then
+          do
+            IO.FS.writeFile (file "mid") ""
+            let inside ←
+              await s!"the client of {name} to be sent the string's start" do
+                  let r ← taken client (← got.get)
+                  got.set r
+                  return r.eof || endsInString r
+            let (other, seen) ← attachAs e name peers .writable 100 30
+            pure (other, seen, inside && (← seen.get).sizes == [(0, 100, 30)])
+        else
+          do
+            let (other, seen) ← attachAs e name peers .readOnly 0 0
+            IO.FS.writeFile (file "mid") ""
+            let inside ←
+              await s!"a client of {name} that reads to be sent the string's start" do
+                  let r ← taken other (← seen.get)
+                  seen.set r
+                  return r.eof || endsInString r
+            pure (other, seen, inside)
+      -- a window in which the client is sent nothing and the worker sleeps
+      let mut cpu : Option Nat := none
+      let mut quiet := false
+      let mut rested := false
+      let restBy := (← IO.monoMsNow) + hangMs
+      while !rested && !(← got.get).eof && (← IO.monoMsNow) < restBy do
+        got.set (← taken client (← got.get))
+        let had := (← got.get).bytes.size
+        let before ← processUsage worker.pid
+        -- kept, a claim about time: that the worker sleeps, which only time passing shows
+        discard <|
+            waitFor restWindowMs do
+              got.set (← taken client (← got.get))
+              seen.set (← taken other (← seen.get))
+              return false
+        let after ← processUsage worker.pid
+        cpu :=
+          match before, after with
+          | some (start, _, _), some (finish, _, _) => some (finish - start)
+          | _, _ => none
+        quiet := (← got.get).bytes.size == had
+        rested := quiet && cpu.all (· ≤ restCpuMs)
+      unless rested do
+        hung s!"{restWindowMs} ms in which the worker of {name} sleeps"
+      let waited ← got.get
+      IO.println
+          s!"delivery/{name}: the worker used {cpu.getD 0} ms of CPU in {restWindowMs} ms \
+          while its client, sent {waited.bytes.size} bytes of output, was owed a restart"
+      expect
+          (printed && inside && quiet && waited.missed.isEmpty && !waited.eof &&
+            (resized || waited.bytes.size < flood))
+          s!"delivery/{name}/held"
+      expectMeasured cpu.isSome (quiet && cpu.all (· ≤ restCpuMs))
+          s!"delivery/{name}/sleeps ({cpu.getD 0} ms of CPU in {restWindowMs} ms)"
+      -- the program ends its string and prints on
+      IO.FS.writeFile (file "fin") ""
+      let shown (r : Received) : Bool :=
+        r.missed.any fun (since, _, _) => hasText (r.bytes.extract since r.bytes.size) stringMark
+      let came ←
+        await s!"the client of {name} to be repainted what its program printed after its string" do
+            let r ← taken client (← got.get)
+            got.set r
+            return r.eof || shown r
+      let last ← got.get
+      let size : UInt32 × UInt32 := if resized then (100, 30) else (80, 24)
+      let told :=
+        match last.missed with
+        | [(since, _, _)] => last.sizes.getLast? == some (since, size.1, size.2)
+        | _ => false
+      expect (came && told && shown last && !last.eof && !last.decoder.errored)
+          s!"delivery/{name}/repainted"
+    finally
+      worker.close
+  finally
+    for fd in ← peers.get do
+      close fd
+    e.killAll #[name]
 
 /-- A retained transport is already logically closed. Exercise a request behind the close in the
 same read, which the framer drops with what it holds, a later read, which the daemon never makes
@@ -1407,12 +1774,12 @@ def signalAfter (dir : String) : IO Unit := do
   expect (status == some 0 || status == some 3) "delivery/signal-after/heard"
   expect (status == some 0) "delivery/signal-after/pipe-only"
 
-/-- The checks of the delivery suite that wait out a grace, a slow reader, an ending, naps or a
-holder's patience, which run beside the rest (`together`): each runs its own daemon at a socket of
-its own. -/
+/-- The checks of the delivery suite that wait out a grace, a slow reader, an ending, naps, a
+holder's patience or a window of a worker's CPU time, which run beside the rest (`together`): each
+runs its own daemon at a socket of its own. -/
 private def waiting : List String :=
   ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "failed-workers", "behind",
-    "serve"]
+    "serve", "closing-restart", "behind-string", "resized-string"]
 
 /-- The delivery suite, or only the check named `only`. -/
 def run (only : Option String := none) : IO UInt32 := do
@@ -1421,6 +1788,9 @@ def run (only : Option String := none) : IO UInt32 := do
             ("exit", exitTail), ("snapshot", snapshotOrder), ("pending-wrap", pendingWrap),
             ("repeat", repeatedAttach), ("duplicate", duplicateEffect), ("prefix", prefixOrder),
             ("title", titleChunks), ("live-bound", liveBound), ("stall", stallFlood),
+            ("behind-restart", fun dir => waitingRestart dir false),
+            ("resized-restart", fun dir => waitingRestart dir true),
+            ("closing-restart", closingRestart), ("hung-up-unread", hungUpUnread),
             ("info-flood", infoFlood), ("close-grace", fun dir => closeGrace dir false),
             ("shutdown-grace", fun dir => closeGrace dir true), ("slow-reader", slowReader),
             ("closing-bound", closingBound), ("close-order", closeOrder),
@@ -1433,7 +1803,10 @@ def run (only : Option String := none) : IO UInt32 := do
             ("signal-after", signalAfter)] :
           List (String × (String → IO Unit))).map
       fun (name, check) => (name, fun e => check e.dir)
-  let checks := checks ++ [("serve", serveTail)]
+  let checks :=
+    checks ++
+      [("serve", serveTail), ("behind-string", fun e => stringRestart e false),
+        ("resized-string", fun e => stringRestart e true)]
   if let some name := only then
     if !(checks.any (·.1 == name)) then
       throw (IO.userError s!"unknown delivery check '{name}'")

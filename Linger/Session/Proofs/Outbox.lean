@@ -625,6 +625,26 @@ theorem inv_fill (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8
 theorem inv_advance (b : Box) (n : Nat) (hb : Inv b) : Inv (b.advance n) :=
   ⟨hb.weight, hb.kept, hb.restarting⟩
 
+/-- A write gets an outbox somewhere exactly when it committed or a fill commits a frame, whatever
+step function streams a repaint. -/
+theorem ready_eq (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 × Replay.Plan))
+    (b : Box) : b.ready at? = (!b.pending.isEmpty || (b.fill at? step).isSome) := by
+  unfold Box.ready Box.fill Box.pending
+  cases hc : b.committed.isEmpty
+  · simp
+  · simp only [Bool.not_true, Bool.false_or, Bool.false_eq_true, ite_false]
+    generalize Box.skipMarks b.front b.back = s
+    rcases s with ⟨_ | ⟨x, rest⟩, bk⟩
+    · rfl
+    · cases x with
+      | mark c => rfl
+      | frame bytes shown => rfl
+      | repaint plan begun => cases h : step plan <;> simp [h]
+      | restart since =>
+        cases at? with
+        | none => rfl
+        | some v => cases h : step (Replay.start v) <;> simp [h]
+
 /-! ## Every outbox the daemon keeps -/
 
 theorem reach_inv (cap : Nat) :
@@ -1098,7 +1118,8 @@ theorem outbox_exact_holds :
       ⟨rfl, rfl, held_ofHeld _ _ _⟩, fun v =>
       ⟨committed_mark cap o v, showing_mark cap o v, held_mark cap o v hi⟩, fun since =>
       ⟨committed_restart o since, showing_restart o since, held_restart o since hi⟩, fun at? step =>
-      (fill_eq at? step o hi).1, fun n => ⟨rfl, rfl, rfl⟩, ?_, ?_, ?_⟩
+      (fill_eq at? step o hi).1, fun n => ⟨rfl, rfl, rfl⟩, ?_, fun at? step => ready_eq at? step o,
+      ?_, ?_⟩
   · simp only [Linger.Session.outbox, Box.busy, Box.pending, Box.held, List.any_append,
       List.any_reverse, Bool.or_assoc]
   · show decide (o.kept ≤ cap) = decide ((o.held.map Held.keptWeight).sum ≤ cap)
@@ -1167,7 +1188,7 @@ theorem outbox_exact_rejects_reading_holds :
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   intro h
   have hr :=
-    (h.2 0 .empty false [.send .done] ((Box.owing .empty false).send .done) rfl).2.2.2.2.2.2.2.1
+    (h.2 0 .empty false [.send .done] ((Box.owing .empty false).send .done) rfl).2.2.2.2.2.2.2.2.1
   exact absurd hr (by decide)
 
 /-- The outbox the uncounted kill reaches: its client shown output, a mark, output past a cap of
@@ -1307,6 +1328,38 @@ theorem outbox_exact_rejects_unrestarting_holds :
   have hm := ((h.2 0 .empty true [] (Box.owing .empty true) rfl).2.2.2.1 (0, 0)).2.2
   exact absurd (congrArg List.isEmpty hm) (by decide)
 
+/-- An outbox that a write gets somewhere whenever it owes anything is not exact: one that holds a
+restart, the events at hand still running, is ready, and no fill commits a frame of it. -/
+theorem outbox_exact_rejects_asking_while_owing_holds :
+    ¬Outbox.Exact (Outbox.asksWhileOwing Linger.Session.outbox) Linger.Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  intro h
+  have hr :=
+    (h.2 0 .empty true [.restart (0, 0)] ((Box.owing .empty true).restart (0, 0))
+          rfl).2.2.2.2.2.2.2.1
+      none (fun _ => none)
+  exact absurd hr (by decide)
+
+/-- An outbox that a write gets somewhere only while it holds bytes it committed is not exact: one
+that holds a message and committed nothing is not ready, and a fill commits the message. -/
+theorem outbox_exact_rejects_asking_only_committed_holds :
+    ¬Outbox.Exact (Outbox.asksOnlyCommitted Linger.Session.outbox) Linger.Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  intro h
+  have hr :=
+    (h.2 0 .empty true [.send .done] ((Box.owing .empty true).send .done) rfl).2.2.2.2.2.2.2.1 none
+      (fun _ => none)
+  exact absurd hr (by decide)
+
+/-- An outbox that a write gets somewhere only once it wrote all it committed is not exact: one
+that owes a debt is not ready. -/
+theorem outbox_exact_rejects_asking_only_fresh_holds :
+    ¬Outbox.Exact (Outbox.asksOnlyFresh Linger.Session.outbox) Linger.Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  intro h
+  have hr := (h.2 0 ⟨#[0]⟩ true [] (Box.owing ⟨#[0]⟩ true) rfl).2.2.2.2.2.2.2.1 none (fun _ => none)
+  exact absurd hr (by decide)
+
 /-- linger's outbox's states are `Outbox.Box`'s. -/
 theorem outbox_O : outbox.O = Outbox.Box := rfl
 
@@ -1333,6 +1386,9 @@ theorem outbox_pending : outbox.pending = Outbox.Box.pending := rfl
 
 /-- linger's outbox owes output while `Outbox.Box.busy` says so. -/
 theorem outbox_busy : outbox.busy = Outbox.Box.busy := rfl
+
+/-- A write gets linger's outbox somewhere while `Outbox.Box.ready` says so. -/
+theorem outbox_ready : outbox.ready = Outbox.Box.ready := rfl
 
 /-- linger's outbox lets its connection be read while `Outbox.Box.reads` says so. -/
 theorem outbox_reads : outbox.reads = Outbox.Box.reads := rfl

@@ -413,6 +413,24 @@ theorem outbox_exact_rejects_unrestarting :
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
+@[kills outbox_exact]
+theorem outbox_exact_rejects_asking_while_owing :
+    ¬Session.Outbox.Exact (Session.Outbox.asksWhileOwing Session.outbox) Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_asking_only_committed :
+    ¬Session.Outbox.Exact (Session.Outbox.asksOnlyCommitted Session.outbox) Session.wire
+        Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_asking_only_fresh :
+    ¬Session.Outbox.Exact (Session.Outbox.asksOnlyFresh Session.outbox) Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
 theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry
 
 @[kills framing_exact]

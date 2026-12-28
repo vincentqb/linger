@@ -2799,8 +2799,9 @@ session's terminal at its size, as that size changes, from the counts of the ter
 it was sent leaves it (`restart`); the next frame committed to write (`fill`), with the session's
 terminal as it stands, none while the events at hand run, a repaint streamed as a step function
 streams it, none when it commits nothing; the bytes written dropped (`advance`); the bytes it
-committed to write (`pending`); whether it has anything to write (`busy`); whether the daemon reads
-the client's requests under a cap (`reads`); and, of each state, what it holds after what it
+committed to write (`pending`); whether it owes anything (`busy`); whether a write gets it
+somewhere, with the session's terminal as it stands (`ready`); whether the daemon reads the
+client's requests under a cap (`reads`); and, of each state, what it holds after what it
 committed, in order (`held`), and whether its client is shown output (`shows`). -/
 structure Outbox (V Plan : Type) where
   /-- The outbox's states. -/
@@ -2825,8 +2826,11 @@ structure Outbox (V Plan : Type) where
   advance : O → Nat → O
   /-- The bytes the outbox committed to write. -/
   pending : O → ByteArray
-  /-- Whether the outbox has anything to write. -/
+  /-- Whether the outbox owes anything: bytes it committed, or anything it holds but a mark. -/
   busy : O → Bool
+  /-- Whether a write gets the outbox somewhere, with the session's terminal as it stands, none
+  while the events at hand run. -/
+  ready : Option V → O → Bool
   /-- Whether the daemon reads the client's requests under the cap. -/
   reads : Nat → O → Bool
   /-- What the outbox holds after what it committed, in order. -/
@@ -2903,7 +2907,9 @@ client missed of the history since the counts the restart holds (`Outbox.missed`
 size (`Outbox.sized`) and the first chunk of a repaint of the terminal (`start`), as an attach's,
 so that what the client is written after a restart is the session's replay (`Replay.Emits`), of
 which `replay_history` and `replay_trims` speak, at a size it is told; a write drops the bytes
-written; it has something to write exactly when it committed or holds something but marks; the
+written; it owes something exactly when it committed or holds something but marks; a write gets it
+somewhere exactly when it committed or a fill commits a frame, so that the daemon, which asks to
+write a client only then, asks nothing while a restart waits for the events at hand to end; the
 daemon reads the client's requests exactly while the replies and notices it holds come to at most
 the cap; and the output it holds never passes the cap by more than what the events at hand send at
 most (`Outbox.burst`). -/
@@ -2950,6 +2956,8 @@ def Outbox.Exact {V Plan R : Type} (X : Outbox V Plan) (codec : Wire.Codec) (sta
             X.pending (X.advance o n) = (X.pending o).extract n (X.pending o).size ∧
               X.shows (X.advance o n) = X.shows o ∧ X.held (X.advance o n) = X.held o) ∧
           X.busy o = (!(X.pending o).isEmpty || (X.held o).any (!·.marks)) ∧
+          (∀ (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
+            X.ready at? o = (!(X.pending o).isEmpty || (X.fill at? step o).isSome)) ∧
           X.reads cap o = decide (((X.held o).map Outbox.Held.keptWeight).sum ≤ cap) ∧
           ((X.held o).map Outbox.Held.shownWeight).sum ≤ cap + Outbox.burst codec 0 ops
 
