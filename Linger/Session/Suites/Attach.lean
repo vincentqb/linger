@@ -2344,8 +2344,8 @@ times, so that the writer and the attach both find room there again and again, a
 after a read reaches the program before the next read. And the detach key ends the attach, the
 terminal read on a little at a time, in less than twice the time it gives the terminal to take the
 handback (`Attach.leaveMs`), 0, the terminal's settings as it found them (`attachScript`,
-`handedBack`). The writer says in a file how many lines it wrote, which is some once the terminal
-was read. -/
+`handedBack`). The writer adds a line to a file for each it wrote to the terminal, which is
+some once the terminal was read. -/
 private def sharedChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let name := "shared"
   let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
@@ -2353,9 +2353,8 @@ private def sharedChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   for kind in ["wait", "loop"] do
     IO.FS.writeFile (file kind) ""
   let writer :=
-    s!"({whileExists (file "wait")}; : > {file "writing"}; i=0; \
-       while [ -e {file "loop"} ] && printf '%0512d\\n' 0; do i=$((i+1)); \
-       echo $i > {file "lines"}; done) & "
+    s!"({whileExists (file "wait")}; : > {file "writing"}; \
+       while [ -e {file "loop"} ] && printf '%0512d\\n' 0; do echo >> {file "lines"}; done) & "
   let pty ← attachOn e name file cols rows writer
   let reaches (typed : String) : IO Bool := do
     pty.type typed
@@ -2376,10 +2375,14 @@ private def sharedChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       unless ← reaches s!"mark-{round};" do
         break
       marked := marked + 1
-    let wrote := (← readText (file "lines")).trimAscii.toString.toNat?.getD 0
+    let written : IO Nat := return (← readText (file "lines")).length
+    let shared ←
+      await s!"the other writer of the terminal of {name} to write a line there" do
+          return 0 < (← written)
+    let wrote ← written
     expect
         (started && attached && raw && flooded && writing && unread && marked == sharedRounds &&
-          0 < wrote)
+          shared)
         s!"what is typed at an attach whose terminal another process writes in a loop reaches \
           the program, while nobody reads the terminal and after each of {sharedRounds} reads of \
           a few KiB ({marked} marks read, the writer having written {wrote} lines)"

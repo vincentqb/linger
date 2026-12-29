@@ -17,13 +17,13 @@ the wrong parts the kills put in place of the toolkit's are in `Terminal.CoreSpe
 keys a terminal sends, as the sequences a program writes set them, in `Terminal.CoreSpec.Keys`.
 Bodies are exposed: each definition here is its own specification.
 
-`Live` is the least set of states containing a fresh emulator and closed under what a live
-session does to one: feed pty bytes, resize on attach, forget partial parser state (what a
-checkpoint save and load does) and come off disk through the decoder's door. Headline theorems
-about repainting and checkpoints assume it of the terminals involved. Every state a program
-can hold satisfies it: a fresh screen and the decoder are the only doors, and the session
-transformers the only ways forward (`packages/terminal/Terminal/CoreCode/Vt.lean` lists them). It does not say a
-scrollback row is the screen's width: a resize leaves the scrollback at its old width.
+`Live` is the least set of states containing a fresh emulator and closed under what a live session
+does to one: feed pty bytes, resize on attach, forget partial parser state (what a checkpoint save
+and load does) and come off disk through the decoder's door. Headline theorems about repainting and
+checkpoints assume it of the terminals involved. Every state a program can hold satisfies it: a
+fresh screen and the decoder are the only doors, and the session transformers the only ways forward
+(`packages/terminal/Terminal/CoreCode/Vt.lean` lists them). It does not say a scrollback row is the
+screen's width: a resize leaves the scrollback at its old width.
 
 `Shows` compares the screens two terminals show, through the emulator's accessors, so no
 definition here names how the emulator stores a state. What else a repaint leaves its receiver
@@ -3108,11 +3108,11 @@ finish, so that the terminal applies none of it, as the handback's ST would appl
 session's program had begun; linger writes it only then, as clients are owed a CAN only when they
 are inside a sequence the mediator withholds the rest of, and where the terminal did not take all
 that it was written, the rest of which linger dropped, so that it may be inside any. A terminal that
-reads CAN as data within a string, as kitty does, then ends the string at the handback's ST. tmux 3.8 applies the string at
-CAN, as at ST, since its parser runs a string's handler however the string ends (input.c): under
-tmux the title cut short still shows until the handback's own. An xterm whose decTerminalID is 100
-to 199 draws ▒ (U+2592) at the cursor for this CAN, as a VT100 does for a sequence it cancels
-(charproc.c 3680-3692). At xterm's default, 420, it draws nothing. -/
+reads CAN as data within a string, as kitty does, then ends the string at the handback's ST. tmux
+3.8 applies the string at CAN, as at ST, since its parser runs a string's handler however the string
+ends (input.c): under tmux the title cut short still shows until the handback's own. An xterm whose
+decTerminalID is 100 to 199 draws ▒ (U+2592) at the cursor for this CAN, as a VT100 does for a
+sequence it cancels (charproc.c 3680-3692). At xterm's default, 420, it draws nothing. -/
 @[expose]
 def leaveWrites (atBoundary : Bool) (width : Nat) : List Write :=
   (if atBoundary then [] else [.control 0x18]) ++ handback width
@@ -3731,12 +3731,13 @@ end Terminal.Mediation
 
 namespace Terminal.Stream
 
-/-- A whole unit of terminal output, as ECMA-48 divides a stream and DEC's parser (vt100.net)
-reads it: a printable ASCII character, a C0 control other than ESC or DEL, a control sequence
-(`CSI`, with or without a private marker, `<`, `=`, `>` or `?`), as its numbers write it or as its
-bytes do, an operating system command (`OSC`) ended by BEL or by ST, a DCS, SOS, PM or APC string ended by ST, an escape sequence with a final byte and
-intermediate bytes or none, a control or escape sequence written with a byte raised to 8 bits, a
-character from U+0080 in UTF-8, or a byte that begins no UTF-8 character. -/
+/-- A whole unit of terminal output, as ECMA-48 divides a stream and DEC's parser (vt100.net) reads
+it: a printable ASCII character, a C0 control other than ESC or DEL, a control sequence (`CSI`, with
+or without a private marker, `<`, `=`, `>` or `?`), as its numbers write it or as its bytes do, an
+operating system command (`OSC`) ended by BEL or by ST, a DCS, SOS, PM or APC string ended by ST, an
+escape sequence with a final byte and intermediate bytes or none, a control or escape sequence
+written with a byte raised to 8 bits, a character from U+0080 in UTF-8, or a byte that begins no
+UTF-8 character. -/
 inductive Token where
   /-- A printable ASCII character. -/
   | text (c : Char)

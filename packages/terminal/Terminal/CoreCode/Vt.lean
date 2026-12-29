@@ -1158,10 +1158,10 @@ def Vt.Decodable (v : Vt) : Prop :=
 /-- Total row read; out of range is a blank row in the current pen. -/
 def Vt.getRow (v : Vt) (y : Nat) : Row := v.grid.getD y (blankRow v.cols v.pen)
 
-/-- Write one cell in place. `Array.modify` moves the row out of the grid before the
-write, so a row only the grid holds is not copied, as it would be if read through
-`getRow` and written back. `putCell_eq` (`packages/terminal/Terminal/Proofs/Vt/State.lean`) states that
-read-then-write form, for every `y`. -/
+/-- Write one cell in place. `Array.modify` moves the row out of the grid before the write, so a row
+only the grid holds is not copied, as it would be if read through `getRow` and written back.
+`putCell_eq` (`packages/terminal/Terminal/Proofs/Vt/State.lean`) states that read-then-write form,
+for every `y`. -/
 private def Vt.putCell (v : Vt) (x y : Nat) (c : Cell) : Vt :=
   { v with grid := v.grid.modify y (·.setIfInBounds x c) }
 
@@ -3221,8 +3221,8 @@ this definition has no runtime caller. It is kept because test and suite fixture
 it, and a convenience with callers is reachable code, not unproved and unreachable code. -/
 def Vt.feedBytes (v : Vt) (bytes : ByteArray) : Vt := v.feed bytes.toList
 
-/-- The states a live session can hold: `Live` (`packages/terminal/Terminal/CoreSpec.lean`) over this
-emulator's own operations. -/
+/-- The states a live session can hold: `Live` (`packages/terminal/Terminal/CoreSpec.lean`) over
+this emulator's own operations. -/
 abbrev LiveReachableVt : Vt → Prop := Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable
 
 end Terminal.Vt

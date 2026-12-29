@@ -75,8 +75,8 @@ def commandNotice (details : Details) : String :=
   if command.isEmpty then ""
   else "\x1b[0m\x1b(B\x0f\x1b[?7h\r\nSaved foreground command: " ++ diagnostic command ++ "\r\n"
 
-/-- The provenance fields that record the pane: its source identity, title and exact commands, and whether
-its contents were captured. -/
+/-- The provenance fields that record the pane: its source identity, title and exact commands, and
+whether its contents were captured. -/
 @[expose]
 def paneLabels (pane : Pane) (contents : Option String) : List (String × String) :=
   [("tmux.session", pane.details.session), ("tmux.window", pane.details.window),

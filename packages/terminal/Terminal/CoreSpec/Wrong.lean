@@ -1232,8 +1232,8 @@ def progressAsks {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Me
   { feed v s bytes with
     asks := (feed v s bytes).asks || bytes.take 5 == [0x1B, 0x5D, 0x39, 0x3B, 0x34] }
 
-/-- A wrong mediator that leaves its terminal unfed: it hears output as `feed` does, but its terminal
-stays as it was. -/
+/-- A wrong mediator that leaves its terminal unfed: it hears output as `feed` does, but its
+terminal stays as it was. -/
 @[expose]
 def unfed {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=

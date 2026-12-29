@@ -458,9 +458,10 @@ def unlinkHeld (fd : UInt32) (path : String) : IO Unit := do
 /-- Whether a process holds the lock `flock` takes of the file at `path`: a shared attempt of its
 own, through Lean's runtime, on a descriptor it opens to read (`IO.FS.Handle.tryLock`, flock(2)
 with `LOCK_SH | LOCK_NB` on a close-on-exec descriptor), which never waits, fails while one does.
-The attempt's shared lock goes at once, as the descriptor closes, so it keeps `flock` from taking
-the lock only that long, and no two probes keep each other out; a path that names nothing holds no
-lock, and the probe creates nothing. Other failures throw. -/
+The attempt's shared lock goes at once, as it is given back (`IO.FS.Handle.unlock`), whatever
+process forked meanwhile holds a copy of the descriptor, so it keeps `flock` from taking the lock
+only that long, and no two probes keep each other out; a path that names nothing holds no lock, and
+the probe creates nothing. Other failures throw. -/
 def lockHeld (path : String) : IO Bool := do
   checkCString "lockHeld path" path
   let handle ←
