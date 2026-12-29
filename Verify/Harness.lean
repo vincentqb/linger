@@ -1696,6 +1696,20 @@ def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array
 /-- `Env.cliEnv` with no extra environment. -/
 def Env.cli (e : Env) (args : Array String) : IO (UInt32 × String × String) := e.cliEnv #[] args
 
+/-- Run `args` under the environment `extra` until a run takes less than `boundMs`, at most three
+times: the last run's exit code and outputs, and whether one took less. A command that waits for a
+lock until a deadline `boundMs` after it starts takes at least that long on every run, which load
+only lengthens, so one run under the bound shows that it did not wait. -/
+def Env.quickly (e : Env) (extra : Array (String × Option String)) (args : Array String)
+    (boundMs : Nat) : IO ((UInt32 × String × String) × Bool) := do
+  let mut last := (0, "", "")
+  for _ in [0:3] do
+    let start ← monotonicMs
+    last ← e.cliEnv extra args
+    if (← monotonicMs) < start + boundMs then
+      return (last, true)
+  return (last, false)
+
 /-- `Env.cliEnv`, with each of `bytes`' variables then set to the bytes `printf` writes of its
 format, as `\377` writes the byte 0xFF, so that a variable may hold bytes that are not UTF-8,
 which no Lean string holds: a shell sets them and runs linger in its place, once the linger's

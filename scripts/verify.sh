@@ -407,10 +407,10 @@ fi
 ./.lake/build/bin/suites --suites \
   manager:174 delivery:95:$delivery_skips attach:166:$attach_skips agent:93:$agent_skips \
   resume:109:$resume_skips watch:60 title:21:$title_skips graphics:9 robust:88:$robust_skips \
-  interop:75:$interop_skips recipes:35 status:60 terminal:41 overview:62:$overview_skips \
+  interop:75:$interop_skips recipes:35 status:60 terminal:41 overview:63:$overview_skips \
   remote:111:$remote_skips shells:3 identity:82 \
   quiet:7:$quiet_skips upgrade:57:$upgrade_skips crash:55:$crash_skips keyboard:31 rename:21 \
-  api:13 serve:98:$serve_skips table:56 \
+  api:13 serve:99:$serve_skips table:56 \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

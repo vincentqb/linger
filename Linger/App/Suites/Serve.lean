@@ -375,12 +375,24 @@ def recordsWith (message : Json) (key value : String) : List String :=
 printed and gone quiet, the session sends none for three listings, though its record's `idle`
 ticks each second and its `lastout` may read a second apart, three listings that another
 session's titles mark, each set once the subscription told the last, so that each comes in a
-listing of its own however long a loaded host takes over each; and once `sessions/unsubscribe`
+listing of its own however long a loaded host takes over each; those listings leave the state
+directory as it is, a lock file of no session in it, which the listing that opened the subscription
+removed another of and the next one a client asks for removes; and once `sessions/unsubscribe`
 closes the subscription, a session's ending sends none. -/
-private def table (p : Peer) : IO Unit := do
+private def table (e : Env) (p : Peer) : IO Unit := do
+  let lockOf := fun (id : String) => s!"{e.dir}/.locks/.00000000000000{id}.lock"
+  let strays := fun (id : String) =>
+    await s!"a listing a client asks for to remove the lock file of no session {id}"
+      (return !(← System.FilePath.pathExists (lockOf id)))
+  IO.FS.createDirAll s!"{e.dir}/.locks"
+  IO.FS.writeFile (lockOf "b1") ""
   p.say (notification "initialized")
   p.say (request 20 "sessions/subscribe" (.obj []))
   let opened ← p.answer 20
+  -- the listing that opened the subscription tidies once it answered, and lists the lock files
+  -- before it removes one, so once this one is gone it removes none made since
+  let tidied ← strays "b1"
+  IO.FS.writeFile (lockOf "b2") ""
   expect (answerOf opened == some ("done", "0") && !(namesOf opened).contains "watched")
       s!"sessions/subscribe answers done with the sessions' records ({answerOf opened})"
   -- the program prints once, then waits for a line that never comes, so from then on only its
@@ -431,6 +443,12 @@ private def table (p : Peer) : IO Unit := do
               (recordsWith message "title" title).contains "ticker"
     marked := marked && answerOf sent == some ("done", "0") && shown
   let listingsMs := (← Os.Shell.monotonicMs) - began
+  let left ← System.FilePath.pathExists (lockOf "b2")
+  p.say (request 290 "sessions/list" (.obj []))
+  let listed ← p.answer 290
+  let swept ← strays "b2"
+  expect (tidied && marked && left && answerOf listed == some ("done", "0") && swept)
+      s!"a subscription's listings leave the state directory as it is, which each listing a client asks for tidies ({tidied}, {marked}, {left}, {answerOf listed}, {swept})"
   let since := (← p.changes).drop before
   let restless := since.filter fun message => (recordsOf message).contains "watched"
   -- the ticker goes before the checks that follow list the sessions
@@ -3030,7 +3048,7 @@ private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
   try
     handshake e p
-    table p
+    table e p
     operations e p
     stubbornKills e p
     sameList e p

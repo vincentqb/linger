@@ -438,7 +438,9 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
       wake.notifyAll
 
 /-- The sampler: while a subscription is open and input has not ended, list the sessions
-`sampleMs` after the last listing ended, and hand the step their records. -/
+`sampleMs` after the last listing ended, and hand the step their records. It leaves the state
+directory as it is, which the listing that opened the subscription tidied, so that a client that
+waits for a change costs what its sessions do, however many ended ones the directory keeps. -/
 private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) : IO Unit := do
   let env := { env with say := fun _ => pure () }
   let mut next := (← monotonicMs) + sampleMs
@@ -461,8 +463,6 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
       if let .rows _ rows := reply.shown then
         discard <| conn.atomically (stepShared wake (.sampled (Linger.App.Serve.json.records rows)))
         wake.notifyAll
-      -- the listing tidies the state directory once its rows are handed on
-      reply.after
       next := (← monotonicMs) + sampleMs
 
 /-- The repaint a watcher reads, up to its closing `Render.syncEnd`, which no repaint holds inside

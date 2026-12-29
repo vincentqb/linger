@@ -71,20 +71,6 @@ private def pathsHold (paths : List String) : IO (IO Bool × IO Bool) := do
     return !fds.isEmpty && fds.all (· ≥ 0)
   return (hold, release)
 
-/-- Run `args` under the environment `extra` until a run takes less than `boundMs`, at most three
-times: the last run's exit code and outputs, and whether one took less. A command that waits for a
-lock until a deadline `boundMs` after it starts takes at least that long on every run, which load
-only lengthens, so one run under the bound shows that it did not wait. -/
-private def quickly (e : Env) (extra : Array (String × Option String)) (args : Array String)
-    (boundMs : Nat) : IO ((UInt32 × String × String) × Bool) := do
-  let mut last := (0, "", "")
-  for _ in [0:3] do
-    let start ← monotonicMs
-    last ← e.cliEnv extra args
-    if (← monotonicMs) < start + boundMs then
-      return (last, true)
-  return (last, false)
-
 /-- Take the name's two locks, the socket's and then the checkpoint's, as every owner takes them,
 and give back how to let them go: in reverse, deleting their files as a holder that no record
 names does, and only once, however often it runs. Throws, holding nothing, when either is held. -/
@@ -749,26 +735,26 @@ private def runtimeChecks (e : Env) : IO Unit := do
   -- waited for the locks would take its whole bound on every try, which load only lengthens
   let other := splitEnv e 2
   let ((secondRc, _, _), claimedAtOnce) ←
-    quickly e other #["resume", "work"] Linger.Session.process.claimWaitMs
+    e.quickly other #["resume", "work"] Linger.Session.process.claimWaitMs
   expect (secondRc != 0 && claimedAtOnce)
       "another runtime directory cannot claim the same saved session, as its daemon finds at once"
   let ((offlineRc, offlineOut, _), capturedAtOnce) ←
-    quickly e other #["capture", "--history", "work"] Linger.App.client.heldNameMs
+    e.quickly other #["capture", "--history", "work"] Linger.App.client.heldNameMs
   expect (offlineRc != 0 && offlineOut.isEmpty && capturedAtOnce)
       "a session live in another runtime directory cannot masquerade as offline, as a capture finds at once"
   let ((_, otherListing, _), listedAtOnce) ←
-    quickly e other #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
+    e.quickly other #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
   expect
       ((records otherListing).contains ("state", "live") &&
         (records otherListing).contains ("status", Linger.Display.Status.name .unknown) &&
         listedAtOnce)
       "listing does not offer another runtime's owned checkpoint as resumable, and lists it live at once"
   let ((summaryRc, summary, _), summedAtOnce) ←
-    quickly e other #["ls", "--summary"] Linger.App.client.summaryMs
+    e.quickly other #["ls", "--summary"] Linger.App.client.summaryMs
   expect (summaryRc == 0 && summary.trimAscii.isEmpty && summedAtOnce)
       "a summary in another runtime directory counts its live session at once, with no attention to show"
   let ((exportRc, _, exportErr), exportedAtOnce) ←
-    quickly e other #["ls", "--resurrect"] Linger.Import.impl.exportMs
+    e.quickly other #["ls", "--resurrect"] Linger.Import.impl.exportMs
   expect (exportRc != 0 && has exportErr "could not read live session: work" && exportedAtOnce)
       s!"an export in another runtime directory refuses its live session at once: {exportErr.trimAscii}"
   -- an offline reader of the first runtime directory holds a name only while it reads, so a

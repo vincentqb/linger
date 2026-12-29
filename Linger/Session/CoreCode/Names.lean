@@ -151,6 +151,23 @@ def relinksOf (read : Read) (replaced : List String) (listing : Listing) (conten
         (filesOf listing).toOption.map fun files => relinked t replaced files contents).getD
     []
 
+/-- `restored`, which finds the entries its re-links place once and not again for each ID, so that a
+listing of many ended sessions ends as soon as it showed them. -/
+@[expose]
+def restoredOnce (t : Table) (replaced : List String) (files : List File) (contents : Contents) :
+    List (String × String) :=
+  let entries := t ++ relinked t replaced files contents
+  (sortIds (idsIn files)).filterMap fun id =>
+    (leastName (entries.filterMap fun e => if e.2 == id then some e.1 else none)).bind fun name =>
+      if carriedIn files contents id != .name name && !(carriedIn files contents id).unreadable then
+        some (id, name)
+      else none
+
+/-- `restored` and `restoredOnce` are the same function, so compiled code runs the latter. -/
+theorem restored_eq_restoredOnce : @restored = @restoredOnce := rfl
+
+attribute [local csimp] restored_eq_restoredOnce
+
 /-- The name records a sweep writes, of what it reads as `orphansOf` does: those `restored` says of
 the names table and the files the reads found whole (`wholeOf`, `filesOf`), and none otherwise. -/
 def recordsOf (read : Read) (replaced : List String) (listing : Listing) (contents : Contents) :

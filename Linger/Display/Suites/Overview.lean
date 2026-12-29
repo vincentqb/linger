@@ -6,6 +6,8 @@ import Terminal.CoreCode.Vt
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Names
+import Linger.Session.CoreCode.Record
+import Linger.Session.WorldCode.Inventory
 import Linger.Target.CoreCode.Name
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Recovery
@@ -395,6 +397,39 @@ def prunes (e : Env) : IO Unit := do
       s!"a listing of every session prunes the name of each session that is not there, with every \
         file of its ID, and no other (rc={rc}: {err.trimAscii}; left {left}, lost {lost})"
 
+/-- A listing of every session ends as soon as it showed them, however many ended ones the state
+directory keeps: with 200 saved sessions and 200 a person ended, each a fresh ID with the entry, the
+name record and the end record linger writes, made by hand, one lists the saved ones and takes less
+than it would give a daemon to answer (`Inventory.listingMs`). -/
+def keepsMany (e : Env) : IO Unit := do
+  let saved := (List.range 200).map fun n => (s!"saved-{n}", s!".{1000000000000000 + n}")
+  let ended := (List.range 200).map fun n => (s!"ended-{n}", s!".{2000000000000000 + n}")
+  let written := fun (bytes : List UInt8) => ByteArray.mk bytes.toArray
+  let kept := fun (record : Linger.Session.Record) (session : String × String) =>
+    let (name, id) := session
+    [(s!"names/{Linger.Session.names.entryFile name}",
+        written (Linger.Session.names.entryBytes id)),
+      (s!"{id}.name", written (Linger.Session.names.recordBytes name)),
+      (s!"{id}.end", written (Linger.Session.Record.encode record))]
+  let screen := Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, e.dir, [], none⟩
+  let files :=
+    saved.map (fun (_, id) => (s!"{id}.ckpt", screen)) ++ saved.flatMap (kept (.saved 15)) ++
+      ended.flatMap (kept .dismissed)
+  IO.FS.createDirAll s!"{e.dir}/names"
+  for (file, bytes) in files do
+    IO.FS.writeBinFile s!"{e.dir}/{file}" bytes
+  let ((rc, out, err), soon) ←
+    e.quickly #[] #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
+  let listed := (records out).filterMap fun kv => if kv.1 == "name" then some kv.2 else none
+  -- the files made, and the lock files the listing's looks at the saved sessions made beside them
+  let locks := saved.flatMap fun (_, id) => [s!"{id}.lock", s!".locks/{id}.lock"]
+  for file in files.map (·.1) ++ locks do
+    discard <| (IO.FS.removeFile s!"{e.dir}/{file}").toBaseIO
+  expect (rc == 0 && err.isEmpty && soon && listed.mergeSort == (saved.map (·.1)).mergeSort)
+      s!"a listing that finds {saved.length + ended.length} ended sessions lists the \
+        {saved.length} saved ones and ends as soon as it showed them (rc={rc}, {listed.length} \
+        listed, within {Linger.Session.Shell.Inventory.listingMs} ms {soon}: {err.trimAscii})"
+
 /-- The overview suite: explicit `linger ls` lists, exits and never reads stdin. -/
 def run : IO UInt32 :=
   Env.suite "overview" fun e => do
@@ -450,6 +485,7 @@ def run : IO UInt32 :=
     IO.FS.removeFile ((System.FilePath.mk e.dir) / hostile)
     sweeps e
     prunes e
+    keepsMany e
     present e
     aligned e
     echoes e

@@ -604,13 +604,19 @@ def thereAt (path : String) : IO Bool := do
 socket, checkpoint or end record has it, at the paths `socket`, `checkpoint` and `ending`, a look
 that failed otherwise than ENOENT counting as one that found the file (`thereAt`), and no names
 entry leads to it, a read of the names directory that is not whole counting as one whose entry
-does (`entryLeadsTo`), as `Locks.release` decides of the ID's lock file. -/
+does (`entryLeadsTo`), as `Locks.release` decides of the ID's lock file. A file that has the ID
+settles it, so the names directory is read only where none has. -/
 private def lockFilesGo (name socket notify checkpoint ending : String) : IO Bool := do
   let only := fun (present : Bool) => if present then [name] else []
-  let records : Linger.Session.Records :=
+  let files : Linger.Session.Records :=
     { sockets := only (← thereAt socket), notifies := only (← thereAt notify),
       checkpoints := only (← thereAt checkpoint), endings := only (← thereAt ending),
-      entries := only (← entryLeadsTo name), locks := [name] }
+      locks := [name] }
+  let records ←
+    if files.holds name then
+      pure files
+    else
+      pure { files with entries := only (← entryLeadsTo name) }
   return !(Linger.Session.names.release records name).locks.contains name
 
 /-- Delete the daemon lock file at `path`, if there is one, as a holder of the session's checkpoint
