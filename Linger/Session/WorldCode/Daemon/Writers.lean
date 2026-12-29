@@ -201,7 +201,7 @@ private structure Runtime where
   log : Std.Mutex Log
   /-- Whether the daemon's loop has begun (`beginLoop`). -/
   looping : IO.Ref Bool
-  /-- The look the loop handed off whose end it has yet to hear (`look`). -/
+  /-- The look the loop handed off whose end it has yet to hear (`lookBy`). -/
   looking : IO.Ref (Option (Task (Except IO.Error (Option (UInt32 × List String × String)))))
 
 /-- The writers this image started, `none` before it started them and once it stopped them. -/
@@ -303,36 +303,43 @@ def logBusy : IO Bool := do
   rt.log.atomically do
       return (← get).draining
 
-/-- The foreground of the terminal `fd`, its pid, words and directory (`Os.Shell.foreground`), as
-the look's thread reads it (`Process.callOn`), waiting `Loop.lookMs` at most (`waitOf`) for the
-bell its end rings: `none` for a look that failed or did not end in time, which stays in flight,
-and the next look waits for it in place of starting another. -/
-def look (fd : UInt32) : IO (Option (UInt32 × List String × String)) := do
+/-- What `read`, a look at the terminal's foreground, sees, as the look's thread makes it
+(`Process.callOn`), waiting `Loop.lookMs` at most (`waitOf`) for the bell its end rings: `none` for
+a look that failed or did not end in time, which stays in flight. What that one saw then is no
+answer of a later look, which waits for it to end and then looks anew, within its own wait. -/
+def lookBy (read : IO (Option (UInt32 × List String × String))) :
+    IO (Option (UInt32 × List String × String)) := do
   let some rt ← current.get |
     try
-      foreground fd
+      read
     catch _ =>
       pure none
-  let task ←
-    match ← rt.looking.get with
-    | some task =>
-      pure task
-    | none =>
-      call .look (foreground fd)
-  rt.looking.set (some task)
   let deadline := (← monotonicMs) + waitOf .look
-  while !(← IO.hasFinished task) do
-    let now ← monotonicMs
-    if now ≥ deadline then
+  let ends (task : Task (Except IO.Error (Option (UInt32 × List String × String)))) : IO Bool := do
+    while !(← IO.hasFinished task) do
+      let now ← monotonicMs
+      if now ≥ deadline then
+        return false
+      discard <| poll #[← bell] #[POLLIN] (Int32.ofNat (deadline - now))
+      hear
+    return true
+  if let some earlier← rt.looking.get then
+    unless ← ends earlier do
       return none
-    discard <| poll #[← bell] #[POLLIN] (Int32.ofNat (deadline - now))
-    hear
+  let task ← call .look read
+  rt.looking.set (some task)
+  unless ← ends task do
+    return none
   rt.looking.set none
   match ← IO.wait task with
   | .ok seen =>
     return seen
   | .error _ =>
     return none
+
+/-- The foreground of the terminal `fd`, its pid, words and directory (`Os.Shell.foreground`), as
+the look's thread sees it now (`lookBy`). -/
+def look (fd : UInt32) : IO (Option (UInt32 × List String × String)) := lookBy (foreground fd)
 
 /-- Read the pipe end `fd` to its end, keeping nothing, and then close it: a probe's standard error,
 which no write fills while this reads it. -/

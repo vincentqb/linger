@@ -3468,6 +3468,33 @@ private def threadRestart (e : Env) : IO Unit := do
   finally
     reapOrKill child 1000
 
+/-- A look at the program's foreground that takes longer than the daemon's loop waits for it
+(`Loop.lookMs`), here one that ends only once the check says, is told nobody, and a later one tells
+what it sees itself (`Writers.lookBy`). -/
+private def lateLook : IO Unit := do
+  let ends ← IO.Promise.new (α := Unit)
+  let look (read : IO UInt32) : IO (Option UInt32) := do
+    return (← Daemon.Writers.lookBy (return some (← read, [], ""))).map (·.1)
+  Daemon.Writers.hang
+  Daemon.Writers.start
+  try
+    let late ←
+      look do
+          IO.wait ends.result!
+          return 1
+    ends.resolve ()
+    let next ← IO.mkRef (none : Option UInt32)
+    let told ←
+      await "a later look to end in time" do
+          next.set (← look (return 2))
+          return (← next.get).isSome
+    expect (late.isNone && told && (← next.get) == some 2)
+        s!"a look that took longer than its wait is told nobody, and the next tells what it sees \
+          ({late}, {← next.get})"
+  finally
+    ends.resolve ()
+    discard <| Daemon.Writers.stop
+
 /-! ## A log and a names directory that would hold up the loop
 
 A daemon's log is its standard error, which may take no more: a FIFO in the log's place whose
@@ -3730,7 +3757,7 @@ def run : IO UInt32 :=
           fullQueue (← e.apart "full"), quietWait (← e.apart "quiet-wait"),
           lateRename (← e.apart "late-rename"), busyHolder (← e.apart "holder"),
           failedRounds (← e.apart "failed-rounds"), threadlessCommand (← e.apart "threadless"),
-          threadRestart (← e.apart "restart"), stalledLog (← e.apart "stalled-log"),
+          threadRestart (← e.apart "restart"), lateLook, stalledLog (← e.apart "stalled-log"),
           stalledNames (← e.apart "stalled-names"), admissionPressure e, mainChecks e]
 
 /-- The robust suite's checks of a log and a names directory that would hold up the daemon's loop
