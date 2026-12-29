@@ -3218,12 +3218,24 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
 /-- Whether a live or saved session holds the ID `id`: a daemon answers on its socket whose session
 has not ended, as the process reads its `info` (`heardOf`), or one that said nothing before
 `waiting` ended, or the ID's checkpoint exists. A daemon whose session ended holds the name only
-until its last writes are over, and a rename reads its session as it reads one no daemon holds, so
-that what the rename answers does not depend on whether the daemon still holds the name. -/
+until its last writes are over, the checkpoint its session keeps among them, which is looked for
+every 20 ms while the daemon holds its lock (`Paths.daemonLockPath`), for at most
+`Wait.heldNameMs`: a rename reads its session as it reads one no daemon holds, so that what the
+rename answers does not depend on whether the daemon still holds the name. -/
 private def held (id : String) (waiting : Client.Waiting) : IO Bool := do
   match ← heardOf id waiting with
-  | some .ended | some .nobody =>
+  | some .nobody =>
     Paths.thereAt (← Paths.ckptPath id)
+  | some .ended =>
+    let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
+    repeat
+      -- a daemon that let its lock go before this look writes nothing after it
+      let holds ← lockHeld (← Paths.daemonLockPath id)
+      if ← Paths.thereAt (← Paths.ckptPath id) then
+        return true
+      unless holds && (← nap deadline 20) do
+        break
+    return false
   | _ =>
     return true
 

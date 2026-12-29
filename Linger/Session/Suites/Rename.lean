@@ -122,6 +122,33 @@ private def renameChecks (e : Env) : IO Unit := do
   expect (ended && xRc == 0 && (← e.state "y") == .exitedBad && waitRc == 3 && oldWait == 127)
       s!"an ended session renamed keeps how it ended under its new name alone ({waitRc})"
 
+/-- A session that ended while the disk held up its first save, a FIFO in the place of the
+checkpoint's temporary file, is renamed as one no daemon holds is: the rename waits for the
+checkpoint its daemon has yet to write before it says whether the name has a session. -/
+private def endedUnsaved (e : Env) : IO Unit := do
+  let fifo := s!"{e.dir}/late.ckpt.tmp"
+  try
+    let hold ←
+      whileHeld
+          (do
+            let made ← plantFifo fifo
+            let (startRc, _, _) ← e.cli #["start", "late", "/bin/sh", "-c", "read line; exit 3"]
+            let writes := (← e.withDaemon "late" fun daemon => awaitOpen daemon.pid).getD false
+            let (sendRc, _, _) ← e.cli #["send", "late", "go\n"]
+            let ended ← await "late to end with a failure" (return (← e.state "late") == .exitedBad)
+            return made && startRc == 0 && writes && sendRc == 0 && ended)
+          (return (← readFifo fifo fifo) == some 0) 500 (e.cli #["rename", "late", "later"])
+    let (rc, _, err) := hold.result
+    let (waitRc, _, _) ← e.cli #["wait", "later"]
+    let (oldWait, _, _) ← e.cli #["wait", "late"]
+    expect
+        (hold.taken && hold.outlasted && hold.released && rc == 0 && waitRc == 3 && oldWait == 127)
+        s!"a rename of a session that ended before its first save landed waits for the save, and \
+          then names the session ({rc} {err.trimAscii}, taken={hold.taken}, \
+          outlasted={hold.outlasted}, released={hold.released}, {waitRc}, {oldWait})"
+  finally
+    freeFifo fifo
+
 /-- Each refusal changes nothing, and nothing is ever replaced. -/
 private def refusalChecks (e : Env) : IO Unit := do
   let pid ← e.info "b" "pid"
@@ -449,6 +476,7 @@ def run : IO UInt32 :=
     try
       renameChecks e
       refusalChecks e
+      endedUnsaved (← e.apart "unsaved")
       raceChecks e
       layoutChecks e
       handChecks e

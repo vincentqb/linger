@@ -48,9 +48,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     at most heldNameMs (30 s) from the first such look, and `capture` at a held name, as often
 #     and as long from the look that first found it held, each only while no daemon holds the name
 #     (`heldWaits`); the final screen of a session a table did not see end, every 10 ms while its
-#     ending daemon holds the name, for at most heldNameMs (30 s) (`finalScreen`), and how a
-#     session that an attach lost ended, every askAgainMs (20 ms), as long, until whoever asked
-#     has left (`endedMeanwhile`); `wait` looks at a held name every 20 ms for at most heldNameMs
+#     ending daemon holds the name, for at most heldNameMs (30 s) (`finalScreen`), how a session
+#     that an attach lost ended, every askAgainMs (20 ms), as long, until whoever asked has left
+#     (`endedMeanwhile`), and the checkpoint of an ended session a rename names, every 20 ms while
+#     the daemon that writes it holds its daemon lock, for at most heldNameMs (30 s) (`held`);
+#     `wait` looks at a held name every 20 ms for at most heldNameMs
 #     (30 s) from the look that first found it so, as `Wait.decide` says, and at a name a daemon
 #     of another runtime directory holds, or whose daemon let the wait go (`Peer.excess`), every
 #     waitAgainMs (1 s), never past its deadline, while that daemon holds it, which it does until
@@ -247,6 +249,7 @@ Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNam
 Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) Daemon.waitAgainMs
 Linger/App/WorldCode/Api.lean: discard <| nap ((← monotonicMs) + Daemon.waitAgainMs) Daemon.waitAgainMs
 Linger/App/WorldCode/Api.lean: pause 20
+Linger/App/WorldCode/Api.lean: unless holds && (← nap deadline 20) do
 Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: poll #[if conversing then ours else closedFd, awaits, line] #[POLLIN, POLLIN, typed] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
