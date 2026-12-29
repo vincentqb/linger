@@ -14,23 +14,10 @@ import ExactJSON.Solution.RPC.MessageLaws
 import ExactJSON.TextLaws
 import ExactJSON.ReadSpec
 
-/-! # A connection's calls and its JSON-RPC answers
-
-How `Method.reader` reads a call: as the call, of the method it names. How a line is answered
-(`respondTo`): a request gets its call's answer with its id, a notification no response, a value
-that is no request object an invalid request and a line that is no JSON text the parse error, each
-with id null, and a response carries as results only the answers it was given. A result is the
-command line's answer, by name and code, then what the request shows; a connection starts before
-its handshake, and each version's welcome is its own. The names a client may give are those
-`cleanName` takes. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value toValue)
 
-/-! ## Calls read -/
-
-/-- The method a call is of: its constructor's name, the one key of its object (`Method.json`). -/
 def Method.name : Method → String
   | .initialize .. => "initialize"
   | .initialized => "initialized"
@@ -53,15 +40,12 @@ def Method.name : Method → String
   | .«session/resize» .. => "session/resize"
   | .«session/wait» _ => "session/wait"
 
-/-- A call's object is one member, under its method, that holds its params. -/
 theorem Method.json_name (m : Method) : ∃ params, m.json = .tableOf [(m.name, params)] := by
   cases m <;> exact ⟨_, rfl⟩
 
-/-- **`Method.reader` reads a call's object as the call.** -/
 theorem Method.reader_json (m : Method) : Method.reader.fromValue? m.json = .ok m :=
   (Method.reader_lawful.fromValue_iff m m.json).mpr (Method.reader_lawful.view_toValue m)
 
-/-- **A call read of a method and its params is of that method.** -/
 theorem Method.reader_name {method : String} {params : Value} {m : Method}
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m) : method = m.name := by
   have seen := (Method.reader_lawful.fromValue_iff m _).mp read
@@ -78,7 +62,6 @@ theorem Method.reader_name {method : String} {params : Value} {m : Method}
     simp [Value.keepWith, ExactJSON.Members.toList, ExactJSON.Members.ofSorted, found] at seen
     exact seen.1
 
-/-- The call of a command line's request is of the method it is a call of. -/
 theorem Method.call?_name {m : Method} {call : Call} (called : m.call? = some call) :
     call.method = m.name := by
   cases m <;> simp only [Method.call?, reduceCtorEq] at called
@@ -87,22 +70,16 @@ theorem Method.call?_name {m : Method} {call : Call} (called : m.call? = some ca
     | (cases called; rfl)
     | (split at called <;> (simp_all; try cases called; rfl))
 
-/-! ## JSON-RPC's answers -/
-
-/-- The answers `respond` takes in turn. -/
 abbrev Answers : Type := List (Except ExactJSON.RPC.Error Value)
 
-/-- An id's value reads back as the id. -/
 theorem Id.of_value (id : Id) : ExactJSON.RPC.RequestId.of? id.value = some id := by
   cases id <;> rfl
 
-/-- Two ids are one when their values are. -/
 theorem Id.value_inj {id id' : Id} (same : id.value = id'.value) : id = id' := by
   have := congrArg ExactJSON.RPC.RequestId.of? same
   rw [Id.of_value, Id.of_value] at this
   exact Option.some.inj this
 
-/-- What a response object carries as its result. -/
 theorem member_result (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
     member? "result" (ExactJSON.RPC.response id answer) =
       match answer with
@@ -110,13 +87,11 @@ theorem member_result (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
       | .error _ => none := by
   cases answer <;> simp [ExactJSON.RPC.response, member?_tableOf, List.lookup]
 
-/-- The results of an object: its member `result`, when it has one. -/
 theorem results_tableOf (l : List (String × Value)) :
     results (Value.tableOf l) = (l.lookup "result").toList := by
   show (member? "result" (Value.tableOf l)).toList = _
   rw [member?_tableOf]
 
-/-- The results of a response object: its result, when it carries one. -/
 theorem results_response (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
     results (ExactJSON.RPC.response id answer) =
       match answer with
@@ -124,7 +99,6 @@ theorem results_response (id : Id) (answer : Except ExactJSON.RPC.Error Value) :
       | .error _ => [] := by
   cases answer <;> simp [ExactJSON.RPC.response, results_tableOf, List.lookup]
 
-/-- A response with a result is the response of that result to that id. -/
 theorem response_ok_inj {id id' : Id} {w : Value} {a : Except ExactJSON.RPC.Error Value}
     (same : ExactJSON.RPC.response id (.ok w) = ExactJSON.RPC.response id' a) :
     id = id' ∧ a = .ok w := by
@@ -133,19 +107,16 @@ theorem response_ok_inj {id id' : Id} {w : Value} {a : Except ExactJSON.RPC.Erro
   simp only [Option.some.injEq, Prod.mk.injEq] at read
   exact ⟨read.1, read.2.symm⟩
 
-/-- What a request object is: a table. -/
 theorem request?_table {v : Value} {r : Option Id × String × Value}
     (asked : ExactJSON.RPC.request? v = some r) : ∃ ms, v = .table ms := by
   cases v with
   | table ms => exact ⟨ms, rfl⟩
   | _ => simp [ExactJSON.RPC.request?, ExactJSON.Value.get?] at asked
 
-/-- A request `serve` writes is a request object, with its id, method and params. -/
 theorem request?_request (id : Id) (method : String) (ms : List (String × Value)) :
     ExactJSON.RPC.request? (ExactJSON.RPC.request id method (.tableOf ms)) =
       some (some id, method, .tableOf ms) := ExactJSON.RPC.request?_request id method rfl
 
-/-- The answer `inTurn` gives a call, and the answers it leaves. -/
 theorem inTurn_run (m : Method) (answers : Answers) :
     (inTurn m).run answers =
       match answers with
@@ -153,8 +124,6 @@ theorem inTurn_run (m : Method) (answers : Answers) :
       | [] => (.error ExactJSON.RPC.invalidRequest, []) := by
   cases answers <;> rfl
 
-/-- How `respond` calls a call on answers taken in turn: a call `reader` reads takes the next
-answer, or an error when none is left, and any other an error, taking none. -/
 theorem call_takes (reader : ExactJSON.FromValue Method) (method : String) (params : Value)
     (answers : Answers) :
     answers =
@@ -177,7 +146,6 @@ theorem call_takes (reader : ExactJSON.FromValue Method) (method : String) (para
     | cons a rest => exact .inl rfl
   · exact .inr ⟨rfl, _, rfl⟩
 
-/-- A call `reader` reads takes the next answer. -/
 theorem call_read (reader : ExactJSON.FromValue Method) {method : String} {params : Value}
     {m : Method} (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (a : Except ExactJSON.RPC.Error Value) (rest : Answers) :
@@ -187,7 +155,6 @@ theorem call_read (reader : ExactJSON.FromValue Method) {method : String} {param
   simp only [read]
   rfl
 
-/-- **The response to a request**, on answers taken in turn: its call's answer, with its id. -/
 theorem respondTo_request (reader : ExactJSON.FromValue Method) {v : Value} {id : Id}
     {method : String} {params : Value}
     (asked : ExactJSON.RPC.request? v = some (some id, method, params)) (answers : Answers) :
@@ -202,7 +169,6 @@ theorem respondTo_request (reader : ExactJSON.FromValue Method) {v : Value} {id 
   simp only [asked]
   rfl
 
-/-- **A notification gets no response**, though its call is called. -/
 theorem respondTo_notification (reader : ExactJSON.FromValue Method) {v : Value} {method : String}
     {params : Value} (asked : ExactJSON.RPC.request? v = some (none, method, params))
     (answers : Answers) :
@@ -214,7 +180,6 @@ theorem respondTo_notification (reader : ExactJSON.FromValue Method) {v : Value}
   simp only [asked]
   rfl
 
-/-- **A value that is no request object is an invalid request**, with id null. -/
 theorem respondTo_invalid (reader : ExactJSON.FromValue Method) {v : Value}
     (unasked : ExactJSON.RPC.request? v = none) (answers : Answers) :
     (@ExactJSON.RPC.respondTo (StateM Answers) _ Method reader inTurn v).run answers =
@@ -223,7 +188,6 @@ theorem respondTo_invalid (reader : ExactJSON.FromValue Method) {v : Value}
   simp only [unasked]
   rfl
 
-/-- The response to a line that is one value and no array is the response to that value. -/
 theorem respondIn_single (reader : ExactJSON.FromValue Method) {v : Value}
     (single : ∀ items, v ≠ .array items) (answers : Answers) :
     respondIn reader (.ok v) answers =
@@ -232,14 +196,11 @@ theorem respondIn_single (reader : ExactJSON.FromValue Method) {v : Value}
   | array items => exact absurd rfl (single items)
   | _ => rfl
 
-/-- **A line that is no JSON text gets the parse error**, with id null. -/
 theorem respondIn_error (reader : ExactJSON.FromValue Method) (e : ExactJSON.ReadError)
     (answers : Answers) :
     respondIn reader (.error e) answers =
       some (ExactJSON.RPC.response .null (.error (ExactJSON.RPC.parseError e))) := rfl
 
-/-- **A request's response is its call's answer, with its id**: the first of the answers, for a
-call `reader` reads. -/
 theorem respondIn_request (reader : ExactJSON.FromValue Method) {v : Value} {id : Id}
     {method : String} {params : Value}
     (asked : ExactJSON.RPC.request? v = some (some id, method, params)) (answers : Answers) :
@@ -251,19 +212,15 @@ theorem respondIn_request (reader : ExactJSON.FromValue Method) {v : Value} {id 
   obtain ⟨ms, rfl⟩ := request?_table asked
   rw [respondIn_single reader (fun _ => by simp) answers, respondTo_request reader asked]
 
-/-- **A notification's line gets no response.** -/
 theorem respondIn_notification (reader : ExactJSON.FromValue Method) {v : Value} {method : String}
     {params : Value} (asked : ExactJSON.RPC.request? v = some (none, method, params))
     (answers : Answers) : respondIn reader (.ok v) answers = none := by
   obtain ⟨ms, rfl⟩ := request?_table asked
   rw [respondIn_single reader (fun _ => by simp) answers, respondTo_notification reader asked]
 
-/-- The calls of a line that is no JSON text: none. -/
 theorem Calls_error (reader : ExactJSON.FromValue Method) (e : ExactJSON.ReadError) :
     Calls reader (.error e) = [] := rfl
 
-/-- **The call of a request object or notification**: the one `reader` reads of its method and
-params, when it reads one. -/
 theorem Calls_request (reader : ExactJSON.FromValue Method) {v : Value} {asked : Option Id}
     {method : String} {params : Value}
     (h : ExactJSON.RPC.request? v = some (asked, method, params)) :
@@ -277,7 +234,6 @@ theorem Calls_request (reader : ExactJSON.FromValue Method) {v : Value} {asked :
     simp only [h, hr] <;>
     rfl
 
-/-- A value that is no request object, and no array, holds no call. -/
 theorem Calls_invalid (reader : ExactJSON.FromValue Method) {v : Value}
     (unasked : ExactJSON.RPC.request? v = none) (single : ∀ items, v ≠ .array items) :
     Calls reader (.ok v) = [] := by
@@ -298,8 +254,6 @@ theorem mem_of_cons {α : Type} {l rest : List α} {a b : α} (h : l = a :: rest
   subst same
   simp
 
-/-- **What `respondTo` answers, on answers taken in turn**: the answers it leaves are a suffix of
-them, and a response it gives is a response object whose answer, when a result, is one of them. -/
 theorem respondTo_results (reader : ExactJSON.FromValue Method) (v : Value) (answers : Answers) :
     ((@ExactJSON.RPC.respondTo (StateM Answers) _ Method reader inTurn v).run answers).2 <:+
         answers ∧
@@ -333,9 +287,6 @@ theorem respondTo_results (reader : ExactJSON.FromValue Method) (v : Value) (ans
         cases held
         exact ⟨id, _, rfl, fun x h => by cases h⟩
 
-/-- What a batch's members are answered, on answers taken in turn, each in turn: the answers left
-are a suffix of them, and each response is a response object whose answer, when a result, is one
-of them. -/
 theorem mapM_results (reader : ExactJSON.FromValue Method) :
     ∀ (items : List Value) (answers : Answers),
       ((items.mapM (@ExactJSON.RPC.respondTo (StateM Answers) _ Method reader inTurn)).run
@@ -371,8 +322,6 @@ theorem mapM_results (reader : ExactJSON.FromValue Method) :
     · obtain ⟨id, a, rfl, carried⟩ := carries' o held out within
       exact ⟨id, a, rfl, fun x h => left.subset (carried x h)⟩
 
-/-- **A response carries as its results only answers it was given**: each result of the response
-JSON-RPC gives a line, a request's or each of a batch's, is one of the answers taken in turn. -/
 theorem respondIn_results (reader : ExactJSON.FromValue Method)
     (read : Except ExactJSON.ReadError Value) (answers : Answers) {out : Value}
     (h : respondIn reader read answers = some out) : ∀ x ∈ results out, .ok x ∈ answers := by
@@ -439,16 +388,12 @@ theorem respondIn_results (reader : ExactJSON.FromValue Method)
         exact answered x (by rw [held])
       | error e => simp at held
 
-/-! ## Results, readings and the welcome -/
-
-/-- **A result is the command line's answer**, by name and code, then what the request shows. -/
 theorem result_eq (found : Api.Found) (shows : Shows) :
     result found shows =
       Result.json
         { toShows := shows, answer := answerName (Api.answer found),
           code := (Api.answer found).code.toNat } := toValue_result _
 
-/-- The empty line is no JSON text. -/
 theorem read_empty_refused :
     ∃ e, ExactJSON.readSpec Linger.Display.Listing.depth ByteArray.empty = .error e := by
   cases read : ExactJSON.readSpec Linger.Display.Listing.depth ByteArray.empty with
@@ -463,7 +408,6 @@ theorem read_empty_refused :
     cases text
 
 open ExactJSON in
-/-- ` 1`, a space before the integer 1, is JSON: it reads as the integer 1. -/
 theorem read_spaced_one :
     ExactJSON.readSpec Linger.Display.Listing.depth " 1".toUTF8 = .ok (.integer 1) := by
   rw [readSpec_ok]
@@ -474,17 +418,13 @@ theorem read_spaced_one :
   refine ⟨false, ['1'], [], [], none, none, rfl, ⟨⟨by simp, by decide⟩, by simp⟩, .none, .none, ?_⟩
   simp [Rfc8259.numberOf, Rfc8259.digitsValue_eq, Nat.ofDigitChars_cons, Nat.ofDigitChars_nil]
 
-/-- The canonical text of the integer 1 is `1`. -/
 theorem write_one : ExactJSON.write (.integer 1) = "1" := by
   rw [ExactJSON.write, Int.toString_eq_repr, Int.repr_eq_ite, ite_eq_left (by decide),
     Nat.repr_of_lt (by decide), Nat.digitChar_eq_one.mpr (show Int.toNat 1 = 1 by decide)]
   rfl
 
-/-- A connection starts before its handshake. -/
 theorem init_phase : State.init.phase = .fresh := rfl
 
-/-- No result is `initialize`'s: a result begins with its answer, `initialize`'s with its
-capabilities. -/
 theorem result_ne_welcome (found : Api.Found) (shows : Shows) (version linger : String)
     (build : Nat) : result found shows ≠ welcome version linger build := by
   rw [result_eq]
@@ -492,7 +432,6 @@ theorem result_ne_welcome (found : Api.Found) (shows : Shows) (version linger : 
   have answer := congrArg (·.get? "answer") same
   simp [Result.json, welcome, Welcome.json, ExactJSON.get?_tableOf, List.lookup] at answer
 
-/-- The welcome of one version is no other version's. -/
 theorem welcome_version {version version' linger linger' : String} {build build' : Nat}
     (same : (Welcome.of version linger build).json = welcome version' linger' build') :
     version = version' := by
@@ -500,16 +439,12 @@ theorem welcome_version {version version' linger linger' : String} {build build'
   simp [welcome, Welcome.json, Welcome.of, ExactJSON.get?_tableOf, List.lookup] at chosen
   exact chosen
 
-/-! ## The client -/
-
-/-- A name `cleanName` takes is a `ClientName`, and back. -/
 theorem cleanName_iff (name : String) : cleanName name = true ↔ ClientName name := by
   simp only [cleanName, ClientName, Linger.Display.Printable, clientNameBytes]
   simp
   intro _
   constructor <;> intro each c hc <;> have := each c hc <;> omega
 
-/-- `leanvim` is a name a client may give. -/
 theorem clientName_leanvim : ClientName "leanvim" := (cleanName_iff _).mp (by decide)
 
 end Linger.App.Serve

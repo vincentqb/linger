@@ -13,25 +13,9 @@ import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Replay
 public import Terminal.CoreSpec.Controls
 
-/-! # A repaint joins every mark to its glyph
-
-`Render.MarksJoined` reads output as a terminal does, for whether a combining mark joins the
-character before it. This module shows that a row's paint (`marksJoined_rowAnsi`) and a whole
-repaint (`marksJoined_synced`) meet it, and gives the means to show that a stream does not: bytes
-that begin with whole UTF-8 text the reading refuses (`not_marksJoined_of_prefix`), and the
-first steps of a stream (`Replay.firstChunks`).
-
-The repaint is assembled from one lemma per construct over `Fine`: bytes that leave the reading
-in text, whatever follows them, and decode as a whole of their own. A cell's text is its base
-glyph, which takes a column (`baseGlyph` writes U+FFFD for a base of no width), then its marks,
-so the marks follow a character they join; everything else the repaint writes is a control
-sequence, an escape sequence, a control or a title, after which the reading is back in text. -/
-
 namespace Terminal.Render.Joined
 
 open Terminal.Vt Terminal.Vt.Held Terminal.Vt.Decode
-
-/-! ## Reading over an append -/
 
 theorem run_cons (r : Reading) (c : Char) (cs : List Char) :
     r.run (c :: cs) = (r.read c).bind fun r => r.run cs := rfl
@@ -48,8 +32,6 @@ theorem run_append :
 theorem run_step {r r' : Reading} {c : Char} (h : r.read c = some r') (cs : List Char) :
     r.run (c :: cs) = r'.run cs := by
   rw [run_cons, h]; rfl
-
-/-! ## The reference decoder over linger's bytes -/
 
 theorem decode_nil : Ref.decode [] = [] := rfl
 
@@ -71,7 +53,6 @@ theorem decode_last {d : Ref.Decoding} (h1 : d.need = 1) {x : UInt8} (hlo : d.lo
 
 theorem char_ofNat_self (c : Char) : Char.ofNat c.toNat = c := Char.ofNat_toNat c
 
-/-- A character's UTF-8, as linger writes it, decodes to the character. -/
 theorem decode_utf8 (c : Char) (ys : List UInt8) :
     Ref.decode (utf8 c ++ ys) = c :: Ref.decode ys := by
   have hle := char_le c
@@ -175,7 +156,6 @@ theorem decode_utf8 (c : Char) (ys : List UInt8) :
       from by omega,
     char_ofNat_self]
 
-/-- ASCII bytes decode one character each. -/
 theorem decode_ascii_append :
     ∀ (as : List UInt8),
       (∀ b ∈ as, b < 0x80) →
@@ -193,8 +173,6 @@ theorem decode_utf8s :
   | c :: cs, ys => by
     rw [utf8s_cons, List.append_assoc, decode_utf8, decode_utf8s cs ys]
     rfl
-
-/-! ## The scanner on the bytes linger writes -/
 
 theorem toNat_byte (b : UInt8) : (Char.ofNat b.toNat).toNat = b.toNat :=
   toNat_ofNat_valid
@@ -234,12 +212,6 @@ theorem run_csi_params :
       run_step (read_csi_param (h b (by simp)).1 (h b (by simp)).2)]
     exact run_csi_params ps (fun x hx => h x (by simp [hx])) rest
 
-/-! ## Bytes that end where a mark could not join: `Fine`
-
-`Fine bytes`: from any text state, the bytes leave the scanner in a text state, whatever follows
-them, and they decode as a whole of their own. Closed under `++`, so the restore stages assemble
-it from one lemma per construct. -/
-
 def Fine (bytes : Bytes) : Prop :=
   ∀ (j : Bool) (ys : Bytes),
     ∃ j', (Reading.text j).run (Ref.decode (bytes ++ ys)) = (Reading.text j').run (Ref.decode ys)
@@ -267,7 +239,6 @@ theorem ascii_of_le {bs : Bytes} {hi : UInt8} (h : ∀ b ∈ bs, b ≤ hi) (hhi 
   rw [UInt8.lt_iff_toNat_lt] at hhi ⊢
   omega
 
-/-- A control sequence: `CSI`, parameter and intermediate bytes, a final byte. -/
 theorem fine_csi (ps : Bytes) (f : UInt8) (hps : ∀ b ∈ ps, 0x20 ≤ b ∧ b ≤ 0x3F) (hf1 : 0x40 ≤ f)
     (hf2 : f ≤ 0x7E) : Fine (csiB ++ ps ++ [f]) := by
   intro j ys
@@ -323,12 +294,10 @@ theorem fine_csiPriv (n : Nat) (f : UInt8) (hf1 : 0x40 ≤ f) (hf2 : f ≤ 0x7E)
   unfold csiPriv
   simpa only [List.append_assoc] using h
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`. -/
 theorem fine_pop : Fine Keys.pop.bytes := by
   rw [show Keys.pop.bytes = csiB ++ [0x3C, 0x39, 0x39] ++ [0x75] by decide +kernel]
   exact fine_csi _ _ (by decide) (by decide) (by decide)
 
-/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`. -/
 theorem fine_reset : Fine Keys.reset.bytes := by
   rw [show Keys.reset.bytes = csiB ++ [0x3E, 0x34] ++ [0x6D] by decide +kernel]
   exact fine_csi _ _ (by decide) (by decide) (by decide)
@@ -375,7 +344,6 @@ theorem fine_penSgr (p : Pen) : Fine (penSgr p) := by
     · exact fine_sgrOf _
   exact Fine.streamPred.append3 (fine_sgrOf _) (color _ _) (color _ _)
 
-/-- `ESC` and a final byte that begins no sequence or string. -/
 theorem fine_escSeq (f : UInt8) (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E)
     (hne : f ≠ 0x50 ∧ f ≠ 0x58 ∧ f ≠ 0x5B ∧ f ≠ 0x5D ∧ f ≠ 0x5E ∧ f ≠ 0x5F) : Fine (escSeq f) := by
   intro j ys
@@ -404,7 +372,6 @@ theorem fine_escSeq (f : UInt8) (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E)
       ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
   rw [run_step hread]
 
-/-- `ESC`, one intermediate byte and a final byte: a designation. -/
 theorem fine_escCharset (i x : UInt8) (hi1 : 0x20 ≤ i) (hi2 : i ≤ 0x2F) (hx1 : 0x30 ≤ x)
     (hx2 : x ≤ 0x7E) : Fine (escCharset i x) := by
   intro j ys
@@ -431,7 +398,6 @@ theorem fine_escCharset (i x : UInt8) (hi1 : 0x20 ≤ i) (hi2 : i ≤ 0x2F) (hx1
       ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left rfl]
   rw [run_step h1, run_step h2]
 
-/-- A control byte but ESC. -/
 theorem fine_ctl (b : UInt8) (h1 : b < 0x20) (h2 : b ≠ 0x1B) : Fine [b] := by
   intro j ys
   refine ⟨false, ?_⟩
@@ -451,7 +417,6 @@ theorem fine_ctl (b : UInt8) (h1 : b < 0x20) (h2 : b ≠ 0x1B) : Fine [b] := by
 theorem fine_crlf : Fine [0x0D, 0x0A] :=
   Fine.append (fine_ctl 0x0D (by decide) (by decide)) (fine_ctl 0x0A (by decide) (by decide))
 
-/-- A printable character of some width: from any text state, one a mark may join. -/
 theorem read_text_glyph (j : Bool) {c : Char} (hp : Printable c) (hw : Vt.Ref.width c ≠ 0) :
     (Reading.text j).read c = some (.text true) := by
   obtain ⟨h0, h7, h1⟩ := hp
@@ -459,7 +424,6 @@ theorem read_text_glyph (j : Bool) {c : Char} (hp : Printable c) (hw : Vt.Ref.wi
   dsimp only
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right h1, ite_eq_right hw]
 
-/-- After a character, any printable character keeps a mark joinable. -/
 theorem read_joins_printable {c : Char} (hp : Printable c) :
     (Reading.text true).read c = some (.text true) := by
   obtain ⟨h0, h7, h1⟩ := hp
@@ -477,7 +441,6 @@ theorem run_joins_printable :
     rw [List.cons_append, run_step (read_joins_printable (h c (by simp)))]
     exact run_joins_printable cs (fun x hx => h x (by simp [hx])) rest
 
-/-- A glyph and its marks, as `cellText` writes them once its base has a width. -/
 theorem fine_glyph_marks (b : Char) (hp : Printable b) (hw : Vt.Ref.width b ≠ 0) (ms : List Char) :
     Fine (utf8 b ++ utf8s ms) := by
   intro j ys
@@ -488,7 +451,6 @@ theorem fine_glyph_marks (b : Char) (hp : Printable b) (hw : Vt.Ref.width b ≠ 
         obtain ⟨m, -, rfl⟩ := List.mem_map.mp hc
         exact safeChar_printable m)]
 
-/-- A title, as OSC 2 ended by BEL, its text scrubbed. -/
 theorem fine_title (cs : List Char) : Fine (escB ++ [0x5D, 0x32, 0x3B] ++ utf8s cs ++ [0x07]) := by
   intro j ys
   refine ⟨false, ?_⟩
@@ -547,11 +509,8 @@ theorem fine_charsets (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hx : x = 0x30 
   rcases hi with rfl | rfl <;> rcases hx with rfl | rfl <;>
     exact fine_escCharset _ _ (by decide) (by decide) (by decide) (by decide)
 
-/-! ## A cell's text and a row's paint -/
-
 theorem width_fffd : Vt.Ref.width '\uFFFD' = 1 := by decide +kernel
 
-/-- The base a repaint writes for a cell is printable and takes a column. -/
 theorem baseGlyph_glyph (b : Char) :
     Printable (safeChar (baseGlyph b)) ∧ Vt.Ref.width (safeChar (baseGlyph b)) ≠ 0 := by
   refine ⟨safeChar_printable _, ?_⟩
@@ -582,18 +541,13 @@ theorem fine_rowAnsi (row : Row) (p : Pen) : Fine (rowAnsi row p).1 := by
     · exact hacc
     · exact Fine.append hacc (fine_penSgr _)
 
-/-- CHA, the cursor's move to a column. -/
 theorem fine_cha (n : Nat) : Fine (csiNum n 0x47) := fine_csiNum n 0x47 (by decide) (by decide)
 
-/-- The cells a row holds back, each written at its column in its pen. -/
 theorem fine_heldAnsi (row : Row) (p : Pen) : Fine (heldAnsi row p).1 :=
   Fine.streamPred.heldAnsi fine_cha fine_penSgr fine_cellText row p
 
-/-- A row's paint: the row with the cells it holds back blank, then those cells. -/
 theorem fine_rowPaint (row : Row) (p : Pen) : Fine (rowPaint row p).1 :=
   Fine.append (fine_rowAnsi _ _) (fine_heldAnsi _ _)
-
-/-! ## The repaint -/
 
 theorem fine_gridAnsi (grid : Array Row) : Fine (gridAnsi grid) :=
   Fine.streamPred.gridAnsi (fine_csiNum 0 0x6D (by decide) (by decide))
@@ -617,7 +571,6 @@ theorem fine_scrollbackAnsi (v : Vt) : Fine (scrollbackAnsi v) := by
     exact fine_crlf
   · exact fine_csiNum 4 0x6C (by decide) (by decide)
 
-/-- The end of a hyperlink, `OSC 8 ; ;` and ST: an OSC, ended by its ST. -/
 theorem fine_unlink : Fine Write.unlink.bytes := by
   intro j ys
   refine ⟨false, ?_⟩
@@ -644,8 +597,6 @@ theorem fine_unlink : Fine Write.unlink.bytes := by
       (show (Reading.str true true).read (Char.ofNat (0x5C : UInt8).toNat) = some (.text false) from
         rfl)]
 
-/-- What a repaint writes first: ST, the margins off, the main screen, the end of a hyperlink and
-keyboard quiet. -/
 theorem fine_lead : Fine (lead.flatMap Write.bytes) := by
   rw [lead_eq]
   exact
@@ -692,8 +643,6 @@ theorem fine_charsetsAround (s : Saved) {save : Bytes} (h : Fine save) :
 theorem fine_originOffAnsi (s : Saved) : Fine (originOffAnsi s) :=
   Fine.streamPred.originOffAnsi (fine_modeSet 6 false) s
 
-/-- A slot's park and save, with the cells its row holds back erased before them and written
-after them. -/
 theorem fine_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
     (h : Fine (charsetsAround s save)) : Fine (slotAnsi cols grid s save) :=
   Fine.streamPred.slotAnsi fine_parkAnsi fine_originOffAnsi fine_cup
@@ -751,7 +700,6 @@ theorem fine_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen 
   Fine.streamPred.pendingColAnsi fine_cha fine_penSgr fine_cellText (fine_modeSet 7) cols grid cur
     pen
 
-/-- A cursor outside the scroll region, brought back from its slot, joins no glyphs. -/
 theorem fine_outsideAnsi (v : Vt) : Fine (outsideAnsi v) :=
   Fine.streamPred.outsideAnsi (fine_escSeq 0x38 (by decide) (by decide) (by decide))
     (fun _ hf => by rcases hf with rfl | rfl <;> exact fine_csiPriv 47 _ (by decide) (by decide))
@@ -811,21 +759,17 @@ end Joined
 
 open Terminal.Vt
 
-/-- **A row's paint joins every mark to its glyph.** -/
 theorem marksJoined_rowAnsi (row : Row) (pen : Pen) : MarksJoined (rowAnsi row pen).1 :=
   Joined.marksJoined_of_fine (Joined.fine_rowAnsi row pen)
 
-/-- **A repaint joins every mark to its glyph**, on both screens and in the history. -/
 theorem marksJoined_synced (v : Vt) : MarksJoined (synced v) :=
   Joined.marksJoined_of_fine (Joined.fine_synced v)
 
-/-- A character as Lean's encoder writes it decodes to the character. -/
 theorem decode_utf8EncodeChar (c : Char) (ys : List UInt8) :
     Ref.decode (String.utf8EncodeChar c ++ ys) = c :: Ref.decode ys := by
   rw [← utf8_eq_utf8EncodeChar]
   exact Joined.decode_utf8 c ys
 
-/-- Whole UTF-8 text decodes to its characters, whatever follows it. -/
 theorem decode_flatMap_utf8 :
     ∀ (cs : List Char) (ys : List UInt8),
       Ref.decode (cs.flatMap String.utf8EncodeChar ++ ys) = cs ++ Ref.decode ys
@@ -834,7 +778,6 @@ theorem decode_flatMap_utf8 :
     rw [List.flatMap_cons, List.append_assoc, decode_utf8EncodeChar, decode_flatMap_utf8 cs ys]
     rfl
 
-/-- **Bytes that begin with whole UTF-8 text the reading refuses do not join every mark.** -/
 theorem not_marksJoined_of_prefix {pre bytes : Bytes} (hp : pre <+: bytes)
     (henc : (Ref.decode pre).flatMap String.utf8EncodeChar = pre)
     (hrun : (Reading.text false).run (Ref.decode pre) = none) : ¬MarksJoined bytes := by
@@ -850,7 +793,6 @@ namespace Terminal.Replay
 
 open Terminal.Vt
 
-/-- The bytes of a stream's first `steps` steps, or of all of them if it ends before. -/
 def firstChunks {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) :
     Nat → P → Render.Bytes
   | 0, _ => []
@@ -859,7 +801,6 @@ def firstChunks {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (bu
     | none => []
     | some (chunk, q) => chunk ++ firstChunks next budget steps q
 
-/-- A stream begins with the bytes of its first steps. -/
 theorem Emits.firstChunks_prefix {P : Type} {next : Nat → P → Option (Render.Bytes × P)}
     {budget : Nat} (steps : Nat) :
     ∀ {p : P} {bytes : Render.Bytes},
@@ -875,8 +816,6 @@ theorem Emits.firstChunks_prefix {P : Type} {next : Nat → P → Option (Render
       simp only [firstChunks, h]
       exact (List.prefix_append_right_inj _).mpr (ih more)
 
-/-- A wrong step's stream ends where the replay's does: `Replay.chaPaired` changes a chunk's
-bytes, within the budget, and never the plan the step leaves. -/
 theorem emits_chaPaired (budget : Nat) (positive : 0 < budget) (p : Plan) :
     ∃ bytes, Emits (chaPaired next) budget p bytes := by
   match h : next budget p with
@@ -896,8 +835,6 @@ theorem emits_chaPaired (budget : Nat) (positive : 0 < budget) (p : Plan) :
 termination_by work p
 decreasing_by exact next_progress positive h
 
-/-- A wrong step's stream ends where the replay's does: `Replay.releading` changes a chunk's
-bytes, within the budget, and never the plan the step leaves. -/
 theorem emits_releading (wrong : List Render.Write) (budget : Nat) (positive : 0 < budget)
     (p : Plan) : ∃ bytes, Emits (releading wrong next) budget p bytes := by
   match h : next budget p with
@@ -918,20 +855,14 @@ theorem emits_releading (wrong : List Render.Write) (budget : Nat) (positive : 0
 termination_by work p
 decreasing_by exact next_progress positive h
 
-/-- A wide glyph, U+6F22, and a combining acute accent, U+0301, on a screen of three columns and one
-row. -/
 def wideMarked : Vt := (Vt.init 3 1).feed [0xE6, 0xBC, 0xA2, 0xCC, 0x81]
 
-/-- The first ten steps of `wideMarked`'s replay with each wide glyph's marks between two CHAs
-are whole UTF-8 text: the opening bracket, the stage before the kept alternate screen and its
-row, and the stage before the screen and its row. -/
 theorem wideMarked_encoded :
     (Ref.decode (firstChunks (chaPaired next) 4096 10 (start wideMarked))).flatMap
         String.utf8EncodeChar =
       firstChunks (chaPaired next) 4096 10 (start wideMarked) := by
   decide +kernel
 
-/-- …which the reading refuses at the mark the CHA moved away from its glyph. -/
 theorem wideMarked_refused :
     (Render.Reading.text false).run
         (Ref.decode (firstChunks (chaPaired next) 4096 10 (start wideMarked))) =

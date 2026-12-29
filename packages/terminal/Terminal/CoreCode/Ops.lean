@@ -5,16 +5,8 @@ public import Terminal.CoreCode.Render
 
 public section
 
-/-! # The toolkit's operations, as one bundle
-
-`Terminal.ops` gathers the emulator's operations and the renderer's (`Terminal.Ops`), so that a
-headline over them names one term; each field is the toolkit's part it names, and the bundle
-unfolds to them. -/
-
 namespace Terminal
 
-/-- The toolkit's emulator and renderer operations (`Terminal.Ops`): `Vt.Vt`'s, `Vt.stick` and
-`Render`'s, whose `trim` is `Render.dropTrailingBlanks`. -/
 @[expose, reducible]
 def ops : Ops Vt.Vt where
   init := Vt.Vt.init

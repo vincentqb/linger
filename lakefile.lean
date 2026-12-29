@@ -7,7 +7,6 @@ package linger where leanOptions :=
     ⟨`linter.extra.unreachableTactic, true⟩, ⟨`linter.redundantVisibility, true⟩,
     ⟨`linter.extra.unnecessarySeqFocus, true⟩]
 
-/-- Puts linger's build, not a package's `Challenge`, first on the search path. -/
 require first from "first"
 
 require software_challenge from git
@@ -24,12 +23,8 @@ require terminal from "packages/terminal"
 
 require os from "packages/os"
 
-/-- One option set, since the libraries overlap. -/
-def implementationOptions : Array LeanOption := #[⟨`linter.missingDocs, true⟩]
+@[default_target] lean_lib Linger
 
-@[default_target] lean_lib Linger where leanOptions := implementationOptions
-
-/-- The OS boundary's smoke tests. -/
 lean_exe lingertest where root := `Linger.Os.Suites.Shim
 
 @[default_target] lean_lib Theorems where
@@ -43,18 +38,14 @@ lean_exe lingertest where root := `Linger.Os.Suites.Shim
     .submodules `Linger.Import.Proofs, .submodules `Linger.Os.Proofs,
     .submodules `Linger.Selector.Proofs, .submodules `Linger.Session.Proofs,
     .submodules `Linger.Target.Proofs]
-  leanOptions := implementationOptions
 
-lean_lib Tests where
-  globs :=
+lean_lib Tests where globs :=
   #[.submodules `Linger.App.Tests, .submodules `Linger.Display.Tests,
     .submodules `Linger.Import.Tests, .submodules `Linger.Selector.Tests,
     .submodules `Linger.Session.Tests, .submodules `Linger.Target.Tests]
-  leanOptions := implementationOptions
 
-@[default_target] lean_lib Checks where
-  roots := #[`Linger.Session.WorldCode.Checks, `Linger.Target.WorldCode.Checks]
-  leanOptions := implementationOptions
+@[default_target] lean_lib Checks where roots :=
+  #[`Linger.Session.WorldCode.Checks, `Linger.Target.WorldCode.Checks]
 
 lean_lib Verify where
 
@@ -68,7 +59,6 @@ lean_lib LingerChallenge where
 
 @[default_target] lean_exe linger where root := `Linger.App.WorldCode.Main
 
-/-- Writes `comparator.json`. -/
 @[default_target] target statement pkg : Unit := do
   return (← pkg.fetchFacetJob `softwareChallengeStatement).map (fun _ => ())
 

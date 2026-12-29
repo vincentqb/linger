@@ -4,7 +4,7 @@ public import Linger.Session.WorldSpec
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Process
-public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
+public import Linger.Session.CoreCode.Machine -- shake: keep
 import Linger.Session.WorldCode.Daemon.Loop
 import Os.WorldCode
 import Os.WorldCode.Checks.Guard
@@ -13,25 +13,11 @@ import Os.WorldSpec
 import Terminal.CoreCode.Replay
 meta import SoftwareChallenge.Attributes -- shake: keep
 
-/-! # The checks of the session's world claims
-
-Each world claim the session headlines rest on has a check here, a test marked `@[tests claim]`,
-which tests the foreign behaviour the claim constrains on the host it runs on, with its own
-programs, terminals, files and sockets. A claim takes that behaviour as a parameter, which no Lean
-term computes, so each check observes it by running the real thing. Each says what it covers; the
-claims are of every input. A check waits for what it observes under the hang guard alone
-(`Os.Checks.hangMs`), which only a hang outlasts. No program module imports this one;
-`Verify.Checks` runs its tests. -/
-
 namespace Linger.Session.Checks
 
 open Os.Shell
 open Os.Checks (await awaitSome settle)
 
-/-- Whether `done` holds by the time the monotonic clock reaches `deadline`, asked every 10 ms and
-once after it: the measure of a bound a claim states, not a wait for an event, which waits under
-the hang guard (`Os.Checks.await`). A look the host delays past the deadline that sees `done`
-counts, so load on the check can only make it miss what the bound rules out. -/
 def within (deadline : Nat) (done : IO Bool) : IO Bool := do
   repeat
     if ← done then
@@ -40,14 +26,9 @@ def within (deadline : Nat) (done : IO Bool) : IO Bool := do
       return ← done
   return false
 
-/-- Whether `needle` occurs in `hay`. -/
 def occurs (needle hay : List UInt8) : Bool :=
   (List.range (hay.length + 1)).any fun i => (hay.drop i).take needle.length == needle
 
-/-- Whether what the terminal `fd` shows comes to hold `text`, read under the hang guard alone
-until it does, or until the terminal ends without it, `false`; a read after the guard's deadline
-still counts, and once the guard has expired, the check fails with its note for the wait for
-`what` (`Os.Checks.hung`). -/
 def shows (fd : UInt32) (text : String) (what : String) : IO Bool := do
   let wanted := text.toUTF8.toList
   let deadline := (← monotonicMs) + Os.Checks.hangMs
@@ -67,10 +48,6 @@ def shows (fd : UInt32) (text : String) (what : String) : IO Bool := do
       throw (Os.Checks.hung what)
   return false
 
-/-- Stop the program `pid` that `spawnPty` started, unless it was reaped: SIGKILL it, as a child
-not yet reaped (`Os.Shell.signalChild`), wait under the hang guard for it to end, reap it, and
-close its terminal; a guard that expires says so on standard error rather than hide the check's
-own verdict (`Os.Checks.settle`). -/
 def stop (pid master : UInt32) (reaped : Bool := false) : IO Unit := do
   try
     unless reaped do
@@ -81,13 +58,8 @@ def stop (pid master : UInt32) (reaped : Bool := false) : IO Unit := do
   finally
     close master
 
-/-- Fail the check, saying why. -/
 def refute {α : Type} (why : String) : IO α := throw (IO.userError why)
 
-/-- A record saved as linger saves one, through `Os.Shell.replaceFile`, reads back whole at every
-size, from none to a mebibyte; and a reader that reads while it is saved over and over reads one
-saved record whole each time, never part of one or a mix of two. The check waits for the reader to
-stop under the hang guard alone. -/
 @[tests Record.Kept]
 public def checkRecordKept : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -98,7 +70,6 @@ public def checkRecordKept : IO Unit := do
         let read := (← IO.FS.readBinFile path).toList
         unless read == bytes do
           refute s!"a record of {size} bytes read back as {read.length} bytes"
-      -- version `v` is `4096 + 97 * v` bytes, each `v`: a reader can tell any part or mix from it
       let version (v : Nat) := ByteArray.mk (List.replicate (4096 + 97 * v) v.toUInt8).toArray
       replaceFile Linger.Os.Env.fileMode path (version 0)
       let saved ← IO.mkRef false
@@ -119,7 +90,6 @@ public def checkRecordKept : IO Unit := do
       for v in List.range 64 do
         replaceFile Linger.Os.Env.fileMode path (version (v + 1))
       saved.set true
-      -- a reader the hang guard outlasts is told to stop, which it heeds between two reads
       let stopped ←
         (await "the reader of a record being saved to stop once the saves had ended"
               (IO.hasFinished reader)).toBaseIO
@@ -135,9 +105,6 @@ public def checkRecordKept : IO Unit := do
       | .error err =>
         refute s!"a reader could not read a record being saved: {err}"
 
-/-- No check cuts the power. This one checks what a reader finds once both of `replaceFile`'s
-flushes have returned and no crash came: over an old file and over none, a fresh descriptor reads
-the new file whole, the temporary sibling is gone, and the file flushes again. -/
 @[tests Disk.Durable]
 public def checkDiskDurable : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -155,32 +122,17 @@ public def checkDiskDurable : IO Unit := do
         unless ← fsyncPath path do
           refute "a replaced file did not flush"
 
-/-- The age, in seconds, of the line the check of `Cleaner.Ages` gives systemd-tmpfiles. -/
 def cleanAge : Nat := 10
 
-/-- `path`, made absolute against the working directory. -/
 def absolute (path : System.FilePath) : IO System.FilePath := do
   if path.isAbsolute then
     return path
   return (← IO.currentDir) / path
 
-/-- `path` as a `tmpfiles.d` line names it, unless it holds a byte other than an ASCII letter,
-digit, `/`, `.`, `_` or `-`, which a line could read as a separator, a quote or a specifier. -/
 def lineSafe (path : System.FilePath) : Option String :=
   let safe (c : Char) := c.isAlphanum || c == '/' || c == '.' || c == '_' || c == '-'
   if path.toString.all safe then some path.toString else none
 
-/-- One run of systemd-tmpfiles at `cleaner` with `--clean` alone and a configuration file of the
-check's own, by its absolute path, which holds one `d` line naming a directory the check just
-created, with the age `cleanAge`: the configuration files a run is given by path are all it reads.
-The directory holds two files whose times the check set a day back, and only those, `aged` and
-`kept`; the check lets the age pass, so that the status change times setting them gave the files
-age too, refreshes `kept`'s times and runs the cleaner. `.ok none` once the run removed `aged` and
-kept `kept`; `.ok (some gap)` once it removed both, `gap` ms after the refresh and no sooner than
-the age less a second: a late end, under load, by which `kept` had aged as well; and `.error why`
-once it did not run as this user, or the directory's path is no path a line names as it is. It
-fails, with the gap, on anything else: a run that kept `aged`, which never reached its removal,
-or one that removed `kept` before it aged. -/
 def cleanOnce (cleaner : String) : IO (Except String (Option Nat)) :=
   IO.FS.withTempDir fun dir =>
     IO.FS.withTempDir fun confDir => do
@@ -236,17 +188,6 @@ def cleanOnce (cleaner : String) : IO (Except String (Option Nat)) :=
             the age of {cleanAge} s"
       return .ok (some gap)
 
-/-- systemd-tmpfiles, which cleans `/tmp` and XDG_RUNTIME_DIR on Linux, removes an entry only by
-the newest of its times: run over a directory of the check's own, which holds only what the check
-seeded, with an age of `cleanAge` seconds (`cleanOnce`), it removes the file whose times are a day
-old and whose status change is older than the age, and keeps the one whose times were just
-refreshed. A run that ends late enough for the refreshed file to age as well runs again, at most
-three times, and the check says each such run's gap between the refresh and its end. It covers
-systemd-tmpfiles as this host keeps it, at `/usr/bin` or `/bin`, run by this user, with its
-`--clean` alone and a configuration of the check's own, and reads nothing of the ages this host
-configures; the claim is of every cleaner of a shared directory. Where there is no
-systemd-tmpfiles, as on macOS, or it does not run as this user, the check says SKIP and why; the
-verifier takes the first as a host's one skip of it, and fails on the second. -/
 @[tests Cleaner.Ages]
 public def checkCleanerAges : IO Unit := do
   let found ←
@@ -269,10 +210,6 @@ public def checkCleanerAges : IO Unit := do
       gaps := gaps.push gap
   refute s!"systemd-tmpfiles ended too late after the refresh in each of three runs ({gaps} ms)"
 
-/-- A program whose terminal is in raw mode reads every byte written to its pty, one for one and in
-order: the program sets raw mode with `stty raw -echo`, says so, and copies what it reads to a file,
-and the check writes every byte value, the control bytes, DEL and bytes that are no UTF-8 among
-them, then the same in reverse order. -/
 @[tests Pty.Delivers]
 public def checkPtyDelivers : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -303,9 +240,6 @@ public def checkPtyDelivers : IO Unit := do
       finally
         stop pid master
 
-/-- Start `/bin/sh` in a new terminal, in `dir`, running `script` with `words` and exactly the
-environment `env`, as a session's program starts, and give the lines it leaves in `out` once it
-writes them there, waiting under the hang guard alone. -/
 def startedSees (dir out script : String) (words : Array String) (env : Array ByteArray)
     (reset : SpawnReset := {}) : IO (List String) := do
   let (pid, master) ← spawnPty 80 24 dir "/bin/sh" (#["-c", script] ++ words) reset (some env)
@@ -315,11 +249,6 @@ def startedSees (dir out script : String) (words : Array String) (env : Array By
   finally
     stop pid master
 
-/-- A started program sees the words, the directory and the environment its start asked for: a shell
-started in a new terminal, in a directory of its own, with words a shell would expand, split or
-quote, and with exactly the environment its start gives and nothing of the check's own, where
-`HOME`, which it leaves out, is unset, writes what it sees to a file: its directory, its words and
-each variable. -/
 @[tests Spawn.Runs]
 public def checkSpawnRuns : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -335,12 +264,9 @@ public def checkSpawnRuns : IO Unit := do
       unless seen == wanted do
         refute s!"a started program saw {seen}, not {wanted}"
 
-/-- The text of the file at `path`, or nothing if it cannot be read. -/
 def textOf (path : String) : IO String := do
   return ((← (IO.FS.readFile path).toBaseIO).toOption).getD ""
 
-/-- What `Os.Shell.foreground` reports of the terminal `master` once it reports `words`, the
-foreground of `whose` terminal, waiting under the hang guard alone. -/
 def reports (master : UInt32) (words : List String) (whose : String) :
     IO (UInt32 × List String × String) :=
   awaitSome
@@ -349,14 +275,6 @@ def reports (master : UInt32) (words : List String) (whose : String) :
       {reprStr last})")
     (foreground master) fun report => report.filter (·.2.1 == words)
 
-/-- The operating system reports a pty's foreground as its leader sees itself: a shell started in a
-new terminal, with words a shell would split or quote, moves to a directory of its own and writes
-the directory it sees there, while it is its terminal's foreground, and is reported with its pid,
-its words and that directory; then an interactive shell in a new terminal runs a `sleep`, a job of
-its own, in another directory it moves to, and the foreground reported is that `sleep`, with its
-words and that directory. On a host without `/proc`, as macOS, every report is `none`, which
-nothing falsifies the claim with: there the check finds the started program's report `none`, which
-no macOS host has run yet. -/
 @[tests Pty.Foreground]
 public def checkPtyForeground : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -391,11 +309,8 @@ public def checkPtyForeground : IO Unit := do
               s!"the foreground job sleep 61 in {job} of an interactive shell {shell} was \
           reported as {group} running {argv} in {cwd}"
       finally
-        -- the job ends with its shell, whose end hangs its terminal's foreground up
         stop shell master
 
-/-- Wait under the hang guard alone until `Os.Shell.echoOf` reports of the terminal `master` the
-echo `wanted` its program set. -/
 def echoes (master : UInt32) (wanted : Bool) : IO Unit :=
   awaitSome
     (fun last =>
@@ -403,10 +318,6 @@ def echoes (master : UInt32) (wanted : Bool) : IO Unit :=
       report: {last})")
     (echoOf master) fun report => if report == some wanted then some () else none
 
-/-- A pty reports its echo as its program last set it: a shell in a new terminal turns echo off on
-its own end, says so in a file, and waits for a line, then turns echo on again and says so; after
-each, linger reads the flag through the master, and it is what the shell set. The shell reads its
-line with echo off, and the master reads no echo of it. -/
 @[tests Pty.Echo]
 public def checkPtyEcho : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -424,9 +335,6 @@ public def checkPtyEcho : IO Unit := do
       finally
         stop pid master
 
-/-- Whether the master `master` reads its terminal's end, a read that gives none once it polls
-readable, any bytes its program left read first, by the time the monotonic clock reaches
-`deadline`, with one look after it. -/
 def readsEnd (master : UInt32) (deadline : Nat) : IO Bool := do
   repeat
     let late := (← monotonicMs) ≥ deadline
@@ -438,18 +346,10 @@ def readsEnd (master : UInt32) (deadline : Nat) : IO Bool := do
       return false
   return false
 
-/-- Wait under the hang guard alone for the master `master` to read its terminal's end; once the
-guard has expired, the check fails with its note for the wait for `what` (`Os.Checks.hung`). -/
 def awaitEnd (master : UInt32) (what : String) : IO Unit := do
   unless ← readsEnd master ((← monotonicMs) + Os.Checks.hangMs) do
     throw (Os.Checks.hung what)
 
-/-- A terminal's master reads its end once no process holds the terminal: a shell that alone holds
-a terminal of its own exits, and the master then polls readable and reads none, under the hang
-guard. The same look at a terminal its program still holds, a shell that became `sleep`, sees no
-end over 300 ms, and once SIGKILL has ended the program, as the status it is reaped with says, the
-look sees the end: what it observes is the terminal's holder, not a wait that ran out. Of a
-terminal another process still holds, which the claim says nothing of, it tests nothing. -/
 @[tests Pty.Hangs]
 public def checkPtyHangs : IO Unit := do
   let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"]
@@ -476,14 +376,6 @@ public def checkPtyHangs : IO Unit := do
   finally
     stop pid master (← reaped.get)
 
-/-- A started program holds no more than its start asks for, whatever the process that starts it
-holds: that process ignores SIGHUP, as a daemon does, and opts out of transparent huge pages, as
-linger does, and the program, a shell, finds its terminal on descriptors 0, 1 and 2, no other
-descriptor from 3 to 64 open, and SIGHUP and SIGINT able to reach it; on Linux, once it is `sleep`,
-which changes none of it, its `/proc` entry shows no signal ignored or blocked, on a kernel with
-transparent huge pages its opt-out of them clear, and, once `sleep` has closed what it opens as it
-starts, only descriptors 0, 1 and 2, all its terminal. The runner holds no descriptor a start could
-pass on, so the descriptors' reset goes untested. -/
 @[tests Spawn.Clean]
 public def checkSpawnClean : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -527,9 +419,6 @@ public def checkSpawnClean : IO Unit := do
               ((← textOf s!"{entry}/status").splitOn "\n").filter (·.startsWith "THP_enabled:")
             unless opted == ["THP_enabled:\t1"] do
               refute s!"a started program finds its opt-out of transparent huge pages set: {opted}"
-          -- What `sleep` opens itself while it starts, its libraries and the locale archive,
-          -- closes before it sleeps, and what it inherited stays open: so the check waits for
-          -- the descriptors to be its terminal's alone, and a start that passed one on fails.
           let held : IO (Array String × Array String) := do
             let fds := ((← System.FilePath.readDir s!"{entry}/fd").map (·.fileName)).qsort (· < ·)
             let targets ←
@@ -548,9 +437,6 @@ public def checkSpawnClean : IO Unit := do
       finally
         stop pid master
 
-/-- SIGKILL ends a process within the hang bound: a program in a terminal session of its own,
-which ignores SIGTERM, SIGINT and SIGHUP and sleeps, has ended the hang bound, `Os.hangMs`, after
-SIGKILL reached it. -/
 @[tests Signal.Ends]
 public def checkSignalEnds : IO Unit := do
   let (pid, master) ←
@@ -562,9 +448,6 @@ public def checkSignalEnds : IO Unit := do
     unless ← signalChild pid 9 do
       refute "the program was reaped before SIGKILL reached it"
     let sent ← monotonicMs
-    -- The claim's own bound, not a wait's window: the check fails only when a look the hang
-    -- bound or more after SIGKILL finds the process running, and a look the host delays past the
-    -- bound that finds it ended counts, so load on the check can only make it miss such a process.
     let gone ←
       within (sent + Os.hangMs) do
           match ← reapNohang pid with
@@ -578,19 +461,12 @@ public def checkSignalEnds : IO Unit := do
   finally
     stop pid master (← reaped.get)
 
-/-- poll(2) waits out its timeout: a poll of a listening socket nobody connects to, with timeouts
-from 0 to 50 ms, returns with nothing ready no sooner than its timeout; and one with a negative
-timeout waits for its event, returning only once a connection arrives 100 ms later, a watchdog
-waking it once the hang guard has expired (`Os.Checks.watched`). -/
 @[tests Poll.Sleeps]
 public def checkPollSleeps : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let path := (dir / "p.sock").toString
       let listen ← unixListen path
       try
-        -- The claim's own timeouts, not a wait's windows: a poll fails the check only by returning
-        -- before its timeout, or, with none, before the connection the task below makes 100 ms or
-        -- more after `before`, and load, which only delays a return, can only make it miss one.
         for timeout in [0, 1, 5, 20, 50] do
           let before ← monotonicMs
           let revs ← poll #[listen] #[POLLIN] (Int32.ofNat timeout)
@@ -604,8 +480,6 @@ public def checkPollSleeps : IO Unit := do
           IO.asTask do
               IO.sleep 100
               unixConnect path
-        -- The poll with no timeout is the claim's own wait, which a watchdog bounds from outside:
-        -- once the hang guard has expired, it wakes the poll through a socket of the check's own.
         let (woken, waker) ← socketPair
         try
           let revs ←
@@ -622,21 +496,9 @@ public def checkPollSleeps : IO Unit := do
       finally
         close listen
 
-/-- What this process reads of the host's monotonic clock (`Os.Shell.monotonicMs`), in
-milliseconds, printed on a line of its own: what the checks' executable does as
-`checks --clock-probe` (`Verify.Checks`), a process of its own that the check of `Clock.Shared`
-starts. -/
 public def clockProbe : IO Unit := do
   IO.println (← monotonicMs)
 
-/-- Every process on the host reads one monotonic clock: the check starts five processes of the
-checks' own executable, one after another, each of which reads the clock once, prints what it read
-and ends (`clockProbe`), and it reads the clock itself just before it starts each and once each has
-ended. Each process's read is no lower than the check's before the process started, no higher than
-the check's once it ended, and no lower than the read of the process before it: of two reads, by
-the check and a process it started or by two of those, one made after the other is never below
-it. It covers Lean programs that read the clock as linger's client and daemon do, each a process
-of its own; the claim is of every process on the host. -/
 @[tests Clock.Shared]
 public def checkClockShared : IO Unit := do
   let self := (← IO.appPath).toString
@@ -658,7 +520,6 @@ public def checkClockShared : IO Unit := do
           started and {after} ms once it ended, and the process before it {last} ms"
       last := reading
 
-/-- A daemon's transport to a client that connected to `listen` at `path` and hung up. -/
 def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
   let client ←
     match ← unixConnect path with
@@ -672,14 +533,6 @@ def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
   close client
   return { fd := served.toUInt64.toUInt32 }
 
-/-- A worker's effect executor answers every effect, the world it acts on failing: each kind of
-effect, run through `Daemon.runEffect` against clients that hung up, a terminal descriptor that is
-no terminal, checkpoint hooks that raise and a holder that is gone, returns its reply and the events
-the driver feeds back for it: a client closed, or nothing. It covers each kind of effect in one
-failing world, and what the program is given both with room for it beside what the program has yet
-to read and with none, when it is dropped whole; the claim is of every state, world and effect. What
-the effects ask of the program and give it joins the round, in order, which the worker's holder does
-once the worker says it. -/
 @[tests Driver.Responds]
 public def checkDriverResponds : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -706,7 +559,6 @@ public def checkDriverResponds : IO Unit := do
           unless fed events do
             refute s!"an effect was answered with the events {repr events}"
           return rt
-        -- what a client is sent waits for the round to be said, and its hang-up shows then
         let rt ← expect (.send sent.fd.toNat (.output [65])) rt (·.isEmpty)
         let rt ←
           expect (.replay replayed.fd.toNat (Terminal.Replay.start (Session.impl.screen st))) rt
@@ -720,8 +572,6 @@ public def checkDriverResponds : IO Unit := do
         let rt ← expect (.writePty [4, 5, 6]) rt (·.isEmpty)
         unless rt.round.input == ⟨#[1, 2, 3, 4, 5, 6]⟩ do
           refute "the round does not hold what the program is given, in order"
-        -- the round holds the six bytes above, which nothing here says: it keeps as many runs of
-        -- the largest frame's size as fit beside them, and drops the next whole
         let run := List.replicate Wire.maxPayload (0 : UInt8)
         let mut kept := rt
         for _ in List.range ((Shell.Daemon.ptyInCap - 6) / Wire.maxPayload) do
@@ -744,9 +594,6 @@ public def checkDriverResponds : IO Unit := do
       finally
         close listen
 
-/-- The operating system grants a lock only when no one holds it: while one open of a lock file
-holds its `flock`, as a daemon's does, another open of it does not get it, and once the holder lets
-it go, the next does. -/
 @[tests Claim.Exclusive]
 public def checkClaimExclusive : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -765,10 +612,6 @@ public def checkClaimExclusive : IO Unit := do
         refute s!"a lock file's lock was refused once its holder let it go ({third})"
       close third.toUInt64.toUInt32
 
-/-- A start and a rename onto one name leave it naming one entry: in a directory of its own, four
-links and four renames that may not replace, at once, from eight files that each hold their own ID,
-onto one free name; exactly one succeeds, the name holds that one's ID, every linked source stays
-and every renamed source that lost stays too. -/
 @[tests Os.Place.NoReplace]
 public def checkPlaceNoReplace : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -795,11 +638,6 @@ public def checkPlaceNoReplace : IO Unit := do
         unless kept == (links || source != winner) do
           throw (IO.userError s!"placing a name moved or kept {source} wrongly")
 
-/-- An exec keeps the process, its child and a kept descriptor: a shell that started a child and
-holds the check's pipe at descriptor 3 alone execs a second shell, which reads the same process id,
-finds the child's parent is still that process, and writes through descriptor 3 to the pipe the
-check reads. The upgrade suite upgrades live sessions the same way. The check runs the shell to its
-end under the hang guard alone (`Os.Checks.run`). -/
 @[tests Os.Exec.Keeps]
 public def checkExecKeeps : IO Unit := do
   let script :=
@@ -823,10 +661,6 @@ public def checkExecKeeps : IO Unit := do
           s!"the exec'd shell wrote nothing through the descriptor it kept: {out} \
           {(String.fromUTF8? ran.stderr).getD ""}")
 
-/-- A session's notifications arrive whole and in order: at a socket bound as a daemon binds its own
-(`Os.Shell.dgramBind`), the notifications a program sends, `READY=1` and its status, a status
-`systemd-notify` would join to it, one of exactly `Notify.cap` bytes and a last one, read as the
-daemon reads them, one read of at most `Notify.cap` bytes each, are those, in order. -/
 @[tests Os.Dgram.Whole]
 public def checkDgramWhole : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -851,10 +685,6 @@ public def checkDgramWhole : IO Unit := do
       finally
         close fd
 
-/-- What a kill asks of a program reaches every process of the program's group: a program in a
-terminal session and a process group of its own starts two jobs in its group, each of which, like
-the program, notes the SIGHUP a kill sends first in a file of its own and keeps running; one signal
-to the group, and each of the three notes it. -/
 @[tests Os.Signal.Group]
 public def checkSignalGroup : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -862,7 +692,6 @@ public def checkSignalGroup : IO Unit := do
       let note (who : String) := s!"trap ': > {dir}/{who}' HUP"
       let member (who : String) :=
         s!"({note who}; : > {dir}/{who}.ready; while :; do sleep 0.05; done) &"
-      -- the group is announced once each job has set its trap, so the signal finds them set
       let script :=
         s!"{member "first"} {member "second"} {note "program"}; " ++
           s!"while [ ! -e {dir}/first.ready ] || [ ! -e {dir}/second.ready ]; do sleep 0.05; done; " ++
@@ -883,10 +712,6 @@ public def checkSignalGroup : IO Unit := do
         discard <| (signalGroup pid 9).toBaseIO
         stop pid master
 
-/-- Start `prog` with `args` on pipes this process keeps (`trySpawnPiped`), as the leader of a
-session of its own when `isolated`, its input ended at once: a child the check reaps itself, whose
-id its zombie keeps until then, where Lean's runtime reaps a program it starts in the background.
-`retirePiped` ends it. -/
 def startPiped (prog : String) (args : Array String) (isolated : Bool) : IO Piped := do
   match ← trySpawnPiped prog args isolated with
   | .ok child =>
@@ -895,8 +720,6 @@ def startPiped (prog : String) (args : Array String) (isolated : Bool) : IO Pipe
   | .error failure =>
     refute s!"could not start {prog}: {failure.why}"
 
-/-- End `child`, a program `startPiped` started, with SIGKILL while it runs, wait under the hang
-guard to reap it, and close its output and errors, which it writes nothing to. -/
 def retirePiped (child : Piped) (what : String) : IO Unit := do
   try
     if (← peekNohang child.pid) == .running then
@@ -908,11 +731,8 @@ def retirePiped (child : Piped) (what : String) : IO Unit := do
     close child.output
     close child.errors
 
-/-- The words that start `/bin/sh` as a program that ends at once (`childrenPiped`). -/
 def endsAtOnce : Array String := #["-c", "exit 0"]
 
-/-- What the signal pipe whose read end is `r` holds, read as it comes (`signalRead`), until it holds
-a child's end, 0, or the hang guard expires: each byte read, in order. -/
 def heardEnd (r : UInt32) : IO (List UInt8) := do
   let deadline := (← monotonicMs) + Os.Checks.hangMs
   let mut heard : List UInt8 := []
@@ -921,13 +741,6 @@ def heardEnd (r : UInt32) : IO (List UInt8) := do
     heard := heard ++ (← signalRead r).toList
   return heard
 
-/-- The probe of `checkChildEndsPiped`, in a process of its own, since a process makes its signal
-pipe once (`signalPipe`): it makes its pipe, as a daemon does, and starts a program that ends at
-once each way linger starts one, one after another: on pipes it keeps (`trySpawnPiped`), as an
-upgrade's probe and `getuid`'s `id` run; on a terminal (`spawnPty`), as a session's program runs;
-as a transport (`Command.talk`); and as a command (`Command.start`). For each it reads its pipe
-until it holds a child's end (`heardEnd`) and then reaps the program, and it writes to `heard` in
-`dir`, a line for each way, the way and what its pipe held. -/
 public def childrenPiped (dir : System.FilePath) : IO Unit := do
   let (r, _) ← signalPipe
   let ways : List (String × IO (IO Unit)) :=
@@ -956,12 +769,6 @@ public def childrenPiped (dir : System.FilePath) : IO Unit := do
     said := said ++ s!"{way} {" ".intercalate (heard.map toString)}\n"
   replaceFile Linger.Os.Env.fileMode (dir / "heard").toString said.toUTF8
 
-/-- The signal pipe tells a child's end, as it tells each kind of signal that came, however linger
-started the child: the probe (`childrenPiped`), in a terminal of its own, makes its pipe, as a daemon
-does, and starts a program that ends at once on pipes it keeps, on a terminal, as a transport and as
-a command, each the way linger starts one, and for each its pipe holds a child's end, 0, and
-nothing else. None of them starts through Lean's runtime, which reaps a program it starts in the
-background and, on Linux, takes SIGCHLD from the pipe's handler while one runs. -/
 @[tests Os.Signal.Piped]
 public def checkChildEndsPiped : IO Unit := do
   IO.FS.withTempDir fun dir => do

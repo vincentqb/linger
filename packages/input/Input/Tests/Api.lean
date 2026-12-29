@@ -2,10 +2,6 @@ module
 
 import Input.Proofs
 
-/-! Ordinary imports expose physical input events and the incremental API.
-Evaluation fixtures are separate so implementation imports cannot hide a
-missing public declaration. -/
-
 namespace Input.Tests.Api
 
 open Input

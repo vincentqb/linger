@@ -9,25 +9,10 @@ import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
 
-/-! # The handback changes the title with its last byte
-
-`leaveFrom` hands a terminal of any width back from wherever a client's output left it, and no
-strict prefix of what it writes changes the title (`leave_titles_last_holds`, behind
-`leave_titles_last` in `packages/terminal/Challenge.lean`). From between sequences and characters,
-every write of the handback but its title is a whole token that keeps the title (`keepsTitle`,
-through `Mediation.token_vt`, the tab stops' writes among them, `tabStops_keepers`), every
-nonempty strict prefix of a write acts on nothing yet (`Vt.Unfinished`, through
-`feed_unfinished`), and only the title's BEL, the handback's last byte, ends an OSC. From anywhere
-else CAN comes first, and it returns the terminal to ground with nothing half-decoded and the
-title it had (`can_grounds`). -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## CAN grounds any terminal -/
-
-/-- Before a byte below `0x80`, the decoder holds no character: one it held ends there. -/
 theorem un_abortUtf8_low (w : Vt) {b : UInt8} (hb : b < 0x80) : (w.abortUtf8 b).u8need = 0 := by
   unfold Vt.abortUtf8
   split
@@ -36,16 +21,12 @@ theorem un_abortUtf8_low (w : Vt) {b : UInt8} (hb : b < 0x80) : (w.abortUtf8 b).
     simp only [fits_of_lt w hb, Bool.not_false, Bool.and_true, decide_eq_true_eq] at h
     omega
 
-/-- CAN cancels a sequence or a string into ground, as nothing else. -/
 theorem cancel_can (v : Vt) (hu : v.u8need = 0) :
     (v.cancel 0x18).pstate = .ground ∧
       (v.cancel 0x18).u8need = 0 ∧ (v.cancel 0x18).title = v.title := by
   unfold Vt.cancel
   exact ⟨ps_ctl _ _, (un_ctl _ _).trans hu, title_ctl _ _⟩
 
-/-- **CAN returns any terminal to ground, with nothing half-decoded and the title it had**: it
-cancels the sequence or string the terminal is inside, one a held C1 byte is in among them, ends a
-character the decoder holds, and between sequences does nothing. -/
 theorem can_grounds (w : Vt) :
     (w.step 0x18).pstate = .ground ∧ (w.step 0x18).u8need = 0 ∧ (w.step 0x18).title = w.title := by
   have hun := un_abortUtf8_low (w.resume 0x18) (show (0x18 : UInt8) < 0x80 by decide)
@@ -133,22 +114,14 @@ theorem can_grounds (w : Vt) :
     exact ⟨c1, c2, c3.trans ht⟩
   | .c1 p => exact absurd h (hc1 p)
 
-/-! ## Output that acts on nothing yet keeps the title -/
-
-/-- Output that acts on nothing yet (`Vt.Unfinished`), fed between sequences and characters, keeps
-the title. -/
 theorem unfinished_title {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8}
     (h : Unfinished pre) : (v.feed pre).title = v.title := by
   obtain ⟨p, k, a, he⟩ := feed_unfinished hb h
   rw [he]
 
-/-- A token keeps the title through each strict prefix of its bytes, fed between sequences and
-characters. -/
 def PrefixesKeep (t : Stream.Token) : Prop :=
   ∀ v : Vt, v.atBoundary = true → ∀ k < t.bytes.length, (v.feed (t.bytes.take k)).title = v.title
 
-/-- A token whose every nonempty strict prefix acts on nothing yet keeps the title through each
-strict prefix of its bytes. -/
 theorem keeps_of_unfinished {t : Stream.Token}
     (h : ∀ j, j + 1 < t.bytes.length → Unfinished (t.bytes.take (j + 1))) : PrefixesKeep t := by
   intro v hb k hk
@@ -233,12 +206,6 @@ theorem osc_unfinished (p : List UInt8) (st : Bool)
         rw [List.take_length_add_append]
         rfl
 
-/-! ## Tokens that keep the title -/
-
-/-- Whether a token keeps the title, fed between sequences and characters, through each prefix of
-its bytes and whole: a C0 control but ESC, an escape sequence, with intermediate bytes or none, a
-control sequence as its bytes write it, or an OSC but OSC 0 and OSC 2, each as a program writes it
-(`Stream.Token.Ok`). -/
 def keepsTitle : Stream.Token → Bool
   | .control b => b < 0x20 && b != 0x1B
   | .esc f =>
@@ -257,15 +224,12 @@ def keepsTitle : Stream.Token → Bool
       p.head? != some 0x32
   | _ => false
 
-/-- An OSC but OSC 0 and OSC 2 keeps the title. -/
 theorem retitle_osc {p : List UInt8} (st : Bool) (h0 : p.head? ≠ some 0x30)
     (h2 : p.head? ≠ some 0x32) (title : String) :
     Stream.Token.retitle title (.osc p st) = title := by
   unfold Stream.Token.retitle
   split <;> simp_all
 
-/-- What `keepsTitle` checks: the token is as a program writes it, sets no title, and keeps the
-title through each strict prefix of its bytes. -/
 theorem keepsTitle_sound (t : Stream.Token) (h : keepsTitle t = true) :
     t.Ok ∧ (∀ x, t.retitle x = x) ∧ PrefixesKeep t := by
   cases t with
@@ -305,8 +269,6 @@ theorem keepsTitle_sound (t : Stream.Token) (h : keepsTitle t = true) :
   | char _ => simp [keepsTitle] at h
   | stray _ => simp [keepsTitle] at h
 
-/-- Tokens that keep the title, fed between sequences and characters, leave the terminal between
-sequences and characters with the title it had. -/
 theorem keepers_vt :
     ∀ (ts : List Stream.Token) {v : Vt},
       v.atBoundary = true →
@@ -321,7 +283,6 @@ theorem keepers_vt :
     rw [List.flatMap_cons, feed_append]
     exact ⟨h3, h4.trans (h1.trans (hre _))⟩
 
-/-- …and keep it through each prefix of their bytes. -/
 theorem keepers_prefix :
     ∀ (ts : List Stream.Token) {v : Vt},
       v.atBoundary = true →
@@ -339,8 +300,6 @@ theorem keepers_prefix :
       obtain ⟨h1, h2⟩ := Mediation.token_vt hb t hok
       rw [keepers_prefix ts h2 (fun u hu => h u (List.mem_cons_of_mem _ hu)), h1, hre]
 
-/-- Tokens that keep the title, then one that keeps it through each strict prefix of its bytes,
-keep it through each strict prefix of all their bytes. -/
 theorem keepers_then {ts : List Stream.Token} {t : Stream.Token}
     (hts : ∀ u ∈ ts, keepsTitle u = true) (ht : PrefixesKeep t) {v : Vt} (hb : v.atBoundary = true)
     {k : Nat} (hk : k < (ts.flatMap Stream.Token.bytes ++ t.bytes).length) :
@@ -355,11 +314,6 @@ theorem keepers_then {ts : List Stream.Token} {t : Stream.Token}
     rw [List.length_append] at hk
     exact (ht _ h1 _ (by omega)).trans h2
 
-/-! ## The handback -/
-
-/-- The token a write is, as its bytes write it: a title OSC 2 ended by BEL, a control sequence by
-its bytes, a marked one among them, an escape sequence with intermediate bytes or none, a control,
-the end of a hyperlink OSC 8 ended by ST, and a reset of colours, an OSC of its code ended by ST. -/
 def Write.token : Write → Stream.Token
   | .title text => .osc ([0x32, 0x3B] ++ text.flatMap String.utf8EncodeChar) false
   | .csi priv params inter final =>
@@ -371,7 +325,6 @@ def Write.token : Write → Stream.Token
   | .unlink => .osc [0x38, 0x3B, 0x3B] true
   | .colourReset code => .osc (Vt.Ref.dec code) true
 
-/-- A write's token has the write's bytes. -/
 theorem Write.token_bytes : ∀ (w : Write), w.token.bytes = w.bytes
   | .title _ => rfl
   | .csi _ _ _ _ => rfl
@@ -382,21 +335,18 @@ theorem Write.token_bytes : ∀ (w : Write), w.token.bytes = w.bytes
   | .unlink => rfl
   | .colourReset _ => rfl
 
-/-- Writes, as the tokens they are, have the writes' bytes. -/
 theorem tokens_bytes :
     ∀ (ws : List Write), (ws.map Write.token).flatMap Stream.Token.bytes = ws.flatMap Write.bytes
   | [] => rfl
   | w :: ws => by
     rw [List.map_cons, List.flatMap_cons, List.flatMap_cons, Write.token_bytes, tokens_bytes ws]
 
-/-- The handback ends with its title, empty, for every width. -/
 theorem handback_split (width : Nat) :
     handback width = (handback width).dropLast ++ [.title []] := by
   rw [handback, List.dropLast_append_of_ne_nil (List.cons_ne_nil _ _)]
   simp only [List.append_assoc]
   rfl
 
-/-- The handback, as the tokens its writes are, its title apart. -/
 theorem leave_split (width : Nat) :
     leaveAnsi width =
       ((handback width).dropLast.map Write.token).flatMap Stream.Token.bytes ++
@@ -407,8 +357,6 @@ theorem leave_split (width : Nat) :
     rw [handback_split width, List.flatMap_append]
   rfl
 
-/-- Each write of a terminal's tab stops keeps the title: TBC, each CHA, whose column is decimal
-digits, each HTS and DECST8C. -/
 theorem tabStops_keepers (width : Nat) : ∀ w ∈ tabStops width, keepsTitle w.token = true := by
   intro w hw
   rw [tabStops, List.mem_append] at hw
@@ -434,7 +382,6 @@ theorem tabStops_keepers (width : Nat) : ∀ w ∈ tabStops width, keepsTitle w.
     subst hw
     decide +kernel
 
-/-- Every write of the handback but its title keeps the title. -/
 theorem leave_keepers (width : Nat) :
     ∀ t ∈ (handback width).dropLast.map Write.token, keepsTitle t = true := by
   intro t ht
@@ -449,19 +396,15 @@ theorem leave_keepers (width : Nat) :
   · revert w
     decide +kernel
 
-/-- **The handback keeps the title through each strict prefix of its bytes**, fed between
-sequences and characters, for every width: only its last byte, the title's BEL, sets one. -/
 theorem leave_prefix_title {v : Vt} (hb : v.atBoundary = true) (width : Nat) {k : Nat}
     (hk : k < (leaveAnsi width).length) : (v.feed ((leaveAnsi width).take k)).title = v.title := by
   rw [leave_split] at hk ⊢
   exact
     keepers_then (leave_keepers width) (keeps_of_unfinished (osc_unfinished _ _ (by decide))) hb hk
 
-/-- What a client writes to hand the terminal back, as the writes `leaveWrites` states. -/
 theorem leaveFrom_stated (width : Nat) (b : Bool) :
     leaveFrom b width = (leaveWrites b width).flatMap Write.bytes := by cases b <;> rfl
 
-/-- What a client writes to hand the terminal back is not empty. -/
 theorem leaveFrom_pos (b : Bool) (width : Nat) : 0 < (leaveFrom b width).length := by
   have h := congrArg List.length (leave_split width)
   have h5 : (Stream.Token.osc [0x32, 0x3B] false).bytes.length = 5 := rfl
@@ -470,10 +413,6 @@ theorem leaveFrom_pos (b : Bool) (width : Nat) : 0 < (leaveFrom b width).length 
     cases b <;> rfl
   omega
 
-/-- **What a client writes to hand the terminal back changes the title with its last byte, from
-wherever the client's output left the terminal, for every width**: from between sequences and
-characters the handback keeps the title through each strict prefix (`leave_prefix_title`), and
-from anywhere else CAN first grounds the terminal with the title it had (`can_grounds`). -/
 theorem leave_titles_last_holds (w : Vt) (width k : Nat)
     (h : k < (leaveFrom w.atBoundary width).length) :
     (w.feed ((leaveFrom w.atBoundary width).take k)).windowTitle = w.windowTitle := by

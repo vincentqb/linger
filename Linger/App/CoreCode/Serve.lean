@@ -16,183 +16,89 @@ import ExactJSON.Solution.Render
 
 public section
 
-/-! # Linger.App.Serve — linger's operations as JSON-RPC 2.0, one message a line
-
-`linger serve` reads JSON-RPC 2.0 messages from standard input and writes its own to standard
-output, one JSON value a line (`json`, `Received`): it reads any JSON text, as ExactJSON reads it
-(`Value.reader`), and writes the canonical text. Each line is answered as ExactJSON's JSON-RPC
-answers it (`RPC.respond`): its envelope, its ids, its errors and its batches are JSON-RPC's, and
-each call `Method.reader` reads of it is linger's to answer (`handleCall`). A connection is a state
-machine (`step`): it answers `initialize`, a request of its own, with the version it chooses of
-those it speaks, linger's version and its build, keeping the name the client gave, which must be
-clean text (`ClientName`), and with an error any other call until the client says `initialized`, a
-notification of its own; then each call of a method `methods` lists is the request of its command
-line (`Call.words`, `parse`), which the shell performs as the command line does and answers with its
-result (`result`): the answer the command line would exit with, its name and its code, then what
-the request shows. A line's response waits for each request it performs (`Pending`), however they
-finish. A subscription's request is a message of its own, whose subscription answers it. An
-attach's conversation, `session/input`, `session/keys`, `session/resize` and `session/detach`
-naming it by its subscription, hands its keys, its key events and its size to its session and ends
-it (`converse`), and what an attach client writes of its session is its stream (`readAttach`). A
-table's looks are grids (`Table.render`, `tabled`), each drawn from the rows the last look kept,
-anew only where the terminal holds another row (`Table.look`), which the writer sends as
-serve-table 2's frames when it is free (`Table.changes`, `flushed`), comparing rows and grids with
-direct calls (`Table.sameRow`, `Table.Grid.held`), and its conversation is an attach's; a read-only
-attach or table refuses keys and sizes. The writer sends each update in its turn, first come, first
-served (`State.turns`): a listing queues the sessions table's turn, and a watch's look, or what an
-attach's session sent, the watch's, unless it is queued already (`State.queueTurn`), and each time
-nothing else waits the writer takes the first, so that it reads no screen and no grid to find an
-update due. -/
-
 namespace Linger.App.Serve
 
-/-- What answers one of a line's calls once the handshake is done: an answer `serve` gives at once,
-an error or a result, what a request found and shows (`result`), the result of the request
-performed for it under this ticket, or, for a subscription's request, its subscription, which
-answers it. -/
 inductive Slot where
-  /-- An answer given at once: an error, or the result of what was found and shown. -/
   | now (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
-  /-- The result of the request performed under this ticket. -/
   | later (ticket : Nat)
-  /-- The subscription the request opens, which answers it. -/
   | stream
 
-/-- The ticket of the request a slot waits for, when it waits for one. -/
 def Slot.ticket? : Slot → Option Nat
   | .later t => some t
   | _ => none
 
-/-- A line whose response waits for the requests it performed: what it read as, and the slot of
-each of its calls, in order. -/
 structure Pending where
-  /-- What the line read as. -/
   read : Except ExactJSON.ReadError ExactJSON.Value
-  /-- The slot of each call, in order. -/
   slots : List Slot
 
-/-- A connection's state: where its handshake stands, the subscription open, by the id of the
-request that opened it, the records its subscriber was last told and the latest a listing found,
-the watches of sessions' terminals it holds, each under the id of the request that asked for
-it, the name its client gave in `initialize`, the lines whose responses wait for the requests they
-performed, the ticket of the next such request, and the subscriptions whose listing has not answered
-yet. -/
 structure StateRec where
-  /-- Where the handshake stands. -/
   stage : Phase := .fresh
-  /-- The open subscription, by the id of the request that opened it. -/
   open? : Option Id := none
-  /-- The records the subscriber was last told. -/
   toldRecords : Option (List Record) := none
-  /-- The records the latest listing found. -/
   latestRecords : Option (List Record) := none
-  /-- The watches, each under the id of the request that asked for it. -/
   watches : List (Id × Watch) := []
-  /-- The updates the writer sends when nothing else waits, in the order it takes them: each the
-  turn of the sessions table, queued by a listing, or of a watch, queued by its look or by what its
-  session sent, since the writer last took it (`State.turns`). -/
   queue : List Turn := []
-  /-- The name the client gave in `initialize`, once `initialize` took it; empty before. -/
   clientName : String := ""
-  /-- The lines whose responses wait for the requests they performed, the latest first. -/
   pending : List Pending := []
-  /-- The ticket of the next request performed for a line's call. -/
   nextTicket : Nat := 0
-  /-- The subscriptions whose listing, the request `sessions/subscribe` performed, has not answered
-  yet, by their id, the oldest first. -/
   listing : List Id := []
 
-/-- A connection's state. -/
 abbrev State : Type := StateRec
 
-/-- A connection before any message. -/
 def State.init : State := {}
 
-/-- Where a connection stands in its handshake. -/
 def State.phase (s : State) : Phase := s.stage
 
-/-- The open subscription, by the id of the request that opened it. -/
 def State.subscription (s : State) : Option Id := s.open?
 
-/-- The records the subscriber was last told. -/
 def State.told (s : State) : Option (List Record) := s.toldRecords
 
-/-- The records the latest listing found. -/
 def State.latest (s : State) : Option (List Record) := s.latestRecords
 
-/-- What the connection holds for the watch with this id. -/
 def State.watching (s : State) (id : Id) : Option Watch := s.watches.lookup id
 
-/-- The updates the writer sends when nothing else waits, in the order it takes them. -/
 def State.turns (s : State) : List Turn := s.queue
 
-/-- The name the client gave in `initialize`, as which the connection performs each request
-(`Effect.perform`), which only an `initialize` that takes it sets: a connection performs nothing
-before it, and a later `initialize` is refused. -/
 def State.client (s : State) : String := s.clientName
 
-/-- The lines that wait, the latest first, each as the tickets of the requests performed for its
-calls that have not answered yet: what `serve`'s executor counts as in flight, with the listings. -/
 def State.lines (s : State) : List (List Nat) := s.pending.map (·.slots.filterMap Slot.ticket?)
 
-/-- The subscriptions whose listing has not answered yet, by their id, the oldest first. -/
 def State.listings (s : State) : List Id := s.listing
 
-/-- Whether a client's name is one `serve` takes (`ClientName`): at most `clientNameBytes` bytes in
-UTF-8, each character neither a C0 control, DEL nor a C1 control. -/
 def cleanName (name : String) : Bool :=
   decide (name.toUTF8.size ≤ clientNameBytes) &&
     name.toList.all fun c =>
       decide (0x20 ≤ c.toNat) && c.toNat != 0x7F &&
         !(decide (0x80 ≤ c.toNat) && decide (c.toNat < 0xA0))
 
-/-- The connection with the watch under `id` set to `w`. -/
 def State.setWatch (s : State) (id : Id) (w : Watch) : State :=
   { s with watches := s.watches.map fun entry => if entry.1 = id then (id, w) else entry }
 
-/-- The turns `ts` with `t` last, unless they hold it: an update keeps its turn, first come, first
-served, until the writer takes it. -/
 def enqueue (ts : List Turn) (t : Turn) : List Turn := if t ∈ ts then ts else ts ++ [t]
 
-/-- The connection with the turn `t` queued (`enqueue`). -/
 def State.queueTurn (s : State) (t : Turn) : State := { s with queue := enqueue s.queue t }
 
-/-- The connection without the turn `t`: the writer took it, or what it updates closed. -/
 def State.dropTurn (s : State) (t : Turn) : State := { s with queue := s.queue.filter (· != t) }
 
-/-- The connection without the watch under `id`, nor its turn. -/
 def State.dropWatch (s : State) (id : Id) : State :=
   { s with
     watches := s.watches.filter fun entry => entry.1 != id,
     queue := s.queue.filter (· != .watch id) }
 
-/-- How many bytes wait for the subscriber of the attach `id`, which the connection's writer has yet
-to send: what the attach's client showed its person that they have yet to take, and none for what
-is no attach's stream. -/
 def State.waits (s : State) (id : Id) : Nat :=
   match s.watching id with
   | some (.stream _ pending _) => pending.length
   | _ => 0
 
-/-! ## Logs -/
-
-/-- A log with `entry` appended: its last `cap` entries, and one more dropped when it held as many
-already. -/
 def Log.push {α : Type} (cap : Nat) (log : Log α) (entry : α) : Log α :=
   if (log.tail ++ [entry]).length ≤ cap then { log with tail := log.tail ++ [entry] }
   else { tail := (log.tail ++ [entry]).drop 1, dropped := log.dropped + 1 }
 
-/-- A log with the entries of another after its own, as pushing each of them would leave it: the
-other's entries pushed after its own, or, when the other dropped some, after a gap for each entry
-it held and each the other dropped. -/
 def Log.append {α : Type} (cap : Nat) (log more : Log α) : Log α :=
   more.tail.foldl (Log.push cap)
     (if more.dropped = 0 then log
     else { tail := [], dropped := log.dropped + log.tail.length + more.dropped })
 
-/-! ## A session's terminal as rows -/
-
-/-- The runs of equal pens in a list of pens, in order, each as long as its run. -/
 def Span.runs (pens : List Terminal.Vt.Pen) : List Span :=
   pens.foldr
     (fun pen runs =>
@@ -203,21 +109,14 @@ def Span.runs (pens : List Terminal.Vt.Pen) : List Span :=
       | [] => [⟨1, pen⟩])
     []
 
-/-- **A row as a reader holds it**: its text as `capture` prints it (`Render.rowText`), and the
-runs of its characters' pens (`Line.pens`). -/
 def Line.of (row : Terminal.Vt.Row) : Line :=
   { text := Terminal.Render.rowText row, spans := Span.runs (Line.pens row) }
 
-/-- **A terminal's screen as a reader holds it**: each row as `Line.of` renders it, top first, the
-cursor where the terminal has it and whether it shows, and the window title as clean text. -/
 def Screen.render (v : Terminal.Vt.Vt) : Screen :=
   { lines := (List.range v.rowCount).map fun y => Line.of (v.getRow y)
     cursor := { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible }
     title := Linger.Display.Listing.clean v.windowTitle }
 
-/-- **The update from `told` to `latest`**: each line `latest` holds that `told` holds otherwise or
-not at all, under its number, the numbers of the lines `told` holds and `latest` does not, and the
-cursor and the title when they changed. -/
 def Screen.changes (told latest : Screen) : Screen.Update :=
   { lines :=
       (latest.lines.zipIdx.filter fun (line, y) => told.lines[y]? != some line).map fun (line, y) =>
@@ -226,8 +125,6 @@ def Screen.changes (told latest : Screen) : Screen.Update :=
     cursor := if told.cursor = latest.cursor then none else some latest.cursor
     title := if told.title = latest.title then none else some latest.title }
 
-/-- The runs of neighbouring cells drawn with one pen, each cell with its pen, in order: the cells
-of each run, each as long as the run of its pen. -/
 def Table.runs (cells : List (Table.Pen × Table.Cell)) : List Table.Span :=
   cells.foldr
     (fun (pen, cell) runs =>
@@ -238,15 +135,9 @@ def Table.runs (cells : List (Table.Pen × Table.Cell)) : List Table.Span :=
       | [] => [⟨pen, [cell]⟩])
     []
 
-/-- **A row as a table's grid holds it**: its cells, each as `Table.Cell.of` writes it, in order,
-in maximal runs of one pen, each as `Table.Pen.of` writes it. -/
 def Table.row (row : Terminal.Vt.Row) : List Table.Span :=
   Table.runs (row.toList.map fun c => (Table.Pen.of c.pen, Table.Cell.of c))
 
-/-- **A terminal's screen as a table's grid**: its rows and its columns, each row as `Table.row`
-renders it, top first, the cursor and the title as a reader of its screen holds them, as
-`Screen.render` gives them, without rendering its lines as a reader holds them, and its modes, as
-the terminal holds them (`Table.Modes.of`). -/
 def Table.render (v : Terminal.Vt.Vt) : Table.Grid :=
   { rows := v.rowCount, cols := v.colCount,
     lines := (List.range v.rowCount).map fun y => Table.row (v.getRow y),
@@ -254,13 +145,8 @@ def Table.render (v : Terminal.Vt.Vt) : Table.Grid :=
     title := Linger.Display.Listing.clean v.windowTitle
     modes := Table.Modes.of v.getModes }
 
-/-- What a table's look keeps for the next: each row of the terminal it looked at, top first, with
-the runs it drew of the row. -/
 abbrev Table.Drawn := List (Terminal.Vt.Row × List Table.Span)
 
-/-- **The rows of a look, from the last look's**: each row of `rows`, top first, with its runs: the
-runs the last look drew of the row in its place, when it found the same row there, and the row
-drawn with `draw` when it found another or none. -/
 def Table.redraw (draw : Terminal.Vt.Row → List Table.Span) :
     List Terminal.Vt.Row → Table.Drawn → Table.Drawn
   | [], _ => []
@@ -268,9 +154,6 @@ def Table.redraw (draw : Terminal.Vt.Row → List Table.Span) :
   | row :: rows, (was, line) :: drawn =>
     (row, if row = was then line else draw row) :: Table.redraw draw rows drawn
 
-/-- **A table's look, from the last look's rows**: the grid of the terminal `v`, as `Table.render`
-draws it, each row's runs drawn by `Table.redraw` from the rows the last look kept, and the rows
-this look keeps for the next. -/
 def Table.look (drawn : Table.Drawn) (v : Terminal.Vt.Vt) : Table.Drawn × Table.Grid :=
   let rows := Table.redraw Table.row ((List.range v.rowCount).map v.getRow) drawn
   (rows,
@@ -279,65 +162,44 @@ def Table.look (drawn : Table.Drawn) (v : Terminal.Vt.Vt) : Table.Drawn × Table
       title := Linger.Display.Listing.clean v.windowTitle
       modes := Table.Modes.of v.getModes })
 
-/-! ## A table's rows and grids compared with direct calls
-
-The derived equality of a list compares its elements through a closure, which takes them owned, so
-that comparing two grids the connection's threads share changed every cell's reference count, each
-time atomically. These compare as the derived equalities do, each the decision of `a = b`
-(`Table.sameRow_eq`, `Table.Grid.held_eq`), with direct calls only, which read their arguments
-borrowed. -/
-
-/-- Whether two colours are one, as `decide (a = b)` (`Table.Color.same_eq`). -/
 def Table.Color.same : Table.Color → Table.Color → Bool
   | .own, .own => true
   | .index i, .index j => i == j
   | .rgb r g b, .rgb r' g' b' => r == r' && g == g' && b == b'
   | _, _ => false
 
-/-- Whether two pens are one, as `decide (a = b)` (`Table.Pen.same_eq`). -/
 def Table.Pen.same (a b : Table.Pen) : Bool :=
   a.attrs == b.attrs && a.fg.same b.fg && a.bg.same b.bg
 
-/-- Whether two cells' scalars are one, in order, as `decide (a = b)` (`Table.sameScalars_eq`). -/
 def Table.sameScalars : List Char → List Char → Bool
   | [], [] => true
   | a :: as, b :: bs => a == b && Table.sameScalars as bs
   | _, _ => false
 
-/-- Whether two cells are one, as `decide (a = b)` (`Table.Cell.same_eq`). -/
 def Table.Cell.same (a b : Table.Cell) : Bool :=
   a.width == b.width && Table.sameScalars a.scalars b.scalars
 
-/-- Whether two runs' cells are one, in order, as `decide (a = b)` (`Table.sameCells_eq`). -/
 def Table.sameCells : List Table.Cell → List Table.Cell → Bool
   | [], [] => true
   | a :: as, b :: bs => a.same b && Table.sameCells as bs
   | _, _ => false
 
-/-- Whether two runs are one, as `decide (a = b)` (`Table.Span.same_eq`). -/
 def Table.Span.same (a b : Table.Span) : Bool := a.pen.same b.pen && Table.sameCells a.cells b.cells
 
-/-- **Whether two rows of a table are one**, as `decide (a = b)` (`Table.sameRow_eq`): their runs,
-in order, each of one pen over the same cells. -/
 def Table.sameRow : List Table.Span → List Table.Span → Bool
   | [], [] => true
   | a :: as, b :: bs => a.same b && Table.sameRow as bs
   | _, _ => false
 
-/-- Whether a row a frame starts from, when there is one, is `line`, as `decide (was = some line)`
-(`Table.heldRow_eq`). -/
 def Table.heldRow : Option (List Table.Span) → List Table.Span → Bool
   | some was, line => Table.sameRow was line
   | none, _ => false
 
-/-- Whether two grids' rows are one, top first, as `decide (a = b)` (`Table.sameLines_eq`). -/
 def Table.sameLines : List (List Table.Span) → List (List Table.Span) → Bool
   | [], [] => true
   | a :: as, b :: bs => Table.sameRow a b && Table.sameLines as bs
   | _, _ => false
 
-/-- Whether two tables' modes are one, as `decide (a = b)` (`Table.Modes.same_eq`), field by
-field. -/
 def Table.Modes.same (a b : Table.Modes) : Bool :=
   a.appCursor == b.appCursor && a.appKeypad == b.appKeypad &&
     a.bracketedPaste == b.bracketedPaste &&
@@ -348,9 +210,6 @@ def Table.Modes.same (a b : Table.Modes) : Bool :=
     a.mouseEncoding == b.mouseEncoding &&
     a.reverseVideo == b.reverseVideo
 
-/-- **Whether the grid a pane holds is `latest`**, none before the first frame, as
-`decide (told = some latest)` (`Table.Grid.held_eq`): its size, its cursor, its title, its modes and
-its rows. -/
 def Table.Grid.held : Option Table.Grid → Table.Grid → Bool
   | some g, latest =>
     g.rows == latest.rows && g.cols == latest.cols && g.cursor.x == latest.cursor.x &&
@@ -361,10 +220,6 @@ def Table.Grid.held : Option Table.Grid → Table.Grid → Bool
       Table.sameLines g.lines latest.lines
   | none, _ => false
 
-/-- **The frame from `told` to `latest`**, numbered `version`: the size, the cursor, the title and
-the modes of `latest`, and each row of `latest` that the rows the frame starts from on `told` hold
-otherwise or not at all (`Table.Grid.base`), under its index, each row compared with
-`Table.heldRow`. -/
 def Table.changes (version : Nat) (told : Option Table.Grid) (latest : Table.Grid) : Table.Frame :=
   let base := Table.Grid.base told latest.rows latest.cols
   { version, rows := latest.rows, cols := latest.cols,
@@ -373,27 +228,22 @@ def Table.changes (version : Nat) (told : Option Table.Grid) (latest : Table.Gri
         fun (line, i) => (i, line),
     cursor := latest.cursor, title := latest.title, modes := latest.modes }
 
-/-- A count a frame holds: an integer at least 0. -/
 def Table.count? : ExactJSON.Value → Option Nat
   | .integer n => if 0 ≤ n then some n.toNat else none
   | _ => none
 
-/-- A byte a colour holds: an integer from 0 to 255. -/
 def Table.byte? (v : ExactJSON.Value) : Option UInt8 :=
   (Table.count? v).bind fun n => if n < 256 then some n.toUInt8 else none
 
-/-- A Unicode scalar value a frame holds, as its number. -/
 def Table.scalar? (v : ExactJSON.Value) : Option Char :=
   (Table.count? v).bind fun n => if h : n.isValidChar then some (Char.ofNatAux n h) else none
 
-/-- A colour, read back from its JSON (`Table.Color.json`): `null`, an index or `[R, G, B]`. -/
 def Table.Color.read? : ExactJSON.Value → Option Table.Color
   | .null => some .own
   | .array ⟨[r, g, b]⟩ => do
     some (.rgb (← Table.byte? r) (← Table.byte? g) (← Table.byte? b))
   | v => (Table.byte? v).map .index
 
-/-- A pen, read back from its JSON (`Table.Pen.json`): its colours, and attributes at most 127. -/
 def Table.Pen.read? : ExactJSON.Value → Option Table.Pen
   | .array ⟨[fg, bg, attrs]⟩ => do
     let fg ← Table.Color.read? fg
@@ -405,8 +255,6 @@ def Table.Pen.read? : ExactJSON.Value → Option Table.Pen
       none
   | _ => none
 
-/-- A cell, read back from its JSON (`Table.Cell.json`): one serve-table 2 admits, one column or two
-with a base scalar and its marks, or none with no scalar (`Table.Cell.Admitted`). -/
 def Table.Cell.read? : ExactJSON.Value → Option Table.Cell
   | .array ⟨width :: scalars⟩ => do
     let width ← Table.count? width
@@ -417,7 +265,6 @@ def Table.Cell.read? : ExactJSON.Value → Option Table.Cell
       none
   | _ => none
 
-/-- A run, read back from its JSON (`Table.Span.json`): its pen and its cells. -/
 def Table.Span.read? : ExactJSON.Value → Option Table.Span
   | .array ⟨[pen, .array cells]⟩ => do
     let pen ← Table.Pen.read? pen
@@ -425,7 +272,6 @@ def Table.Span.read? : ExactJSON.Value → Option Table.Span
     some { pen, cells }
   | _ => none
 
-/-- A row a frame carries, read back from its JSON (`Table.rowJson`): its index and its runs. -/
 def Table.rowRead? : ExactJSON.Value → Option (Nat × List Table.Span)
   | .array ⟨[index, .array spans]⟩ => do
     let index ← Table.count? index
@@ -433,14 +279,10 @@ def Table.rowRead? : ExactJSON.Value → Option (Nat × List Table.Span)
     some (index, spans)
   | _ => none
 
-/-- A row of the history a frame carries, read back from its JSON: its runs. -/
 def Table.lineRead? : ExactJSON.Value → Option (List Table.Span)
   | .array spans => spans.toList.mapM Table.Span.read?
   | _ => none
 
-/-- **The modes a frame carries, read back** from their JSON (`Table.Modes.json`): each under its
-key, in increasing order, when serve-table 2 admits them: a cursor shape at most 6, a mouse
-tracking a terminal tracks (`Terminal.Vt.Ref.Tracking`) and a coding of its reports. -/
 def Table.Modes.read? : ExactJSON.Value → Option Table.Modes
   | .table members =>
     match members.toList with
@@ -464,11 +306,6 @@ def Table.Modes.read? : ExactJSON.Value → Option Table.Modes
     | _ => none
   | _ => none
 
-/-- **What a frame carries of its session's history, read back** from its JSON: how many of the
-newest rows held to drop, how many rows before those it carries were dropped, whether a pane drops
-what it holds first, how many rows the history holds and the rows that follow, each as
-`Table.lineRead?` reads it, when serve-table 2 admits them: at most `Table.lengthCap` rows held and
-as many dropped, at most `historyCap` carried, and no more counted than held. -/
 def Table.Edit.read? : ExactJSON.Value → Option Table.Edit
   | .table members =>
     match members.toList with
@@ -487,9 +324,6 @@ def Table.Edit.read? : ExactJSON.Value → Option Table.Edit
     | _ => none
   | _ => none
 
-/-- A clipboard write a frame carries, read back from its JSON (`Table.Clip.json`): `null` for one
-too long to hold, and else its selection and its data, when serve-table 2 admits it
-(`Table.Clip.Admitted`). -/
 def Table.clipRead? : ExactJSON.Value → Option (Option Terminal.Mediation.Clip)
   | .null => some none
   | .array ⟨[.string selection, .string data]⟩ =>
@@ -500,8 +334,6 @@ def Table.clipRead? : ExactJSON.Value → Option (Option Terminal.Mediation.Clip
     else none
   | _ => none
 
-/-- **The clipboard writes a frame carries, read back** from their JSON: how many were dropped and
-the writes, each as `Table.clipRead?` reads it, at most `Table.clipCap` of them. -/
 def Table.clipsRead? : ExactJSON.Value → Option (Log (Option Terminal.Mediation.Clip))
   | .table members =>
     match members.toList with
@@ -515,12 +347,6 @@ def Table.clipsRead? : ExactJSON.Value → Option (Log (Option Terminal.Mediatio
     | _ => none
   | _ => none
 
-/-- **A frame, read back** from serve-table 2's `screen/changed` params, or from an update of a
-table, whose other members it reads past: its number, its size, the rows it carries, the cursor,
-the title, the modes and what passed, the history's edit and the clipboard writes, when serve-table
-2 admits it (`Table.Admits`): its rows and its columns each at most 1000, each row it carries one
-of the grid's, and its modes, its history and its writes as their readers admit them; none for
-params that are no such frame. -/
 def Table.Frame.read? (params : ExactJSON.Value) : Option Table.Frame := do
   let version ← (member? "version" params).bind Table.count?
   let (rows, cols) ←
@@ -561,12 +387,6 @@ def Table.Frame.read? (params : ExactJSON.Value) : Option Table.Frame := do
   else
     none
 
-/-- Feed output to a mirror of a terminal whose history is empty, and keep it empty: the mirror
-after `bytes`, and `left` with the rows they pushed into its history, oldest first, each as
-`Line.of` renders it, kept as a log of at most `historyCap` lines does (`Log.push`). A byte that
-pushes no row leaves the history empty; one that pushes rows pushes at most as many as the screen
-has, all of which an empty history keeps, and the mirror after it is the one `Vt.observe` gives,
-its history emptied. -/
 def feedLeaving (v : Terminal.Vt.Vt) (bytes : List UInt8) (left : Log Line) :
     Terminal.Vt.Vt × Log Line :=
   bytes.foldl
@@ -579,26 +399,15 @@ def feedLeaving (v : Terminal.Vt.Vt) (bytes : List UInt8) (left : Log Line) :
           rows.foldl (fun log row => Log.push historyCap log (Line.of row)) acc.2))
     (v, left)
 
-/-- **The request of a call**, its command line's, as the spec reads it (`Call.requestOf`): the
-request `Api.parse` reads from the words of the command line the call is (`Call.words`), with the
-standard input it gives (`Call.input`); for a call whose words its command line does not take, or
-whose `data` is no base64, why it is refused. -/
 def Call.request? (call : Call) : Except String (Api.Request × List UInt8) :=
   Call.requestOf Api.parse call
 
-/-- An answer's result: its name and its code, and what `shows` shows. -/
 def answered (answer : Os.Answer) (shows : Shows) : Result :=
   { toShows := shows, answer := answerName answer, code := answer.code.toNat }
 
-/-- **The result of a performed request**: the answer the command line exits with for what it
-found (`Api.answer`), its name and its code, then what it shows. -/
 def result (found : Api.Found) (shows : Shows) : ExactJSON.Value :=
   ExactJSON.toValue (answered (Api.answer found) shows)
 
-/-- `sessions/unsubscribe` of the subscription `key` names: the sessions table's, a watch's, or both
-when they share the id, each closed, with its turn; a watch, an attach or a table not answered yet
-is answered `done`, as a detach ends an attach, and every control an open one's link awaits is
-answered that its session did not answer it (`Link.settle`). A key that names none is refused. -/
 def unsubscribe (s : State) (key : Id) : State × List Effect × Slot :=
   if s.subscription = some key ∨ (s.watching key).isSome then
     ((if s.subscription = some key then
@@ -615,38 +424,21 @@ def unsubscribe (s : State) (key : Id) : State × List Effect × Slot :=
       .now (.ok (.done, {})))
   else (s, [], .now (.error noSuchSubscription))
 
-/-- What a watch's request asks for, read-only or not, of a session on `host` or on this one: an
-attach for `session/attach`, a table for `session/table`, and otherwise a watch of a history, for
-`session/history`, or of a screen. -/
 def Watch.asking (method : String) (readOnly : Bool) (host : Option String) : Watch :=
   if method = "session/attach" then .attaching readOnly host
   else
     if method = "session/table" then .tabling readOnly host else .asked (method = "session/history")
 
-/-- The host of the session a call's attach or table reaches, as its target names it after its
-first `@` (`targetHost`), as the command line reaches it (`targetHost_parseTarget`); none for any
-other call. -/
 def Call.host : Call → Option String
   | .attach p => targetHost p.name
   | .table p => targetHost p.name
   | _ => none
 
-/-- Whether a method opens a subscription: `sessions/subscribe`, a table of the sessions' records,
-and the watches of a session's terminal, `session/screen`, `session/history`, `session/attach` and
-`session/table`. -/
 def subscribes (method : String) : Bool :=
   method = "sessions/subscribe" || method = "session/screen" || method = "session/history" ||
     method = "session/attach" ||
     method = "session/table"
 
-/-- What a connection does with a call of a method `methods` lists, the command line's request
-`req` with the standard input `bytes`, of a session on `host` or on this one, which it performs as
-its client: a subscription's request, alone with its id (`ctx`), opens the sessions table, which
-has told nothing and has no turn yet, when the connection holds no subscription and no watch under
-the id, or asks for a watch or an attach under the id, when it holds fewer than `maxWatches`
-watches and no subscription and no watch under the id, and is refused otherwise; any other call is
-performed under the next ticket, unless the line has performed as many as `limit` allows already,
-when it is refused. -/
 def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : String)
     (req : Api.Request) (bytes : List UInt8) (host : Option String) : State × List Effect × Slot :=
   if subscribes method then
@@ -671,21 +463,8 @@ def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : Stri
         [.perform (.call s.nextTicket) method req bytes s.client], .later s.nextTicket)
     else (s, [], .now (.error (refused tooMany)))
 
-/-- **What a control of an attach or a table is to the session of a link**, as a request (`true`)
-or as a notification: what it hands it, in order, or none when its keys do not go to that
-session. -/
 abbrev Control := Link → Bool → Option (List Handed)
 
-/-- **A control of a writable attach or table**, the watch `w` under `key`, whose link is `link`,
-the control a request alone with its id, a notification of its own, or in a batch, as `ctx` says:
-a request whose keys do not go to its session is refused as invalid params (`keysTooLong`), and one
-that hands it nothing is answered `done` at once; any other, when the answers the link awaits and
-its own number at most `awaitCap`, is handed to its session, the link awaiting it last, and is
-answered once its session answered each thing it was handed (`Link.hear`); past that it is refused
-(`Link.full`) and its session is handed nothing, so that a session that does not answer holds back
-no attach or table but its own; a notification is handed to its session too, when its keys go
-there, and awaits nothing; and a control in a batch is refused (`controlAlone`), since the batch's
-response would wait on its session's answers. -/
 def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch) (link : Link)
     (control : Control) : State × List Effect × Slot :=
   match ctx with
@@ -704,13 +483,6 @@ def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch) (link 
     (s, (control link false).toList.map (Effect.forward key none), .now (.ok (.done, {})))
   | none => (s, [], .now (.error (refused controlAlone)))
 
-/-- **A request of an attach's or a table's conversation**, of the attach or the table `key` names,
-held as `ctx` says, with what it is to its session, or why its params are not taken:
-`session/input`, `session/keys` and `session/resize` hand its session its keys and its terminal's
-size, as an attach client does (`forward`), and `session/detach` (`detach`) ends it, as an attach
-client's leaving does, answering one not answered yet `done`, and every control an open one's link
-awaits that its session did not answer it (`Link.settle`); a read-only one refuses the keys and the
-size (`readOnlyRefused`), and one that names no attach or table open is refused. -/
 def converse (s : State) (ctx : Option (Option Id)) (key : Id) (detach : Bool)
     (control : Except String Control) : State × List Effect × Slot :=
   match control with
@@ -730,9 +502,6 @@ def converse (s : State) (ctx : Option (Option Id)) (key : Id) (detach : Bool)
       | _, _ => (s, [], .now (.error noSuchSubscription))
     | none => (s, [], .now (.error noSuchSubscription))
 
-/-- The keys `session/input`'s `data` encodes in base64, or why not: at once to a session of this
-host, nothing when there are no keys, and to a host's in the runs they are cut into
-(`Wire.inputChunks`), whose lines each fit the host's `lineCap`. -/
 def keyControl (data : String) : Except String Control :=
   match Base64.decode data.toList with
   | some bytes =>
@@ -742,14 +511,9 @@ def keyControl (data : String) : Except String Control :=
         else if bytes.isEmpty then [] else [.type bytes])
   | none => .error notBase64
 
-/-- The groups of key events a control hands the session of `link`, one after another, as a request
-(`asks`) or a notification: the events as they came, when they are any and go at once
-(`Link.fits`), and else each alone. -/
 def Link.groups (link : Link) (asks : Bool) (events : List Input.Event) : List (List Input.Event) :=
   if !events.isEmpty && link.fits asks events then [events] else events.map fun e => [e]
 
-/-- The key events `session/keys` names (`Stroke.events?`), or why not (`unreadStroke`): their
-groups (`Link.groups`), when each event alone goes to the session of the link (`Link.fits`). -/
 def strokeControl (strokes : List Stroke) : Except String Control :=
   match Stroke.events? strokes with
   | some events =>
@@ -758,16 +522,11 @@ def strokeControl (strokes : List Stroke) : Except String Control :=
       else none
   | none => .error unreadStroke
 
-/-- `session/resize`'s size of an attach's terminal, one the emulator keeps as it is, as `resize`
-takes it, or why not. -/
 def sizeControl (cols rows : Nat) : Except String Control :=
   if Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows then
     .ok fun _ _ => some [.size cols.toUInt32 rows.toUInt32]
   else .error sizeRange
 
-/-- What a ready connection does with a call: `sessions/unsubscribe`, the requests of an attach's
-conversation, which name the attach by its subscription (`converse`), and each method `methods`
-lists, performed as its command line's request (`Call.request?`, `performs`). -/
 def readyCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
     Method → State × List Effect × Slot
   | .«sessions/unsubscribe» key => unsubscribe s key
@@ -786,11 +545,6 @@ def readyCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
       | .error why => (s, [], .now (.error (ExactJSON.RPC.invalidParams why)))
     | none => (s, [], .now (.error notInitialized))
 
-/-- **The handshake**, a call of a message of its own, a request with an id (`some`) or a
-notification (`none`), as `asked` says: `initialize`, a request, before anything else, keeps the
-name its client gave, when it is clean text, and chooses the version it asked for, when `serve`
-speaks it, which its result, the welcome, names; `initialized`, a notification, after it, makes the
-connection ready. -/
 def greet (s : State) (asked : Option Id) :
     Method → State × Except ExactJSON.RPC.Error ExactJSON.Value
   | .initialize _ clientInfo protocolVersion =>
@@ -815,10 +569,6 @@ def greet (s : State) (asked : Option Id) :
     | some _, _ => (s, .error (refused alone))
   | _ => (s, .error notInitialized)
 
-/-- **What a connection does with a call** that is no handshake of its own, the line holding it as
-`ctx` says, its requests performed under tickets below `limit`: the handshake's calls are refused,
-since each must be a message of its own, and, once the connection is ready, any other call is
-handled (`readyCall`); before, it is refused. -/
 def handleCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
     Method → State × List Effect × Slot
   | .initialize .. | .initialized => (s, [], .now (.error (refused alone)))
@@ -827,8 +577,6 @@ def handleCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
     | .ready _ => readyCall ctx limit s m
     | _ => (s, [], .now (.error notInitialized))
 
-/-- A line's calls, each handled in turn (`handleCall`), from `s`: the state after them, what they
-do, in order, and each call's slot, in order. -/
 def handleCalls (ctx : Option (Option Id)) (limit : Nat) :
     State → List Method → State × List Effect × List Slot
   | s, [] => (s, [], [])
@@ -837,44 +585,31 @@ def handleCalls (ctx : Option (Option Id)) (limit : Nat) :
     let rest := handleCalls ctx limit first.1 ms
     (rest.1, first.2.1 ++ rest.2.1, first.2.2 :: rest.2.2)
 
-/-- The answer a slot holds, when it holds one: its error, or the result of what was found and
-shown (`result`). -/
 def Slot.answer? : Slot → Option (Except ExactJSON.RPC.Error ExactJSON.Value)
   | .now (.ok (found, shows)) => some (.ok (result found shows))
   | .now (.error e) => some (.error e)
   | _ => none
 
-/-- Whether a slot waits for a performed request. -/
 def Slot.waits : Slot → Bool
   | .later _ => true
   | _ => false
 
-/-- Whether a slot is a subscription's. -/
 def Slot.streams : Slot → Bool
   | .stream => true
   | _ => false
 
-/-- A slot once the request performed under `ticket` answered, finding `found` and showing `shows`.
--/
 def Slot.fill (ticket : Nat) (found : Api.Found) (shows : Shows) : Slot → Slot
   | .later t => if t = ticket then .now (.ok (found, shows)) else .later t
   | slot => slot
 
-/-- Whether a line waits for the request performed under `ticket`. -/
 def Pending.holds (ticket : Nat) (p : Pending) : Bool :=
   p.slots.any fun
     | .later t => t == ticket
     | _ => false
 
-/-- The response JSON-RPC gives a line whose calls all answered, each with its slot's answer. -/
 def Pending.response (p : Pending) : Option ExactJSON.Value :=
   respondIn Method.reader p.read (p.slots.filterMap Slot.answer?)
 
-/-- What a connection does with a line, read as `read`, that is no handshake of its own: each call
-`Method.reader` reads of it is handled in turn (`handleCalls`), the line holding it alone or in a
-batch, performing at most `maxAsks` requests; then, unless a subscription answers it, its response
-is the one JSON-RPC gives it (`respondIn`), each call answered with its slot's answer: at once, when
-every call answered, or else once each request it performed answered (`answerLine`). -/
 def handleLine (s : State) (read : Except ExactJSON.ReadError ExactJSON.Value) :
     State × List Effect :=
   let handled := handleCalls (single read) (s.nextTicket + maxAsks) s (Calls Method.reader read)
@@ -889,9 +624,6 @@ def handleLine (s : State) (read : Except ExactJSON.ReadError ExactJSON.Value) :
           (respondIn Method.reader read (handled.2.2.filterMap Slot.answer?)).toList.map
             Effect.respond)
 
-/-- **What a connection does with a line**, read as `read`: the handshake's call, a message of its
-own, is answered as `greet` answers it, and the response is the one JSON-RPC gives the line
-(`respondIn`); any other line is handled as `handleLine` handles it. -/
 def received (s : State) (read : Except ExactJSON.ReadError ExactJSON.Value) :
     State × List Effect :=
   match single read, Calls Method.reader read with
@@ -902,10 +634,6 @@ def received (s : State) (read : Except ExactJSON.ReadError ExactJSON.Value) :
     else handleLine s read
   | _, _ => handleLine s read
 
-/-- The lines that wait, the latest first, once the request performed under `ticket` answered,
-finding `found` and showing `shows`: the latest line that waits for it holds what it found and
-shows in its call's slot, and, once every one of its calls answered, writes its response and waits
-no more. -/
 def answerLine (ticket : Nat) (found : Api.Found) (shows : Shows) :
     List Pending → List Pending × List Effect
   | [] => ([], [])
@@ -918,33 +646,19 @@ def answerLine (ticket : Nat) (found : Api.Found) (shows : Shows) :
       let after := answerLine ticket found shows rest
       (p :: after.1, after.2)
 
-/-- The record of how a session ended that a request found, when it found that it ended: the record
-`ls` gives of it (`Session.endingFields`). -/
 def endingRecord : Api.Found → Option Record
   | .ended ending => (Linger.Display.Listing.records [Linger.Session.endingFields ending]).head?
   | _ => none
 
-/-- What a result shows of a log of what a request said: its last lines, as clean text, and how
-many before them it dropped. -/
 def saidShows (said : Log String) : Shows :=
   { said? := some (said.tail.map Linger.Display.Listing.clean), saidDropped? := some said.dropped }
 
-/-- What a call's result shows of what its request found and said: what it said (`saidShows`) and
-how a session it found ended (`endingRecord`). -/
 def foundShows (found : Api.Found) (said : Log String) : Shows :=
   { saidShows said with ending? := endingRecord found }
 
-/-- How a watch ended, which a watch not answered yet answers its request with and an open one
-gives as its last update's `closed`: the answer the command line exits with for what the watch
-found, its name and its code, and what a call's result shows of what it found and its request said
-(`foundShows`). -/
 def closedResult (found : Api.Found) (said : Log String) : Result :=
   answered (Api.answer found) (foundShows found said)
 
-/-- What a connection does with a watch's look: the first one answers the watch's request, a
-screen's with the screen and a history's with nothing, and holds what it found, and a later one
-replaces a screen's latest look, or adds the lines that left to a history's log, and sends
-nothing; each queues the watch's turn (`State.queueTurn`). -/
 def watched (s : State) (id : Id) (screen : Screen) (left : Log Line) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.asked false) =>
@@ -959,17 +673,11 @@ def watched (s : State) (id : Id) (screen : Screen) (left : Log Line) : State ×
     ((s.setWatch id (.history (Log.append historyCap pending left))).queueTurn (.watch id), [])
   | _, _ => (s, [])
 
-/-- The params of `session/output`: the subscription it updates, the id of the request that opened
-the attach, the bytes it carries, as base64 `data` (`Base64.encode`), and, on its last update,
-how the attach ended. -/
 def Output.update (id : Id) (bytes : List UInt8) (closed : Option Result := none) :
     ExactJSON.Value :=
   ExactJSON.toValue
     ({ closed? := closed, data := Base64.encode bytes, subscription := id } : Output)
 
-/-- The params of `session/screen/changed` of an update: the subscription it updates, the lines
-that changed, each under its number, the numbers of the lines that went, the cursor and the title
-when they changed, and, on its last update, how the watch ended. -/
 def Screen.changed (id : Id) (u : Screen.Update) (closed : Option Result := none) :
     ExactJSON.Value :=
   ExactJSON.toValue
@@ -977,24 +685,15 @@ def Screen.changed (id : Id) (u : Screen.Update) (closed : Option Result := none
        rows := u.lines.map fun (y, line) => line.row y, subscription := id, title? := u.title } :
       ScreenChanged)
 
-/-- The params of `session/history/changed` of a log: the subscription it updates, the lines that
-left the screen, oldest first, how many before them it dropped, and, on its last update, how the
-watch ended. -/
 def Log.changed (id : Id) (log : Log Line) (closed : Option Result := none) : ExactJSON.Value :=
   ExactJSON.toValue
     ({ closed? := closed, dropped := log.dropped, lines := log.tail.map Line.scrolled,
        subscription := id } :
       HistoryChanged)
 
-/-- The params of `sessions/changed`: the records that replace those under their keys, the keys
-that go, and the subscription it updates. -/
 def changed (id : Id) (records : List Record) (gone : List String) : ExactJSON.Value :=
   ExactJSON.toValue ({ records, removed := gone, subscription := id } : Changed)
 
-/-- What a connection does with the bytes an attach client writes of the attach's session: the
-first answer the attach's request `done` and open its link, which awaits nothing yet, to its host's
-session when its session is a host's, and each wait for the subscriber after those that waited, in
-order, and queue the attach's turn (`State.queueTurn`). -/
 def readAttach (s : State) (id : Id) (bytes : List UInt8) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.attaching readOnly host) =>
@@ -1004,11 +703,6 @@ def readAttach (s : State) (id : Id) (bytes : List UInt8) : State × List Effect
     ((s.setWatch id (.stream readOnly (pending ++ bytes) link)).queueTurn (.watch id), [])
   | _, _ => (s, [])
 
-/-- What a connection does with a table's look: the first answers the table's request `done` and
-holds the grid it found and what passed with it, whose subscriber holds none yet, and opens its
-link, which awaits nothing yet, to its host's session when its session is a host's, and a later one
-replaces the latest grid, keeps what passed after what waits (`Table.Passed.join`) and sends
-nothing; either queues the table's turn (`State.queueTurn`). -/
 def tabled (s : State) (id : Id) (look : Table.Look) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.tabling readOnly host) =>
@@ -1024,13 +718,6 @@ def tabled (s : State) (id : Id) (look : Table.Look) : State × List Effect :=
       [])
   | _, _ => (s, [])
 
-/-- What a free writer sends a watch at its turn: a screen's changes since what its subscriber was
-last told, when any, a history's lines and drops since its last update, when any, the bytes waiting
-for an attach's subscriber, when any, or a table's next frame, from the grid its subscriber holds
-to the latest, with what passed since its last, when the grids differ or something passed
-(`Table.Grid.held`, `Table.changes`, `Table.Passed.isEmpty`), without reading a grid to find whether
-a table has one due; then it has told them, and the watch's turn is taken (`State.dropTurn`), which
-is all its flush does when a table's two grids are one and nothing passed. -/
 def flushed (s : State) (id : Id) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.screen told latest) =>
@@ -1055,13 +742,6 @@ def flushed (s : State) (id : Id) : State × List Effect :=
               none)])
   | _, _ => (s, [])
 
-/-- What a connection does when nothing reaches the session of an attach or a table any more, with,
-for a table, the last look its session's program left, when there is one: the attach or the table
-converses read-only from then on, so nothing more is handed to its session, and an open one answers
-every control its link awaits that its session did not answer it (`Link.settle`), its link awaiting
-nothing more; a table not answered yet takes that look as its first, which answers its request, and
-an open one as its latest, keeping what passed after what waits, each a look, which queues the
-table's turn (`State.queueTurn`); and it sends nothing else. -/
 def parted (s : State) (id : Id) (last : Option Table.Look) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.tabling _ host) =>
@@ -1089,11 +769,6 @@ def parted (s : State) (id : Id) (last : Option Table.Look) : State × List Effe
     (s.setWatch id (.stream true pending link.drained), link.settle)
   | _, _ => (s, [])
 
-/-- What a connection does when a watch ends: one not answered yet is answered with what it found,
-never `done` (`neverOpened`), and what its request said, as a call's result shows them
-(`foundShows`); an open one answers every control its link awaits that its session did not answer it
-(`Link.settle`) and sends its last update, a table's its next frame, with `closed`, what it found
-and what its request said (`closedResult`); and it holds the watch no more. -/
 def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.asked _) | .ready _, some (.attaching ..) | .ready _, some (.tabling ..) =>
@@ -1117,9 +792,6 @@ def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : St
       [.notify "session/history/changed" (Log.changed id pending (some (closedResult found said)))])
   | _, _ => (s, [])
 
-/-- What a connection does with the answer of the session of the attach or the table `id` to one of
-the things the control `asker` handed it: its link takes it for that control, which it answers once
-the session answered every one of them (`Link.hear`); a watch with no link takes nothing. -/
 def replied (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
     State × List Effect :=
   match s.phase, s.watching id with
@@ -1131,19 +803,6 @@ def replied (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Exa
     | none => (s, [])
   | _, _ => (s, [])
 
-/-- **What a connection does with an event.** Before it is ready it writes nothing but responses
-whose only results are `initialize`'s, and performs nothing, and it sends `sessions/changed` only to
-the open subscription (`serve_is_jsonrpc`); each line is answered as JSON-RPC answers it, once the
-requests it performed answered, and each request once (`serve_is_jsonrpc`, `lines_bounded`), the
-input's end changing nothing and writing nothing; a listing's records replace the latest it holds
-and send nothing, and each time the writer is free it sends the records that differ from those it
-last told the subscriber, and the keys that went, when any do (`subscriptions_exact`); what an
-attach client writes of an attach's session waits for the attach's subscriber
-(`subscriptions_exact`); a table's look replaces its latest grid, which the writer sends as the next
-frame when it is free (`table_follows`); the writer takes the updates in their turn, first come,
-first served (`updates_in_turn`); and the clock's tick changes nothing, and writes, once the
-connection is ready and has yet to answer a request, that it still works on its requests
-(`pending_noticed`). -/
 def step (s : State) : Event → State × List Effect
   | .received read => received s read
   | .ended => (s, [])
@@ -1198,57 +857,29 @@ def step (s : State) : Event → State × List Effect
     | .ready _ => (s, if awaiting State.lines State.listings s = 0 then [] else [Effect.pending])
     | _ => (s, [])
 
-/-! ## Lines -/
-
-/-- **The line `serve` writes for a value**: its JSON text (`Value.render`), which holds no C0
-control, DEL, C1 control, U+2028 or U+2029 as itself (ExactJSON's `render_no_control`), so no
-newline, then one. -/
 def line (value : ExactJSON.Value) : String := (ExactJSON.Value.render value).push '\n'
 
-/-- Text as `serve` sends it: every control character, C0, DEL and C1, as U+FFFD, as listings and
-`info` records give it (`Render.textChar`). -/
 def clean (text : String) : String := Linger.Display.Listing.clean text
 
-/-- Listing rows as `serve` sends them: their records, each key and value clean text
-(`Listing.records`). -/
 def records (rows : List (List (String × String))) : List Record :=
   Linger.Display.Listing.records rows
 
-/-! ## Remote hosts through `serve`
-
-A command on a remote session calls its host's `serve` with the method and params of its request
-there (`Remote.call`), after the handshake (`Remote.lines`), and reads the host's answer of what
-the host wrote (`Remote.heard`): the answer of the call, by name and code (`answerNamed`), with the
-members of its result; a host whose linger is none this one speaks with is refused, saying so
-(`Remote.refusal`). A remote attach relays the host's stream to an attach client as frames
-(`Remote.relay`) and the client's size (`Remote.up`) and what its person types, as they type it
-(`Remote.forwarded`), as notifications, which await no answer, and its leaving as a request. -/
-
-/-- **A host's reply read exactly as a type writes it**: what the type's codec reads of the value,
-when writing that writes the value back; none otherwise, as for a member the type does not see, so
-that linger takes a host's answer only when it is exactly what one of linger's builds writes. -/
 def Remote.exactly {α : Type} [ExactJSON.ToValue α] [ExactJSON.FromValue α]
     (value : ExactJSON.Value) : Option α :=
   match ExactJSON.fromValue? value with
   | .ok a => if ExactJSON.toValue a == value then some a else none
   | .error _ => none
 
-/-- Whether a host's `serve` shook hands (`Remote.Shook`): its result of `initialize` is exactly a
-`Welcome` of a version this linger speaks, of the build `Remote.floor` or a later one. -/
 def Remote.shook (messages : List ExactJSON.Value) : Bool :=
   match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
   | some welcome =>
     versions.contains welcome.protocolVersion && Remote.floor ≤ welcome.serverInfo.build
   | none => false
 
-/-- What linger says of a host whose linger is none this one speaks with (`Remote.Foreign`): the one
-refusal, which tells what to do. -/
 def Remote.refusal (host : String) : String :=
   s!"{Linger.Target.Remote.scrub host} runs no linger this one can talk to; install the same \
     linger on both"
 
-/-- The answer named `name` whose code is `code`, as a result gives an answer (`answered`): none
-for a name no answer has, or a code that is not the named answer's. -/
 def answerNamed (name : String) (code : Nat) : Option Os.Answer :=
   (([.done, .notDone, .usage, .timedOut, .failed, .cannotRun, .notFound, .cancelled] ++
           (if 128 ≤ code ∧ code < 384 then
@@ -1258,24 +889,15 @@ def answerNamed (name : String) (code : Nat) : Option Os.Answer :=
         List Os.Answer)).find?
     fun answer => answerName answer == name && answer.code.toNat == code
 
-/-- The answer a result's `answer` and `code` give, by name and code, and what it shows, of a value
-read exactly as a result (`Remote.exactly`). -/
 def Remote.answerIn (value : ExactJSON.Value) : Option (Os.Answer × Shows) :=
   (Remote.exactly value : Option Result).bind fun result =>
     (answerNamed result.answer result.code).map ((·, result.toShows))
 
-/-- What answered the call, request 2: the answer and what shows of its result, or, where no
-result did and an error did, the usage answer, showing nothing, as a command line the host does not
-take gets. -/
 def Remote.callAnswer (messages : List ExactJSON.Value) : Option (Os.Answer × Shows) :=
   match Remote.answerOf messages 2 "result" with
   | some result => Remote.answerIn result
   | none => if (Remote.answerOf messages 2 "error").isSome then some (.usage, {}) else none
 
-/-- **What a host's `serve` told linger of its call**, of the messages it wrote and its command's
-exit status: the answer of the call and what its result shows, once it shook hands; a refusal when
-its linger is none this one speaks with, as one that answered `initialize` otherwise, or exited 2;
-and otherwise nothing linger reads. -/
 def Remote.heard (messages : List ExactJSON.Value) (status : UInt32) : Remote.Heard :=
   if Remote.shook messages then
     match Remote.callAnswer messages with
@@ -1288,18 +910,12 @@ def Remote.heard (messages : List ExactJSON.Value) (status : UInt32) : Remote.He
       .refused
     else .silent
 
-/-- Whether `message` is a response to the request whose id is the integer `n`, as
-`Remote.answerOf` finds one (`ExactJSON.RPC.response?`). -/
 def Remote.answers (n : Int) (message : ExactJSON.Value) : Bool :=
   (ExactJSON.RPC.response? message).any fun read => read.1 == .integer n
 
-/-- Whether `message` is a host's notice that its `serve` still works on its requests
-(`Effect.pending`). -/
 def Remote.pends (message : ExactJSON.Value) : Bool :=
   (ExactJSON.RPC.notification? message).any fun note => note.1 == "serve/pending"
 
-/-- What linger keeps of a host's messages, `kept` of those before, after one more: `message` too
-when it is the first response to request 1, the handshake's, or to request 2, the call's. -/
 def Remote.keep (kept : List ExactJSON.Value) (message : ExactJSON.Value) : List ExactJSON.Value :=
   if
       (Remote.answers 1 message && !kept.any (Remote.answers 1)) ||
@@ -1307,16 +923,9 @@ def Remote.keep (kept : List ExactJSON.Value) (message : ExactJSON.Value) : List
     kept ++ [message]
   else kept
 
-/-- **What linger keeps of what a host's `serve` wrote**: the first response to request 1 and the
-first to request 2, in the order the host wrote them, and nothing else, so at most two messages
-(`Remote.firsts_length`), however many a host writes: all that `Remote.answerOf` reads of either
-request (`Remote.answerOf_firsts`), and so all that linger reads of what a host wrote, a welcome
-and the answer of its call. -/
 def Remote.firsts (messages : List ExactJSON.Value) : List ExactJSON.Value :=
   messages.foldl Remote.keep []
 
-/-- A host's row of a record its `sessions/list` returned: `name@host`, its command as clean text,
-its state, and the status and attention its record gives (`Listing.rowStatus`). -/
 def Remote.row (host : String) (record : Record) : Record :=
   let live := (record.text? "state").getD "live" == "live"
   Linger.Display.Listing.Record.ofRow
@@ -1327,118 +936,70 @@ def Remote.row (host : String) (record : Record) : Record :=
         (Linger.Display.Listing.rowStatus
           (.remote live ((record.text? "attention").getD "") ((record.text? "status").getD ""))))
 
-/-- **A host's rows**: one for each record its `sessions/list` returned whose name a target takes
-(`Name.accept`), in order, named `name@host`. -/
 def Remote.rows (host : String) (records : List Record) : List Record :=
   (records.filter fun record => Linger.Target.Name.accept record.key == some record.key).map
     (Remote.row host)
 
-/-- A host's record of one of its sessions, as `ls name@host` lists it: every field the host gave,
-its name `name@host`; none for a record whose name a target does not take. -/
 def Remote.record (host : String) (record : Record) : Option Record :=
   if Linger.Target.Name.accept record.key == some record.key then
     some (record.insert "name" (.text (record.key ++ "@" ++ host)))
   else none
 
-/-- What a host's answer says it said, each line as its host's: `host: ` and the line, the host as
-clean text. -/
 def Remote.said (host : String) (shows : Shows) : List String :=
   (shows.said?.getD []).map fun text =>
     Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub text
 
-/-- **What linger says of a host that gave no answer it reads**: each line its transport wrote on
-standard error, in order, as the host's, `host: ` and the line, and then that its `serve` gave no
-answer (`noAnswer`), the host and each line as clean text. -/
 def Remote.unheard (host : String) (errors : List String) : List String :=
   errors.map
       (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
     [(noAnswer (Linger.Target.Remote.scrub host)).message]
 
-/-- **What a command finds of a host that gave no answer in time** to a call of `method`, once
-linger ended its transport: that it cannot tell what was done there, `untold`, once linger wrote
-any of the call (`written`) and the method changes something there, one not in `Remote.reads`, and
-that nothing was done, `late`, otherwise. -/
 def Remote.overdue (method : String) (written : Bool) : Api.Found :=
   if written && !Remote.reads.contains method then .untold else .late
 
-/-- **What a command says of a host that gave no answer in time**, of whether it can tell what was
-done there (`untold`) and of the lines its transport wrote on standard error: each of those lines as
-the host's, its name and then the line, each made clean text, then that no answer came within
-`Patience.remoteWaitMs`, that linger ended the transport, and whether it can tell what was done
-there (`Remote.overdueWords`). -/
 def Remote.overdueSays (host : String) (untold : Bool) (errors : List String) : List String :=
   errors.map
       (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
     [Remote.overdueWords (Linger.Target.Remote.scrub host) untold]
 
-/-- **What a command says of a host whose link it found dead**, of whether it can tell what was
-done there (`untold`) and of the lines its transport wrote on standard error: each of those lines
-as the host's, its name and then the line, each made clean text, then that the host's `serve`
-wrote nothing for `Patience.remoteWaitMs`, that linger ended its transport, and whether it can tell
-what was done there (`Remote.deadWords`). -/
 def Remote.deadSays (host : String) (untold : Bool) (errors : List String) : List String :=
   errors.map
       (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
     [Remote.deadWords (Linger.Target.Remote.scrub host) untold]
 
-/-- **What `ls -r` lists of its hosts**, each with the records it listed, none for a host that
-listed nothing: the rows of each host that listed (`Remote.rows`), in host order, and nothing of a
-host that listed nothing; and what it finds, `done` exactly when every host listed, else
-`refused`. -/
 def Remote.listing (hosts : List (String × Option (List Record))) : List Record × Api.Found :=
   (hosts.flatMap fun host => (host.2.map (Remote.rows host.1)).getD [],
     if hosts.all fun host => host.2.isSome then .done else .refused)
 
-/-- How a session ended, of the record a host's answer gives of it (`Session.endingFields`): none
-for a record no ending gives. -/
 def Remote.endingOf (fields : Record) : Option Linger.Session.Ending :=
   if fields.isEmpty then some .dismissed
   else Linger.Session.Ending.ofFields (Linger.Display.Listing.Record.fields fields)
 
-/-- **What a remote command found**, of the host's answer and what its result shows: how the
-session ended, when the result says it and its answer is the host's, and otherwise the host's
-answer as it gave it. Either way, its answer is the host's. -/
 def Remote.found (answer : Os.Answer) (shows : Shows) : Api.Found :=
   match shows.ending?.bind Remote.endingOf with
   | some ending => if ending.answer = answer then .ended ending else .heard answer
   | none => .heard answer
 
-/-! ## A remote attach -/
-
-/-- The frames of output bytes: runs of at most `Wire.inputChunk` bytes, in order. -/
 def Remote.outputFrames (bytes : List UInt8) : List Linger.Session.Wire.Msg :=
   (Linger.Session.Wire.inputChunks bytes).map .output
 
-/-- `the far attach ended`, in ASCII: what a refusal that ends a remote attach says. -/
 def Remote.endedText : List UInt8 :=
   [116, 104, 101, 32, 102, 97, 114, 32, 97, 116, 116, 97, 99, 104, 32, 101, 110, 100, 101, 100]
 
-/-- The message that ends an attach as the host's stream's `closed` says it ended, read exactly as a
-result (`Remote.exactly`): how its program ended, or that a signal saved it, as its daemon would
-say, and otherwise a refusal, whose answer the bridge keeps. -/
 def Remote.ending (closed : ExactJSON.Value) : Linger.Session.Wire.Msg :=
   match ((Remote.exactly closed : Option Result).bind (·.ending?)).bind Remote.endingOf with
   | some (.program outcome) => .ended outcome
   | some (.saved signal) => .saved signal
   | _ => .err Remote.endedText
 
-/-- A string value's text. -/
 def Remote.text? : ExactJSON.Value → Option String
   | .string text => some text
   | _ => none
 
-/-- An array of strings, their texts. -/
 def Remote.texts? : ExactJSON.Value → Option (List String)
   | .array items => items.toList.mapM Remote.text?
   | _ => none
 
-/-- **What linger relays to its attach client of a line the host's `serve` wrote** for the attach
-`id`: an update of the attach's stream, the notification `session/output` naming it
-(`ExactJSON.RPC.notification?`), as the frames of the bytes it carries, then, when it carries
-`closed`, the message that ends the attach (`Remote.ending`); the response to the attach's request
-(`ExactJSON.RPC.response?`), when it is no `done`, as a refusal that says what the host said; and
-nothing of any other line, a notification of another method or subscription, a response to another
-request, or a line that is neither. -/
 def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wire.Msg :=
   match ExactJSON.RPC.notification? message with
   | some ("session/output", params) =>
@@ -1474,11 +1035,6 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
       else []
     | none => []
 
-/-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc`, `subscriptions_exact`,
-`updates_in_turn`, `lines_bounded` and `pending_noticed` state: its states are `State`, its clock
-ticks after `Patience.noticeMs`, and each other field is the function of its name, which the pure
-code calls by that name and the `WorldCode` modules through the bundle; exposed, as the peer is, so
-that a `WorldCode` module reads a state the bundle gives as a `State`. -/
 @[expose]
 def impl : Machine where
   State := State

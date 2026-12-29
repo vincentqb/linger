@@ -1,6 +1,4 @@
 #!/bin/sh
-# Read-only source hygiene shared by local hooks and CI. Bash 3.2 (macOS) suffices:
-# NUL-delimited Git records keep spaces, tabs and newlines in paths intact.
 if [ -z "${BASH_VERSION:-}" ]; then
   exec bash "$0" "$@"
 fi
@@ -10,71 +8,73 @@ export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
 inventory="$(mktemp "${TMPDIR:-/tmp}/linger-hygiene.XXXXXX")"
 trap 'rm -f "$inventory"' EXIT
-# Keep this outside a pipeline/process substitution: an inventory failure must fail.
 git ls-files --stage -z > "$inventory"
 
 failed=0
+texts=()
 fail() {
   printf 'hygiene: %s: %s\n' "$file" "$1" >&2
   failed=1
 }
 
-# A challenge, linger's `Challenge.lean` or a package's, holds only its statements, the one part
-# of it anything checks, so it holds no comment: no `--` and no `/-` outside its string and
-# character literals. This reads Lean's literals byte by byte; the shell's quotes cannot hold a
-# single quote, so the program spells it `q`.
-challenge_awk='
-BEGIN { q = "\047" }
-function complain() {
-  printf "hygiene: %s:%d: comment in a challenge, which holds only statements\n",
-    ENVIRON["HYGIENE_FILE"], line
+text_awk='
+function complain(message, at) {
+  printf "hygiene: %s:%d: %s\n", file, at ? at : FNR, message
   bad = 1
 }
-# A byte an identifier may end with, so that a quote after it is a prime, not a character.
-function ident(ch) { return ch ~ /[[:alnum:]_!?]/ || ch == q }
-# Move to byte `to`, counting the lines passed.
-function skip(to,    span) {
-  span = substr(src, i + 1, to - i); line += gsub(/\n/, "", span); i = to; prev = " "
-}
-{ src = src $0 "\n" }
-END {
-  n = length(src); line = 1; prev = " "
-  for (i = 1; i <= n; i++) {
-    c = substr(src, i, 1)
-    if (c == "\"") {                         # a string: a backslash escapes the next byte
-      for (j = i + 1; j <= n && substr(src, j, 1) != "\""; j++) if (substr(src, j, 1) == "\\") j++
-      skip(j); continue
+function lex(rest,    c, k, t) {
+  while (rest != "") {
+    if (depth) {
+      if (!match(rest, /[/]-|-[/]/)) return
+      depth += substr(rest, RSTART, 1) == "/" ? 1 : -1
+      rest = substr(rest, RSTART + 2)
+      if (!depth) { if (expected && rest == "") held = opened; else complain("comment", opened) }
+    } else if (raw != "") {
+      if (!(k = index(rest, raw))) return
+      rest = substr(rest, k + length(raw)); raw = ""
+    } else if (top % 2) {
+      if (!match(rest, /["\\{]/)) return
+      c = substr(rest, RSTART, 1); rest = substr(rest, RSTART + (c == "\\" ? 2 : 1))
+      if (c == "\"") top--
+      else if (c == "{" && inter[top]) braces[++top] = 0
+    } else {
+      if (!match(rest, token)) return
+      t = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
+      if (t == "--") { if (challenge || $0 !~ allowed) complain("comment"); return }
+      if (t == "/-") { depth = 1; opened = FNR; expected = !challenge && rest ~ /^-/ }
+      else if (t == "{") braces[top]++
+      else if (t == "}") { if (braces[top] > 0) braces[top]--; else if (top) top-- }
+      else if (t == q) { if (match(rest, char)) rest = substr(rest, RLENGTH + 1) }
+      else if (t == "\"") inter[++top] = 0
+      else if (t ~ /!$/ && rest ~ /^"/) { inter[++top] = 1; rest = substr(rest, 2) }
+      else if (t == "r" && match(rest, /^#*"/)) {
+        raw = "\"" substr(rest, 1, RLENGTH - 1); rest = substr(rest, RLENGTH + 1) }
     }
-    if (c == "r" && !ident(prev) && match(substr(src, i + 1, 256), /^#*"/)) {
-      stop = "\"" substr(src, i + 1, RLENGTH - 1)   # a raw string ends at a quote and its hashes
-      k = index(substr(src, i + 1 + RLENGTH), stop)
-      if (k > 0) { skip(i + RLENGTH + k + length(stop) - 1); continue }
-    }
-    if (c == q && !ident(prev)) {            # a character: one escape, or one UTF-8 character
-      if (substr(src, i + 1, 1) == "\\") {
-        k = index(substr(src, i + 3, 10), q); body = substr(src, i + 1, k + 1); j = i + 2 + k
-      } else { k = index(substr(src, i + 2, 4), q); body = substr(src, i + 1, k); j = i + 1 + k }
-      if (k > 0 && body !~ /\n/ &&
-          (length(body) == 1 || body ~ /^\\/ || body !~ /[[:print:][:cntrl:]]/)) {
-        skip(j); continue
-      }
-    }
-    if (c == "-" && substr(src, i + 1, 1) == "-") {   # a line comment
-      complain(); skip(i + index(substr(src, i), "\n") - 2); continue
-    }
-    if (c == "/" && substr(src, i + 1, 1) == "-") {   # a block comment, which nests
-      complain(); depth = 1
-      for (j = i + 2; j <= n && depth > 0; j++)
-        if (substr(src, j, 2) == "/-") { depth++; j++ }
-        else if (substr(src, j, 2) == "-/") { depth--; j++ }
-      skip(j - 1); continue
-    }
-    if (c == "\n") line++
-    prev = c
   }
-  exit bad
-}'
-# A package's challenge: `Challenge.lean` in a directory directly under `packages/`.
+}
+BEGIN {
+  q = "\047"
+  token = "[[:alnum:]_][[:alnum:]_" q "!?]*|[\"{}]|--|/-|" q
+  char = "^(\\\\(x[[:xdigit:]]+|u[[:xdigit:]]+|.)|[^\\\\" q "[:cntrl:]]|[^[:print:][:cntrl:]]+)" q
+  allowed = "^-- \\\\cite[{][a-z0-9-]+(, [a-z0-9-]+)*[}]$" \
+    "|^((public|private|meta) )*import [^ ]+ -- shake: keep$|^module -- shake: keep-all$"
+}
+FNR == 1 {
+  if (held) complain("comment", held)
+  file = substr(FILENAME, 3); held = depth = top = 0; raw = ""
+  lean = file ~ /[.]lean$/; challenge = file ~ /(^|[/])Challenge[.]lean$/
+  mark = lean || file ~ /[.]([mM][dD]|bib|json|txt)$/ ? "" : file ~ /[.][ch]$/ ? "/[/*]" \
+    : file ~ /[.]lua$/ ? "--" : "^[[:space:]]*#|[[:space:]]#[[:space:]]"
+}
+/\r/ { complain("carriage return") }
+/[[:space:]]$/ {
+  if (!(file ~ /[.][mM][dD]$/ && /[^[:space:]]  $/)) complain("trailing whitespace")
+}
+/^(<<<<<<<|=======|>>>>>>>)([[:space:]]|$)/ { complain("conflict marker") }
+mark != "" && $0 ~ mark && !(FNR == 1 && /^#!/) { complain("comment") }
+held { if ($0 !~ /^ *#guard_msgs/) complain("comment", held); held = 0 }
+lean && (depth || raw != "" || top || /"|--|[/]-/) { lex($0) }
+END { if (held) complain("comment", held); exit bad }'
 package_challenge='^packages/[^/]+/Challenge[.]lean$'
 
 while IFS= read -r -d '' entry; do
@@ -86,7 +86,7 @@ while IFS= read -r -d '' entry; do
     continue
   fi
   case "$mode" in
-    120000|160000) continue ;; # Symlinks and submodules are not source file contents.
+    120000|160000) continue ;;
     100644|100755) ;;
     *) fail "unsupported Git file mode"; continue ;;
   esac
@@ -95,9 +95,6 @@ while IFS= read -r -d '' entry; do
     continue
   fi
 
-  # A challenge holds every kill of its headlines, so it cannot be split: linger's and each
-  # package's, `packages/<package>/Challenge.lean`, may reach 512 KiB, which still catches a paste,
-  # and every other file 256 KiB.
   limit=256
   if [[ "$file" == Challenge.lean || "$file" =~ $package_challenge ]]; then
     limit=512
@@ -107,11 +104,10 @@ while IFS= read -r -d '' entry; do
     fail "file exceeds $limit KiB"
     continue
   fi
-  # read succeeds only on a NUL byte. Binary files retain the size check but
-  # not text or shebang checks; no filename-extension allowlist can hide source.
-  if IFS= read -r -d '' content < "./$file"; then
-    continue
-  fi
+  { content="$(cat "./$file" && printf x)"; } 2> /dev/null
+  content="${content%x}"
+  [[ "$bytes" -eq ${#content} ]] || continue
+  texts+=("./$file")
   if [[ "$mode" == 100755 && "$content" != '#!'* ]]; then
     fail "executable without shebang"
   elif [[ "$mode" == 100644 && "$content" == '#!'* ]]; then
@@ -123,28 +119,15 @@ while IFS= read -r -d '' entry; do
   if [[ "$content" == *$'\n\n' ]]; then
     fail "extra trailing blank lines"
   fi
-  if ! HYGIENE_FILE="$file" awk '
-    function complain(message) {
-      printf "hygiene: %s:%d: %s\n", ENVIRON["HYGIENE_FILE"], NR, message
-      bad = 1
-    }
-    /\r/ { complain("carriage return") }
-    /[[:space:]]$/ {
-      if (!(ENVIRON["HYGIENE_FILE"] ~ /\.[mM][dD]$/ && /[^[:space:]]  $/))
-        complain("trailing whitespace")
-    }
-    # Check the three conflict-marker forms, regardless of merge state.
-    /^(<<<<<<<|=======|>>>>>>>)([[:space:]]|$)/ {
-      complain("conflict marker")
-    }
-    END { exit bad }
-  ' < "./$file" >&2; then
-    failed=1
-  fi
-  if [[ "${file##*/}" == Challenge.lean ]] \
-      && ! HYGIENE_FILE="$file" awk "$challenge_awk" < "./$file" >&2; then
-    failed=1
-  fi
 done < "$inventory"
+[[ ${#texts[@]} -eq 0 ]] || awk "$text_awk" "${texts[@]}" >&2 || failed=1
+
+file=refs.bib
+unmatched="$({ { git grep -hE '^-- \\cite[{]' -- '*.lean' || true
+      git grep -hoE '\\cite[{][^}]*[}]' -- '*.md' || true; } \
+    | sed 's/.*[{]//; s/[}].*//' | tr ', ' '\n\n' | sort -u
+  [[ ! -f "$file" ]] || sed -n 's/^@[a-z]*[{]\([^,]*\),$/\1/p' "$file" | sort -u; } \
+  | sort | uniq -u | sed '/^$/d' | tr '\n' ' ')"
+[[ -z "$unmatched" ]] || fail "cited or listed, not both: $unmatched"
 
 exit "$failed"

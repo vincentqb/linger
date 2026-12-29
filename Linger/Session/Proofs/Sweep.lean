@@ -8,19 +8,8 @@ import Linger.Target.Proofs.Name
 
 public section
 
-/-! # What a sweep writes follows no listing's order and leaves nothing to write
-
-The IDs a sweep acts on are sorted (`sortIds`), and every other part of what it reads of the files
-of the state directory is a question of whether a file is there, so that two listings that found
-the same files, in any order, give the same writes (`writesOf_same`). A sweep over what a sweep's
-writes left writes nothing (`writesOf_after`): each orphan it re-linked has an entry, each record
-it wrote carries the name that leads to its session, and every file it removed is gone. -/
-
 namespace Linger.Session.Names
 
-/-! ## Sorted IDs -/
-
-/-- Two IDs placed one after the other in either order give one list. -/
 theorem insertId_comm (a b : String) (l : List String) :
     insertId a (insertId b l) = insertId b (insertId a l) := by
   induction l with
@@ -52,8 +41,6 @@ theorem insertId_comm (a b : String) (l : List String) :
         simp [insertId, hbc, hac, hba]
       · simp [insertId, hbc, hac, ih]
 
-/-- **Sorted IDs follow no order of their own**: two lists that hold each ID as often give one
-sorted list. -/
 theorem sortIds_perm {l l' : List String} (p : l.Perm l') : sortIds l = sortIds l' := by
   unfold sortIds
   induction p with
@@ -62,7 +49,6 @@ theorem sortIds_perm {l l' : List String} (p : l.Perm l') : sortIds l = sortIds 
   | swap x y l => simp only [List.foldr_cons, insertId_comm]
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
-/-- A list without its duplicates holds each of its members once. -/
 theorem nodup_eraseDups {α : Type} [BEq α] [LawfulBEq α] : ∀ l : List α, l.eraseDups.Nodup
   | [] => List.nodup_nil
   | a :: as => by
@@ -74,64 +60,49 @@ theorem nodup_eraseDups {α : Type} [BEq α] [LawfulBEq α] : ∀ l : List α, l
     simp at this
 termination_by l => l.length
 
-/-- **Sorted IDs are the IDs they hold**: two lists that each hold an ID once, and the same IDs,
-give one sorted list. -/
 theorem sortIds_ext {l l' : List String} (d : l.Nodup) (d' : l'.Nodup)
     (same : ∀ x, x ∈ l ↔ x ∈ l') : sortIds l = sortIds l' :=
   sortIds_perm ((List.perm_ext_iff_of_nodup d d').mpr same)
 
-/-! ## What a sweep reads of the files is which are there -/
-
-/-- Two lists with the same members hold each element alike. -/
 theorem contains_eq_of_mem {α : Type} [BEq α] [LawfulBEq α] {l l' : List α}
     (same : ∀ x, x ∈ l ↔ x ∈ l') (a : α) : l.contains a = l'.contains a := by
   rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]
   exact same a
 
-/-- What a sweep finds of a session's name record is a question of which files are there. -/
 theorem carriedIn_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (contents : Contents) :
     carriedIn fa contents = carriedIn fb contents := by
   funext id
   simp only [carriedIn, contains_eq_of_mem same]
 
-/-- Whether a sweep keeps every file of an orphan is a question of which files are there. -/
 theorem keptWhole_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (contents : Contents) :
     keptWhole fa contents = keptWhole fb contents := by
   funext id
   simp only [keptWhole, carriedIn_congr same, there, dismissedOnly, contains_eq_of_mem same]
 
-/-- The order of re-links is a question of which files are there. -/
 theorem relinkOrder_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (contents : Contents) :
     relinkOrder fa contents = relinkOrder fb contents := by
   funext ids
   simp only [relinkOrder, carriedIn_congr same]
 
-/-- An ID of the files is the ID of one of them. -/
 theorem mem_idsIn {files : List File} {x : String} :
     x ∈ idsIn files ↔ ∃ f ∈ files, File.id f = some x := by simp [idsIn, List.mem_filterMap]
 
-/-- The IDs of the files hold each ID once. -/
 theorem idsIn_nodup (files : List File) : (idsIn files).Nodup := nodup_eraseDups _
 
-/-- Files with the same members have the same IDs. -/
 theorem idsIn_same {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (x : String) :
     x ∈ idsIn fa ↔ x ∈ idsIn fb := by simp only [mem_idsIn, same]
 
-/-- Files with the same members have as many IDs. -/
 theorem idsIn_length {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) :
     (idsIn fa).length = (idsIn fb).length :=
   ((List.perm_ext_iff_of_nodup (idsIn_nodup fa) (idsIn_nodup fb)).mpr (idsIn_same same)).length_eq
 
-/-- Files with the same members hold each ID alike. -/
 theorem idsIn_contains {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (x : String) :
     (idsIn fa).contains x = (idsIn fb).contains x := contains_eq_of_mem (idsIn_same same) x
 
-/-- Whether a name is taken reads the IDs of the files only as which they are. -/
 theorem taken_congr {ids ids' : List String} (hc : ∀ x, ids.contains x = ids'.contains x)
     (carried : String → Carried) (t : Table) (name : String) :
     taken ids carried t name = taken ids' carried t name := by simp only [taken, hc]
 
-/-- The re-links' walk reads the IDs of the files only as how many they are and which. -/
 theorem relinkFrom_congr {ids ids' : List String} (hl : ids.length = ids'.length)
     (hc : ∀ x, ids.contains x = ids'.contains x) (carried : String → Carried) (t : Table) :
     ∀ (done : Table) (l : List String),
@@ -141,13 +112,11 @@ theorem relinkFrom_congr {ids ids' : List String} (hl : ids.length = ids'.length
   | nil => rfl
   | cons id rest ih => simp only [relinkFrom, hl, taken_congr hc, ih]
 
-/-- A filter of the IDs of files with the same members, sorted, is one list. -/
 theorem sortIds_filter_idsIn {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (p : String → Bool) :
     sortIds ((idsIn fa).filter p) = sortIds ((idsIn fb).filter p) :=
   sortIds_ext ((idsIn_nodup fa).filter p) ((idsIn_nodup fb).filter p) fun x => by
     simp only [List.mem_filter, idsIn_same same]
 
-/-- **The sessions a sweep re-links follow no listing's order.** -/
 theorem relinkable_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (replaced : List String) (contents : Contents) :
     relinkable t replaced fa contents = relinkable t replaced fb contents := by
@@ -155,7 +124,6 @@ theorem relinkable_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ f
     List.filter_filter]
   rw [sortIds_filter_idsIn same, sortIds_filter_idsIn same, sortIds_filter_idsIn same]
 
-/-- **The entries a sweep's re-links place follow no listing's order.** -/
 theorem relinked_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (replaced : List String) (contents : Contents) :
     relinked t replaced fa contents = relinked t replaced fb contents := by
@@ -163,7 +131,6 @@ theorem relinked_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb)
   rw [relinkable_congr same, carriedIn_congr same,
     relinkFrom_congr (idsIn_length same) (idsIn_contains same)]
 
-/-- **The name records a sweep writes follow no listing's order.** -/
 theorem restored_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (replaced : List String) (contents : Contents) :
     restored t replaced fa contents = restored t replaced fb contents := by
@@ -171,7 +138,6 @@ theorem restored_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb)
   rw [relinked_congr same, carriedIn_congr same,
     sortIds_ext (idsIn_nodup fa) (idsIn_nodup fb) (idsIn_same same)]
 
-/-- **The IDs whose files a sweep removes follow no listing's order.** -/
 theorem swept_ids_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (held replaced : List String) (contents : Contents) :
     sortIds ((swept t held replaced fa contents).filterMap File.id).eraseDups =
@@ -181,9 +147,6 @@ theorem swept_ids_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb
   refine sortIds_ext (nodup_eraseDups _) (nodup_eraseDups _) fun x => ?_
   simp only [List.mem_eraseDups, List.mem_filterMap, List.mem_filter, same]
 
-/-- **A sweep's writes follow no listing's order**: of two listings of the state directory that
-found the same files, each in an order of its own, or that were neither whole, a sweep makes the
-same writes. -/
 theorem writesOf_same (reads : Reads) (listing : Listing)
     (same : Listing.Same reads.listing listing) :
     writesOf names { reads with listing } = writesOf names reads := by
@@ -202,15 +165,11 @@ theorem writesOf_same (reads : Reads) (listing : Listing)
     · simp only [Option.bind_some, Option.map_some, Option.getD_some, relinked_congr sm,
         restored_congr sm, swept_ids_congr sm]
 
-/-! ## The names a re-link gives -/
-
-/-- An ASCII character is no bidirectional control. -/
 theorem bidi_of_ascii {c : Char} (h : c.toNat < 128) : Target.Name.bidiControl c = false := by
   simp only [Target.Name.bidiControl, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq,
     Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not]
   omega
 
-/-- An ID that may key a session's files and is no key is a fresh ID. -/
 theorem fresh_of_validKey {id : String} (h : validKey id = true) (nokey : ¬Target.Name.Valid id) :
     Fresh id := by
   unfold validKey at h
@@ -223,7 +182,6 @@ theorem fresh_of_validKey {id : String} (h : validKey id = true) (nokey : ¬Targ
     exact ⟨digits, spelled, h.1, h.2⟩
   · cases h
 
-/-- A lowercase hexadecimal digit is printable ASCII, and no `@`. -/
 theorem hexDigit_range {c : Char} (h : hexDigit c = true) :
     0x20 ≤ c.toNat ∧ c.toNat < 0x7F ∧ c ≠ '@' := by
   simp only [hexDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -245,7 +203,6 @@ theorem hexDigit_range {c : Char} (h : hexDigit c = true) :
     subst e
     exact absurd l (by decide)
 
-/-- A printable ASCII character other than `@` is one a name may hold. -/
 theorem textChar_of_range {c : Char} (lo : 0x20 ≤ c.toNat) (hi : c.toNat < 0x7F) (na : c ≠ '@') :
     Target.Name.textChar c = true := by
   have h1 : decide (c.toNat < 0x20) = false := decide_eq_false (by omega)
@@ -256,7 +213,6 @@ theorem textChar_of_range {c : Char} (lo : 0x20 ≤ c.toNat) (hi : c.toNat < 0x7
   rw [h1, h2, h3, h4, bidi_of_ascii (by omega)]
   rfl
 
-/-- The UTF-8 of ASCII characters is one byte each. -/
 theorem ascii_size {cs : List Char} (h : ∀ c ∈ cs, c.toNat < 128) :
     (String.ofList cs).toUTF8.size = cs.length := by
   rw [String.toUTF8_eq_toByteArray, String.toByteArray_ofList]
@@ -279,8 +235,6 @@ theorem ascii_size {cs : List Char} (h : ∀ c ∈ cs, c.toNat < 128) :
       simp only [le, ite_true]
     omega
 
-/-- **The name a re-link gives an orphan none of whose candidates is free is one a command takes**:
-the orphan's ID, a key, or its fresh ID's start, which is clean text. -/
 theorem relinkLast_accepted {id : String} (h : validKey id = true) :
     Target.Name.Accepted (relinkLast id) := by
   unfold relinkLast
@@ -315,8 +269,6 @@ theorem relinkLast_accepted {id : String} (h : validKey id = true) :
     · rw [String.toList_ofList, start]
       simp
 
-/-- **The name a re-link gives an orphan none of whose candidates is free is no other session's
-key**: the orphan's own ID, or a fresh ID's start, which is no key. -/
 theorem relinkLast_ne {id x : String} (h : validKey id = true) (hx : Target.Name.Valid x)
     (ne : x ≠ id) : relinkLast id ≠ x := by
   unfold relinkLast
@@ -330,7 +282,6 @@ theorem relinkLast_ne {id x : String} (h : validKey id = true) (hx : Target.Name
     rw [← e, String.toList_ofList, spelled] at this
     exact this rfl
 
-/-- The IDs of the entries the re-links' walk places are the orphans it walks, in order. -/
 theorem relinkFrom_snd (ids : List String) (carried : String → Carried) (t : Table) :
     ∀ (done : Table) (l : List String),
       (relinkFrom ids carried t done l).map (·.2) = done.map (·.2) ++ l := by
@@ -339,9 +290,6 @@ theorem relinkFrom_snd (ids : List String) (carried : String → Carried) (t : T
   | nil => simp [relinkFrom]
   | cons id rest ih => simp [relinkFrom, ih]
 
-/-- **What holds of each name the re-links' walk gives**: of each entry it places, past those it
-started with, what holds of each free candidate of an orphan it walks and of the name
-`relinkLast` gives it, where every orphan it walks and every entry it started with is of `S`. -/
 theorem relinkFrom_new (ids : List String) (carried : String → Carried) (t : Table)
     (S : List String) (P : String → String → Prop)
     (found :
@@ -388,9 +336,6 @@ theorem relinkFrom_new (ids : List String) (carried : String → Carried) (t : T
           obtain ⟨i, -, rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hf)
           exact found id done (i + 1) hid hd hc
 
-/-! ## What a sweep's writes leave -/
-
-/-- An ID placed in IDs is among them, with the others. -/
 theorem insertId_perm (a : String) : ∀ l : List String, (insertId a l).Perm (a :: l)
   | [] => List.Perm.refl _
   | b :: l => by
@@ -399,18 +344,15 @@ theorem insertId_perm (a : String) : ∀ l : List String, (insertId a l).Perm (a
     · exact List.Perm.refl _
     · exact ((insertId_perm a l).cons b).trans (List.Perm.swap a b l)
 
-/-- Sorted IDs are the IDs, each as often. -/
 theorem perm_sortIds : ∀ l : List String, (sortIds l).Perm l
   | [] => List.Perm.refl _
   | a :: l => by
     show (insertId a (sortIds l)).Perm (a :: l)
     exact (insertId_perm a _).trans ((perm_sortIds l).cons a)
 
-/-- An ID is among sorted IDs exactly when it is among the IDs. -/
 theorem mem_sortIds {l : List String} {x : String} : x ∈ sortIds l ↔ x ∈ l :=
   (perm_sortIds l).mem_iff
 
-/-- The order of re-links holds exactly the IDs it orders. -/
 theorem mem_relinkOrder {files : List File} {contents : Contents} {ids : List String} {x : String} :
     x ∈ relinkOrder files contents ids ↔ x ∈ ids := by
   simp only [relinkOrder, List.mem_append, mem_sortIds, List.mem_filter]
@@ -419,8 +361,6 @@ theorem mem_relinkOrder {files : List File} {contents : Contents} {ids : List St
   · intro h
     cases (carriedIn files contents x).named <;> cases decide (Target.Name.Valid x) <;> simp [h]
 
-/-- **The sessions a sweep re-links** are the orphans among the files' IDs whose records it may
-act on and keeps whole. -/
 theorem mem_relinkable {t : Table} {replaced : List String} {files : List File}
     {contents : Contents} {x : String} :
     x ∈ relinkable t replaced files contents ↔
@@ -430,8 +370,6 @@ theorem mem_relinkable {t : Table} {replaced : List String} {files : List File}
   simp only [relinkable, mem_relinkOrder, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true',
     and_assoc]
 
-/-- A walk that keeps a best value, each step taking the value it meets or keeping the one it had,
-ends with the one it started with or one it met. -/
 theorem foldl_pick {α : Type} (step : Option α → α → Option α)
     (pick : ∀ best a, step best a = some a ∨ step best a = best) :
     ∀ (l : List α) (init : Option α) (x : α), l.foldl step init = some x → init = some x ∨ x ∈ l
@@ -446,7 +384,6 @@ theorem foldl_pick {α : Type} (step : Option α → α → Option α)
         exact Or.inl h'
     · exact Or.inr (List.mem_cons_of_mem _ h')
 
-/-- The least of some names is one of them. -/
 theorem leastName_mem {names : List String} {n : String} (h : leastName names = some n) :
     n ∈ names := by
   unfold leastName at h
@@ -460,7 +397,6 @@ theorem leastName_mem {names : List String} {n : String} (h : leastName names = 
     · left
       simp [Option.filter, hb]
 
-/-- The ID a file is of is a key. -/
 theorem fileId_validKey {f : File} {x : String} (h : File.id f = some x) : validKey x = true := by
   unfold File.id at h
   dsimp only at h
@@ -470,8 +406,6 @@ theorem fileId_validKey {f : File} {x : String} (h : File.id f = some x) : valid
     · exact Or.inl rfl
     · exact Or.inr rfl
 
-/-- **The name record of a key is of its session**: `<id>.name` at the top of the state directory
-is of the ID `id`. -/
 theorem fileId_name {x : String} (h : validKey x = true) :
     File.id { dir := "", name := x ++ ".name" } = some x := by
   have r : (x ++ ".name").toList.reverse = 'e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse := by
@@ -493,7 +427,6 @@ theorem fileId_name {x : String} (h : validKey x = true) :
     List.filter_cons, h, List.filter_nil, List.foldl_cons, List.foldl_nil]
   rfl
 
-/-- The name an entry's file holds is one a command takes. -/
 theorem entryName_accepted {file name : String} (h : entryName file = some name) :
     Target.Name.Accepted name := by
   unfold entryName at h
@@ -507,7 +440,6 @@ theorem entryName_accepted {file name : String} (h : entryName file = some name)
       exact accepted
     · cases h
 
-/-- Each value a walk that can fail returned whole is of one of the elements it walked. -/
 theorem mapM_ok_mem {α β ε : Type} (g : α → Except ε β) :
     ∀ (l : List α) (xs : List β), l.mapM g = .ok xs → ∀ x ∈ xs, ∃ a ∈ l, g a = .ok x
   | [], xs, h, x, hx => by
@@ -535,8 +467,6 @@ theorem mapM_ok_mem {α β ε : Type} (g : α → Except ε β) :
         · obtain ⟨a', ha', hg'⟩ := mapM_ok_mem g l bs hl x hx
           exact ⟨a', List.mem_cons_of_mem _ ha', hg'⟩
 
-/-- The entry a file of the names directory holds is of the name its file's name holds and the ID
-its bytes hold. -/
 theorem entryOf_some {eN : String → Option String} {iO : List UInt8 → Option String}
     {file : String × Os.Found (List UInt8)} {e : String × String}
     (h : entryOf eN iO file = .ok (some e)) :
@@ -565,7 +495,6 @@ theorem entryOf_some {eN : String → Option String} {iO : List UInt8 → Option
       simp only [hn] at h
       cases h
 
-/-- **Each name of a whole read of the names directory is one a command takes.** -/
 theorem wholeOf_names {read : Read} {t : Table} (whole : wholeOf entryName idOf read = .ok t) :
     ∀ e ∈ t, Target.Name.Accepted e.1 := by
   intro e he
@@ -594,8 +523,6 @@ theorem wholeOf_names {read : Read} {t : Table} (whole : wholeOf entryName idOf 
       exact entryName_accepted (entryOf_some hf).1
   | failed why => cases whole
 
-/-- **A placed entry reads back**: a whole read of the names directory, once an entry whose file's
-name holds its name and whose bytes hold its ID was placed, holds that entry after the others. -/
 theorem wholeOf_placed_one {eN : String → Option String} {iO : List UInt8 → Option String}
     {read : Read} {t : Table} {f : String} {b : List UInt8} {n i : String}
     (whole : wholeOf eN iO read = .ok t) (hn : eN f = some n) (hi : iO b = some i) :
@@ -628,7 +555,6 @@ theorem wholeOf_placed_one {eN : String → Option String} {iO : List UInt8 → 
       rfl
   | failed why => cases whole
 
-/-- **Placed entries read back**, each after the others, in the order they were placed. -/
 theorem wholeOf_placed {eN : String → Option String} {iO : List UInt8 → Option String}
     {eF : String → String} {eB : String → List UInt8} :
     ∀ (l : Table) (read : Read) (t : Table),
@@ -645,8 +571,6 @@ theorem wholeOf_placed {eN : String → Option String} {iO : List UInt8 → Opti
       List.append_assoc]
     rfl
 
-/-- **A written file is listed**: the listings of the state directory, once a file was written at
-its top, find the files they found and that one. -/
 theorem filesOf_wrote (name : String) :
     ∀ (L : Listing) (fs : List File),
       filesOf L = .ok fs →
@@ -754,8 +678,6 @@ theorem filesOf_wrote (name : String) :
           · simp only [List.mem_append, h2, or_assoc]
       | failed why => cases h
 
-/-- **A removed ID's files are not listed**: the listings of the state directory, once every file
-of an ID went, find the files they found but those of the ID. -/
 theorem filesOf_removed (id : String) :
     ∀ (L : Listing) (fs : List File),
       filesOf L = .ok fs →
@@ -806,8 +728,6 @@ theorem filesOf_removed (id : String) :
             · exact Or.inr ⟨hf, hi⟩
     | failed why => cases h
 
-/-- **Written records are listed**: the listings of the state directory, once the name record of
-each of `l` was written, find the files they found and those records. -/
 theorem filesOf_wroteAll :
     ∀ (l : List (String × String)) (L : Listing) (fs : List File),
       filesOf L = .ok fs →
@@ -831,8 +751,6 @@ theorem filesOf_wroteAll :
       · exact Or.inl (Or.inr h)
       · exact Or.inr h
 
-/-- **Removed IDs' files are not listed**: the listings of the state directory, once every file of
-each ID of `l` went, find the files they found but those. -/
 theorem filesOf_removedAll :
     ∀ (l : List String) (L : Listing) (fs : List File),
       filesOf L = .ok fs →
@@ -847,7 +765,6 @@ theorem filesOf_removedAll :
     rw [m₂, m₁]
     simp only [List.mem_cons, forall_eq_or_imp, and_assoc]
 
-/-- What a sweep reads once it placed entries: the names directory holds them. -/
 theorem after_relinks (N : Directory) :
     ∀ (l : Table) (reads : Reads),
       (l.map fun e => Write.relink e.1 e.2).foldl (Reads.wrote N) reads =
@@ -859,8 +776,6 @@ theorem after_relinks (N : Directory) :
     rw [List.map_cons, List.foldl_cons, List.foldl_cons, after_relinks N rest]
     rfl
 
-/-- What a sweep reads once it wrote name records: the top of the state directory holds them, and
-their reads find their bytes. -/
 theorem after_records (N : Directory) :
     ∀ (l : List (String × String)) (reads : Reads),
       (l.map fun r => Write.record r.1 r.2).foldl (Reads.wrote N) reads =
@@ -878,7 +793,6 @@ theorem after_records (N : Directory) :
     rw [List.map_cons, List.foldl_cons, List.foldl_cons, List.foldl_cons, after_records N rest]
     rfl
 
-/-- What a sweep reads once it removed IDs' files: none of them is left. -/
 theorem after_removes (N : Directory) :
     ∀ (l : List String) (reads : Reads),
       (l.map Write.remove).foldl (Reads.wrote N) reads =
@@ -888,14 +802,12 @@ theorem after_removes (N : Directory) :
     rw [List.map_cons, List.foldl_cons, List.foldl_cons, after_removes N rest]
     rfl
 
-/-- Two IDs' name records are one file only where the IDs are one. -/
 theorem nameFile_inj {a b : String}
     (h : ({ dir := "", name := a ++ ".name" } : File) = { dir := "", name := b ++ ".name" }) :
     a = b := by
   simp only [File.mk.injEq, true_and] at h
   exact (String.append_left_inj ".name").mp h
 
-/-- The read of a name record no write of the sweep's wrote finds what it found. -/
 theorem lookup_records_other {rb : String → List UInt8} {x : String} :
     ∀ (l : List (String × String)) (C : Contents),
       (∀ r ∈ l, r.1 ≠ x) →
@@ -917,8 +829,6 @@ theorem lookup_records_other {rb : String → List UInt8} {x : String} :
       exact h r List.mem_cons_self (nameFile_inj e).symm
     rw [List.lookup_cons, ne]
 
-/-- The read of a name record the sweep wrote, each time with the same name, finds the bytes that
-carry that name. -/
 theorem lookup_records_found {rb : String → List UInt8} {x n : String} :
     ∀ (l : List (String × String)) (C : Contents),
       (∀ r ∈ l, r.1 = x → r.2 = n) →
@@ -953,11 +863,8 @@ theorem lookup_records_found {rb : String → List UInt8} {x n : String} :
         rw [List.lookup_cons, ne]
         exact h
 
-/-- No IDs sorted are none. -/
 theorem sortIds_nil : sortIds [] = [] := rfl
 
-/-- **What a sweep writes of whole reads**: the entries its re-links place, the records it
-writes and the removals of the IDs it sweeps, of the names table and the files the reads found. -/
 theorem writesOf_ok {read : Read} {listing : Listing} {contents : Contents} {t : Table}
     {files : List File} (whole : wholeOf entryName idOf read = .ok t)
     (listed : filesOf listing = .ok files) :
@@ -969,7 +876,6 @@ theorem writesOf_ok {read : Read} {listing : Listing} {contents : Contents} {t :
   simp only [writesOf, names_relinks, names_records, names_sweep, relinksOf, recordsOf, sweepOf,
     whole, listed, Except.toOption, Option.bind_some, Option.map_some, Option.getD_some]
 
-/-- A sweep writes nothing of reads either of which is not whole. -/
 theorem writesOf_unread {read : Read} {listing : Listing} {contents : Contents}
     (h : (wholeOf entryName idOf read).toOption = none ∨ (filesOf listing).toOption = none) :
     writesOf names { read, listing, contents } = [] := by
@@ -977,8 +883,6 @@ theorem writesOf_unread {read : Read} {listing : Listing} {contents : Contents}
     simp [writesOf, names_relinks, names_records, names_sweep, relinksOf, recordsOf, sweepOf, h,
       sortIds_nil]
 
-/-- Each entry a sweep's re-links place leads to a session it re-links, by a name a command
-takes. -/
 theorem relinked_named {t : Table} {files : List File} {contents : Contents} :
     ∀ e ∈ relinked t [] files contents,
       e.2 ∈ relinkable t [] files contents ∧ Target.Name.Accepted e.1 := by
@@ -1000,7 +904,6 @@ theorem relinked_named {t : Table} {files : List File} {contents : Contents} :
   · cases h
   · exact h
 
-/-- Each session a sweep re-links has an entry its re-links place. -/
 theorem relinked_of {t : Table} {files : List File} {contents : Contents} {x : String}
     (h : x ∈ relinkable t [] files contents) : ∃ e ∈ relinked t [] files contents, e.2 = x := by
   have : x ∈ (relinked t [] files contents).map (·.2) := by
@@ -1008,9 +911,6 @@ theorem relinked_of {t : Table} {files : List File} {contents : Contents} {x : S
     exact h
   exact List.mem_map.mp this
 
-/-- **No re-link takes a key that leads to its own session**: of a key whose session's files are
-there, that no entry leads to and whose record lets it lead there, no entry a sweep's re-links
-place has that key as its name. -/
 theorem relinked_ne {t : Table} {files : List File} {contents : Contents} {x : String}
     (valid : Target.Name.Valid x) (hx : x ∈ idsIn files)
     (kept : keeps (carriedIn files contents x) x = true) (unled : t.any (·.2 == x) = false)
@@ -1047,8 +947,6 @@ theorem relinked_ne {t : Table} {files : List File} {contents : Contents} {x : S
   · cases h
   · exact h
 
-/-- A session none of whose files a sweep removes has a name that leads to it, or the sweep keeps
-its files whole. -/
 theorem kept_of_unswept {t : Table} {files : List File} {contents : Contents} {x : String}
     (hx : x ∈ idsIn files)
     (unswept : x ∉ sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups) :
@@ -1065,8 +963,6 @@ theorem kept_of_unswept {t : Table} {files : List File} {contents : Contents} {x
     · exact Or.inr rfl
   · exact Or.inl rfl
 
-/-- **The name records a sweep writes**: of each ID of the files, the least name that leads to it,
-where its record carries another, none or holds none and tells what this linger may act on. -/
 theorem restored_mem {t : Table} {files : List File} {contents : Contents} {r : String × String} :
     r ∈ restored t [] files contents ↔
       r.1 ∈ idsIn files ∧
@@ -1092,8 +988,6 @@ theorem restored_mem {t : Table} {files : List File} {contents : Contents} {r : 
     rw [hn]
     simp [hne, hu]
 
-/-- **A record a sweep wrote carries its name**: once a sweep wrote the name record of a session
-it removes no file of, each time with one name, a read of it finds that name. -/
 theorem carried_written {files files' : List File} {contents : Contents}
     {RC : List (String × String)} {RM : List String} {x n : String}
     (mem' :
@@ -1121,8 +1015,6 @@ theorem carried_written {files files' : List File} {contents : Contents}
   rw [lookup_records_found RC contents same (Or.inl ⟨(x, n), hr, rfl⟩)]
   simp only [Option.map_some, Option.getD_some, Carried.of, (decode_recordBytes n named).1]
 
-/-- **A record no write of a sweep's touched reads as it did**: of a session none of whose files
-the sweep removes and whose record it does not write. -/
 theorem carried_kept {files files' : List File} {contents : Contents} {RC : List (String × String)}
     {RM : List String} {x : String}
     (mem' :
@@ -1154,15 +1046,12 @@ theorem carried_kept {files files' : List File} {contents : Contents} {RC : List
   unfold carriedIn
   rw [there, lookup_records_other RC contents unwritten]
 
-/-- A sweep that re-links no session places no entry. -/
 theorem relinked_nil {t : Table} {replaced : List String} {files : List File} {contents : Contents}
     (h : relinkable t replaced files contents = []) : relinked t replaced files contents = [] := by
   unfold relinked
   rw [h]
   rfl
 
-/-- A sweep re-links no session where a name leads to each, as its records carry it, or its
-record tells nothing this linger may act on. -/
 theorem relinkable_nil {t : Table} {files : List File} {contents : Contents}
     (h :
       ∀ x ∈ idsIn files,
@@ -1176,8 +1065,6 @@ theorem relinkable_nil {t : Table} {files : List File} {contents : Contents}
     · simp [orphan, h'] at hp
     · simp [h'] at hp
 
-/-- A sweep removes no file where a name leads to each session, as its records carry it, or its
-record tells nothing this linger may act on. -/
 theorem swept_nil {t : Table} {files : List File} {contents : Contents}
     (h :
       ∀ x ∈ idsIn files,
@@ -1194,8 +1081,6 @@ theorem swept_nil {t : Table} {files : List File} {contents : Contents}
     · simp [h'] at hp
     · cases hL : linked t (carriedIn files contents) x <;> simp [orphan, keptWhole, h', hL] at hp
 
-/-- A sweep writes no record where, of each session, no entry leads to it, or its record carries
-the least name that does, or tells nothing this linger may act on. -/
 theorem restored_nil {t : Table} {files : List File} {contents : Contents}
     (empty : relinked t [] files contents = [])
     (each :
@@ -1213,9 +1098,6 @@ theorem restored_nil {t : Table} {files : List File} {contents : Contents}
   rw [empty, List.append_nil]
   exact List.filterMap_eq_nil_iff.mpr fun x hx => each x (mem_sortIds.mp hx)
 
-/-- **A sweep after a sweep writes nothing**: over the reads a sweep's writes left, a sweep re-links
-no session, writes no record and removes no file: each orphan it re-linked has an entry, each
-record it wrote carries the name that leads to its session, and every file it removed is gone. -/
 theorem writesOf_after (reads : Reads) :
     writesOf names (Reads.after names reads (writesOf names reads)) = [] := by
   obtain ⟨read, listing, contents⟩ := reads
@@ -1461,14 +1343,6 @@ theorem writesOf_after (reads : Reads) :
       rw [hafter, writesOf_ok hR h₂, h1, h2, h3]
       rfl
 
-/-! ## Whole listings
-
-A listing that reports no error holds every file its directory holds throughout it, as
-`Os.Dir.Whole` says, so that a sweep or a prune of whole listings finds each record the top of the
-state directory holds throughout them, and each entry the names directory holds throughout its
-read (`listings_keep_names`). -/
-
-/-- Each element a walk that can fail walked whole gave a value it returned. -/
 theorem mapM_ok_of_mem {α β ε : Type} (g : α → Except ε β) :
     ∀ (l : List α) (xs : List β), l.mapM g = .ok xs → ∀ a ∈ l, ∃ x ∈ xs, g a = .ok x
   | [], _, _, _, ha => by cases ha
@@ -1492,8 +1366,6 @@ theorem mapM_ok_of_mem {α β ε : Type} (g : α → Except ε β) :
         · obtain ⟨x, hx, hgx⟩ := mapM_ok_of_mem g l ys hl a ha
           exact ⟨x, List.mem_cons_of_mem _ hx, hgx⟩
 
-/-- **A whole listing lists its files**: each name the listing of a directory found is one of the
-files the listings of the state directory found whole. -/
 theorem mem_filesOf {dir n : String} {ns : List String} :
     ∀ (L : Listing) (fs : List File),
       filesOf L = .ok fs →
@@ -1528,8 +1400,6 @@ theorem mem_filesOf {dir n : String} {ns : List String} :
         · exact List.mem_append_right _ (mem_filesOf rest fr hr hm hn)
     | failed why => cases h
 
-/-- **No listing of whole files failed**: the listings of the state directory found their files
-whole only where none of them failed. -/
 theorem filesOf_unfailed {dir why : String} :
     ∀ (L : Listing) (fs : List File), filesOf L = .ok fs → (dir, Os.Found.failed why) ∈ L → False
   | [], _, _, hm => by cases hm
@@ -1556,9 +1426,6 @@ theorem filesOf_unfailed {dir why : String} :
         · exact filesOf_unfailed rest fr hr hm
     | failed w => cases h
 
-/-- **Whole listings find what the top holds throughout them**: of a listing `Os.Dir.Whole`
-constrains, the files the listings of the state directory found whole hold each file the top held
-throughout them. -/
 theorem listed_top {listed : List String → Os.Found (List String)} (whole : Os.Dir.Whole listed)
     {held : List (String × List String)} {top : List String} (htop : ("", top) ∈ held)
     {fs : List File} (h : filesOf (listingOf listed held) = .ok fs) {n : String} (hn : n ∈ top) :
@@ -1577,8 +1444,6 @@ theorem listed_top {listed : List String → Os.Found (List String)} (whole : Os
     rw [hl] at hm
     exact (filesOf_unfailed _ fs h hm).elim
 
-/-- **A whole read of a whole listing finds each entry the names directory holds throughout it**,
-of a listing `Os.Dir.Whole` constrains, as the read of its bytes found. -/
 theorem listed_entry {listed : List String → Os.Found (List String)} (whole : Os.Dir.Whole listed)
     {ns : List String} {bytes : String → Os.Found (List UInt8)} {file name : String}
     {b : List UInt8} {i : String} (hfile : file ∈ ns) (hname : entryName file = some name)
@@ -1617,8 +1482,6 @@ theorem listed_entry {listed : List String → Os.Found (List String)} (whole : 
     rw [hl] at hw
     cases hw
 
-/-- **A sweep keeps whole a session whose record the top holds**, its checkpoint, or its end record
-where no read found it to be a dismissal; and the session is there. -/
 theorem kept_of_record {files : List File} {contents : Contents} {i : String}
     (h :
       ({ dir := "", name := i ++ ".ckpt" } : File) ∈ files ∨
@@ -1650,21 +1513,18 @@ theorem kept_of_record {files : List File} {contents : Contents} {i : String}
   rw [hthere, hdis]
   simp
 
-/-- A session there for no live process is there for any. -/
 theorem there_of_unheld {held : List String} {files : List File} {i : String}
     (h : there [] files i = true) : there held files i = true := by
   unfold there at h ⊢
   rw [List.contains_nil, Bool.false_or] at h
   rw [Bool.or_assoc, h, Bool.or_true]
 
-/-- A name leads to a session an entry leads to. -/
 theorem linked_of_mem {t : Table} {carried : String → Carried} {name i : String}
     (h : (name, i) ∈ t) : linked t carried i = true := by
   have hany : t.any (·.2 == i) = true := List.any_eq_true.mpr ⟨(name, i), h, by simp⟩
   unfold linked
   rw [hany, Bool.true_or]
 
-/-- **A sweep removes no file of a session a name leads to, or that it keeps whole.** -/
 theorem swept_ne {t : Table} {held : List String} {files : List File} {contents : Contents}
     {i : String}
     (h : linked t (carriedIn files contents) i = true ∨ keptWhole files contents i = true) :
@@ -1677,7 +1537,6 @@ theorem swept_ne {t : Table} {held : List String} {files : List File} {contents 
   · simp [h] at hp
   · cases hL : linked t (carriedIn files contents) i <;> simp [hL, h] at hp
 
-/-- **A prune removes only entries whose session is not there.** -/
 theorem pruned_gone {t : Table} {held : List String} {files : List File} {e : String × String}
     (h : e ∈ t.removeAll (pruned t held files)) : there held files e.2 = false := by
   obtain ⟨he, hn⟩ := List.mem_filter.mp h
@@ -1687,7 +1546,6 @@ theorem pruned_gone {t : Table} {held : List String} {files : List File} {e : St
     rw [List.elem_iff.mpr hp] at hn
     simp at hn
 
-/-- Each file a sweep removes is one `swept` says of whole reads. -/
 theorem mem_sweepOf {read : Read} {held replaced : List String} {listing : Listing}
     {contents : Contents} {f : File} (h : f ∈ sweepOf read held replaced listing contents) :
     ∃ t files,
@@ -1703,7 +1561,6 @@ theorem mem_sweepOf {read : Read} {held replaced : List String} {listing : Listi
       simpa only [sweepOf, hw, hf, Except.toOption, Option.bind_some, Option.map_some,
         Option.getD_some] using h
 
-/-- Each entry a prune removes is one `pruned` does not keep of whole reads. -/
 theorem mem_pruneOf {read : Read} {held : List String} {listing : Listing} {e : String × String}
     (h : e ∈ pruneOf read held listing) :
     ∃ t files,
@@ -1719,7 +1576,6 @@ theorem mem_pruneOf {read : Read} {held : List String} {listing : Listing} {e : 
       simpa only [pruneOf, hw, hf, Except.toOption, Option.bind_some, Option.map_some,
         Option.getD_some] using h
 
-/-- Each entry a sweep's re-links place is one `relinked` says of whole reads. -/
 theorem mem_relinksOf {read : Read} {replaced : List String} {listing : Listing}
     {contents : Contents} {e : String × String} (h : e ∈ relinksOf read replaced listing contents) :
     ∃ t files,
@@ -1735,11 +1591,6 @@ theorem mem_relinksOf {read : Read} {replaced : List String} {listing : Listing}
       simpa only [relinksOf, hw, hf, Except.toOption, Option.bind_some, Option.map_some,
         Option.getD_some] using h
 
-/-- **No session loses a file or its name to a listing that missed what its directory holds**, of
-a listing `Os.Dir.Whole` constrains: a sweep removes no file and a prune no entry of a session whose
-checkpoint, or whose end record no read found to be a dismissal, the top holds throughout; and a
-sweep removes no file of a session an entry the names directory holds throughout leads to, and
-re-links none to it. -/
 theorem listings_keep_names {listed : List String → Os.Found (List String)}
     (whole : Os.Dir.Whole listed) : ListingsKeep names listed := by
   refine
@@ -1776,14 +1627,6 @@ theorem listings_keep_names {listed : List String → Os.Found (List String)}
         linked_of_mem (listed_entry whole hfile hname' hbytes hid' hw)
       simp [orphan, hl] at horphan
 
-/-! ## Replaced sessions
-
-A rename that replaces a session removes its end record first, so that wherever the rename stops,
-the session either still has the name that led to it, or has no record a sweep sees
-(`replaced_gone_names`). -/
-
-/-- **What a sweep found of the name record of a session, of fewer files, lets a name lead to it
-where what it found of all did.** -/
 theorem linked_of_sub {t : Table} {left files : List File} {contents : Contents} {x : String}
     (sub : left ⊆ files) (h : linked t (carriedIn files contents) x = true) :
     linked t (carriedIn left contents) x = true := by
@@ -1809,7 +1652,6 @@ theorem linked_of_sub {t : Table} {left files : List File} {contents : Contents}
   · exact .inl h
   · exact .inr ⟨⟨hv, hk hkf⟩, hn⟩
 
-/-- The steps of a rename that replaces a session leave only files that were there. -/
 theorem runAll_files_sub (old new i gone : String) :
     ∀ (steps : List Rename.Step) (state : Table × List File),
       ∀ f ∈ (Rename.runAll old new i gone steps state).2, f ∈ state.2
@@ -1822,7 +1664,6 @@ theorem runAll_files_sub (old new i gone : String) :
     | place => exact this
     | sweep => exact (List.mem_filter.mp this).1
 
-/-- Once a rename that replaces a session removed its end record, none is left. -/
 theorem runAll_forgot (old new i gone : String) (rest : List Rename.Step)
     (state : Table × List File) :
     ∀ f ∈ (Rename.runAll old new i gone (.forget :: rest) state).2,
@@ -1831,9 +1672,6 @@ theorem runAll_forgot (old new i gone : String) (rest : List Rename.Step)
   have hs := runAll_files_sub old new i gone rest _ f hf
   exact bne_iff_ne.mp (List.mem_filter.mp hs).2
 
-/-- **A session a rename replaced never comes back, wherever the rename stopped**: no sweep
-re-links it, the files of the state directory keep none of it once every step ran, and the steps
-move the entry as a rename does. -/
 theorem replaced_gone_names : ReplacedGone names := by
   refine
     ⟨fun old new i gone t files left contents k hlinked hckpt hleft => ?_,

@@ -2,7 +2,7 @@ module
 
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreCode.Render
-public import Terminal.Proofs.Vt -- shake: keep (re-exports `observe_append` to plain importers)
+public import Terminal.Proofs.Vt -- shake: keep
 import Terminal.CoreSpec
 import all Terminal.CoreCode.Replay
 import all Terminal.CoreCode.Vt
@@ -10,9 +10,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render.Grid
 import all Terminal.Proofs.Render.Row
 import all Terminal.Proofs.Render.Scrollback
-
-/-! A replay cursor denotes the exact remaining renderer stream. These
-definitions are proof observations, never runtime allocations. -/
 
 namespace Terminal.Replay
 
@@ -29,7 +26,6 @@ def partsBytes (parts : List Part) : Render.Bytes := parts.flatMap partBytes
 
 def remaining (p : Plan) : Render.Bytes := p.pending ++ partsBytes p.parts
 
-/-- `bytesOnto`'s loop: the first `i` bytes, then `acc`. -/
 theorem bytesOnto_go (b : ByteArray) :
     ∀ (i : Nat) (h : i ≤ b.size) (acc : Render.Bytes),
       bytesOnto.go b i h acc = b.data.toList.take i ++ acc
@@ -50,8 +46,6 @@ theorem bytesOnto_eq (b : ByteArray) (tail : Render.Bytes) :
 theorem bytesOnto_toByteArray (l tail : Render.Bytes) :
     bytesOnto l.toByteArray tail = l ++ tail := by rw [bytesOnto_eq, List.toList_data_toByteArray]
 
-/-- A row's paint from any pen is the optional SGR of its first cell that paints, then the rest
-of its paint from that cell's pen. -/
 theorem foldl_rowSlot_lead :
     ∀ (cs : List Cell) (p : Pen),
       cs.foldl Render.rowSlot ([], p) =
@@ -96,8 +90,6 @@ theorem rowAnsi_lead (f : Row) (p : Pen) :
   simp only [← Array.foldl_toList, ← Array.find?_toList]
   exact foldl_rowSlot_lead f.toList p
 
-/-- The first cell of `withHeld f` that paints is in the pen of `f`'s first: a held cell becomes a
-blank of one column in its own pen, and the blank of its shadow follows it. -/
 theorem find?_withHeld (f : Row) :
     ((Render.withHeld f).find? (fun c => c.width != 0)).map Cell.pen =
       (f.find? (fun c => c.width != 0)).map Cell.pen := by
@@ -163,8 +155,6 @@ theorem find?_withHeld (f : Row) :
     rw [hfind]
     simp [hpen]
 
-/-- A row's paint, held cells included, from any pen is the optional SGR of its first cell that
-paints, then the rest of its paint from that cell's pen (`rowAnsi_lead`, `find?_withHeld`). -/
 theorem rowPaint_lead (f : Row) (p : Pen) :
     Render.rowPaint f p =
       match f.find? (fun c => c.width != 0) with
@@ -305,8 +295,6 @@ theorem hist_ne (ps : List Paint) (h : ps ≠ []) (push : Nat) (tail : Render.By
   | nil => exact absurd rfl h
   | cons p ps => rfl
 
-/-- The history a repaint walks to is the history stage's lines and their push, then what follows
-it. -/
 theorem walk_bytes (v : Vt) (after : Render.Bytes) :
     hist (select v.cols Render.sbReplayBytes (v.scrollback.reverse.zip v.historyEnds.reverse) [])
         v.rows after =
@@ -330,9 +318,6 @@ theorem walk_bytes (v : Vt) (after : Render.Bytes) :
     rw [hist_ne _ (by simp), paintsOnto_map]
     simp [List.append_assoc]
 
-/-- The snapshot cursor denotes the same stream as the complete renderer,
-including both screens, inherited row pens, separators and final controls, between the
-brackets of one synchronized update. -/
 theorem start_faithful (v : Vt) : remaining (start v) = Render.synced v := by
   unfold start remaining partsBytes Render.synced Render.restore Render.restoreBody
     Render.screensAnsi Render.keptAnsi
@@ -358,8 +343,6 @@ theorem rows_uncons (row : Row) (rows : List Row) (pen : Pen) :
         partBytes (.rows rows (Render.rowPaint row pen).2) := by
   cases rows <;> simp [partBytes, Render.rowsAnsi, Render.joinCRLF, List.append_assoc]
 
-/-- Every emitted piece is precisely a prefix, and the new cursor is precisely
-the suffix. This also covers zero-byte transitions between stages. -/
 theorem next_faithful {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     (h : next budget p = some (bytes, q)) : remaining p = bytes ++ remaining q := by
   revert h
@@ -380,7 +363,6 @@ theorem next_faithful {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     simp [List.append_assoc]
   · simp [remaining, partsBytes, partBytes, List.append_assoc, *]
 
-/-- A step never emits more bytes than its budget. -/
 public theorem next_bounded {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     (h : next budget p = some (bytes, q)) : bytes.length ≤ budget := by
   revert h
@@ -400,8 +382,6 @@ theorem next_done {budget : Nat} {p : Plan} (h : next budget p = none) : remaini
     simp only [reduceCtorEq] at h
   simp [remaining, partsBytes, *]
 
-/-- A positive step consumes bytes or one unit of structural work. The measure
-does not appear in the running program; it just rules out a stuck cursor. -/
 def sourceCount (parts : List Part) : Nat :=
   (parts.map
       (fun part =>
@@ -437,7 +417,6 @@ theorem next_progress {budget : Nat} {p q : Plan} {bytes : Render.Bytes} (positi
   · simp_all [work, sourceCount]
   · simp_all [work, sourceCount]
 
-/-- Sum of literal stages, the history's among them, independent of all screen paints. -/
 def literalBytes (parts : List Part) : Nat :=
   (parts.map
       (fun part =>
@@ -459,8 +438,6 @@ def largestPaint (parts : List Part) : Nat :=
       | .walk .. => n)
     0
 
-/-- A cursor's serialized storage is paid for by its literal stages plus just
-the larger of the current pending piece and the largest remaining row. -/
 def storageBudget (p : Plan) : Nat :=
   literalBytes p.parts + max p.pending.length (largestPaint p.parts)
 
@@ -504,7 +481,6 @@ theorem next_parts {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     obtain ⟨rfl, rfl⟩ := h
     simp_all
 
-/-- Finite prefixes of actual cursor steps, with their concatenated payload. -/
 inductive Steps : Plan → Render.Bytes → Plan → Prop where
   | refl (p) : Steps p [] p
   |
@@ -517,8 +493,6 @@ theorem steps_faithful {p q : Plan} {bytes : Render.Bytes} (h : Steps p bytes q)
   | refl => simp
   | step step _ ih => rw [next_faithful step, ih, List.append_assoc]
 
-/-- Serialized bytes retained after any prefix fit in the initial setup plus
-one row or title chunk's storage budget. Advances never build a parts backlog. -/
 theorem steps_storage {p q : Plan} {bytes : Render.Bytes} (h : Steps p bytes q) :
     literalBytes q.parts + q.pending.length ≤ storageBudget p ∧
       q.parts.length ≤ p.parts.length := by
@@ -537,8 +511,6 @@ theorem start_parts (v : Vt) : (start v).parts.length ≤ 7 := by
   unfold start
   cases v.altGrid <;> simp
 
-/-- A mathematical complete walk. The runtime never constructs this list;
-termination proves that positive-budget advances always finish. -/
 public def drain (budget : Nat) (positive : 0 < budget) (p : Plan) : Render.Bytes :=
   match _h : next budget p with
   | none => []
@@ -557,12 +529,9 @@ theorem drain_faithful (budget : Nat) (positive : 0 < budget) (p : Plan) :
 termination_by work p
 decreasing_by exact next_progress positive (by assumption)
 
-/-- End-to-end exactness without any assumption on the snapshot's contents. -/
 public theorem drain_start (budget : Nat) (positive : 0 < budget) (v : Vt) :
     drain budget positive (start v) = Render.synced v := by rw [drain_faithful, start_faithful]
 
-/-- **Streaming emits exactly what remains.** With a positive budget the walk from any plan
-ends, and its chunks, each within the budget, concatenate to the plan's remaining bytes. -/
 theorem emits_remaining (budget : Nat) (positive : 0 < budget) (p : Plan) :
     Emits next budget p (remaining p) := by
   match h : next budget p with
@@ -575,7 +544,6 @@ theorem emits_remaining (budget : Nat) (positive : 0 < budget) (p : Plan) :
 termination_by work p
 decreasing_by exact next_progress positive h
 
-/-- A plan's stream is one: two streams of the same plan with the same budget are equal. -/
 theorem Emits.unique {P : Type} {next : Nat → P → Option (Render.Bytes × P)} {budget : Nat} {p : P}
     {a b : Render.Bytes} (ha : Emits next budget p a) (hb : Emits next budget p b) : a = b := by
   induction ha generalizing b with
@@ -593,7 +561,6 @@ theorem Emits.unique {P : Type} {next : Nat → P → Option (Render.Bytes × P)
       cases h'
       rw [ih more']
 
-/-- An entry's paint of a row is the row's paint, whatever the entry holds. -/
 theorem Entry.paintOf_eq (en : Entry) (row : Row) (e : End) (cols : Nat) :
     en.paintOf row e cols = Paint.of row e cols := by
   unfold Entry.paintOf
@@ -604,7 +571,6 @@ theorem Entry.paintOf_eq (en : Entry) (row : Row) (e : End) (cols : Nat) :
     rw [en.valid, hr, hc, hf]
   · rfl
 
-/-- A cache's paint of a row is the row's paint, whatever the cache holds. -/
 theorem Cache.paint_eq (c : Cache) (row : Row) (e : End) (cols age : Nat) :
     c.paint row e cols age = Paint.of row e cols := by
   unfold Cache.paint
@@ -623,7 +589,6 @@ theorem selectWith_eq (c : Cache) (cols : Nat) :
       exact selectWith_eq c cols _ _ rows _
     · simp only [h, ↓reduceIte]
 
-/-- A step with a cache is the step without it. -/
 theorem nextWith_eq (c : Cache) (budget : Nat) (p : Plan) :
     nextWith c budget p = next budget p := by
   rcases p with ⟨parts, pending⟩
@@ -639,11 +604,9 @@ theorem nextWith_eq (c : Cache) (budget : Nat) (p : Plan) :
       | rows _ _ => rfl
       | text _ => rfl
 
-/-- A plan whose next step differs at budgets one and two. -/
 theorem next_widens : ∃ p : Plan, next 2 p ≠ next 1 p :=
   ⟨{ parts := [], pending := [0, 0] }, by decide⟩
 
-/-- A plan with a step. -/
 theorem next_steps : ∃ p : Plan, next 1 p ≠ none := ⟨{ parts := [], pending := [0] }, by decide⟩
 
 end Terminal.Replay

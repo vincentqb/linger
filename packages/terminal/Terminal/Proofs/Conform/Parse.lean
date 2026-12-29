@@ -10,11 +10,6 @@ import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Quiet
 import all Terminal.Proofs.Render.Ends
 
-/-! # The reference's bytes, as the emulator parses them
-
-Each sequence of `Vt.Ref.Seq`, fed between control sequences and characters, is one emulator
-operation: the parser half of `vt_conforms`. -/
-
 namespace Terminal.Vt.Conform
 
 open Terminal.Vt Terminal.Render
@@ -37,7 +32,6 @@ theorem params_eq_joinSemi : ∀ ps : List Nat, Ref.params ps = joinSemi ps
   | [n] => by simp [Ref.params, joinSemi, dec_eq_digits]
   | n :: m :: ns => by simp only [Ref.params, joinSemi, params_eq_joinSemi (m :: ns), dec_eq_digits]
 
-/-- A CSI with parameters, from a quiet ground state, is one dispatch of its parameters. -/
 theorem csi_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes ≠ [])
     (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -79,7 +73,6 @@ theorem csi_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes 
         rw [show min n 65535 = n from by
             have := hle n hn; omega])
 
-/-- `CSI final` with no parameter, from a quiet ground state, dispatches an empty collector. -/
 theorem csi_bare_feed {v : Vt} (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (Ref.csi [] final) =
@@ -90,7 +83,6 @@ theorem csi_bare_feed {v : Vt} (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final
     csi_final_step_eq (v := { v with pstate := .csi {} }) (s := {}) final rfl hu rfl h1 h2]
   rfl
 
-/-- A private CSI with one parameter, from a quiet ground state, is one dispatch of it. -/
 theorem csi_priv_feed {v : Vt} (n : Nat) (final : UInt8) (hn : n ≤ 65535) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
@@ -105,7 +97,6 @@ theorem csi_priv_feed {v : Vt} (n : Nat) (final : UInt8) (hn : n ≤ 65535) (h1 
       (s := ({ priv := 0x3F } : CsiState)) rfl hu rfl rfl (by simp)]
   refine ⟨_, _, rfl, rfl, by simp [show min n 65535 = n from by omega], rfl⟩
 
-/-- A private CSI with parameters, from a quiet ground state, is one dispatch of them. -/
 theorem csi_priv_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes ≠ [])
     (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -145,7 +136,6 @@ theorem csi_priv_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hne : c
         rw [show min n 65535 = n from by
             have := hle n hn; omega])
 
-/-- A private CSI with no parameter, from a quiet ground state, dispatches the marker alone. -/
 theorem csi_priv_bare_feed {v : Vt} (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed ([0x1B, 0x5B, 0x3F] ++ Ref.params [] ++ [final]) =
@@ -160,15 +150,11 @@ theorem csi_priv_bare_feed {v : Vt} (final : UInt8) (h1 : 0x40 ≤ final) (h2 : 
       ({ priv := 0x3F } : CsiState)) final rfl hu rfl h1 h2]
   rfl
 
-/-- An ESC sequence with a final byte, from a quiet ground state, is one `stepEsc`, settled:
-REP's character is cleared when the sequence ends there. -/
 theorem esc_feed {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed [0x1B, b] = Vt.settle false (Vt.stepEsc { v with pstate := .esc } b) := by
   rw [feed_cons, esc_step_eq hg hu, feed_cons, feed_nil,
     step_of_esc_quiet (v := { v with pstate := .esc }) b rfl hu]
 
-/-- An ESC sequence that ends at its final byte, from a quiet ground state, is one `stepEsc` that
-clears REP's character. -/
 theorem esc_feed_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hb : (Vt.stepEsc { v with pstate := .esc } b).pstate = .ground)
     (hbu : (Vt.stepEsc { v with pstate := .esc } b).u8need = 0) :
@@ -176,8 +162,6 @@ theorem esc_feed_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu : v.u
   rw [esc_feed b hg hu]
   exact settle_false hb hbu
 
-/-- A C0 control other than ESC, from a quiet ground state, is executed, and clears REP's
-character. -/
 theorem ctl_feed {v : Vt} (b : UInt8) (hb : b < 0x20) (he : b ≠ 0x1B) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) : v.feed [b] = { v.ctl b with last := none } := by
   rw [feed_cons, feed_nil, step_of_ground_quiet b hg hu, prints_ctl v (Or.inl hb)]
@@ -187,7 +171,6 @@ theorem ctl_feed {v : Vt} (b : UInt8) (hb : b < 0x20) (he : b ≠ 0x1B) (hg : v.
   rw [h]
   exact settle_false ((ps_ctl v b).trans hg) ((un_ctl v b).trans hu)
 
-/-- A printable ASCII byte, from a quiet ground state, prints. -/
 theorem print_feed {v : Vt} (b : UInt8) (h1 : 0x20 ≤ b) (h2 : b < 0x7F) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) : v.feed [b] = v.acceptChar b.toNat := by
   rw [feed_cons, feed_nil, step_of_ground_quiet b hg hu,
@@ -205,7 +188,6 @@ theorem print_feed {v : Vt} (b : UInt8) (h1 : 0x20 ≤ b) (h2 : b < 0x7F) (hg : 
     omega
   rw [ite_eq_right (by simp [e1]), ite_eq_right e2, ite_eq_right (by simp [e3]), ite_eq_left e4]
 
-/-- DEL, from a quiet ground state, is ignored, and it is no character: REP's is cleared. -/
 theorem del_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed [0x7F] = { v with last := none } := by
   show v.step 0x7F = _
@@ -215,7 +197,6 @@ theorem del_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
   rw [h, settle_false hg hu]
 
-/-- `! p` ends a collected CSI as DECSTR: the intermediate, then `csiInterEnd`. -/
 theorem bang_p_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w.u8need = 0) :
     w.feed [0x21, 0x70] =
       { Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x21) } (s.withInter 0x21) 0x70 with
@@ -247,7 +228,6 @@ theorem bang_p_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w.
   · rw [un_csiInterEnd]
     exact hu
 
-/-- DECSTR (`CSI ! p`), from a quiet ground state, is the soft reset, and clears REP's character. -/
 theorem decstr_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed [0x1B, 0x5B, 0x21, 0x70] =
       { v.softReset with
@@ -260,8 +240,6 @@ theorem decstr_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
   rw [ite_eq_left (by decide)]
   rfl
 
-/-- An underline style, `CSI 4 : k m`, from a quiet ground state, is SGR 4 with the sub-parameter
-`k`, and clears REP's character. -/
 theorem underline_feed (k : Nat) (hk : k ≤ 65535) {v : Vt} (hg : v.pstate = .ground)
     (hu : v.u8need = 0) :
     v.feed ([0x1B, 0x5B, 0x34, 0x3A] ++ Ref.dec k ++ [0x6D]) =

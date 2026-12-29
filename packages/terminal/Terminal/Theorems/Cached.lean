@@ -6,11 +6,6 @@ import all Terminal.CoreCode.Replay
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Refit
 
-/-! # Part 9 of `Challenge.lean`: the replay with a cache
-
-The proofs of its headline theorem, from `Replay.nextWith_eq`, and of its kills. `Challenge.lean`
-states them, and `Terminal.Solution` gathers every part for `lake comparator`. -/
-
 public section
 
 namespace Terminal

@@ -12,32 +12,14 @@ import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Stream
 public import Terminal.CoreSpec
 
-/-! # What REP's character decides
-
-REP (`CSI Ps b`) repeats the character the terminal holds from before it, and its dispatch is the
-one operation that reads it: `unrep` clears it, and every other operation is shown `Blind` to it,
-`unrep (f v) = unrep (f (unrep v))`, bottom up from the record updates to `step`, as
-`Terminal/Proofs/Vt/Unread.lean` shows them to respect what later output reads. A step is blind
-to it but at a byte read as the final byte of a REP whose dispatch acts (`unrep_step`).
-
-Two terminals that differ only in that character therefore keep differing only in it under output
-in which `RepScan.finds` no REP, until a byte clears it from both, after which they are equal
-(`feed_unrep`): the scan's state tracks the parser's (`RepTracks`), with what it knows of a control
-sequence's collector (`CsiInv`), a REP it passes is one whose dispatch does nothing
-(`csi_rep_inert`), each byte at which it stops clears the character, as a character, a control,
-the end of a sequence or a string, or a cancel does, and a C1 byte held within a sequence meets the
-byte after it as `RepScan.held` reads it (`held_in`, `held_out`). -/
-
 namespace Terminal.Vt
 
 open Terminal.Render
 
-/-- DEC Special Graphics draws a regional indicator for itself, and none for any other character. -/
 theorem Ref.regional_decGraphic (c : Char) : Ref.regional (Ref.decGraphic c) = Ref.regional c := by
   unfold Ref.decGraphic
   split <;> rfl
 
-/-- DEC Special Graphics draws a regional indicator as itself. -/
 theorem Ref.decGraphic_regional {c : Char} (h : Ref.regional c = true) : Ref.decGraphic c = c := by
   unfold Ref.decGraphic
   split
@@ -46,7 +28,6 @@ theorem Ref.decGraphic_regional {c : Char} (h : Ref.regional c = true) : Ref.dec
     | rfl
     | exact absurd h (by decide)
 
-/-- No regional indicator is a format character (`Ref.formatting`). -/
 theorem Ref.formatting_regional {c : Char} (h : Ref.regional c = true) :
     Ref.inRanges Ref.formatting c.toNat = false := by
   have hk : ∀ k < 26, Ref.inRanges Ref.formatting (0x1F1E6 + k) = false := by decide
@@ -55,10 +36,6 @@ theorem Ref.formatting_regional {c : Char} (h : Ref.regional c = true) :
   have e := hk (c.toNat - 0x1F1E6) (by omega)
   rwa [show 0x1F1E6 + (c.toNat - 0x1F1E6) = c.toNat by omega] at e
 
-/-- A character REP may repeat (`Vt.repeatable`), typed on a screen of the reference
-(`Ref.Screen.type`), is placed as a glyph of its columns unless it is a regional indicator: it
-takes a column in either character set, so that it joins the glyph before it only by the flag
-rule, and no mark, jamo or modifier REP may repeat joins one. -/
 theorem Ref.Screen.type_repeatable (s : Ref.Screen) (c : Char) (hc : Vt.repeatable c = true)
     (hr : Ref.regional c = false) :
     s.type c =
@@ -88,10 +65,8 @@ theorem Ref.Screen.type_repeatable (s : Ref.Screen) (c : Char) (hc : Vt.repeatab
     · rw [hr] at h
       exact absurd h (by decide)
 
-/-- A terminal without REP's character. -/
 abbrev unrep (v : Vt) : Vt := { v with last := none }
 
-/-- `f` is blind to REP's character: what it leaves but that character does not depend on it. -/
 abbrev Blind (f : Vt → Vt) : Prop := ∀ v, unrep (f v) = unrep (f (unrep v))
 
 theorem Blind.comp {f g : Vt → Vt} (hf : Blind f) (hg : Blind g) : Blind (fun v => g (f v)) := by
@@ -116,7 +91,6 @@ theorem Blind.foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ a, Blind (f · 
     show unrep (l.foldl f (f v a)) = unrep (l.foldl f (f (unrep v) a))
     rw [Blind.foldl hf l (f v a), hf a v, ← Blind.foldl hf l (f (unrep v) a)]
 
-/-- Setting REP's character keeps an operation blind to the one it found. -/
 theorem Blind.set_last {f : Vt → Vt} (hf : Blind f) (l : Option Char) :
     Blind (fun v => { f v with last := l }) := fun v => hf v
 
@@ -240,8 +214,6 @@ theorem blind_printAdvance (w : Nat) : Blind (·.printAdvance w) := by
 
 theorem blind_unpadAboveCursor : Blind (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
 
-/-- The cells a mark reads, and how their row ends, are read through `getCell` and `rowEnd`,
-unfolded so the two sides' tests match. -/
 theorem blind_printMark (ch : Char) : Blind (·.printMark ch) := by
   intro v
   unfold Vt.printMark
@@ -419,8 +391,6 @@ theorem blind_restoreMode (n : Nat) : Blind (·.restoreMode n) := by
       | rfl
       | exact blind_setMode _ _ _ v
 
-/-- A dispatch is blind to REP's character unless it is a REP that acts, the one dispatch that
-reads it. -/
 theorem blind_csiDispatch (s : CsiState) (final : UInt8)
     (h : final = 0x62 → (s.ignore || !s.takes 0x62) = true) : Blind (·.csiDispatch s final) := by
   intro v
@@ -472,7 +442,6 @@ theorem blind_csiDispatch (s : CsiState) (final : UInt8)
             v
       | exact absurd rfl hb
 
-/-- …and so is a final byte, with the collector closed as the dispatch reads it. -/
 theorem blind_csiFinish (s : CsiState) (final : UInt8)
     (h : final = 0x62 → (s.close.ignore || !s.close.takes 0x62) = true) :
     Blind (·.csiFinish s final) := by
@@ -591,8 +560,6 @@ theorem blind_csiInterEnd (s : CsiState) (final : UInt8) : Blind (·.csiInterEnd
   dsimp only
   split <;> rfl
 
-/-- A byte inside a control sequence is blind to REP's character unless it is read as REP's final
-byte ending a sequence with no intermediate byte whose dispatch acts. -/
 theorem blind_stepCsi (s : CsiState) (b : UInt8)
     (h : fold b = 0x62 → s.inter = 0 → (s.close.ignore || !s.close.takes 0x62) = true) :
     Blind (·.stepCsi s b) := by
@@ -672,7 +639,6 @@ theorem blind_abortUtf8 (b : UInt8) : Blind (·.abortUtf8 b) := by
   · rw [ite_eq_right hc,
       ite_eq_right (show ¬((unrep v).u8need > 0 && !(unrep v).fits b) = true from hc)]
 
-/-- A held C1 byte meets the next byte alike whatever character REP holds. -/
 theorem resume_unrep (v : Vt) (b : UInt8) : (unrep v).resume b = unrep (v.resume b) := by
   by_cases hc : ∃ p, v.pstate = .c1 p
   · obtain ⟨p, hp⟩ := hc
@@ -686,25 +652,13 @@ theorem resume_unrep (v : Vt) (b : UInt8) : (unrep v).resume b = unrep (v.resume
   · have hc' : ∀ p, v.pstate ≠ .c1 p := fun p hp => hc ⟨p, hp⟩
     rw [resume_of_ps b hc', resume_of_ps (v := unrep v) b hc']
 
-/-! ## A step
-
-A step is blind to REP's character but at a byte read as the final byte of a REP that acts, and a
-step that prints nothing and ends between sequences and characters clears it: from two terminals
-equal but in it, such a step leaves the same terminal. -/
-
-/-- Clearing REP's character after a step clears what the step's settling decided of it. -/
 theorem unrep_settle (p : Bool) (w : Vt) : unrep (Vt.settle p w) = unrep w := rfl
 
-/-- The byte `b` reads no character REP holds in `v`: unless `v`, once a C1 byte it holds meets
-`b`, holds a control sequence with no intermediate byte whose dispatch of REP acts, `b` is not
-read as REP's final byte. -/
 abbrev RepInert (v : Vt) (b : UInt8) : Prop :=
   ∀ s,
     (v.resume b).pstate = .csi s →
       fold b = 0x62 → s.inter = 0 → (s.close.ignore || !s.close.takes 0x62) = true
 
-/-- **A step is blind to REP's character but at a byte read as the final byte of a REP that
-acts.** -/
 theorem unrep_step (v : Vt) (b : UInt8) (h : RepInert v b) :
     unrep (v.step b) = unrep ((unrep v).step b) := by
   unfold Vt.step
@@ -724,45 +678,34 @@ theorem unrep_step (v : Vt) (b : UInt8) (h : RepInert v b) :
       | exact (blind_abortUtf8 b).comp (blind_stepStr _ _ b) (v.resume b)
       | exact (blind_abortUtf8 b).comp (blind_setPstate _) (v.resume b)
 
-/-- Two terminals equal but in REP's character are in the same parser state… -/
 theorem ps_of_unrep {x y : Vt} (h : unrep x = unrep y) : x.pstate = y.pstate :=
   (congrArg VtRec.pstate h : (unrep x).pstate = (unrep y).pstate)
 
-/-- …with as many bytes of a character pending… -/
 theorem uz_of_unrep {x y : Vt} (h : unrep x = unrep y) : x.u8need = y.u8need :=
   (congrArg VtRec.u8need h : (unrep x).u8need = (unrep y).u8need)
 
-/-- …and the same history. -/
 theorem sb_of_unrep {x y : Vt} (h : unrep x = unrep y) : x.sb = y.sb :=
   (congrArg VtRec.sb h : (unrep x).sb = (unrep y).sb)
 
-/-- A C1 byte two terminals equal but in REP's character hold meets a byte alike, -/
 theorem resume_of_unrep {x y : Vt} (h : unrep x = unrep y) (b : UInt8) :
     unrep (x.resume b) = unrep (y.resume b) := by rw [← resume_unrep, ← resume_unrep, h]
 
-/-- …so that a byte that reads no character REP holds in one reads none in the other. -/
 theorem RepInert.of_unrep {x y : Vt} (h : unrep x = unrep y) {b : UInt8} (hr : RepInert x b) :
     RepInert y b := fun s hs => hr s ((ps_of_unrep (resume_of_unrep h b)).trans hs)
 
-/-- Two terminals equal but in REP's character step alike, but at a byte that reads it. -/
 theorem step_congr {x y : Vt} (h : unrep x = unrep y) (b : UInt8) (hr : RepInert x b) :
     unrep (x.step b) = unrep (y.step b) := by
   rw [unrep_step x b hr, unrep_step y b (RepInert.of_unrep h hr), h]
 
-/-- Two terminals equal but in REP's character, and holding the same one, are equal. -/
 theorem eq_of_unrep {x y : Vt} (h : unrep x = unrep y) (hl : x.last = y.last) : x = y := by
   have e : ∀ w : Vt, w = { unrep w with last := w.last } := fun _ => rfl
   rw [e x, e y, h, hl]
 
-/-- A step that prints nothing and ends between sequences and characters leaves no character to
-repeat. -/
 theorem settle_last {p : Bool} {w : Vt} (hp : p = false) (hg : (Vt.settle p w).pstate = .ground)
     (hu : (Vt.settle p w).u8need = 0) : (Vt.settle p w).last = none := by
   subst hp
   exact congrArg VtRec.last (settle_false (w := w) hg hu)
 
-/-- …and a step from `v` that prints nothing and ends between sequences and characters leaves
-none. -/
 theorem last_none {v : Vt} {b : UInt8} (hp : ((v.resume b).abortUtf8 b).prints b = false)
     (hg : (v.step b).pstate = .ground) (hu : (v.step b).u8need = 0) : (v.step b).last = none := by
   revert hg hu
@@ -771,18 +714,14 @@ theorem last_none {v : Vt} {b : UInt8} (hp : ((v.resume b).abortUtf8 b).prints b
   rw [hp]
   exact settle_last rfl
 
-/-- Two terminals equal but in REP's character print a byte alike, -/
 theorem prints_of_unrep {x y : Vt} (h : unrep x = unrep y) (b : UInt8) :
     x.prints b = y.prints b := show (unrep x).prints b = (unrep y).prints b by rw [h]
 
-/-- …so that whether a byte prints does not depend on REP's character. -/
 theorem prints_unrep (v : Vt) (b : UInt8) :
     (((unrep v).resume b).abortUtf8 b).prints b = ((v.resume b).abortUtf8 b).prints b := by
   rw [resume_unrep]
   exact (prints_of_unrep (blind_abortUtf8 b (v.resume b)) b).symm
 
-/-- **A step that reads no character REP holds, prints nothing and ends between sequences and
-characters leaves the same terminal whatever character REP held.** -/
 theorem forgets_none {v : Vt} {b : UInt8} (hr : RepInert v b)
     (hp : ((v.resume b).abortUtf8 b).prints b = false) (hg : (v.step b).pstate = .ground)
     (hu : (v.step b).u8need = 0) : v.step b = (unrep v).step b := by
@@ -793,7 +732,6 @@ theorem forgets_none {v : Vt} {b : UInt8} (hr : RepInert v b)
     eq_of_unrep e
       ((last_none hp hg hu).trans (last_none ((prints_unrep v b).trans hp) hg' hu').symm)
 
-/-- A byte below 0x80 leaves no character pending. -/
 theorem uz_abort {v : Vt} {b : UInt8} (hb : b.toNat < 128) : (v.abortUtf8 b).u8need = 0 := by
   rcases Nat.eq_zero_or_pos v.u8need with hz | hpos
   · rw [abortUtf8_of_uz b hz]
@@ -804,7 +742,6 @@ theorem uz_abort {v : Vt} {b : UInt8} (hb : b.toNat < 128) : (v.abortUtf8 b).u8n
     unfold Vt.abortUtf8
     rw [ite_eq_left hc, un_print]
 
-/-- Outside ground and a held C1 byte, with no character pending, a step leaves none pending. -/
 theorem uz_step_off {v : Vt} {b : UInt8} (hp : v.pstate ≠ .ground) (hc : ∀ p, v.pstate ≠ .c1 p)
     (hu : v.u8need = 0) : (v.step b).u8need = 0 := by
   unfold Vt.step
@@ -821,52 +758,31 @@ theorem uz_step_off {v : Vt} {b : UInt8} (hp : v.pstate ≠ .ground) (hc : ∀ p
     | exact uz_stepStr _ _ b hu
     | exact hu
 
-/-- Outside ground and a held C1 byte, no byte prints. -/
 theorem prints_off {v : Vt} (b : UInt8) (hn : v.pstate ≠ .ground) (hc : ∀ p, v.pstate ≠ .c1 p) :
     ((v.resume b).abortUtf8 b).prints b = false := by
   rw [resume_of_ps b hc]
   exact prints_of_ps b fun e => hn ((ps_abortUtf8 v b).symm.trans e)
 
-/-- **Outside ground and a held C1 byte, with no character pending, a step that reads no
-character REP holds and ends in ground leaves the same terminal whatever character REP held.** -/
 theorem forgets_off {v : Vt} {b : UInt8} (hr : RepInert v b) (hn : v.pstate ≠ .ground)
     (hc : ∀ p, v.pstate ≠ .c1 p) (hu : v.u8need = 0) (hg : (v.step b).pstate = .ground) :
     v.step b = (unrep v).step b := forgets_none hr (prints_off b hn hc) hg (uz_step_off hn hc hu)
 
-/-- Outside a control sequence and a held C1 byte, no byte reads REP's character. -/
 theorem inert_of_ps {v : Vt} {b : UInt8} (hs : ∀ s, v.pstate ≠ .csi s)
     (hc : ∀ p, v.pstate ≠ .c1 p) : RepInert v b := fun s e => by
   rw [resume_of_ps b hc] at e
   exact absurd e (hs s)
 
-/-- A byte is another when its value is not that byte's, -/
 theorem ne_of_toNat (n : UInt8) {b : UInt8} (h : b.toNat ≠ n.toNat) : b ≠ n := fun e =>
   h (congrArg UInt8.toNat e)
 
-/-- …and is that byte when its value is. -/
 theorem eq_of_toNat (n : UInt8) {b : UInt8} (h : b.toNat = n.toNat) : b = n := UInt8.toNat_inj.mp h
 
-/-- A byte's value is below 256. -/
 theorem toNat_lt_256 (b : UInt8) : b.toNat < 256 := b.toNat_lt_size
 
-/-! ## The scan's states
-
-`RepTracks` relates each state of the scan to the parser's: ground to ground, whatever character
-is pending, an ESC to the parser after it, at the start of an escape sequence or within the OSC or
-the string it was in, an escape sequence's intermediate bytes to their state, a control sequence
-to a collector of which the scan knows that it has as many parameters as separators before it,
-unless it is ignored, and that, where the scan has seen a private marker or an intermediate byte,
-it has one, or is ignored (`CsiInv`), and a string to an OSC payload or a DCS, SOS, PM or APC
-string, each with no character pending. -/
-
-/-- What the scan knows of a control sequence's collector: it has a private marker or an
-intermediate byte, or is ignored, where the scan saw one, and as many parameters as separators
-before it, unless it is ignored. -/
 abbrev CsiInv (acts : Bool) (seps : Nat) (s : CsiState) : Prop :=
   (acts = false → s.priv ≠ 0 ∨ s.inter ≠ 0 ∨ s.ignore = true) ∧
     (s.ignore = false → s.params.size = seps)
 
-/-- The parser's state and pending character count that a state of the scan tracks. -/
 abbrev RepAt : RepScan → PState → Nat → Prop
   | .ground, p, _ => p = .ground
   | .esc, p, u => (p = .esc ∨ (∃ acc, p = .osc acc true) ∨ ∃ sos, p = .str sos true) ∧ u = 0
@@ -874,17 +790,14 @@ abbrev RepAt : RepScan → PState → Nat → Prop
   | .csi acts seps, p, u => (∃ s, p = .csi s ∧ CsiInv acts seps s) ∧ u = 0
   | .str, p, u => ((∃ acc, p = .osc acc false) ∨ ∃ sos, p = .str sos false) ∧ u = 0
 
-/-- A terminal the scan's state tracks. -/
 abbrev RepTracks (scan : RepScan) (v : Vt) : Prop := RepAt scan v.pstate v.u8need
 
-/-- Two terminals equal but in REP's character are tracked alike. -/
 theorem RepTracks.of_unrep {scan : RepScan} {x y : Vt} (h : unrep x = unrep y)
     (ht : RepTracks scan x) : RepTracks scan y := by
   show RepAt scan y.pstate y.u8need
   rw [← ps_of_unrep h, ← uz_of_unrep h]
   exact ht
 
-/-- A collector closes as ignored when it is ignored, -/
 theorem close_ignore {s : CsiState} (h : s.ignore = true) : s.close.ignore = true := by
   unfold CsiState.close
   split
@@ -898,7 +811,6 @@ theorem close_ignore {s : CsiState} (h : s.ignore = true) : s.close.ignore = tru
       · rfl
       · exact h
 
-/-- …and when it holds 30 parameters, the most a dispatch reads. -/
 theorem close_full {s : CsiState} (h : 30 ≤ s.params.size) : s.close.ignore = true := by
   unfold CsiState.close
   split
@@ -911,8 +823,6 @@ theorem close_full {s : CsiState} (h : 30 ≤ s.params.size) : s.close.ignore = 
     · unfold csiPush
       rw [ite_eq_left (show s.params.size ≥ 30 from h)]
 
-/-- **A REP the scan passes does nothing**: its collector has a private marker, which REP does not
-take, or is ignored, or holds more than 30 parameters, and so is ignored too. -/
 theorem csi_rep_inert {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps s)
     (hf : (acts && decide (seps < 30)) = false) (hi : s.inter = 0) :
     (s.close.ignore || !s.close.takes 0x62) = true := by
@@ -933,7 +843,6 @@ theorem csi_rep_inert {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts
         omega
       simp [close_full hn]
 
-/-- A separator adds a parameter, or ignores a collector that holds 30. -/
 theorem inv_push {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps s) (sub : Bool) :
     CsiInv acts (seps + 1) (csiPush s sub) := by
   unfold csiPush
@@ -943,7 +852,6 @@ theorem inv_push {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps
     show (s.params.push _).size = seps + 1
     rw [Array.size_push, h.2 hi]
 
-/-- A parameter byte after an intermediate byte only ignores the collector, -/
 theorem inv_late {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps s) :
     CsiInv acts seps s.late := by
   unfold CsiState.late
@@ -951,7 +859,6 @@ theorem inv_late {acts : Bool} {seps : Nat} {s : CsiState} (h : CsiInv acts seps
   · exact ⟨fun _ => .inr (.inr rfl), fun hi => by cases hi⟩
   · exact h
 
-/-- A private marker leaves the collector marked, or ignored, -/
 theorem inv_mark {acts : Bool} {seps : Nat} {s : CsiState} {b : UInt8} (h : CsiInv acts seps s)
     (hb : 60 ≤ b.toNat) : CsiInv false seps (s.mark b) := by
   unfold CsiState.mark
@@ -962,7 +869,6 @@ theorem inv_mark {acts : Bool} {seps : Nat} {s : CsiState} {b : UInt8} (h : CsiI
     simp at hb
   · exact ⟨fun _ => .inr (.inr rfl), fun hi => by cases hi⟩
 
-/-- …and an intermediate byte leaves it with one. -/
 theorem inv_withInter {acts : Bool} {seps : Nat} {s : CsiState} {b : UInt8} (h : CsiInv acts seps s)
     (hb : 32 ≤ b.toNat) : CsiInv false seps (s.withInter b) := by
   refine ⟨fun _ => .inr (.inl ?_), h.2⟩
@@ -972,14 +878,6 @@ theorem inv_withInter {acts : Bool} {seps : Nat} {s : CsiState} {b : UInt8} (h :
     simp at hb
   · decide
 
-/-! ## Folded and held bytes
-
-After an ESC, alone or within an OSC or a string, after an intermediate byte and within a control
-sequence, the terminal reads a byte from A0 to FE as the byte 0x80 below it (`step_fold`), holds a
-C1 byte for the byte after it (`step_c1`), which then goes on with the sequence or drops it
-(`held_in`, `held_out`), and ends the sequence or the string at CAN, SUB and FF. -/
-
-/-- A byte folds to the byte 0x80 below it from A0 to FE, and to itself otherwise. -/
 theorem fold_cases (b : UInt8) :
     (0xA0 ≤ b.toNat ∧ b.toNat < 0xFF ∧ (fold b).toNat = b.toNat - 0x80) ∨
       ((b.toNat < 0xA0 ∨ 0xFF ≤ b.toNat) ∧ (fold b).toNat = b.toNat) := by
@@ -994,12 +892,9 @@ theorem fold_cases (b : UInt8) :
     simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at h
     exact .inr ⟨by omega, rfl⟩
 
-/-- A byte below A0 folds to itself. -/
 theorem fold_low {b : UInt8} (h : b.toNat < 0xA0) : fold b = b :=
   fold_of_lt (UInt8.lt_iff_toNat_lt.mpr h)
 
-/-- **After an ESC, alone or within an OSC or a string, and within a control sequence, the
-terminal reads a byte as it folds** (`fold`). -/
 theorem step_fold {u : Vt} (hu : Conform.Folding u) (b : UInt8) : u.step b = u.step (fold b) := by
   rcases fold_cases b with ⟨h1, h2, h3⟩ | ⟨_, h3⟩
   · have k1 : 0x20 ≤ fold b :=
@@ -1020,7 +915,6 @@ theorem step_fold {u : Vt} (hu : Conform.Folding u) (b : UInt8) : u.step b = u.s
     exact e
   · rw [UInt8.toNat_inj.mp h3]
 
-/-- …and after an ESC and an intermediate byte. -/
 theorem step_fold_inter {v : Vt} {i : UInt8} (hg : v.pstate = .escInter i) (hu : v.u8need = 0)
     (b : UInt8) : v.step b = v.step (fold b) := by
   rw [step_of_escInter_quiet b hg hu, step_of_escInter_quiet (fold b) hg hu]
@@ -1028,24 +922,18 @@ theorem step_fold_inter {v : Vt} {i : UInt8} (hg : v.pstate = .escInter i) (hu :
   dsimp only
   rw [fold_fold]
 
-/-- A terminal with its parser state set to the one it has is itself. -/
 theorem with_ps {v : Vt} {p : PState} (h : v.pstate = p) : ({ v with pstate := p } : Vt) = v := by
   subst h
   rfl
 
-/-- A sequence meets a C1 byte by holding it. -/
 theorem high_c1 (v : Vt) (p : PState) {b : UInt8} (h : b < 0xA0) :
     v.high p b = { v with pstate := .c1 p } := by
   unfold Vt.high
   rw [ite_eq_left h]
 
-/-- A terminal that holds a C1 byte keeps REP's character. -/
 theorem settle_c1 (p : Bool) (w : Vt) (q : PState) :
     Vt.settle p { w with pstate := .c1 q } = { w with pstate := .c1 q } := settle_of_ps p (by simp)
 
-/-- **After an ESC, alone or within an OSC or a string, after an intermediate byte and within a
-control sequence, the terminal holds a C1 byte** for the byte after it, and keeps REP's
-character. -/
 theorem step_c1 {v : Vt} {b : UInt8}
     (hv : Conform.Folding v ∨ (∃ i, v.pstate = .escInter i) ∧ v.u8need = 0)
     (hb : 0x80 ≤ b.toNat ∧ b.toNat < 0xA0) : v.step b = { v with pstate := .c1 v.pstate } := by
@@ -1082,7 +970,6 @@ theorem step_c1 {v : Vt} {b : UInt8}
       rw [hf, ite_eq_right hk, ite_eq_left h1, high_c1 _ _ h2]
     rw [step_of_escInter_quiet b he hz, e, settle_c1 false v (.escInter i), he]
 
-/-- **A held C1 byte meets a byte from 21 to 7F as the sequence it was in does**, -/
 theorem held_in (w : Vt) {c : UInt8} (hc : ∀ p, w.pstate ≠ .c1 p) (hb : 0x21 ≤ c ∧ c ≤ 0x7F) :
     Vt.step { w with pstate := .c1 w.pstate } c = w.step c := by
   have e : Vt.resume { w with pstate := .c1 w.pstate } c = w := by
@@ -1091,7 +978,6 @@ theorem held_in (w : Vt) {c : UInt8} (hc : ∀ p, w.pstate ≠ .c1 p) (hb : 0x21
   unfold Vt.step
   rw [e, resume_of_ps c hc]
 
-/-- …and any other byte in ground, the sequence dropped. -/
 theorem held_out (w : Vt) {c : UInt8} (hb : ¬(0x21 ≤ c ∧ c ≤ 0x7F)) :
     Vt.step { w with pstate := .c1 w.pstate } c = Vt.step { w with pstate := .ground } c := by
   have e : Vt.resume { w with pstate := .c1 w.pstate } c = { w with pstate := .ground } := by
@@ -1102,14 +988,11 @@ theorem held_out (w : Vt) {c : UInt8} (hb : ¬(0x21 ≤ c ∧ c ≤ 0x7F)) :
   unfold Vt.step
   rw [e, e']
 
-/-- The scan reads the byte after a held C1 byte as the terminal does: within the sequence from
-21 to 7F, -/
 theorem held_cons_in {c : UInt8} {cs : List UInt8} {a o : Bool} (h : 0x21 ≤ c ∧ c ≤ 0x7F) :
     RepScan.held (c :: cs) a o = a := by
   show (if 0x21 ≤ c ∧ c ≤ 0x7F then a else o) = a
   exact ite_eq_left h
 
-/-- …and in ground otherwise. -/
 theorem held_cons_out {c : UInt8} {cs : List UInt8} {a o : Bool} (h : ¬(0x21 ≤ c ∧ c ≤ 0x7F)) :
     RepScan.held (c :: cs) a o = o := by
   show (if 0x21 ≤ c ∧ c ≤ 0x7F then a else o) = o
@@ -1119,7 +1002,6 @@ theorem cancel_ps (v : Vt) (b : UInt8) : (v.cancel b).pstate = .ground := by
   unfold Vt.cancel
   exact ps_ctl _ b
 
-/-- **CAN and SUB end a sequence or a string**, back in ground, -/
 theorem ends_cancel {v : Vt} {b : UInt8} (hn : v.pstate ≠ .ground) (hc : ∀ p, v.pstate ≠ .c1 p)
     (hu : v.u8need = 0) (hb : b.toNat = 0x18 ∨ b.toNat = 0x1A) : (v.step b).pstate = .ground := by
   have hk : (b == 0x18 || b == 0x1A) = true := by
@@ -1163,7 +1045,6 @@ theorem ends_cancel {v : Vt} {b : UInt8} (hn : v.pstate ≠ .ground) (hc : ∀ p
     exact cancel_ps _ _
   | c1 p => exact absurd h (hc p)
 
-/-- …and so does FF a sequence. -/
 theorem ends_ff {v : Vt} (hv : Conform.Folding v ∨ (∃ i, v.pstate = .escInter i) ∧ v.u8need = 0) :
     (v.step 0xFF).pstate = .ground := by
   rcases hv with ⟨hz, he | ⟨acc, he⟩ | ⟨sos, he⟩ | ⟨s, he⟩⟩ | ⟨⟨i, he⟩, hz⟩
@@ -1178,13 +1059,6 @@ theorem ends_ff {v : Vt} (hv : Conform.Folding v ∨ (∃ i, v.pstate = .escInte
   · rw [step_of_escInter_quiet _ he hz]
     rfl
 
-/-! ## A byte in each of the scan's states
-
-Each byte the scan reads either clears REP's character, leaving the same terminal whatever
-character it held, or leaves a state the scan's next tracks, or is a C1 byte the terminal holds
-for the byte after it. -/
-
-/-- From ground, a printable ASCII byte is the character REP repeats next. -/
 theorem ground_print_last {v : Vt} {b : UInt8} (hg : v.pstate = .ground) (h1 : 0x20 ≤ b.toNat)
     (h2 : b.toNat < 0x7F) : (v.step b).last = some (Char.ofNat b.toNat) := by
   rw [step_of_ground b hg, prints_of_toNat ((ps_abortUtf8 v b).trans hg) (.inl ⟨h1, h2⟩),
@@ -1204,15 +1078,11 @@ theorem ground_print_last {v : Vt} {b : UInt8} (hg : v.pstate = .ground) (h1 : 0
   rw [← hc, acceptChar_toNat _ (by omega)]
   exact Conform.print_last _ c (by omega) (by omega)
 
-/-- From ground, a byte but ESC keeps the parser in ground. -/
 theorem ground_stay {v : Vt} {b : UInt8} (hg : v.pstate = .ground) (he : ¬b.toNat = 27) :
     RepTracks .ground (v.step b) := by
   rw [step_of_ground b hg]
   exact (ps_stepGround _ b (ne_of_toNat 0x1B he)).trans ((ps_abortUtf8 v b).trans hg)
 
-/-- **From ground, a byte below 0x80 but ESC, a character, a control or DEL, leaves the same
-terminal whatever character REP held**: a character is the one it repeats next, and a control or
-DEL leaves none. -/
 theorem ground_low {v : Vt} {b : UInt8} (hg : v.pstate = .ground) (hb : b.toNat < 128)
     (he : ¬b.toNat = 27) : v.step b = (unrep v).step b := by
   have hc : ∀ p, v.pstate ≠ .c1 p := fun _ e => nomatch hg.symm.trans e
@@ -1232,18 +1102,15 @@ theorem ground_low {v : Vt} {b : UInt8} (hg : v.pstate = .ground) (hb : b.toNat 
   · rw [step_of_ground b hg]
     exact uz_stepGround b (ascii_lt_c0 (UInt8.lt_iff_toNat_lt.mpr hb)) (uz_abort hb)
 
-/-- From any terminal, ESC leaves one the scan's ESC state tracks. -/
 theorem esc_any (v : Vt) : RepTracks .esc (v.step 0x1B) :=
   ⟨(Conform.step_esc_any v).2, (Conform.step_esc_any v).1⟩
 
-/-- A terminal the scan's ESC state tracks reads the byte after the ESC folded, -/
 theorem RepTracks.esc_folding {v : Vt} (ht : RepTracks .esc v) : Conform.Folding v := by
   obtain ⟨he | he | he, hu⟩ := ht
   · exact ⟨hu, .inl he⟩
   · exact ⟨hu, .inr (.inl he)⟩
   · exact ⟨hu, .inr (.inr (.inl he))⟩
 
-/-- …and is outside ground, a control sequence and a held C1 byte, -/
 theorem RepTracks.esc_ne {v : Vt} (ht : RepTracks .esc v) :
     v.pstate ≠ .ground ∧ (∀ s, v.pstate ≠ .csi s) ∧ ∀ p, v.pstate ≠ .c1 p := by
   obtain ⟨he | ⟨_, he⟩ | ⟨_, he⟩, -⟩ := ht <;>
@@ -1251,7 +1118,6 @@ theorem RepTracks.esc_ne {v : Vt} (ht : RepTracks .esc v) :
       ⟨(fun e => nomatch he.symm.trans e), (fun _ e => nomatch he.symm.trans e),
         (fun _ e => nomatch he.symm.trans e)⟩
 
-/-- …as one inside an OSC payload or a string is. -/
 theorem RepTracks.str_ne {v : Vt} (ht : RepTracks .str v) :
     v.pstate ≠ .ground ∧ (∀ s, v.pstate ≠ .csi s) ∧ ∀ p, v.pstate ≠ .c1 p := by
   obtain ⟨⟨_, he⟩ | ⟨_, he⟩, -⟩ := ht <;>
@@ -1259,8 +1125,6 @@ theorem RepTracks.str_ne {v : Vt} (ht : RepTracks .str v) :
       ⟨(fun e => nomatch he.symm.trans e), (fun _ e => nomatch he.symm.trans e),
         (fun _ e => nomatch he.symm.trans e)⟩
 
-/-- **After an ESC, alone or within an OSC or a string, a byte from space to `~` but `\` is read
-as it is at the start of an escape sequence**: an OSC or a string the ESC was in ends there. -/
 theorem step_esc_like {v : Vt} {c : UInt8} (ht : RepTracks .esc v) (h1 : 0x20 ≤ c.toNat)
     (h2 : c.toNat ≤ 0x7E) (h3 : ¬c.toNat = 0x5C) :
     v.step c = Vt.settle false (Vt.stepEsc { v with pstate := .esc } c) := by
@@ -1297,7 +1161,6 @@ theorem step_esc_like {v : Vt} {c : UInt8} (ht : RepTracks .esc v) (h1 : 0x20 �
         (by
           simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat]; omega)]
 
-/-- …so that a byte read as `[` opens a control sequence, with an empty collector, -/
 theorem esc_like_csi {v : Vt} {b : UInt8} (ht : RepTracks .esc v) (hb : (fold b).toNat = 0x5B) :
     RepTracks (.csi true 0) (v.step b) := by
   have hu : v.u8need = 0 := ht.2
@@ -1305,7 +1168,6 @@ theorem esc_like_csi {v : Vt} {b : UInt8} (ht : RepTracks .esc v) (hb : (fold b)
     step_esc_like (c := 0x5B) ht (by decide) (by decide) (by decide)]
   exact ⟨⟨{}, rfl, fun h => absurd h (by decide), fun _ => rfl⟩, hu⟩
 
-/-- …a byte read as a string's introducer opens it, -/
 theorem esc_like_str {v : Vt} {b : UInt8} (ht : RepTracks .esc v)
     (hb :
       (fold b).toNat = 0x5D ∨
@@ -1326,7 +1188,6 @@ theorem esc_like_str {v : Vt} {b : UInt8} (ht : RepTracks .esc v)
   · rw [eq_of_toNat 0x5F h, step_esc_like (c := 0x5F) ht (by decide) (by decide) (by decide)]
     exact ⟨.inr ⟨false, rfl⟩, hu⟩
 
-/-- …a byte read as an intermediate byte begins an escape sequence's intermediate bytes, -/
 theorem esc_like_inter {v : Vt} {b : UInt8} (ht : RepTracks .esc v)
     (hi : 0x20 ≤ (fold b).toNat ∧ (fold b).toNat ≤ 0x2F) : RepTracks .inter (v.step b) := by
   have hu : v.u8need = 0 := ht.2
@@ -1335,7 +1196,6 @@ theorem esc_like_inter {v : Vt} {b : UInt8} (ht : RepTracks .esc v)
     stepEsc_intermediate _ _ (UInt8.le_iff_toNat_le.mpr hi.1) (UInt8.le_iff_toNat_le.mpr hi.2)]
   exact ⟨⟨fold b, rfl⟩, hu⟩
 
-/-- …`\` ends the sequence or the string the ESC was in, back in ground, -/
 theorem esc_like_st {v : Vt} (ht : RepTracks .esc v) : (v.step 0x5C).pstate = .ground := by
   obtain ⟨he | ⟨acc, he⟩ | ⟨sos, he⟩, hu⟩ := ht
   · rw [step_of_esc_quiet _ he hu]
@@ -1349,7 +1209,6 @@ theorem esc_like_st {v : Vt} (ht : RepTracks .esc v) : (v.step 0x5C).pstate = .g
   · rw [step_of_str _ he, abortUtf8_of_uz _ hu]
     rfl
 
-/-- …and so does any other byte read as a final byte. -/
 theorem esc_like_final {v : Vt} {b : UInt8} (ht : RepTracks .esc v) (h1 : 0x30 ≤ (fold b).toNat)
     (h2 : (fold b).toNat ≤ 0x7E) (h3 : ¬(fold b).toNat = 0x5B)
     (hs :
@@ -1374,7 +1233,6 @@ theorem esc_like_final {v : Vt} {b : UInt8} (ht : RepTracks .esc v) (h1 : 0x30 �
         (ne_of_toNat 0x5E (show (fold b).toNat ≠ 0x5E by omega))
         (ne_of_toNat 0x5F (show (fold b).toNat ≠ 0x5F by omega)) h6).2.1
 
-/-- After an ESC, a control or DEL keeps it pending, -/
 theorem ps_stepEsc_low (v : Vt) {b : UInt8}
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A ∨ b.toNat = 0x7F) :
     (v.stepEsc b).pstate = v.pstate := by
@@ -1407,7 +1265,6 @@ theorem ps_stepEsc_low (v : Vt) {b : UInt8}
     | ( rw [ite_eq_right e1, ite_eq_right e2]
         exact ps_ctl v b)
 
-/-- …and so does an OSC's ESC, but at BEL, -/
 theorem ps_oscEscape_low (v : Vt) (acc : Array UInt8) {b : UInt8}
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A ∨ b.toNat = 0x7F)
     (h7 : ¬b.toNat = 0x07) : (v.oscEscape acc b).pstate = v.pstate := by
@@ -1427,7 +1284,6 @@ theorem ps_oscEscape_low (v : Vt) (acc : Array UInt8) {b : UInt8}
     rw [ite_eq_right hd, ite_eq_left hl]
     exact ps_ctl v b
 
-/-- …and a string's. -/
 theorem ps_strEscape_low (v : Vt) (sos : Bool) {b : UInt8}
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A ∨ b.toNat = 0x7F) :
     (v.strEscape sos b).pstate = v.pstate := by
@@ -1447,8 +1303,6 @@ theorem ps_strEscape_low (v : Vt) (sos : Bool) {b : UInt8}
     rw [ite_eq_right hd, ite_eq_left hl]
     exact ps_ctl v b
 
-/-- **After an ESC, alone or within an OSC or a string, a control or DEL keeps the ESC pending**,
-but BEL within an OSC, -/
 theorem esc_like_stay {v : Vt} {b : UInt8} (ht : RepTracks .esc v)
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A ∨ b.toNat = 0x7F)
     (hbel : ¬((∃ acc, v.pstate = .osc acc true) ∧ b.toNat = 0x07)) : RepTracks .esc (v.step b) := by
@@ -1467,7 +1321,6 @@ theorem esc_like_stay {v : Vt} {b : UInt8} (ht : RepTracks .esc v)
       Conform.stepStr_esc v sos (x := b) hk, hf]
     exact ⟨.inr (.inr ⟨sos, (ps_strEscape_low v sos hb).trans he⟩), uz_strEscape sos b hu⟩
 
-/-- …which ends the OSC, back in ground, as BEL ends an OSC without one. -/
 theorem osc_bel {v : Vt} {acc : Array UInt8} {e : Bool} (he : v.pstate = .osc acc e)
     (hu : v.u8need = 0) : (v.step 0x07).pstate = .ground := by
   rw [step_of_osc_quiet _ he hu]
@@ -1483,13 +1336,11 @@ theorem osc_bel {v : Vt} {acc : Array UInt8} {e : Bool} (he : v.pstate = .osc ac
     rw [ite_eq_right (by decide), ite_eq_right Bool.false_ne_true, ite_eq_left (by decide)]
     exact ps_oscFinish v acc
 
-/-- After an intermediate byte, a byte read as a final byte ends the sequence, back in ground, -/
 theorem inter_final {v : Vt} {i b : UInt8} (hg : v.pstate = .escInter i) (hu : v.u8need = 0)
     (h1 : 0x30 ≤ (fold b).toNat) (h2 : (fold b).toNat ≤ 0x7E) : (v.step b).pstate = .ground := by
   rw [step_fold_inter hg hu b]
   exact esc_inter_finish (fold b) hg (UInt8.le_iff_toNat_le.mpr h1) (UInt8.le_iff_toNat_le.mpr h2)
 
-/-- …and any other byte but ESC, CAN, SUB, FF and a C1 byte keeps it open. -/
 theorem inter_stay {v : Vt} {i b : UInt8} (hg : v.pstate = .escInter i) (hu : v.u8need = 0)
     (hb : ¬(b.toNat = 0x18 ∨ b.toNat = 0x1A ∨ b.toNat = 0xFF))
     (h1 : ¬(0x80 ≤ b.toNat ∧ b.toNat < 0xA0))
@@ -1523,8 +1374,6 @@ theorem inter_stay {v : Vt} {i b : UInt8} (hg : v.pstate = .escInter i) (hu : v.
     · exact ⟨i, (ps_ctl v _).trans hg⟩
     · exact ⟨i, rfl⟩
 
-/-- In a control sequence, a byte read as REP's final byte, when the scan passes it, reads no
-character REP holds and ends the sequence, back in ground, -/
 theorem csi_rep {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (hg : v.pstate = .csi s) (hu : v.u8need = 0) (h : CsiInv acts seps s)
     (hf : (acts && decide (seps < 30)) = false) (hb : (fold b).toNat = 0x62) :
@@ -1537,13 +1386,11 @@ theorem csi_rep {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
   · rw [step_fold ⟨hu, .inr (.inr (.inr ⟨s, hg⟩))⟩ b, eq_of_toNat 0x62 hb]
     exact csi_final_step 0x62 hg (by decide) (by decide)
 
-/-- …and so does any other byte read as a final byte, -/
 theorem csi_final {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (hu : v.u8need = 0)
     (h1 : 0x40 ≤ (fold b).toNat) (h2 : (fold b).toNat ≤ 0x7E) : (v.step b).pstate = .ground := by
   rw [step_fold ⟨hu, .inr (.inr (.inr ⟨s, hg⟩))⟩ b]
   exact csi_final_step (fold b) hg (UInt8.le_iff_toNat_le.mpr h1) (UInt8.le_iff_toNat_le.mpr h2)
 
-/-- …a byte read as a digit is collected, -/
 theorem csi_digit {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (hg : v.pstate = .csi s) (hu : v.u8need = 0) (h : CsiInv acts seps s)
     (h1 : 0x30 ≤ (fold b).toNat) (h2 : (fold b).toNat ≤ 0x39) :
@@ -1560,7 +1407,6 @@ theorem csi_digit {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     UInt8.le_iff_toNat_le, beq_iff_eq, ← UInt8.toNat_inj, UInt8.reduceToNat]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
 
-/-- …a byte read as a separator closes a parameter, -/
 theorem csi_sep {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (hg : v.pstate = .csi s) (hu : v.u8need = 0) (h : CsiInv acts seps s)
     (hb : (fold b).toNat = 0x3A ∨ (fold b).toNat = 0x3B) :
@@ -1578,7 +1424,6 @@ theorem csi_sep {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     rw [step_of_csi_quiet _ hg hu]
     rfl
 
-/-- …a byte read as a private marker or an intermediate byte marks the collector, -/
 theorem csi_mark {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (hg : v.pstate = .csi s) (hu : v.u8need = 0) (h : CsiInv acts seps s)
     (hb :
@@ -1604,7 +1449,6 @@ theorem csi_mark {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
       ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
       ite_eq_left (by omega)]
 
-/-- …and a C0 control is executed and DEL ignored, the sequence still open. -/
 theorem csi_ctl {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
     (hg : v.pstate = .csi s) (hu : v.u8need = 0) (h : CsiInv acts seps s)
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A ∧ b.toNat ≠ 0x1B ∨ b.toNat = 0x7F) :
@@ -1629,8 +1473,6 @@ theorem csi_ctl {v : Vt} {s : CsiState} {acts : Bool} {seps : Nat} {b : UInt8}
       ite_eq_left (by omega)]
     exact hg
 
-/-- Inside an OSC payload or a string, a byte but CAN, SUB and ESC ends it, back in ground, or
-keeps it open. -/
 theorem str_stay {v : Vt} {b : UInt8} (ht : RepTracks .str v)
     (hb : ¬(b.toNat = 0x18 ∨ b.toNat = 0x1A)) (he : ¬b.toNat = 0x1B) :
     (v.step b).pstate = .ground ∨ RepTracks .str (v.step b) := by
@@ -1658,10 +1500,6 @@ theorem str_stay {v : Vt} {b : UInt8} (ht : RepTracks .str v)
     · exact .inr ⟨.inr ⟨sos, (ps_ctl v b).trans ho⟩, (un_ctl v b).trans hu⟩
     · exact .inr ⟨.inr ⟨sos, rfl⟩, hu⟩
 
-/-! ## Output -/
-
-/-- **Two terminals equal but in REP's character stay equal but in it under output in which the
-scan, from a state that tracks them, finds no REP**, and are equal once a byte clears it. -/
 theorem feed_unrep :
     ∀ (bytes : List UInt8) (scan : RepScan) (x y : Vt),
       RepTracks scan x →

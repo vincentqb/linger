@@ -3,11 +3,6 @@ module
 import Linger.Session.Proofs.Ending
 import Linger.Session.Proofs.Start
 
-/-! Ordinary imports reach the session's public lemmas by name, as a project that requires linger
-as a package reads them: who owns a name a start takes, what an ending records and tells and in
-what order, how a record reads back, and that a connection that asked to wait is waiting. A lemma
-that turns private or changes its name fails here, and the last keeps its statement. -/
-
 open Linger Linger.Session Terminal
 
 example := @Start.plan_take_iff

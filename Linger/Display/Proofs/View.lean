@@ -6,35 +6,22 @@ import all Init.Data.Repr
 public import Linger.Display.CoreSpec
 public import Linger.Display.CoreSpec.Wrong
 
-/-! # Views of many sessions — nothing that needs you is hidden, and every count adds up
-
-A view's order lists every place once, those with something for you first, and a running
-session has one place whatever its activity; sorting by it loses no row, keeps the listing's
-order within a place and moves no row whose activity alone changes. Groups count exactly and add up to the
-rows they sum up, a group's name starts every member's name, and the depth names are cut at is
-the most even of those that help a summary. -/
-
 namespace Linger.Display.View
 
 open Linger.Display.Status (Status)
 
-/-- Every status's place is in a view's order, -/
 theorem place_mem_order (st : Status) : place st ∈ order := by
   obtain ⟨a, s⟩ := st
   cases a <;> cases s <;> decide
 
-/-- …once. -/
 theorem order_nodup : order.Nodup := by decide
 
-/-- A running session's place is a working one's, whatever its activity. -/
 theorem place_live (a : Status.Attention) (s : Status.State) (h : s.live = true) :
     place ⟨a, s⟩ = place ⟨a, .working⟩ := by
   cases s <;> simp_all [place, placeState, Status.State.live]
 
-/-- A status's place keeps its attention. -/
 theorem place_attention (st : Status) : (place st).attention = st.attention := rfl
 
-/-- Rows that no two filters both keep are, between the two, the rows either keeps. -/
 theorem filter_append_filter_perm {α : Type} (p q : α → Bool) (l : List α)
     (h : ∀ x, p x = true → q x = false) :
     (l.filter p ++ l.filter q).Perm (l.filter fun x => p x || q x) := by
@@ -50,7 +37,6 @@ theorem filter_append_filter_perm {α : Type} (p q : α → Bool) (l : List α)
       · simp only [List.filter_cons, hp, hq, Bool.false_or]
         simpa using List.perm_middle.trans (ih.cons x)
 
-/-- Filtering rows by each of distinct statuses keeps, in all, the rows with one of them. -/
 theorem flatMap_filter_perm {α : Type} (status : α → Status) (rows : List α) :
     ∀ (os : List Status),
       os.Nodup →
@@ -71,7 +57,6 @@ theorem flatMap_filter_perm {α : Type} (status : α → Status) (rows : List α
     · simp only [List.contains_cons]
       exact List.Perm.refl _
 
-/-- **A view loses no row**: sorting rows by status is a permutation of them. -/
 theorem sort_perm {α : Type} (status : α → Status) (rows : List α) :
     (sort status rows).Perm rows := by
   have h :
@@ -85,15 +70,12 @@ theorem sort_perm {α : Type} (status : α → Status) (rows : List α) :
   rw [hall] at h
   exact h
 
-/-- A view's order cut where the places with something for you end. -/
 theorem order_split :
     order =
       ([Status.Attention.asked, .unread].flatMap fun a =>
           [Status.State.working, .resumable, .exitedOk, .unknown].map fun st => ⟨a, st⟩) ++
         [Status.State.working, .resumable, .exitedOk, .unknown].map fun st => ⟨.none, st⟩ := rfl
 
-/-- **Nothing that needs you is hidden**: a view lists every row with something for you before
-any row with nothing. -/
 theorem sort_attention_first {α : Type} (status : α → Status) (rows : List α) :
     ∃ first rest,
       sort status rows = first ++ rest ∧
@@ -118,8 +100,6 @@ theorem sort_attention_first {α : Type} (status : α → Status) (rows : List �
     obtain ⟨st, ⟨s, _, rfl⟩, _, heq⟩ := hx
     rw [← place_attention, heq]
 
-/-- Filtering by one status after filtering by distinct statuses keeps that status's rows when
-it is among them, and none otherwise. -/
 theorem flatMap_filter_filter {α : Type} (status : α → Status) (rows : List α) (st : Status) :
     ∀ (os : List Status),
       os.Nodup →
@@ -144,7 +124,6 @@ theorem flatMap_filter_filter {α : Type} (status : α → Status) (rows : List 
       · simp [hin]
       · simp [hin, Ne.symm hst]
 
-/-- **A view keeps the listing's order within a place.** -/
 theorem sort_stable {α : Type} (status : α → Status) (rows : List α) (st : Status) :
     (sort status rows).filter (fun x => place (status x) == st) =
       rows.filter fun x => place (status x) == st := by
@@ -163,12 +142,9 @@ theorem sort_stable {α : Type} (status : α → Status) (rows : List α) (st : 
     intro x _ heq
     exact hst ((beq_iff_eq.mp heq) ▸ place_mem_order (status x))
 
-/-- A running state, by name. -/
 theorem live_of (s : Status.State) (h : s = .working ∨ s = .paused ∨ s = .errored ∨ s = .idle) :
     s.live = true := by rcases h with rfl | rfl | rfl | rfl <;> rfl
 
-/-- **A row keeps its place while its activity changes**: statuses that differ only between
-`!`, `⣷`, `⣤` and `⣀`, with one attention, sort rows the same. -/
 theorem sort_keeps_place {α : Type} (status status' : α → Status) (rows : List α)
     (h :
       ∀ x ∈ rows,
@@ -193,17 +169,12 @@ theorem sort_keeps_place {α : Type} (status status' : α → Status) (rows : Li
   funext st
   exact List.filter_congr fun x hx => by rw [hp x hx]
 
-/-- A status's place has its keys: a quiet session's are a working one's. -/
 theorem keys_place (st : Status) :
     needs (place st).attention = needs st.attention ∧
       lifecycle (place st).state = lifecycle st.state := by
   obtain ⟨a, s⟩ := st
   cases a <;> cases s <;> decide
 
-/-- **A view is ordered by two keys**: whether there is something for you, then where the
-session is in its life, running, saved, ended, then unknown, and rows with the same keys in the
-order they came in, so by any order the rows were listed in, as names as people read them
-(`before_total`). -/
 theorem sort_two_keys {α : Type} (status : α → Status) (earlier : α → α → Prop) (rows : List α)
     (listed : rows.Pairwise earlier) :
     (sort status rows).Pairwise fun a b =>
@@ -241,9 +212,6 @@ theorem sort_two_keys {α : Type} (status : α → Status) (earlier : α → α 
     · exact Or.inl (by omega)
     · exact Or.inr ⟨by omega, Or.inl (by omega)⟩
 
-/-- **What ended or can only be resumed comes after what is live**: wherever a view's rows are
-cut in two, a row above the cut whose session ended or can only be resumed leaves no live row of
-its attention, `!`, `⣷`, `⣤` or `⣀`, below it. -/
 theorem sort_live_above_done {α : Type} (status : α → Status) (rows first rest : List α)
     (split : sort status rows = first ++ rest) (x : α) (above : x ∈ first)
     (ended :
@@ -261,18 +229,14 @@ theorem sort_live_above_done {α : Type} (status : α → Status) (rows first re
   rw [same] at hxy
   omega
 
-/-- A view's header says how many rows it lists, -/
 theorem headerParts_count (labels : List String) (statuses : List Status) :
     toString statuses.length ∈ headerParts labels statuses := by simp [headerParts]
 
-/-- …and, when any has something for you, how many do of each kind, over all of them
-(`Status.summary_exact`). -/
 theorem headerParts_summary (labels : List String) (statuses : List Status)
     (h : (Status.summary (statuses.map (·.attention))).isEmpty = false) :
     Status.summary (statuses.map (·.attention)) ∈ headerParts labels statuses := by
   simp [headerParts, h]
 
-/-- A target's group at any depth is the start of its characters. -/
 theorem stemChars_prefix : ∀ (depth : Nat) (cs : List Char), stemChars depth cs <+: cs
   | _, [] => by simp [stemChars]
   | depth, c :: cs => by
@@ -285,12 +249,10 @@ theorem stemChars_prefix : ∀ (depth : Nat) (cs : List Char), stemChars depth c
         · exact (List.prefix_cons_inj c).mpr (stemChars_prefix (depth - 1) cs)
       · exact (List.prefix_cons_inj c).mpr (stemChars_prefix depth cs)
 
-/-- **A group's name starts each member's name**, so typing it keeps all of them. -/
 theorem stem_prefix (depth : Nat) (target : String) :
     (stem depth target).toList <+: target.toList := by
   simpa [stem] using stemChars_prefix depth target.toList
 
-/-- A target's group at depth one is one part of its name: no separator, and no host. -/
 theorem stemChars_one :
     ∀ (cs : List Char) (c : Char), c ∈ stemChars 1 cs → separator c = false ∧ c ≠ '@'
   | [], c, h => by simp [stemChars] at h
@@ -305,7 +267,6 @@ theorem stemChars_one :
         · exact ⟨by simpa using hsep, hat⟩
         · exact stemChars_one cs c h
 
-/-- The keys other than `k` are the keys not counted as `k`. -/
 theorem count_add_length_filter_ne (k : String) :
     ∀ ks : List String, ks.count k + (ks.filter (· != k)).length = ks.length
   | [] => rfl
@@ -320,7 +281,6 @@ theorem count_add_length_filter_ne (k : String) :
         ite_true, List.length_cons]
       omega
 
-/-- `groups_mem` for keys no longer than `bound`. -/
 theorem groups_mem_le :
     ∀ (bound : Nat) (keys : List String) (k : String) (n : Nat),
       keys.length ≤ bound → (k, n) ∈ groups keys → k ∈ keys
@@ -335,11 +295,9 @@ theorem groups_mem_le :
         Nat.le_trans (List.length_filter_le _ _) (by simpa using hb)
       exact List.mem_cons_of_mem _ (List.mem_filter.mp (groups_mem_le bound _ k n hle hmem)).1
 
-/-- A key a group names is one of the keys. -/
 theorem groups_mem (keys : List String) (k : String) (n : Nat) (h : (k, n) ∈ groups keys) :
     k ∈ keys := groups_mem_le keys.length keys k n (Nat.le_refl _) h
 
-/-- `groups_count` for keys no longer than `bound`. -/
 theorem groups_count_le :
     ∀ (bound : Nat) (keys : List String) (k : String) (n : Nat),
       keys.length ≤ bound → (k, n) ∈ groups keys → n = keys.count k
@@ -358,11 +316,9 @@ theorem groups_count_le :
       rw [groups_count_le bound _ k n hle hmem, List.count_cons_of_ne (Ne.symm hne)]
       exact List.count_filter (by simpa using hne)
 
-/-- **Group counts are exact**: each group counts every occurrence of its key. -/
 theorem groups_count (keys : List String) (k : String) (n : Nat) (h : (k, n) ∈ groups keys) :
     n = keys.count k := groups_count_le keys.length keys k n (Nat.le_refl _) h
 
-/-- `groups_sum` for keys no longer than `bound`. -/
 theorem groups_sum_le :
     ∀ (bound : Nat) (keys : List String),
       keys.length ≤ bound → ((groups keys).map (·.2)).sum = keys.length
@@ -377,21 +333,15 @@ theorem groups_sum_le :
     have := count_add_length_filter_ne k ks
     omega
 
-/-- **Group counts add up** to the keys they sum up. -/
 theorem groups_sum (keys : List String) : ((groups keys).map (·.2)).sum = keys.length :=
   groups_sum_le keys.length keys (Nat.le_refl _)
 
-/-- Grouping at a depth helps a summary exactly when it makes at most `maxGroups` groups, and
-fewer groups than targets. -/
 theorem useful_iff (depth : Nat) (targets : List String) :
     useful depth targets = true ↔
       (groups (targets.map (stem depth))).length ≤ maxGroups ∧
         (groups (targets.map (stem depth))).length < targets.length := by
   simp [useful]
 
-/-- What `chooseDepth` knows after looking at the depths `seen`: a best depth so far helps a
-summary, with no larger a largest group than any other such depth seen, and there is none so far
-only when no depth seen helps one. -/
 def Best (targets : List String) (seen : List Nat) (best : Option Nat) : Prop :=
   (∀ b,
       best = some b →
@@ -399,7 +349,6 @@ def Best (targets : List String) (seen : List Nat) (best : Option Nat) : Prop :=
           ∀ d ∈ seen, useful d targets = true → largest b targets ≤ largest d targets) ∧
     (best = none → ∀ d ∈ seen, useful d targets = false)
 
-/-- Looking at one more depth keeps what `chooseDepth` knows true of the depths seen. -/
 theorem better_best (targets : List String) (seen : List Nat) (best : Option Nat) (depth : Nat)
     (h : Best targets seen best) : Best targets (seen ++ [depth]) (better targets best depth) := by
   obtain ⟨hsome, hnone⟩ := h
@@ -452,7 +401,6 @@ theorem better_best (targets : List String) (seen : List Nat) (best : Option Nat
         subst hd
         exact hf
 
-/-- Looking at depths in turn keeps what `chooseDepth` knows true of every depth seen. -/
 theorem foldl_better_best (targets : List String) :
     ∀ (ds seen : List Nat) (best : Option Nat),
       Best targets seen best → Best targets (seen ++ ds) (ds.foldl (better targets) best)
@@ -463,14 +411,10 @@ theorem foldl_better_best (targets : List String) :
         (better_best targets seen best d h)
     simpa using this
 
-/-- What `chooseDepth` knows of all the depths a summary may cut names at. -/
 theorem chooseDepth_knows (targets : List String) : Best targets depths (chooseDepth targets) := by
   have hstart : Best targets [] none := ⟨fun b hb => (by cases hb), fun _ d hd => (by cases hd)⟩
   simpa [chooseDepth] using foldl_better_best targets depths [] none hstart
 
-/-- **The most even split**: the depth `chooseDepth` picks helps a summary, and no other depth
-that helps one has a smaller largest group. Looking at one more depth keeps this true
-(`better`). -/
 theorem chooseDepth_best (targets : List String) (depth : Nat)
     (h : chooseDepth targets = some depth) :
     useful depth targets = true ∧
@@ -478,16 +422,12 @@ theorem chooseDepth_best (targets : List String) (depth : Nat)
         useful other targets = true →
           largest depth targets ≤ largest other targets := (chooseDepth_knows targets).1 depth h
 
-/-- `chooseDepth` picks no depth only when no depth helps a summary. -/
 theorem chooseDepth_none (targets : List String) (h : chooseDepth targets = none) :
     ∀ depth ∈ depths, useful depth targets = false := (chooseDepth_knows targets).2 h
 
-/-- Looking at one more depth that does not help a summary keeps the best so far. -/
 theorem better_useless (targets : List String) (best : Option Nat) (depth : Nat)
     (h : useful depth targets = false) : better targets best depth = best := by simp [better, h]
 
-/-- **What a view leaves out adds up**: the groups it names count every row it leaves out, or
-it names none. -/
 theorem hidden_adds_up (targets : List String) :
     (hidden targets).2 = [] ∨ (((hidden targets).2).map (·.2)).sum = (hidden targets).1 := by
   unfold hidden
@@ -497,9 +437,6 @@ theorem hidden_adds_up (targets : List String) :
   | some depth =>
     right; simp [groups_sum]
 
-/-! ## Names as people read them -/
-
-/-- A name's runs, back from what they compare by. -/
 def decode : List Nat → List Char
   | [] => []
   | n :: rest =>
@@ -512,7 +449,6 @@ decreasing_by
   all_goals simp only [List.length_drop, List.length_cons]
   all_goals omega
 
-/-- A run as `runs` cuts it: one character that is not a digit, or digits. -/
 def Run (r : List Char) : Prop :=
   (∃ c, r = [c] ∧ c.isDigit = false) ∨ (r ≠ [] ∧ ∀ c ∈ r, c.isDigit = true)
 
@@ -592,8 +528,6 @@ theorem key_inj {a b : String} (h : key a = key b) : a = b := by
   rw [h] at ha
   exact String.toList_inj.mp (ha.symm.trans hb)
 
-/-- **Natural order is a total order**: no name comes before itself, it is transitive, and of two
-different names one comes before the other. -/
 theorem before_total (a b c : String) :
     before a a = false ∧
       (before a b = true → before b c = true → before a c = true) ∧
@@ -714,8 +648,6 @@ theorem value_toDigits (n : Nat) : value (Nat.toDigits 10 n) = n := by
       rw [ih (n / 10) (by omega), digit (n % 10) (Nat.mod_lt _ (by decide))]
       omega
 
-/-- **Names that differ only in one number are ordered by it**: `p{n}q` comes before `p{m}q`
-when `n < m`, whatever `p` and `q` say around the number. -/
 theorem before_number (p q : String) (n m : Nat) (h : n < m)
     (hp : ∀ c, p.toList.getLast? = some c → c.isDigit = false)
     (hq : ∀ c, q.toList.head? = some c → c.isDigit = false) :

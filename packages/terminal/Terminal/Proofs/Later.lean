@@ -16,31 +16,6 @@ import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Hidden
 public import Terminal.CoreSpec.Classes
 
-/-! # A repaint restores its terminal, read through its accessors
-
-`Terminal.Proofs.Render.Shows` gives what a live receiver of a repaint holds; this module reads it
-as `Terminal.Vt.Restores` states it and carries it through what clients are shown of later output.
-
-What XTSAVE saved: the repaint saves and restores no mode of its receiver's (`synced_slots`), each
-of its stages keeping the receiver's slots from a boundary (`Spared`), and neither does what
-clients are shown of any output but a RIS, which empties them (`slots_visible`), whatever the
-terminal it is shown of: a token shown as written or rewritten, the characters clients are shown
-for a REP, and a restatement, made of modes' sets and resets (`spared_restated`).
-
-Later output: a program's terminal fed any output, and a client bare alike fed what clients are
-shown of it (`Stream.visible`), stay bare alike (`lockstep`), token by token as the scanner cuts
-them: a token shown as written or rewritten (`written_bare`, `rewritten_bare`), REP, shown, for
-each row it takes, as `Stream.repShown` writes the row's prints of the character it repeats
-(`rep_bare`), a client that holds any character for REP too (`rep_carries`), a token restated
-(`restates_bare`), and one withheld, owned or XTSAVE, shown as nothing (`saves_bare`,
-`hidden_bare`). A restatement reads as its token does (`restated_calm`): XTRESTORE as the modes it
-restores, from the slots the client holds (`restores_calm`), and an encodings' reset as the modes
-it resets (`resets_calm`).
-
-`synced_restores` assembles `Terminal.Vt.Restores` for the repaint of a terminal that re-arms
-(`Terminal.Vt.Rearms`) as one synchronized update, and `restores` for the repaint streamed at any
-positive budget. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
@@ -54,8 +29,6 @@ local macro "u8" : tactic =>
               decide_eq_false_iff_not, Bool.not_eq_true, not_and, not_or] at *) <;>
         omega))
 
-/-- A dispatch of any final byte but XTSAVE's keeps what XTSAVE saved, whatever the collector:
-the dispatch reads no intermediate byte. -/
 theorem slots_csiDispatch_ne (s : CsiState) {final : UInt8} (hf : final ≠ 0x73) :
     KeepsSlots (·.csiDispatch s final) := fun v =>
   (congrArg (fun x : Vt => x.slots)
@@ -63,34 +36,24 @@ theorem slots_csiDispatch_ne (s : CsiState) {final : UInt8} (hf : final ≠ 0x73
           unfold Vt.csiDispatch; rfl)).trans
     (slots_csiDispatch { s with inter := 0 } final (fun _ _ e => absurd e hf) rfl v)
 
-/-! ## The repaint keeps what XTSAVE saved in its receiver -/
-
-/-- From ground, `bs` returns to ground with nothing half-decoded and keeps what XTSAVE saved. -/
 abbrev Spared (bs : Bytes) : Prop := Fixes (fun v : Vt => v.slots) bs
 
-/-- What XTSAVE saved is blind to the parser state. -/
 theorem psBlind_slots : PsBlind (fun v : Vt => v.slots) := fun _ _ _ => rfl
 
-/-- Output that keeps what XTSAVE saved is closed under the repaint's combinators. -/
 theorem Spared.streamPred : StreamPred Spared := Fixes.streamPred _
 
-/-- A dispatch of a final byte but XTSAVE's keeps what XTSAVE saved (`slots_csiDispatch_ne`). -/
 theorem slots_ne (w : Vt) (t : CsiState) {f : UInt8} (hf : f ≠ 0x73) :
     (w.csiDispatch t f).slots = w.slots := slots_csiDispatch_ne t hf w
 
-/-- A control sequence of one parameter and a final byte but XTSAVE's keeps what XTSAVE saved, -/
 theorem spared_csiNum (n : Nat) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) (hf : f ≠ 0x73) :
     Spared (csiNum n f) := fixes_csiNum psBlind_slots n f h1 h2 fun w t => slots_ne w t hf
 
-/-- …so does one of two parameters, -/
 theorem spared_csiNum2 (a b : Nat) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) (hf : f ≠ 0x73) :
     Spared (csiNum2 a b f) := fixes_csiNum2 psBlind_slots a b f h1 h2 fun w t => slots_ne w t hf
 
-/-- …and one of a private parameter. -/
 theorem spared_csiPriv (n : Nat) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) (hf : f ≠ 0x73) :
     Spared (csiPriv n f) := fixes_csiPriv psBlind_slots n f h1 h2 fun w t => slots_ne w t hf
 
-/-- A DEC private mode's set or reset keeps what XTSAVE saved. -/
 theorem spared_modeSet (n : Nat) (on : Bool) : Spared (modeSet n on) :=
   Spared.streamPred.modeSet
     (fun _ hf =>
@@ -98,12 +61,10 @@ theorem spared_modeSet (n : Nat) (on : Bool) : Spared (modeSet n on) :=
         (by rcases hf with rfl | rfl <;> decide) (by rcases hf with rfl | rfl <;> decide))
     on
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`, keeps what XTSAVE saved. -/
 theorem spared_pop : Spared Keys.pop.bytes :=
   Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide) [99]
     (by decide) (by decide)
 
-/-- The insert mode's set or reset keeps what XTSAVE saved. -/
 theorem spared_irm (on : Bool) : Spared (csiNum 4 (if on then 0x68 else 0x6C)) :=
   Spared.streamPred.irm
     (fun _ hf =>
@@ -111,7 +72,6 @@ theorem spared_irm (on : Bool) : Spared (csiNum 4 (if on then 0x68 else 0x6C)) :
         (by rcases hf with rfl | rfl <;> decide) (by rcases hf with rfl | rfl <;> decide))
     on
 
-/-- An escape sequence the repaint writes keeps what XTSAVE saved. -/
 theorem spared_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E ∨ b = 0x5C ∨ b = 0x48) :
     Spared (escSeq b) := by
   intro v hg hu
@@ -124,25 +84,20 @@ theorem spared_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E ∨ b
     dsimp only <;>
     exact ⟨rfl, by simpa using hu, rfl⟩
 
-/-- A charset designation keeps what XTSAVE saved. -/
 theorem spared_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x)
     (hhi : x ≤ 0x7E) : Spared (escCharset i x) := fun v hg hu => by
   rw [charset_feed_eq i x hi hlo hhi hg hu]
   split <;> exact ⟨hg, hu, rfl⟩
 
-/-- A shift keeps what XTSAVE saved. -/
 theorem spared_shift (on : Bool) : Spared [if on then 0x0E else 0x0F] := fun v hg hu => by
   rw [shift_feed_eq on hg hu]
   exact ⟨hg, hu, rfl⟩
 
-/-- A pen replay keeps what XTSAVE saved. -/
 theorem spared_penSgr (p : Pen) : Spared (penSgr p) :=
   fixes_penSgr psBlind_slots p fun w t => slots_ne w t (by decide)
 
-/-- Printing a character keeps what XTSAVE saved. -/
 theorem slots_print (w : Vt) (c : Char) : (w.print c).slots = w.slots := (bare_print c).keeps w
 
-/-- A character the repaint writes as text keeps what XTSAVE saved, -/
 theorem spared_utf8_safe (ch : Char) : Spared (utf8 (safeChar ch)) := by
   intro w hg hu
   obtain ⟨hg', hu'⟩ := utf8_feed_ground_need (safeChar ch) (safeChar_printable ch) hg hu
@@ -151,7 +106,6 @@ theorem spared_utf8_safe (ch : Char) : Spared (utf8 (safeChar ch)) := by
       proj_glyph_run slots_print (fun _ _ _ => rfl) (fun _ _ => rfl) _ _ hg fun b hb =>
         (utf8_no_ctl _ (safeChar_ge ch).1 (safeChar_ge ch).2 b hb).1⟩
 
-/-- …so do the marks it writes after it, -/
 theorem spared_utf8s (cs : List Char) : Spared (utf8s cs) := by
   intro w hg hu
   obtain ⟨hg', hu'⟩ := utf8s_feed_ground_need cs hg hu
@@ -160,11 +114,9 @@ theorem spared_utf8s (cs : List Char) : Spared (utf8s cs) := by
       proj_glyph_run slots_print (fun _ _ _ => rfl) (fun _ _ => rfl) _ _ hg fun b hb =>
         (utf8s_no_ctl cs b hb).1⟩
 
-/-- …and so does a cell's text. -/
 theorem spared_cellText (c : Cell) : Spared (cellText c) :=
   Spared.streamPred.append (spared_utf8_safe (baseGlyph c.base)) (spared_utf8s c.marks)
 
-/-- A line break keeps what XTSAVE saved, -/
 theorem spared_crlf : Spared [0x0D, 0x0A] := by
   intro w hg hu
   rw [crlf_feed hg hu]
@@ -174,28 +126,24 @@ theorem spared_crlf : Spared [0x0D, 0x0A] := by
       rw [un_lineFeed]; exact hu, ?_⟩
   exact (bare_lineFeed.keeps _).trans (bare_carriageReturn.keeps _)
 
-/-- …and so do line breaks. -/
 theorem spared_crlfs : ∀ n : Nat, Spared (List.replicate n crlfB).flatten
   | 0 => Spared.streamPred.nil
   | n + 1 => by
     rw [List.replicate_succ, List.flatten_cons]
     exact Spared.streamPred.append spared_crlf (spared_crlfs n)
 
-/-- The cursor's return home keeps what XTSAVE saved. -/
 theorem spared_home : Spared (csiB ++ [0x48]) := by
   have h :=
     fixes_csi_seq psBlind_slots [] 0x48 ParamBytes.nil (by decide) (by decide) fun w t =>
       slots_ne w t (by decide)
   rwa [List.append_nil] at h
 
-/-- The clean slate, `CUP 9999;9999`, `ED 1` and `CUP`, keeps what XTSAVE saved. -/
 theorem spared_cleanAnsi : Spared cleanAnsi := by
   unfold cleanAnsi csiPlain
   exact
     Spared.streamPred.append3 (spared_csiNum2 9999 9999 (by decide) (by decide) (by decide))
       (spared_csiNum 1 (by decide) (by decide) (by decide)) spared_home
 
-/-- A grid's paint keeps what XTSAVE saved. -/
 theorem spared_gridAnsi (g : Array Row) : Spared (gridAnsi g) :=
   Spared.streamPred.gridAnsi (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_home
     spared_crlf
@@ -204,7 +152,6 @@ theorem spared_gridAnsi (g : Array Row) : Spared (gridAnsi g) :=
         (fun n => spared_csiNum n (by decide) (by decide) (by decide)) row p)
     g
 
-/-- The paint of a history push keeps what XTSAVE saved. -/
 theorem spared_historyPaint (ls : List (Row × End)) :
     Spared (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   Spared.streamPred.historyPaint (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_home
@@ -214,12 +161,10 @@ theorem spared_historyPaint (ls : List (Row × End)) :
         (fun n => spared_csiNum n (by decide) (by decide) (by decide)) row p)
     ls
 
-/-- The title's replay keeps what XTSAVE saved. -/
 theorem spared_titleAnsi (v : Vt) : Spared (titleAnsi v) := by
   unfold titleAnsi
   exact fixes_osc psBlind_slots _ fun w acc => (bare_oscFinish acc).keeps w
 
-/-- The charsets' replay keeps what XTSAVE saved. -/
 theorem spared_charsetAnsi (v : Vt) : Spared (charsetAnsi v) :=
   Spared.streamPred.charsetAnsi
     (fun _ _ hi hx =>
@@ -227,29 +172,24 @@ theorem spared_charsetAnsi (v : Vt) : Spared (charsetAnsi v) :=
         (by rcases hx with h | h <;> subst h <;> decide))
     (spared_shift true) v
 
-/-- A cursor position keeps what XTSAVE saved. -/
 theorem spared_cup (a b : Nat) : Spared (csiNum2 a b 0x48) :=
   spared_csiNum2 a b (by decide) (by decide) (by decide)
 
-/-- The modes' replay keeps what XTSAVE saved: it sets modes and saves none. -/
 theorem spared_modesAnsi (v : Vt) : Spared (modesAnsi v) :=
   Spared.streamPred.modesAnsi v (fun n on _ => spared_modeSet n on) (fun _ => spared_modeSet _ _)
     (spared_modeSet 6 _) (spared_escSeq 0x3D (by decide)) (spared_escSeq 0x3E (by decide))
     spared_irm (fixes_shapeAnsi (fun _ _ _ => rfl) _)
 
-/-- A deferred wrap's stage keeps what XTSAVE saved. -/
 theorem spared_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
     Spared (pendingAnsi cols grid cur row pen) :=
   Spared.streamPred.pendingAnsi spared_cup spared_penSgr spared_cellText (spared_modeSet 7) cols
     grid cur row pen
 
-/-- A parked cursor's stage keeps what XTSAVE saved. -/
 theorem spared_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) :
     Spared (parkAnsi cols grid s) :=
   Spared.streamPred.parkAnsi (spared_modeSet 6 true) spared_penSgr spared_cup spared_pendingAnsi
     cols grid s
 
-/-- Charsets around a stage that keeps what XTSAVE saved keep it too. -/
 theorem spared_charsetsAround (s : Saved) {save : Bytes} (hsave : Spared save) :
     Spared (charsetsAround s save) :=
   Spared.streamPred.charsetsAround
@@ -258,11 +198,9 @@ theorem spared_charsetsAround (s : Saved) {save : Bytes} (hsave : Spared save) :
         (by rcases hx with h | h <;> subst h <;> decide))
     (spared_shift true) (spared_shift false) s hsave
 
-/-- Origin mode's reset around a saved cursor keeps what XTSAVE saved. -/
 theorem spared_originOffAnsi (s : Saved) : Spared (originOffAnsi s) :=
   Spared.streamPred.originOffAnsi (spared_modeSet 6 false) s
 
-/-- A slot's park and save keeps what XTSAVE saved when the save does. -/
 theorem spared_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
     (hsave : Spared save) : Spared (slotAnsi cols grid s save) :=
   Spared.streamPred.slotAnsi spared_parkAnsi spared_originOffAnsi spared_cup
@@ -272,12 +210,10 @@ theorem spared_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Byte
         spared_penSgr spared_cellText row pen)
     cols grid s (spared_charsetsAround s hsave)
 
-/-- The DECSC slot's replay keeps what XTSAVE saved. -/
 theorem spared_savedAnsi (v : Vt) : Spared (savedAnsi v) :=
   Spared.streamPred.savedAnsi
     (fun cols grid s => spared_slotAnsi cols grid s (spared_escSeq 0x37 (by decide))) v
 
-/-- The kept alternate screen's stage keeps what XTSAVE saved. -/
 theorem spared_keptAnsi (v : Vt) : Spared (keptAnsi v) :=
   Spared.streamPred.keptAnsi
     (fun _ hf =>
@@ -286,7 +222,6 @@ theorem spared_keptAnsi (v : Vt) : Spared (keptAnsi v) :=
     (spared_csiNum 0 (by decide) (by decide) (by decide)) spared_cleanAnsi spared_gridAnsi
     (fun cols grid s => spared_slotAnsi cols grid s (spared_escSeq 0x37 (by decide))) v
 
-/-- The screens' paint keeps what XTSAVE saved. -/
 theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
   unfold screensAnsi scrollbackAnsi
   refine Spared.streamPred.append ?_ ?_
@@ -308,18 +243,15 @@ theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
             (spared_originOffAnsi _))
           (spared_gridAnsi _)
 
-/-- DECRC keeps what XTSAVE saved. -/
 theorem spared_decrc : Spared (escSeq 0x38) := fun v hg hu => by
   rw [decrc_feed_eq v hg hu]
   exact ⟨hg, hu, rfl⟩
 
-/-- The deferred wrap's re-arm on the cursor's row keeps what XTSAVE saved. -/
 theorem spared_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     Spared (pendingColAnsi cols grid cur pen) :=
   Spared.streamPred.pendingColAnsi (fun n => spared_csiNum n (by decide) (by decide) (by decide))
     spared_penSgr spared_cellText (spared_modeSet 7) cols grid cur pen
 
-/-- A cursor outside the scroll region, brought back from its slot, keeps what XTSAVE saved. -/
 theorem spared_outsideAnsi (v : Vt) : Spared (outsideAnsi v) :=
   Spared.streamPred.outsideAnsi spared_decrc
     (fun _ hf =>
@@ -336,7 +268,6 @@ theorem spared_outsideAnsi (v : Vt) : Spared (outsideAnsi v) :=
         (by rcases hx with h | h <;> subst h <;> decide))
     (spared_shift true) (spared_shift false) spared_penSgr spared_pendingColAnsi v
 
-/-- The cursor's deferred wrap keeps what XTSAVE saved. -/
 theorem spared_cursorPendingAnsi (v : Vt) : Spared (cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
   split
@@ -353,7 +284,6 @@ theorem spared_cursorPendingAnsi (v : Vt) : Spared (cursorPendingAnsi v) := by
     exact Spared.streamPred.append (spared_modeSet 7 true) (spared_irm false)
   · exact spared_outsideAnsi v
 
-/-- The repaint is its lead, which grounds any receiver, then what follows it. -/
 theorem restore_lead (v : Vt) :
     restore v =
       lead.flatMap Write.bytes ++
@@ -375,7 +305,6 @@ theorem restore_lead (v : Vt) :
           cursorPendingAnsi v) := by
   simp only [restore, restoreBody, prologueAnsi, List.append_assoc]
 
-/-- The bytes of the writes between a repaint's lead and its history lines. -/
 theorem historyHead_bytes (rows : Nat) :
     (historyHead rows).flatMap Write.bytes =
       csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 rows 0x72 ++
@@ -389,8 +318,6 @@ theorem historyHead_bytes (rows : Nat) :
   simp [historyHead, Write.bytes, Ref.params, Conform.dec_eq_digits, csiNum, csiNum2, csiPriv,
     modeSet, escCharset, escB, cleanAnsi, csiPlain, csiB]
 
-/-- A repaint of a terminal whose history it replays starts with its lead, the writes of its
-history head and its history lines. -/
 theorem synced_history (v : Vt) (retained : (sbRows v).isEmpty = false) :
     syncBegin ++ lead.flatMap Write.bytes ++ (historyHead v.rowCount).flatMap Write.bytes ++
         historyLines rowPaint (sbLines v) {} <+:
@@ -403,7 +330,6 @@ theorem synced_history (v : Vt) (retained : (sbRows v).isEmpty = false) :
   simp only [List.prefix_append_right_inj]
   exact List.prefix_append _ _
 
-/-- Everything the repaint writes after its lead keeps what XTSAVE saved. -/
 theorem spared_after_lead (v : Vt) :
     Spared
       (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true ++ csiNum2 1 v.rows 0x72 ++
@@ -452,7 +378,6 @@ theorem spared_after_lead (v : Vt) :
     Spared.streamPred.append (spared_csiNum 4 (by decide) (by decide) (by decide))
       (spared_modeSet 6 false)
 
-/-- **The repaint keeps what XTSAVE saved in any receiver**: it saves no mode itself. -/
 theorem restore_slots_any (v w : Vt) : (w.feed (restore v)).slots = w.slots := by
   rw [restore_lead, feed_append]
   obtain ⟨hg, hu⟩ := lead_grounds w
@@ -460,25 +385,18 @@ theorem restore_slots_any (v w : Vt) : (w.feed (restore v)).slots = w.slots := b
     (spared_after_lead v _ hg hu).2.2.trans
       (slots_feed (lead.flatMap Write.bytes) w (sparesFeed_of_fold (by decide +kernel)))
 
-/-- Setting the modes keeps what XTSAVE saved. -/
 theorem slots_modes (u : Vt) (m : Modes) : ({ u with modes := m } : Vt).slots = u.slots := rfl
 
-/-- …and so does the repaint as one synchronized update. -/
 theorem synced_slots (v w : Vt) : (w.feed (synced v)).slots = w.slots := by
   rw [feed_synced, slots_modes, restore_slots_any]
   exact slots_feed syncBegin w (sparesFeed_of_fold (by decide))
 
-/-- Two terminals bare alike stay so under what reads nothing `bare` blanks. -/
 theorem Bare.congr {f : Vt → Vt} (hf : Bare f) {x y : Vt} (h : bare x = bare y) :
     bare (f x) = bare (f y) := by rw [(hf x).1, (hf y).1, h]
 
-/-- …and so they do under what reads nothing `bare` blanks, whatever it makes of what XTSAVE
-saved. -/
 theorem BareAlike.congr {f : Vt → Vt} (hf : BareAlike f) {x y : Vt} (h : bare x = bare y) :
     bare (f x) = bare (f y) := by rw [hf x, hf y, h]
 
-/-- A control sequence the terminal acts on with no intermediate byte that is REP, with no private
-marker, or XTRESTORE or XTSAVE, with `?`, is neither shown as written nor rewritten. -/
 theorem csiVerdict_untame {body : Bytes} {f : UInt8} (hi : (Stream.Csi.read body).inters = [])
     (hf :
       (f = 0x62 ∧ (Stream.Csi.read body).marker = none) ∨
@@ -493,7 +411,6 @@ theorem csiVerdict_untame {body : Bytes} {f : UInt8} (hi : (Stream.Csi.read body
   · simp [hm, hi, Stream.plainVerdict, Stream.Verdict.written]
   · rcases hf with rfl | rfl <;> simp [hm, hi, Stream.decVerdict, Stream.Verdict.written]
 
-/-- A control sequence shown as written or rewritten is tame as the terminal collects it. -/
 theorem tame_of_verdict {body : Bytes} {f : UInt8}
     (h : (Stream.csiVerdict body f).written = true ∨ ∃ b, Stream.csiVerdict body f = .rewrites b) :
     Tame (Mediation.toVt (body.foldl Stream.Csi.Collect.step {})) f := by
@@ -527,8 +444,6 @@ theorem tame_of_verdict {body : Bytes} {f : UInt8}
     | some m =>
       intro e; simp only [Option.getD_some] at e; rw [e]
 
-/-- `ESC [`, bytes from space to `?` and a final byte the collector they leave dispatches tamely
-is tame output from any terminal. -/
 theorem tameFeed_csi (v : Vt) {body : Bytes} (hbody : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) {f : UInt8}
     (hf : f < 0xA0) (h : Tame (Mediation.toVt (body.foldl Stream.Csi.Collect.step {})) f) :
     TameFeed v ([0x1B, 0x5B] ++ body ++ [f]) := by
@@ -550,7 +465,6 @@ theorem tameFeed_csi (v : Vt) {body : Bytes} (hbody : ∀ b ∈ body, 0x20 ≤ b
     · rw [resume_of (fun p e => by cases e)] at he
       cases he
 
-/-- A long control sequence rewritten is tame as the terminal collects it. -/
 theorem tame_of_long {body : Bytes} {f : UInt8}
     (h : ∃ b, Stream.longVerdict (Stream.Csi.read body) f = .rewrites b) :
     Tame (Mediation.toVt (body.foldl Stream.Csi.Collect.step {})) f := by
@@ -590,24 +504,18 @@ theorem tame_of_long {body : Bytes} {f : UInt8}
     | some m =>
       intro e; simp only [Option.getD_some] at e; rw [e]
 
-/-- Two terminals bare alike are between sequences and characters alike. -/
 theorem boundary_of_bare {x y : Vt} (h : bare x = bare y) (hb : x.atBoundary = true) :
     y.atBoundary = true := (congrArg Vt.atBoundary h).symm.trans hb
 
-/-- Two terminals bare alike are as wide, -/
 theorem bare_cols {x y : Vt} (h : bare x = bare y) : x.cols = y.cols :=
   (congrArg VtRec.cols h : (bare x).cols = (bare y).cols)
 
-/-- …as tall, -/
 theorem bare_rows {x y : Vt} (h : bare x = bare y) : x.rows = y.rows :=
   (congrArg VtRec.rows h : (bare x).rows = (bare y).rows)
 
-/-- …and hold the same partial character. -/
 theorem bare_u8acc {x y : Vt} (h : bare x = bare y) : x.u8acc = y.u8acc :=
   (congrArg VtRec.u8acc h : (bare x).u8acc = (bare y).u8acc)
 
-/-- Two terminals bare alike, the first between sequences and characters, stay so under a printable
-ASCII character, -/
 theorem written_text {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (c : Char)
     (ok : (Stream.Token.text c).Ok) :
     bare (x.feed (Stream.Token.text c).bytes) = bare (y.feed (Stream.Token.text c).bytes) := by
@@ -623,7 +531,6 @@ theorem written_text {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y)
   rw [Stream.Token.bytes, Conform.print_feed _ q1 q2 hg hu, Conform.print_feed _ q1 q2 hg' hu']
   exact Bare.congr (bare_acceptChar _) h
 
-/-- …under a C0 control the mediator shows as written, -/
 theorem written_control {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (b : UInt8)
     (ok : (Stream.Token.control b).Ok) (hw : (Stream.Token.control b).unowned.written = true) :
     bare (x.feed (Stream.Token.control b).bytes) =
@@ -635,7 +542,6 @@ theorem written_control {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare
     exact Bare.congr ((bare_ctl b).set_last none) h
   · cases hw
 
-/-- …under a control sequence shown as written or rewritten, -/
 theorem written_csi {x y : Vt} (h : bare x = bare y) (m : Option UInt8) (ps : List Nat) (f : UInt8)
     (ok : (Stream.Token.csi m ps f).Ok)
     (hw :
@@ -654,7 +560,6 @@ theorem written_csi {x y : Vt} (h : bare x = bare y) (m : Option UInt8) (ps : Li
       (tameFeed_csi x (fun b hb => ⟨UInt8.le_trans (by decide) (hbody b hb).1, (hbody b hb).2⟩)
         (by u8) (tame_of_verdict hw))
 
-/-- …under an OSC string, -/
 theorem written_osc {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (pl : Bytes)
     (st : Bool) (ok : (Stream.Token.osc pl st).Ok) :
     bare (x.feed (Stream.Token.osc pl st).bytes) =
@@ -664,7 +569,6 @@ theorem written_osc {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) 
   rw [Conform.osc_token_feed hg hu pl st ok, Conform.osc_token_feed hg' hu' pl st ok]
   exact Bare.congr (((bare_setPstate _).comp (bare_oscFinish _)).set_last none) h
 
-/-- …under a DCS, SOS, PM or APC string, -/
 theorem written_str {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (i : UInt8)
     (d : Bytes) (ok : (Stream.Token.str i d).Ok) :
     bare (x.feed (Stream.Token.str i d).bytes) = bare (y.feed (Stream.Token.str i d).bytes) := by
@@ -688,7 +592,6 @@ theorem written_str {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) 
     Conform.str_feed [0x1B, i] d hg' hu' hd e2]
   exact Bare.congr (fun _ => ⟨rfl, rfl⟩) h
 
-/-- …under an escape sequence, -/
 theorem written_esc {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (f : UInt8) :
     bare (x.feed (Stream.Token.esc f).bytes) = bare (y.feed (Stream.Token.esc f).bytes) := by
   obtain ⟨hg, hu⟩ := Conform.boundary hb
@@ -697,7 +600,6 @@ theorem written_esc {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) 
     bare_settle false]
   exact BareAlike.congr (Bare.then (bare_setPstate _) (bareAlike_stepEsc f)) h
 
-/-- …under a control sequence the scanner kept as bytes, -/
 theorem written_seq {x y : Vt} (h : bare x = bare y) (ps is : Bytes) (f : UInt8)
     (ok : (Stream.Token.seq ps is f).Ok)
     (hw :
@@ -719,7 +621,6 @@ theorem written_seq {x y : Vt} (h : bare x = bare y) (ps is : Bytes) (f : UInt8)
   rw [Mediation.seq_bytes]
   exact bare_feed _ h (tameFeed_csi x hbody (by u8) ht)
 
-/-- …under a G0 designation, -/
 theorem written_g0 {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) {fb : UInt8}
     (hf1 : 0x30 ≤ fb) (hf2 : fb ≤ 0x7E) :
     bare (x.feed [0x1B, 0x28, fb]) = bare (y.feed [0x1B, 0x28, fb]) := by
@@ -730,7 +631,6 @@ theorem written_g0 {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) {
         g0Line := fb == 0x30, last := none })
       (fun _ => ⟨rfl, rfl⟩) h
 
-/-- …under a G1 designation, -/
 theorem written_g1 {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) {fb : UInt8}
     (hf1 : 0x30 ≤ fb) (hf2 : fb ≤ 0x7E) :
     bare (x.feed [0x1B, 0x29, fb]) = bare (y.feed [0x1B, 0x29, fb]) := by
@@ -741,7 +641,6 @@ theorem written_g1 {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) {
         g1Line := fb == 0x30, last := none })
       (fun _ => ⟨rfl, rfl⟩) h
 
-/-- …and under a character from U+00A0. -/
 theorem written_char {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (c : Char)
     (ok : (Stream.Token.char c).Ok) (hc : ¬c.toNat < 0xA0) :
     bare (x.feed (Stream.Token.char c).bytes) = bare (y.feed (Stream.Token.char c).bytes) := by
@@ -760,7 +659,6 @@ theorem written_char {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y)
         (bare_print c))
       h
 
-/-- A verdict lowered from a C1 control is never shown as written. -/
 theorem lowered_unwritten (b : Bytes) (v : Stream.Verdict) : (v.lowered b).written = false := by
   unfold Stream.Verdict.lowered
   split
@@ -768,8 +666,6 @@ theorem lowered_unwritten (b : Bytes) (v : Stream.Verdict) : (v.lowered b).writt
   · rename_i h
     exact Bool.eq_false_iff.mpr h
 
-/-- Two terminals bare alike, the first between sequences and characters, stay so under an escape
-sequence with an intermediate byte shown as written. -/
 theorem written_escSeq {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (is : Bytes)
     (f : UInt8) (ok : (Stream.Token.escSeq is f).Ok)
     (hw : (Stream.escSeqVerdict is f).written = true) :
@@ -785,15 +681,12 @@ theorem written_escSeq {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare 
   · exact written_g1 hb h hf1 hf2
   · exact written_g1 hb h hf1 hf2
 
-/-- A character the mediator shows as written is from U+00A0. -/
 theorem char_hi {c : Char} (hw : (Stream.charVerdict c).written = true) : ¬c.toNat < 0xA0 := by
   intro hc
   unfold Stream.charVerdict at hw
   rw [ite_eq_left hc] at hw
   cases hw
 
-/-- **Two terminals bare alike, between sequences and characters, stay so under a token the
-mediator shows as written.** -/
 theorem written_bare {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) :
     ∀ (t : Stream.Token),
       t.Ok → t.unowned.written = true → bare (x.feed t.bytes) = bare (y.feed t.bytes)
@@ -822,7 +715,6 @@ theorem written_bare {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y)
   | .char c, ok, hw => written_char hb h c ok (char_hi hw)
   | .stray _, _, hw => by cases hw
 
-/-- Clearing a quiet decoder changes nothing. -/
 theorem with_u8 {v : Vt} (hu : v.u8need = 0) (ha : v.u8acc = 0) :
     ({ v with
           u8need := 0, u8acc := 0 } :
@@ -833,8 +725,6 @@ theorem with_u8 {v : Vt} (hu : v.u8need = 0) (ha : v.u8acc = 0) :
   cases ha
   rfl
 
-/-- SUB, which a terminal prints as U+2426, leaves the terminal bare as a client bare alike is left
-by CAN then U+2426, -/
 theorem rewritten_sub {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0)
     (h : bare x = bare y) :
     bare (x.feed (Stream.Token.control 0x1A).bytes) =
@@ -852,7 +742,6 @@ theorem rewritten_sub {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0)
     Bare.congr (f := fun v : Vt => v.print '␦') (bare_print '␦') (x := x) (y :=
       { y with last := none }) h
 
-/-- …and a stray byte, which a terminal prints as U+FFFD, as one left by U+FFFD. -/
 theorem rewritten_stray {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0)
     (h : bare x = bare y) (c : UInt8) (ok : (Stream.Token.stray c).Ok) :
     bare (x.feed (Stream.Token.stray c).bytes) = bare (y.feed [0xEF, 0xBF, 0xBD]) := by
@@ -864,13 +753,10 @@ theorem rewritten_stray {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0
     show (Stream.Token.stray c).bytes = [c] from rfl, Mediation.stray_feed hg hu c ok]
   exact Bare.congr (bare_print '�') h
 
-/-- A control sequence token's bytes. -/
 theorem csi_bytes (m : Option UInt8) (ps : List Nat) (f : UInt8) :
     (Stream.Token.csi m ps f).bytes = [0x1B, 0x5B] ++ (m.toList ++ Ref.params ps) ++ [f] := by
   simp [Stream.Token.bytes]
 
-/-- **Two terminals bare alike, between sequences and characters, stay so under a token the
-mediator rewrites**, the one fed the token and the other what it is rewritten to. -/
 theorem rewritten_bare {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0)
     (h : bare x = bare y) :
     ∀ (t : Stream.Token),
@@ -972,13 +858,11 @@ theorem rewritten_bare {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0)
     subst hr
     exact rewritten_stray hb hxa h c ok
 
-/-- XTSAVE's saves change nothing `bare` keeps, -/
 theorem bare_saveModes :
     ∀ (ps : List (Nat × Bool)) (v : Vt), bare (ps.foldl (fun w p => w.saveMode p.1) v) = bare v
   | [], _ => rfl
   | p :: ps, v => (bare_saveModes ps (v.saveMode p.1)).trans rfl
 
-/-- …and neither does XTSAVE's dispatch. -/
 theorem bare_dispatch_save (s : CsiState) (hp : s.priv = 0x3F) (v : Vt) :
     bare (v.csiDispatch s 0x73) = bare v := by
   unfold Vt.csiDispatch
@@ -988,7 +872,6 @@ theorem bare_dispatch_save (s : CsiState) (hp : s.priv = 0x3F) (v : Vt) :
     rw [hp]
     exact bare_saveModes _ v
 
-/-- **XTSAVE, from a boundary, changes nothing but what XTSAVE saved.** -/
 theorem saves_bare {x : Vt} (hb : x.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     {ss : List Ref.Seq} (h : t.unowned = .saves ss) : bare (x.feed t.bytes) = bare x := by
   obtain ⟨hok, e⟩ := Reads.saves_flat hb t ok h
@@ -1006,8 +889,6 @@ theorem saves_bare {x : Vt} (hb : x.atBoundary = true) (t : Stream.Token) (ok : 
   have e2 := congrArg (fun z : Vt => { z with pstate := PState.ground }) (bare_dispatch_save _ hp x)
   exact e2.trans (congrArg bare (with_ps hg))
 
-/-- **A token withheld or owned, or VS16 the terminal drops, from a boundary, changes nothing a
-repaint restores.** -/
 theorem hidden_bare {x : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true) (t : Stream.Token)
     (ok : t.Ok)
     (hidden :
@@ -1023,7 +904,6 @@ theorem hidden_bare {x : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true)
   have e2 := congrArg bare e
   exact e2
 
-/-- A token repeats at least once. -/
 theorem repCount_pos : ∀ t : Stream.Token, 1 ≤ t.repCount
   | .csi _ ps _ => by
     show 1 ≤ Ref.count _
@@ -1037,7 +917,6 @@ theorem repCount_pos : ∀ t : Stream.Token, 1 ≤ t.repCount
   | .text _ | .control _ | .osc _ _ | .str _ _ | .esc _ | .escSeq _ _ | .char _ | .stray _ =>
     Nat.le_refl 1
 
-/-- A printable character a print draws is a regional indicator exactly when it is one. -/
 theorem regional_printChar (w : Vt) {c : Char} (hp : Render.Printable c) :
     Ref.regional (w.printChar c) = Ref.regional c := by
   rw [Conform.printChar_charset w c hp]
@@ -1045,7 +924,6 @@ theorem regional_printChar (w : Vt) {c : Char} (hp : Render.Printable c) :
   · exact Ref.regional_decGraphic c
   · rfl
 
-/-- A printable regional indicator is drawn as itself in either character set. -/
 theorem printChar_regional (w : Vt) {c : Char} (hp : Render.Printable c)
     (hr : Ref.regional c = true) : w.printChar c = c := by
   rw [Conform.printChar_charset w c hp]
@@ -1053,8 +931,6 @@ theorem printChar_regional (w : Vt) {c : Char} (hp : Render.Printable c)
   · exact Ref.decGraphic_regional hr
   · rfl
 
-/-- A character REP may repeat, printed where it joins no flag (`Vt.joinsFlag`), is the one REP
-repeats once printed. -/
 theorem print_last_placed (w : Vt) {c : Char} (hc : Vt.repeatable c = true)
     (hj : w.joinsFlag (w.printChar c) = false) : (w.print c).last = some c := by
   obtain ⟨hp, hw⟩ := (repeatable_iff c).1 hc
@@ -1070,15 +946,11 @@ theorem print_last_placed (w : Vt) {c : Char} (hc : Vt.repeatable c = true)
   show (if Vt.repeatable (printableChar c) = true then some (printableChar c) else none) = some c
   rw [Conform.printableChar_of c hp, ite_eq_left hc]
 
-/-- A character REP may repeat that is no regional indicator is the one REP repeats once printed:
-it joins no flag. -/
 theorem print_last_rep (w : Vt) {c : Char} (hc : Vt.repeatable c = true)
     (hr : Ref.regional c = false) : (w.print c).last = some c :=
   print_last_placed w hc
     (joinsFlag_of_regional ((regional_printChar w ((repeatable_iff c).1 hc).1).trans hr))
 
-/-- On a terminal a repaint reproduces, a regional indicator that joins a flag (`Vt.joinsFlag`)
-widens nothing (`Vt.widens`): the regional indicator it joins takes two columns. -/
 theorem widens_joined {w : Vt} (hR : Renderable w) {c : Char} (hj : w.joinsFlag c = true) :
     w.widens c = false := by
   obtain ⟨-, hb, hm⟩ := joined_of_joinsFlag hj
@@ -1090,8 +962,6 @@ theorem widens_joined {w : Vt} (hR : Renderable w) {c : Char} (hj : w.joinsFlag 
   unfold Vt.widens
   simp [hne]
 
-/-- On a terminal a repaint reproduces, a regional indicator that joins a flag (`Vt.joinsFlag`)
-marks the regional indicator it joins (`Vt.printMark`). -/
 theorem print_joined {w : Vt} (hR : Renderable w) {c : Char} (hp : Render.Printable c)
     (hr : Ref.regional c = true) (hj : w.joinsFlag c = true) : w.print c = w.printMark c := by
   unfold Vt.print
@@ -1104,7 +974,6 @@ theorem print_joined {w : Vt} (hR : Renderable w) {c : Char} (hp : Render.Printa
         decide),
     ite_eq_right (by simp [widens_joined hR hj])]
 
-/-- On a terminal a repaint reproduces, the glyph a mark joins (`Vt.markCol`) takes a column. -/
 theorem markCol_width {w : Vt} (hR : Renderable w) :
     (w.getCell w.markCol w.cursor.y).width ≠ 0 := by
   have hp := (rowOk_getRow hR w.cursor.y).pairs
@@ -1124,8 +993,6 @@ theorem markCol_width {w : Vt} (hR : Renderable w) :
     simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_and, Decidable.not_not] at h
     exact e (h h0)
 
-/-- On a terminal a repaint reproduces, a character after a regional indicator that joined a flag
-(`Vt.joinsFlag`) joins no flag: the glyph it would join holds a mark. -/
 theorem joinsFlag_marked {w : Vt} (hR : Renderable w) (hy : w.cursor.y < w.rows)
     (hx : w.cursor.x < w.cols) {c d : Char} (hj : w.joinsFlag c = true) :
     (w.printMark c).joinsFlag d = false := by
@@ -1168,8 +1035,6 @@ theorem joinsFlag_marked {w : Vt} (hR : Renderable w) (hy : w.cursor.y < w.rows)
   simp only [hcell, hmc, hcur, PendingGlyph.markState_at w _ _ _ hgs hX, List.isEmpty_cons,
     Bool.and_false]
 
-/-- **A regional indicator REP may repeat, printed twice, is the one REP repeats**, on a terminal
-a repaint reproduces: of two prints one takes a cell. -/
 theorem print_twice_last {w : Vt} (hR : Renderable w) (hy : w.cursor.y < w.rows)
     (hx : w.cursor.x < w.cols) {c : Char} (hc : Vt.repeatable c = true)
     (hr : Ref.regional c = true) : ((w.print c).print c).last = some c := by
@@ -1197,66 +1062,53 @@ theorem print_twice_last {w : Vt} (hR : Renderable w) (hy : w.cursor.y < w.rows)
           rw [printChar_regional _ hp hr]
           exact joinsFlag_marked hR hy hx hj)
 
-/-- Repeating a step no times leaves the terminal as it is. -/
 theorem repeat_zero (f : Vt → Vt) (a : Vt) : Nat.repeat f 0 a = a := rfl
 
-/-- Repeating after one step is repeating once more. -/
 theorem repeat_succ' (f : Vt → Vt) :
     ∀ (k : Nat) (a : Vt), Nat.repeat f k (f a) = Nat.repeat f (k + 1) a
   | 0, _ => rfl
   | k + 1, a => congrArg f (repeat_succ' f k a)
 
-/-- Repeating `b` times, then `a` times, is repeating `b + a` times. -/
 theorem repeat_add (f : Vt → Vt) :
     ∀ (a b : Nat) (z : Vt), Nat.repeat f a (Nat.repeat f b z) = Nat.repeat f (b + a) z
   | 0, _, _ => rfl
   | a + 1, b, z => congrArg f (repeat_add f a b z)
 
-/-- Two terminals bare alike stay so under any number of steps that read nothing `bare` blanks. -/
 theorem bare_nrepeat {f : Vt → Vt} (hf : Bare f) :
     ∀ (k : Nat) {x y : Vt}, bare x = bare y → bare (Nat.repeat f k x) = bare (Nat.repeat f k y)
   | 0, _, _, h => h
   | k + 1, _, _, h => Bare.congr hf (bare_nrepeat hf k h)
 
-/-- Printing keeps the terminal between sequences, -/
 theorem ps_repeat_print (c : Char) :
     ∀ (k : Nat) {x : Vt}, x.pstate = .ground → (Nat.repeat (·.print c) k x).pstate = .ground
   | 0, _, h => h
   | k + 1, _, h => (ps_print _ c).trans (ps_repeat_print c k h)
 
-/-- …expecting no continuation byte, -/
 theorem un_repeat_print (c : Char) :
     ∀ (k : Nat) {x : Vt}, x.u8need = 0 → (Nat.repeat (·.print c) k x).u8need = 0
   | 0, _, h => h
   | k + 1, _, h => (un_print _ c).trans (un_repeat_print c k h)
 
-/-- …holding no partial character, -/
 theorem ua_repeat_print (c : Char) :
     ∀ (k : Nat) {x : Vt}, x.u8acc = 0 → (Nat.repeat (·.print c) k x).u8acc = 0
   | 0, _, h => h
   | k + 1, _, h => (ua_print _ c).trans (ua_repeat_print c k h)
 
-/-- …and of the terminal's size, -/
 theorem dims_repeat_print (c : Char) :
     ∀ (k : Nat) (x : Vt), dims (Nat.repeat (·.print c) k x) = dims x
   | 0, _ => rfl
   | k + 1, x => (dims_print _ c).trans (dims_repeat_print c k x)
 
-/-- …in its bounds, -/
 theorem good_repeat_print (c : Char) :
     ∀ (k : Nat) {x : Vt}, Good x → Good (Nat.repeat (·.print c) k x)
   | 0, _, h => h
   | k + 1, _, h => Good.print c (good_repeat_print c k h)
 
-/-- …and one a repaint reproduces. -/
 theorem renderable_repeat_print (c : Char) :
     ∀ (k : Nat) {x : Vt}, Renderable x → Renderable (Nat.repeat (·.print c) k x)
   | 0, _, h => h
   | k + 1, _, h => renderable_print (renderable_repeat_print c k h) c
 
-/-- A character REP may repeat, written as `Stream.repShown` writes `m` prints of it, fed between
-sequences and characters with room for every print to a terminal bare as one a repaint reproduces
-in its bounds, leaves it bare as the character printed as many times does. -/
 theorem piece_bare {c : Char} (hc : Vt.repeatable c = true) {x z : Vt} (hG : Good x)
     (hR : Renderable x) (hxz : bare x = bare z) (hg : z.pstate = .ground) (hu : z.u8need = 0)
     (ha : z.u8acc = 0) {m : Nat} (hm : 1 ≤ m) (hcap : m ≤ z.cols * z.rows) (hmax : m ≤ 65536) :
@@ -1343,9 +1195,6 @@ theorem piece_bare {c : Char} (hc : Vt.repeatable c = true) {x z : Vt} (hG : Goo
       exact e
     · rw [ite_eq_right h2, Vt.feed_nil, show m = 0 + 1 by omega, ← repeat_succ', repeat_zero]
 
-/-- Runs of prints of a character REP may repeat, each written as `Stream.repShown` writes it, fed
-between sequences and characters with room for every print to a terminal bare as one a repaint
-reproduces in its bounds, leave it bare as the character printed as many times in all does. -/
 theorem pieces_bare {c : Char} (hc : Vt.repeatable c = true) :
     ∀ (rs : List Nat) {x z : Vt},
       Good x →
@@ -1384,9 +1233,6 @@ theorem pieces_bare {c : Char} (hc : Vt.repeatable c = true) :
       List.sum_cons, ← repeat_add (·.print c) rs.sum m z]
     exact bare_nrepeat (bare_print c) rs.sum hP
 
-/-- **REP, from a boundary, leaves the terminal bare as a client bare alike is left once shown,
-for each row the terminal's REP takes, the row's prints of the character the terminal repeats as
-`Stream.repShown` writes them.** -/
 theorem rep_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true)
     (h : bare x = bare y) (t : Stream.Token) (ok : t.Ok) (hr : t.verdict = .repeated) :
     bare (x.feed t.bytes) =
@@ -1440,16 +1286,6 @@ theorem rep_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true)
       congrArg bare (with_ps (ps_repeat_print c _ hg))
     exact e1.trans (bare_nrepeat (bare_print c) _ h)
 
-/-- **A client shown a REP shows what the terminal shows, whatever character it holds for REP
-itself.** A client between sequences and characters that holds what the terminal holds but REP's
-character, which a client holds as it likes after a repaint, none as xterm 414, VTE 0.84.3 and
-tmux 3.8a hold one, the last character it printed as Ghostty 1.4.0 and kitty 0.51.1 hold one, or
-a mark of no width as tmux holds one, shows the screen the terminal shows once the terminal is fed
-a REP and the client what clients are shown of it: in each row the terminal's REP takes, the
-character, which it holds then, or a regional indicator twice, of which one print takes a cell,
-then a REP of the row's other prints, which never wraps, so that a client whose REP stops at the
-line's end, as VTE's and tmux's do, draws what one whose REP wraps, as Ghostty's and kitty's do,
-draws. -/
 theorem rep_carries {v y : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = true)
     (held : y.atBoundary = true) (same : y.feed [0x7F] = v.feed [0x7F]) (t : Stream.Token)
     (ok : t.Ok) (repeated : t.verdict = .repeated) :
@@ -1466,8 +1302,6 @@ theorem rep_carries {v y : Vt} (hv : LiveReachableVt v) (between : v.atBoundary 
   rw [hvis, e3 between repeated]
   exact shows_bare (rep_bare hv between h t ok repeated).symm
 
-/-- **A token neither REP, restated nor VS16, from a boundary, leaves the terminal bare as a client
-bare alike is left once shown it.** -/
 theorem other_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true)
     (h : bare x = bare y) (t : Stream.Token) (ok : t.Ok) (h1 : t.verdict ≠ .repeated)
     (h2 : ∀ r, t.verdict ≠ .restates r) (h3 : t.verdict ≠ .widens) :
@@ -1513,8 +1347,6 @@ theorem other_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true
     show bare (x.feed t.bytes) = bare y
     exact (hidden_bare hx hb t ok (.inr (.inl hv))).trans h
 
-/-- **VS16, from a boundary, leaves the terminal bare as a client bare alike is left once shown what
-clients are shown of it**: nothing when the terminal drops it, else itself. -/
 theorem widens_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = true)
     (h : bare x = bare y) (t : Stream.Token) (ok : t.Ok) (hw : t.verdict = .widens) :
     bare (x.feed t.bytes) =
@@ -1529,9 +1361,6 @@ theorem widens_bare {x y : Vt} (hx : LiveReachableVt x) (hb : x.atBoundary = tru
     obtain rfl := Mediation.widens_char ok hw
     exact written_char hb h '\uFE0F' ok (by decide)
 
-/-- **The program's terminal and a client's stay bare alike under any output**, the program's
-terminal fed it and the client what clients are shown of it, from terminals bare alike, the
-program's between sequences and characters, given that a restated token keeps them so. -/
 theorem lockstep
     (hrs :
       ∀ {x y : Vt},
@@ -1577,9 +1406,6 @@ theorem lockstep
         lockstep hrs ts hts (Live.feed hx _) (Live.feed hy _) hb'
           (other_bare hx hb h t ht hr hs' hw)
 
-/-! ## XTRESTORE, read and restated -/
-
-/-- XTRESTORE, `CSI ? Pm r`, dispatched: each mode restored in turn. -/
 theorem d72q (v : Vt) {s : CsiState} (h : Reads.Taken s 0x72) (hp : s.priv = 0x3F) :
     v.csiDispatch s 0x72 = s.params.toList.foldl (fun w p => w.restoreMode p.1) v := by
   unfold Vt.csiDispatch
@@ -1588,8 +1414,6 @@ theorem d72q (v : Vt) {s : CsiState} (h : Reads.Taken s 0x72) (hp : s.priv = 0x3
   rw [hp]
   rfl
 
-/-- **XTRESTORE, from a boundary**: each mode it names restored in turn from what XTSAVE saved, in
-a sequence that ends. -/
 theorem restore_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read body).marker = some 0x3F)
     (hig : (Stream.Csi.read body).ignored = false) :
@@ -1604,16 +1428,12 @@ theorem restore_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
   rw [d72q v (Reads.taken_dec hp hi (by decide)) hp, Reads.col_params, Hidden.values_eq,
     List.foldl_map]
 
-/-- A sequence of the mouse, the keypad or an encoding that the terminal reads, from any
-boundary, as the mode it names set or reset. -/
 def Small (s : Ref.Seq) : Prop :=
   Hidden.Mke (Hidden.pairOf s).1 = true ∧
     ∀ x : Vt,
       x.atBoundary = true →
         x.feed s.bytes = Reads.calm (x.setMode true (Hidden.pairOf s).1 (Hidden.pairOf s).2)
 
-/-- Sequences of the mouse, the keypad and the encodings, from a boundary: the protocol, the keypad
-and the encoding each in turn, as their modes' settings leave them, at a boundary. -/
 theorem smalls_calm {ss : List Ref.Seq} (hs : ∀ s ∈ ss, Small s) {H : Vt}
     (hH : H.atBoundary = true) :
     Reads.calm (H.feed (ss.flatMap Ref.Seq.bytes)) =
@@ -1647,13 +1467,11 @@ theorem smalls_calm {ss : List Ref.Seq} (hs : ∀ s ∈ ss, Small s) {H : Vt}
     rw [e, hw]
     exact ⟨rfl, (atBoundary_iff _).2 ⟨rfl, ((atBoundary_iff H).1 hH).2⟩⟩
 
-/-- A mouse protocol's set or reset is `Small`, -/
 theorem small_set_mouse {n : Nat} (hn : n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003)
     (b : Bool) : Small (.set (.mouse n) b) := by
   refine ⟨?_, fun x hx => Reads.set_feed hx (n := n) (by omega) b⟩
   rcases hn with rfl | rfl | rfl | rfl | rfl <;> rfl
 
-/-- …and so is an encoding's. -/
 theorem small_set_encoding {e : Encoding} (he : e ≠ .none) (b : Bool) :
     Small (.set (.encoding e) b) := by
   refine ⟨?_, fun x hx => Reads.set_feed hx (n := e.mode) (by cases e <;> decide) b⟩
@@ -1661,7 +1479,6 @@ theorem small_set_encoding {e : Encoding} (he : e ≠ .none) (b : Bool) :
   · exact absurd rfl he
   all_goals rfl
 
-/-- Every sequence of a protocol's restatement is `Small`, -/
 theorem small_mouseTo (p : Nat) : ∀ s ∈ Ref.mouseTo p, Small s := by
   intro s hs
   unfold Ref.mouseTo at hs
@@ -1674,7 +1491,6 @@ theorem small_mouseTo (p : Nat) : ∀ s ∈ Ref.mouseTo p, Small s := by
       exact small_set_mouse (by omega) true
     · simp at hs
 
-/-- …every one of every encoding's reset, -/
 theorem small_encodingOff : ∀ s ∈ Ref.encodingOff, Small s := by
   intro s hs
   obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hs
@@ -1684,7 +1500,6 @@ theorem small_encodingOff : ∀ s ∈ Ref.encodingOff, Small s := by
         subst h; simp at ha)
       false
 
-/-- …and every one of an encoding's restatement. -/
 theorem small_encodingTo (e : Encoding) : ∀ s ∈ Ref.encodingTo e, Small s := by
   intro s hs
   unfold Ref.encodingTo at hs
@@ -1697,7 +1512,6 @@ theorem small_encodingTo (e : Encoding) : ∀ s ∈ Ref.encodingTo e, Small s :=
       subst hs
       exact small_set_encoding hne true
 
-/-- What restores a slot's mouse protocol leaves of the protocol, the keypad and the encoding. -/
 theorem mouseTo_folds (p m : Nat) (k : Bool) (e : Encoding) :
     ((Ref.mouseTo p).map Hidden.pairOf).foldl (fun m q => Hidden.mouseStep q.2 m q.1) m =
         protocolOf p ∧
@@ -1712,14 +1526,12 @@ theorem mouseTo_folds (p m : Nat) (k : Bool) (e : Encoding) :
     rw [e1, e2]
     exact ⟨rfl, rfl, rfl⟩
 
-/-- What restores a slot's encoding leaves of the protocol, the keypad and the encoding. -/
 theorem encodingTo_folds (x : Encoding) (m : Nat) (k : Bool) (e : Encoding) :
     ((Ref.encodingTo x).map Hidden.pairOf).foldl (fun m q => Hidden.mouseStep q.2 m q.1) m = m ∧
       ((Ref.encodingTo x).map Hidden.pairOf).foldl (fun k q => Hidden.keypadStep q.2 k q.1) k = k ∧
       ((Ref.encodingTo x).map Hidden.pairOf).foldl (fun e q => Hidden.encStep q.2 e q.1) e = x := by
   cases x <;> cases e <;> exact ⟨rfl, rfl, rfl⟩
 
-/-- A DEC private mode's set or reset, from a boundary, sets the mode and ends at a boundary, -/
 theorem set_calm {w : Vt} (hb : w.atBoundary = true) (m : Ref.Mode) (hm : m.number ≤ 65535)
     (b : Bool) :
     Reads.calm (w.feed ([Ref.Seq.set m b].flatMap Ref.Seq.bytes)) =
@@ -1734,7 +1546,6 @@ theorem set_calm {w : Vt} (hb : w.atBoundary = true) (m : Ref.Mode) (hm : m.numb
     ⟨rfl,
       (atBoundary_iff _).2 ⟨rfl, (un_setMode w true m.number b).trans ((atBoundary_iff w).1 hb).2⟩⟩
 
-/-- …and the keypad's sets mode 66. -/
 theorem keypad_calm {w : Vt} (hb : w.atBoundary = true) (b : Bool) :
     Reads.calm (w.feed ([Ref.Seq.keypad b].flatMap Ref.Seq.bytes)) =
         Reads.calm (w.setMode true 66 b) ∧
@@ -1743,7 +1554,6 @@ theorem keypad_calm {w : Vt} (hb : w.atBoundary = true) (b : Bool) :
   exact
     ⟨rfl, (atBoundary_iff _).2 ⟨rfl, (un_setMode w true 66 b).trans ((atBoundary_iff w).1 hb).2⟩⟩
 
-/-- A protocol's restatement, from a boundary, leaves the protocol the one it restates, -/
 theorem mouse_calm {w : Vt} (hb : w.atBoundary = true) (p : Nat) :
     Reads.calm (w.feed ((Ref.mouseTo p).flatMap Ref.Seq.bytes)) =
         Reads.calm { w with modes := { w.modes with mouse := protocolOf p } } ∧
@@ -1753,7 +1563,6 @@ theorem mouse_calm {w : Vt} (hb : w.atBoundary = true) (p : Nat) :
   rw [f1, f2, f3] at e
   exact ⟨e, hb'⟩
 
-/-- …and an encoding's the encoding. -/
 theorem enc_calm {w : Vt} (hb : w.atBoundary = true) (x : Encoding) :
     Reads.calm (w.feed ((Ref.encodingTo x).flatMap Ref.Seq.bytes)) =
         Reads.calm { w with modes := { w.modes with mouseEncoding := x } } ∧
@@ -1763,8 +1572,6 @@ theorem enc_calm {w : Vt} (hb : w.atBoundary = true) (x : Encoding) :
   rw [f1, f2, f3] at e
   exact ⟨e, hb'⟩
 
-/-- **What restores a mode, from a boundary, leaves what the terminal's XTRESTORE of it leaves**,
-from what XTSAVE saved in it, once a sequence ends, at a boundary. -/
 theorem restoreSeqs_calm {w : Vt} (hb : w.atBoundary = true) (n : Nat) :
     Reads.calm (w.feed ((Stream.restoreSeqs w.slots n).flatMap Ref.Seq.bytes)) =
         Reads.calm (w.restoreMode n) ∧
@@ -1798,9 +1605,6 @@ theorem restoreSeqs_calm {w : Vt} (hb : w.atBoundary = true) (n : Nat) :
       | rfl
       | exact absurd rfl (by assumption)
 
-/-- **XTRESTORE restated, from a boundary, leaves what the terminal's XTRESTORE leaves**: the
-sequences that restore each mode in turn from what XTSAVE saved, `sl`, the terminal's own, once a
-sequence ends, at a boundary. -/
 theorem restores_calm (sl : Slots) :
     ∀ (ns : List Nat) (w : Vt),
       w.atBoundary = true →
@@ -1830,7 +1634,6 @@ theorem restores_calm (sl : Slots) :
       c1.symm.trans
         ((congrArg (fun z => Reads.calm (ns.foldl (fun x n => x.restoreMode n) z)) e1).trans c2)
 
-/-- DECRST of modes, `vs`, leaves the encoding `e` selected unless it is one of theirs. -/
 theorem efold_off :
     ∀ (vs : List Nat) (e : Encoding),
       vs.foldl (Hidden.encStep false) e = if e ∈ Hidden.encsOf vs then .none else e
@@ -1849,16 +1652,12 @@ theorem efold_off :
         simp [Hidden.encStep, ho]
       · simp [Hidden.encStep, ho, hx]
 
-/-- Every encoding's reset leaves no encoding. -/
 theorem encodingOff_fold (x : Encoding) :
     (Ref.encodingOff.map Hidden.pairOf).foldl (fun x q => Hidden.encStep q.2 x q.1) x = .none := by
   cases x <;> rfl
 
-/-- The keypad's set or reset is `Small`. -/
 theorem small_keypad (b : Bool) : Small (.keypad b) := ⟨rfl, fun _ hx => Hidden.keypad_feed hx b⟩
 
-/-- An encodings' reset restated: the modes `Stream.decMode` keeps, the protocols' resets and the
-keypad's, then every encoding's reset when the encoding selected is one it resets. -/
 theorem resets_bytes (H : List UInt8) (M K : List Ref.Seq) (es : List Encoding) (m : Modes)
     (sl : Slots) :
     (Stream.Restate.resets (H ++ (M ++ K).flatMap Ref.Seq.bytes) es).bytes m sl =
@@ -1867,8 +1666,6 @@ theorem resets_bytes (H : List UInt8) (M K : List Ref.Seq) (es : List Encoding) 
   simp only [Stream.Restate.bytes]
   split <;> simp
 
-/-- **An encodings' reset restated, from a boundary, leaves what the terminal's DECRST leaves**,
-once a sequence ends, at a boundary. -/
 theorem resets_calm {v : Vt} (hb : v.atBoundary = true) {vs : List Nat} (hlen : vs.length ≤ 30)
     (hle : ∀ n ∈ vs, n ≤ 65535) :
     Reads.calm
@@ -2005,8 +1802,6 @@ theorem resets_calm {v : Vt} (hb : v.atBoundary = true) {vs : List Nat} (hlen : 
   show Hidden.withMke (Reads.calm H) _ _ _ = Hidden.withMke (Reads.calm _) _ _ _
   rw [hcH]
 
-/-- **A control sequence is restated only as XTRESTORE or as DECRST of encodings**, with the marker
-`?`, no intermediate byte, in a sequence the terminal acts on. -/
 theorem csiVerdict_restated {body : Bytes} {f : UInt8} {r : Stream.Restate}
     (h : Stream.csiVerdict body f = .restates r) :
     (Stream.Csi.read body).ignored = false ∧
@@ -2044,8 +1839,6 @@ theorem csiVerdict_restated {body : Bytes} {f : UInt8} {r : Stream.Restate}
   · exact absurd h (Mediation.inter_ne_restates _ _ _ _ _)
   · cases h
 
-/-- **A token restated reads, from a boundary, as XTRESTORE or as DECRST of encodings**: a control
-sequence with parameter bytes the terminal reads with the marker `?`, in a sequence it acts on. -/
 theorem restated_shape :
     ∀ (t : Stream.Token),
       t.Ok →
@@ -2124,9 +1917,6 @@ theorem restated_shape :
   | .char c, _, r, h => absurd h (Mediation.char_ne_restates c r)
   | .stray _, _, _, h => by cases h
 
-/-- **A token restated and the bytes clients are shown of it, from a boundary, leave the terminal
-alike once a sequence ends**, those bytes computed from the terminal's own modes and what XTSAVE
-saved in it, and leave it at a boundary. -/
 theorem restated_calm {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     {r : Stream.Restate} (h : t.unowned = .restates r) :
     Reads.calm (v.feed (r.bytes v.modes v.slots)) = Reads.calm (v.feed t.bytes) ∧
@@ -2155,8 +1945,6 @@ theorem restated_calm {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok
       Hidden.orig_feed hb hbody hm hig false]
     exact resets_calm hb hlen hle
 
-/-- **A token restated, then DEL, leaves the terminal as the bytes clients are shown of it, then
-DEL, do**, from a boundary. -/
 theorem restates_del {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     {r : Stream.Restate} (h : t.unowned = .restates r) :
     (v.feed (r.bytes v.modes v.slots)).feed [0x7F] = (v.feed t.bytes).feed [0x7F] := by
@@ -2167,8 +1955,6 @@ theorem restates_del {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok 
   rw [feed_del_quiet hg1 hu1, feed_del_quiet hg2 hu2]
   exact (Reads.calm_ground hg1).symm.trans (e.trans (Reads.calm_ground hg2))
 
-/-- Sequences of `Sets` are written in bytes none raised and none `b`, `c`, `r` or `s`, REP's,
-RIS's, XTRESTORE's and XTSAVE's final bytes. -/
 theorem sets_tame {L : List Ref.Seq} (hL : Mediation.Sets L) :
     ∀ x ∈ L.flatMap Ref.Seq.bytes, x < 0x80 ∧ x ≠ 0x62 ∧ x ≠ 0x72 ∧ x ≠ 0x73 ∧ x ≠ 0x63 := by
   intro x hx
@@ -2194,8 +1980,6 @@ theorem sets_tame {L : List Ref.Seq} (hL : Mediation.Sets L) :
       subst hx
       split <;> decide
 
-/-- **What clients are shown of a token restated is written in bytes none raised and none `b`,
-`c`, `r` or `s`**, from any modes and whatever XTSAVE saved. -/
 theorem restated_tame (t : Stream.Token) (ok : t.Ok) {r : Stream.Restate}
     (h : t.unowned = .restates r) (m : Modes) (sl : Slots) :
     ∀ x ∈ r.bytes m sl, x < 0x80 ∧ x ≠ 0x62 ∧ x ≠ 0x72 ∧ x ≠ 0x73 ∧ x ≠ 0x63 := by
@@ -2239,9 +2023,6 @@ theorem restated_tame (t : Stream.Token) (ok : t.Ok) {r : Stream.Restate}
         · exact Mediation.sets_encodingOff
         · exact Mediation.sets_nil
 
-/-- **A token restated keeps two terminals bare alike**: the program's terminal fed it, and a
-client's what clients are shown of it, from the program's modes and what XTSAVE saved in its
-terminal. -/
 theorem restates_bare {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) (t : Stream.Token)
     (ok : t.Ok) (r : Stream.Restate) (hr : t.verdict = .restates r) :
     bare (x.feed t.bytes) = bare (y.feed (r.bytes x.getModes x.getSlots)) := by
@@ -2258,9 +2039,6 @@ theorem restates_bare {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y
   rw [fold_of_lt (UInt8.lt_of_lt_of_le h1 (by decide))]
   exact ⟨h2, h3, h4, h5⟩
 
-/-! ## What clients are shown keeps what XTSAVE saved in them -/
-
-/-- A printable character's text keeps what XTSAVE saved. -/
 theorem spared_utf8 (c : Char) (hc : Printable c) : Spared (utf8 c) := by
   intro w hg hu
   obtain ⟨hg', hu'⟩ := utf8_feed_ground_need c hc hg hu
@@ -2269,7 +2047,6 @@ theorem spared_utf8 (c : Char) (hc : Printable c) : Spared (utf8 c) := by
       proj_glyph_run slots_print (fun _ _ _ => rfl) (fun _ _ => rfl) _ _ hg fun b hb =>
         (utf8_no_ctl _ hc.1 hc.2.1 b hb).1⟩
 
-/-- The character a client is shown for one REP repeats is printable. -/
 theorem printable_scrub (c : Char) : Printable (scrub c) := by
   unfold scrub
   split
@@ -2277,15 +2054,12 @@ theorem printable_scrub (c : Char) : Printable (scrub c) := by
   · unfold Printable
     decide
 
-/-- A REP keeps what XTSAVE saved. -/
 theorem spared_rep (n : Nat) : Spared (Ref.csi [n] 0x62) := by
   have e : Ref.csi [n] 0x62 = csiNum n 0x62 := by
     simp [Ref.csi, Ref.params, csiNum, csiB, Conform.dec_eq_digits]
   rw [e]
   exact spared_csiNum n (by decide) (by decide) (by decide)
 
-/-- What a client is shown for REP keeps what XTSAVE saved: for each row the terminal's REP takes,
-the row's prints as `Stream.repShown` writes them. -/
 theorem spared_repSeen (v : Vt) (last : Option Char) (n cells : Nat) :
     Spared (Mediation.repSeen v last n cells) := by
   cases last with
@@ -2318,20 +2092,17 @@ theorem spared_repSeen (v : Vt) (last : Option Char) (n cells : Nat) :
                 (Spared.streamPred.ite (fun _ => hu) (fun _ => Spared.streamPred.nil)) (hrep _ _))
             (fun _ => hrep _ _))
 
-/-- A DEC private mode's set or reset as a restatement writes it keeps what XTSAVE saved, -/
 theorem spared_set (m : Ref.Mode) (o : Bool) : Spared (Ref.Seq.set m o).bytes := by
   have e : (Ref.Seq.set m o).bytes = csiPriv m.number (if o then 0x68 else 0x6C) := by
     simp [Ref.Seq.bytes, csiPriv, csiB, Conform.dec_eq_digits]
   rw [e]
   exact spared_csiPriv _ (by cases o <;> decide) (by cases o <;> decide) (by cases o <;> decide)
 
-/-- …so does the keypad's, -/
 theorem spared_keypad (o : Bool) : Spared (Ref.Seq.keypad o).bytes := by
   have e : (Ref.Seq.keypad o).bytes = escSeq (if o then 0x3D else 0x3E) := by cases o <;> rfl
   rw [e]
   exact spared_escSeq _ (by cases o <;> decide)
 
-/-- …and so does any run of them. -/
 theorem spared_sets : ∀ {L : List Ref.Seq}, Mediation.Sets L → Spared (L.flatMap Ref.Seq.bytes)
   | [], _ => Spared.streamPred.nil
   | s :: L, h => by
@@ -2341,7 +2112,6 @@ theorem spared_sets : ∀ {L : List Ref.Seq}, Mediation.Sets L → Spared (L.fla
     · exact spared_set m o
     · exact spared_keypad o
 
-/-- The modes a restated reset keeps, reset together, keep what XTSAVE saved. -/
 theorem spared_headOf (vs : List Nat) : Spared (Hidden.headOf false vs 0x6C) := by
   unfold Hidden.headOf
   split
@@ -2354,8 +2124,6 @@ theorem spared_headOf (vs : List Nat) : Spared (Hidden.headOf false vs 0x6C) := 
       fixes_csi_priv_seq psBlind_slots _ 0x6C (paramBytes_joinSemi _) (by decide) (by decide)
         fun w t => slots_ne w t (by decide)
 
-/-- **A restatement keeps what XTSAVE saved in the client shown it**, from whatever modes and
-slots it restates: it is made of modes' sets and resets. -/
 theorem spared_restated (t : Stream.Token) (ok : t.Ok) {r : Stream.Restate}
     (h : t.unowned = .restates r) (m : Modes) (sl : Slots) : Spared (r.bytes m sl) := by
   obtain ⟨body, f, -, -, -, -, hc⟩ := restated_shape t ok r h
@@ -2383,8 +2151,6 @@ theorem spared_restated (t : Stream.Token) (ok : t.Ok) {r : Stream.Restate}
       · exact Mediation.sets_encodingOff
       · exact Mediation.sets_nil
 
-/-- A control sequence the mediator shows as written or rewrites keeps what XTSAVE saved in the
-terminal fed it as written, -/
 theorem slots_csi (w : Vt) (m : Option UInt8) (ps : List Nat) (f : UInt8)
     (ok : (Stream.Token.csi m ps f).Ok)
     (hw :
@@ -2400,7 +2166,6 @@ theorem slots_csi (w : Vt) (m : Option UInt8) (ps : List Nat) (f : UInt8)
         (tameFeed_csi w (fun b hb => ⟨UInt8.le_trans (by decide) (hbody b hb).1, (hbody b hb).2⟩)
           (by u8) (tame_of_verdict hw)))
 
-/-- …and so does one the scanner kept as bytes. -/
 theorem slots_seq (w : Vt) (ps is : Bytes) (f : UInt8) (ok : (Stream.Token.seq ps is f).Ok)
     (hw :
       (Stream.csiVerdict (ps ++ is) f).written = true ∨
@@ -2420,8 +2185,6 @@ theorem slots_seq (w : Vt) (ps is : Bytes) (f : UInt8) (ok : (Stream.Token.seq p
   rw [Mediation.seq_bytes]
   exact slots_feed _ w (TameFeed.spares (tameFeed_csi w hbody (by u8) ht))
 
-/-- **A token but RIS the mediator shows as written keeps what XTSAVE saved in the terminal fed
-it**, from a boundary. -/
 theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
     ∀ (t : Stream.Token),
       t.Ok → t.resets = false → t.unowned.written = true → (w.feed t.bytes).slots = w.slots
@@ -2508,15 +2271,12 @@ theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
         w
   | .stray _, _, _, hw => by cases hw
 
-/-- A token but RIS the mediator shows as written keeps what XTSAVE saved in the client shown it,
-from a boundary to a boundary. -/
 theorem spared_written (t : Stream.Token) (ok : t.Ok) (hz : t.resets = false)
     (hw : t.unowned.written = true) : Spared t.bytes := fun w hg hu => by
   have hb : w.atBoundary = true := (atBoundary_iff w).2 ⟨hg, hu⟩
   obtain ⟨hg', hu'⟩ := (atBoundary_iff _).1 (Mediation.token_vt hb t ok).2
   exact ⟨hg', hu', slots_written hb t ok hz hw⟩
 
-/-- A token the client reads as the bytes it is rewritten to keeps what XTSAVE saved in it. -/
 theorem spared_as (t : Stream.Token) (ok : t.Ok) {b : Bytes}
     (h : ∀ w : Vt, w.atBoundary = true → w.feed b = w.feed t.bytes)
     (hs : ∀ w : Vt, w.atBoundary = true → (w.feed t.bytes).slots = w.slots) : Spared b :=
@@ -2526,8 +2286,6 @@ theorem spared_as (t : Stream.Token) (ok : t.Ok) {b : Bytes}
   obtain ⟨hg', hu'⟩ := (atBoundary_iff _).1 (Mediation.token_vt hb t ok).2
   exact ⟨hg', hu', hs w hb⟩
 
-/-- **What the mediator rewrites any token but a raised RIS to keeps what XTSAVE saved in the
-client shown it**, from a boundary to a boundary. -/
 theorem spared_rewritten :
     ∀ (t : Stream.Token), t.Ok → t.resets = false → ∀ b, t.unowned = .rewrites b → Spared b
   | .text _, _, _, _, hr => by cases hr
@@ -2620,8 +2378,6 @@ theorem spared_rewritten :
         (by
           unfold Printable; decide)
 
-/-- What clients are shown of a token neither REP, restated nor RIS keeps what XTSAVE saved in
-them. -/
 theorem spared_shown (t : Stream.Token) (ok : t.Ok) (hz : t.resets = false)
     (h1 : t.verdict ≠ .repeated) (h2 : ∀ r, t.verdict ≠ .restates r) : Spared t.shown := by
   unfold Stream.Token.shown
@@ -2654,7 +2410,6 @@ theorem spared_shown (t : Stream.Token) (ok : t.Ok) (hz : t.resets = false)
   | withheld => exact Spared.streamPred.nil
   | owned => exact Spared.streamPred.nil
 
-/-- A RIS, as written or raised, is `ESC c`, written or with its `c` raised, -/
 theorem resets_cases {t : Stream.Token} (ok : t.Ok) (hz : t.resets = true) :
     t = .esc 0x63 ∨ t = .raised (.esc 0x63) 1 := by
   cases t with
@@ -2672,28 +2427,23 @@ theorem resets_cases {t : Stream.Token} (ok : t.Ok) (hz : t.resets = true) :
     | _ => cases hz
   | _ => cases hz
 
-/-- …which clients are shown as written, `ESC c`. -/
 theorem resets_shown {t : Stream.Token} (ok : t.Ok) (hz : t.resets = true) :
     (t.verdict = .reads [.ris] ∨ t.verdict = .rewrites [0x1B, 0x63]) ∧ t.shown = [0x1B, 0x63] := by
   rcases resets_cases ok hz with rfl | rfl
   · exact ⟨.inl rfl, rfl⟩
   · exact ⟨.inr rfl, rfl⟩
 
-/-- From a boundary to a boundary, output that leaves what XTSAVE saved as `g` makes it of what it
-was. -/
 def Remaps (g : Slots → Slots) (bs : Bytes) : Prop :=
   ∀ w : Vt,
     w.pstate = .ground →
       w.u8need = 0 →
       (w.feed bs).pstate = .ground ∧ (w.feed bs).u8need = 0 ∧ (w.feed bs).slots = g w.slots
 
-/-- Output that keeps what XTSAVE saved leaves it as it was, -/
 theorem Spared.remaps {bs : Bytes} (h : Spared bs) {r : Bool} (hr : r = false) :
     Remaps (fun s => if r then {} else s) bs := fun w hg hu => by
   subst hr
   exact h w hg hu
 
-/-- …and output in two parts leaves it as the two make it in turn. -/
 theorem Remaps.append {g g' g'' : Slots → Slots} {a b : Bytes} (ha : Remaps g a) (hb : Remaps g' b)
     (hg : ∀ s, g'' s = g' (g s)) : Remaps g'' (a ++ b) := by
   intro w hg0 hu0
@@ -2702,8 +2452,6 @@ theorem Remaps.append {g g' g'' : Slots → Slots} {a b : Bytes} (ha : Remaps g 
   rw [Vt.feed_append]
   exact ⟨hg2, hu2, by rw [hs2, hs1, hg]⟩
 
-/-- What clients are shown of a token but RIS, before what they are shown of the rest, keeps what
-XTSAVE saved in them. -/
 theorem visible_spared {t : Stream.Token} (ts : List Stream.Token) (v : Vt) (ht : t.Ok)
     (hz : t.resets = false) :
     ∃ head,
@@ -2734,8 +2482,6 @@ theorem visible_spared {t : Stream.Token} (ts : List Stream.Token) (v : Vt) (ht 
             unfold Printable; decide)
   · exact ⟨_, Mediation.visible_other v ts hr hs' hw, spared_shown t ht hz hr hs'⟩
 
-/-- **What clients are shown of any output keeps what XTSAVE saved in them until a RIS, which
-empties it**, from a boundary to a boundary, whatever the terminal they are shown it of. -/
 theorem slots_visible :
     ∀ (ts : List Stream.Token) (v : Vt),
       (∀ t ∈ ts, t.Ok) →
@@ -2769,18 +2515,11 @@ theorem slots_visible :
     rw [e]
     exact Remaps.append (hsp.remaps hz) (slots_visible ts _ hts) hg
 
-/-! ## A repaint restores its terminal -/
-
-/-! ## A terminal that re-arms is what its repaint restores -/
-
-/-- `endsJoining` decides `Vt.EndsJoining`. -/
 theorem endsJoining_iff (row : Row) (cols : Nat) :
     endsJoining row cols = true ↔ EndsJoining row cols := by
   unfold endsJoining EndsJoining Row.at
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.isEmpty_iff, and_assoc]
 
-/-- A row of the grid the renderer reads as ending joining, empty past the grid's end, is one
-`getRow` reads as ending joining. -/
 theorem ends_getRow {v : Vt} {y : Nat} (h : endsJoining (v.grid.getD y #[]) v.cols = true) :
     EndsJoining (v.getRow y) v.cols := by
   by_cases hy : y < v.grid.size
@@ -2793,8 +2532,6 @@ theorem ends_getRow {v : Vt} {y : Nat} (h : endsJoining (v.grid.getD y #[]) v.co
     rw [he, endsJoining_empty] at h
     cases h
 
-/-- Leaving the alternate screen with `?1049l` between sequences and characters shows the main
-screen stashed with it, as wide as before. -/
 theorem leave_shows_main {v : Vt} {g : Array Row} {s : Saved} (hg : v.pstate = .ground)
     (hu : v.u8need = 0) (halt : v.altGrid = some (g, s)) :
     (v.feed (Ref.Seq.bytes (.set .alt false))).grid = g ∧
@@ -2806,8 +2543,6 @@ theorem leave_shows_main {v : Vt} {g : Array Row} {s : Saved} (hg : v.pstate = .
   rw [halt]
   exact ⟨rfl, rfl⟩
 
-/-- **A terminal that re-arms, between sequences and characters, is what its repaint restores**:
-neither its cursor nor the stashed main screen's waits after a row that ends joining. -/
 theorem unjoin_of_rearms {v : Vt} (hb : v.atBoundary = true)
     (h :
       Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorHolds Vt.atBoundary
@@ -2856,21 +2591,10 @@ theorem unjoin_of_rearms {v : Vt} (hb : v.atBoundary = true)
   unfold unjoin
   rw [hc, hpj, Bool.not_false, Bool.and_true, ha]
 
-/-- What a terminal's repaint restores of it keeps its `Sticky` fields. -/
 theorem stick_unjoin (v : Vt) : stick (unjoin v) = stick v := by
   unfold unjoin stick
   simp only [Option.isSome_map]
 
-/-- **A repaint as one synchronized update restores its terminal** (`Restores`): the closing bracket
-only ends the update (`feed_synced`), so the receiver holds the pen, the modes, the mouse protocol a
-program sets, the sticky fields and a boundary as the repaint leaves them (`restore_pen_any`,
-`restore_modes_unmoused`, `restore_modes_any`, `restore_sticky_any`, `restore_quiesced_any`), what
-XTSAVE saved in it (`synced_slots`), and keeps that under what clients are shown of later output
-until a RIS empties it (`slots_visible`). A live receiver of a live terminal's size is bare alike
-with the terminal once its partial parser state is forgotten and its waits after a row that ends
-joining are dropped (`restore_bare_quiesce`, `unjoin`), which shows its screen, and, the terminal
-between sequences and characters, which re-arms (`unjoin_of_rearms`), stays bare alike with it under
-any output and what clients are shown of it (`lockstep`, `restates_bare`). -/
 theorem synced_restores (v w : Vt)
     (rearms :
       Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorHolds Vt.atBoundary
@@ -2910,8 +2634,6 @@ theorem synced_restores (v w : Vt)
       ⟨shows_bare h.symm, (congrArg Vt.getPen h).symm, (congrArg Vt.getModes h).symm,
         (congrArg Vt.atBoundary h).symm⟩
 
-/-- **A repaint restores its terminal** that re-arms (`Rearms`), streamed at any positive budget as
-one synchronized update (`synced_restores`). -/
 theorem restores (budget : Nat) (positive : 0 < budget) (v w : Vt)
     (rearms :
       Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorHolds Vt.atBoundary

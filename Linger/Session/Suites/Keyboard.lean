@@ -12,37 +12,17 @@ import Linger.Session.WorldCode.Daemon.Hold
 
 public section
 
-/-! # Linger.Session.Suites.Keyboard — what is typed reaches the program, whatever serves it
-
-An attach and a send type on lines of their own to their session's keyboard, whose holder gives the
-program what is typed. An attach sees the session on a connection to its worker, which it makes again
-when that ends (`Shell.Client.attach`), and a send asks nothing but how much the program was given
-(`Shell.Client.typeOn`). Checks here stop a session's worker before a person attaches, stop and kill
-it under their attach, and stop its holder, type on lines of their own, send to a program that reads
-nothing, or ends, and play a session that loses its clients' connections where a worker's end seldom
-falls. -/
-
 namespace Linger.Session.Suites.Keyboard
 
 open Verify.Harness
 open Os.Shell
 
-/-! ## Attaches and programs -/
-
-/-- An attach a check runs, on a terminal it reads all along. -/
 private structure Attached where
-  /-- The attach and its terminal. -/
   client : Verify.Harness.Client
-  /-- What it has written so far. -/
   shown : IO.Ref ByteArray
-  /-- Whether the check is done with it. -/
   over : IO.Ref Bool
-  /-- What reads its terminal until it closes, or the check is done with it. -/
   reader : Task (Except IO.Error Unit)
 
-/-- Attach to the session `name`, with `options`. Its terminal is read for as long as it runs, since
-an attach whose terminal no one reads keeps what it has yet to show, and ends only once its leaving
-is late (`Attach.leaveMs`). -/
 private def Attached.start (e : Env) (name : String) (options : Array String := #[]) :
     IO Attached := do
   let client ← e.spawn (#["attach"] ++ options ++ #[name])
@@ -55,42 +35,32 @@ private def Attached.start (e : Env) (name : String) (options : Array String := 
         shown.modify (· ++ bytes)
   return { client, shown, over, reader := ← IO.asTask follow .dedicated }
 
-/-- Wait for the attach to have written `text`, after the first `past` bytes it wrote. -/
 private def Attached.says (a : Attached) (text : String) (past : Nat := 0) : IO Bool :=
   await s!"an attach to write {text.quote}" do
     let shown ← a.shown.get
     return hasText (shown.extract past shown.size) text
 
-/-- Wait for the attach to exit: its exit status, and all it wrote. -/
 private def Attached.ends (a : Attached) (what : String) : IO (Int64 × ByteArray) := do
   let code ← a.client.awaitExit what
-  -- one that hangs keeps its terminal open
   a.over.set (code == -1)
   discard <| IO.wait a.reader
   return (code, ← a.shown.get)
 
-/-- Be done with the attach: end it, where it still runs, once nothing reads its terminal. -/
 private def Attached.bye (a : Attached) : IO Unit := do
   a.over.set true
   discard <| IO.wait a.reader
   a.client.bye (sendDetach := false)
 
-/-- A shell's words that make its terminal raw, say `up` and write all that is typed to `typed`
-with `writer`, a program that reads its input to the end. -/
 private def typist (typed : String) (writer : String := "exec cat >") : Array String :=
   #["/bin/sh", "-c",
     s!"stty raw -echo; : > {shellQuote typed}; echo up; {writer} {shellQuote typed}"]
 
-/-- Start the session `name` of `words`, which says `up`: whether it did, and its processes, each
-pinned, which the caller closes. -/
 private def started (e : Env) (name : String) (words : Array String) : IO (Bool × Served) := do
   let (startRc, _, _) ← e.cli (#["start", name] ++ words)
   let up ← e.awaitCapture name "up"
   let some served ← e.served name | throw (IO.userError s!"no daemon answered for '{name}'")
   return (startRc == 0 && up, served)
 
-/-- Run `action` while the process `held` is stopped: what `action` gave, and whether it was stopped
-before and still was after. -/
 private def whileStill {α : Type} (held : Pin) (action : IO α) : IO (α × Bool) := do
   try
     let before :=
@@ -100,22 +70,14 @@ private def whileStill {α : Type} (held : Pin) (action : IO α) : IO (α × Boo
   finally
     discard <| held.signal sigcont
 
-/-- Wait for the program of the session `name` to have read `text`, which it writes to `typed`. -/
 private def reads (name typed text : String) : IO Bool :=
   await s!"the program of {name} to read {text.length} characters typed" do
     return (← readText typed).length ≥ text.length
 
-/-! ## Lines -/
-
-/-- What the holder said on the line `fd` as it closed it, read to its end under the hang guard: how
-many bytes were typed on it. -/
 private def answerOn (fd : UInt32) : IO (Option Nat) := do
   let said ← drainToEnd fd "a line to be answered and closed"
   return Session.talk.answered said
 
-/-- What is typed on a line to a session's keyboard reaches its program. As many lines are served at
-once as the holder keeps, and one more waits, with what is typed on it, until another closes. As the
-program ends, each line hears how much was typed on it and closes, and the keyboard's file goes. -/
 private def linesServed (e : Env) : IO Unit := do
   let name := "lines"
   let typed := s!"{e.dir}/{name}.typed"
@@ -140,7 +102,6 @@ private def linesServed (e : Env) : IO Unit := do
     let all ← reads name typed full
     let more ← line
     type more "more"
-    -- a line the holder served would be read by the second of these, typed after it
     let some last := held.getLast? | throw (IO.userError "the holder keeps one line")
     let mut among := true
     for text in [full ++ "x", full ++ "xy"] do
@@ -169,17 +130,11 @@ private def linesServed (e : Env) : IO Unit := do
       close fd
     e.killAll #[name]
 
-/-! ## Sends -/
-
-/-- `size` bytes that a terminal in raw mode passes on as they are, in an order that shows one lost
-or moved. -/
 private def printable (size : Nat) : ByteArray :=
   ByteArray.mk ((Array.range size).map fun i => UInt8.ofNat (0x21 + i % 89))
 
-/-- Send `bytes` to the session `name` on standard input, beside the check. -/
 private def sendBytes (e : Env) (name : String) (bytes : ByteArray) : IO Beside := do
   let (input, send) ← e.sending name
-  -- on a thread of its own, since a send that waits reads no more of it, and one that ended none
   discard <|
       IO.asTask
         (do
@@ -188,8 +143,6 @@ private def sendBytes (e : Env) (name : String) (bytes : ByteArray) : IO Beside 
         .dedicated
   return send
 
-/-- A send, of a text or of standard input, is done while its session's worker is stopped, and the
-program reads what it typed, in order. -/
 private def sentStill (e : Env) : IO Unit := do
   let name := "sent-still"
   let typed := s!"{e.dir}/{name}.typed"
@@ -213,10 +166,6 @@ private def sentStill (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A send to a session whose holder is stopped waits for it, saying so: with `full`, that it has no
-answer yet, the keyboard's queue of connections having no room for it, and otherwise that it asked.
-Once the holder runs it is done, its text given to the program, and what is typed after comes after
-that. macOS says of a full queue what it says of a socket nothing listens on, and skips it. -/
 private def sentHeld (e : Env) (full : Bool) : IO Unit := do
   let name := if full then "sent-queued" else "sent-held"
   let what :=
@@ -270,10 +219,6 @@ private def sentHeld (e : Env) (full : Bool) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- The holder keeps what is sent to a program that leaves its terminal unread: a send of less than
-it keeps is done at once, and one of more waits, saying so, for the program to read, and is then
-done, though the session's worker is killed meanwhile. The program reads every byte of both, in
-order. -/
 private def sentUnread (e : Env) : IO Unit := do
   let name := "sent-unread"
   let typed := s!"{e.dir}/{name}.typed"
@@ -309,9 +254,6 @@ private def sentUnread (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- How many bytes of how many a send to the session `name` that ended so, with this exit status and
-standard error, says that its program was given, when it ended just as linger's client says and
-answers of them (`sendAnswer`). -/
 private def givenOf (name : String) (ended : Option UInt32 × String) : Option (Nat × Nat) :=
   match (((ended.2.splitOn " was given ").getLastD "").splitOn " ").filterMap String.toNat? with
   | [count, total] =>
@@ -319,9 +261,6 @@ private def givenOf (name : String) (ended : Option UInt32 × String) : Option (
     if ended == (some code, said) then some (count, total) else none
   | _ => none
 
-/-- A send whose program ends before it was given all of it is not done, saying how much of it the
-program was given. One to a session whose program had ended types nothing, and finds no session, as
-its holder tells it at once, though the session's worker, stopped, has yet to tell anyone. -/
 private def sentShort (e : Env) : IO Unit := do
   let short := "sent-short"
   let after := "sent-after"
@@ -349,7 +288,6 @@ private def sentShort (e : Env) : IO Unit := do
         let ((heard, sent), still) ←
           whileStill worker do
               discard <| program.signal sigkill
-              -- the holder answers a line once it knows that the program ended
               let heard ← answerOn line
               return (heard, ← e.cliTimeout #["send", after, "late"])
         let sent := sent.map fun (code, _, err) => (code, err)
@@ -364,9 +302,6 @@ private def sentShort (e : Env) : IO Unit := do
   finally
     e.killAll #[short, after]
 
-/-- A line that closes and says nothing is one the holder never took, or one of a holder that was
-killed: the send finds no session where its record says that it ended, and else it cannot tell. The
-check plays the holder. -/
 private def sentUntold (e : Env) : IO Unit := do
   let name := "sent-untold"
   let record := s!"{e.dir}/{name}.end"
@@ -396,22 +331,11 @@ private def sentUntold (e : Env) : IO Unit := do
     for path in [record, keys] do
       discard <| (IO.FS.removeFile path).toBaseIO
 
-/-! ## An attach whose session's worker stops, and ends -/
-
-/-- Wait for the attach `a` of the session `name` to be in: the session counts it, and then the
-attach shows `mark`, which it types once counted, so that the session's worker showed it on the
-connection it counted, after that connection's repaint and its saves' flags, which make it whole
-(`Attach.whole`). An attach gives up once `futileCap` connections in a row ended before the
-session's repaint on them was whole, so a check that ends one worker after another waits for this
-before each. -/
 private def Attached.isIn (a : Attached) (e : Env) (name mark : String) : IO Bool := do
   let counted ← e.awaitClients name 1
   a.client.type mark
   return counted && (← a.says mark)
 
-/-- A person types at an attach while the workers of its session are stopped and killed under it:
-the program reads what they type while no worker answers, in order and once, and the attach stays,
-showing what the program writes after, until its person detaches. -/
 private def typedAcross (e : Env) : IO Unit := do
   let name := "typist"
   let typed := s!"{e.dir}/{name}.typed"
@@ -430,7 +354,6 @@ private def typedAcross (e : Env) : IO Unit := do
         text := text ++ s!"[{k}]"
         let some worker ← e.daemon name | throw (IO.userError s!"no worker of '{name}'")
         try
-          -- more than a terminal holds for its reader
           let block := String.join ((List.range 1000).map fun i => s!"{k}.{i} ")
           text := text ++ block
           let want := text
@@ -473,7 +396,6 @@ private def typedAcross (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- Ctrl-C typed at an attach interrupts the program while the session's worker is stopped. -/
 private def interrupted (e : Env) : IO Unit := do
   let name := "interrupted"
   let ints := s!"{e.dir}/{name}.ints"
@@ -501,11 +423,6 @@ private def interrupted (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A person attaches to the session `name` of `words` while its worker is stopped, and types
-`keys`: the program hears them, as `heard` tells, before that worker goes on. The attach tells that
-it waits for the session, its terminal raw by then. With `leaves`, its person detaches at once, and
-it leaves, though the worker is still stopped; otherwise the worker goes on, and the attach shows
-the session, `back` among what the program wrote. -/
 private def attachedStill (e : Env) (name : String) (words : Array String) (keys back what : String)
     (heard : IO Bool) (leaves : Bool) : IO Unit := do
   try
@@ -542,16 +459,12 @@ private def attachedStill (e : Env) (name : String) (words : Array String) (keys
   finally
     e.killAll #[name]
 
-/-- What a person types at an attach that begins while the session's worker is stopped reaches the
-program, and the attach leaves at the detach key (`attachedStill`). -/
 private def typedFirst (e : Env) : IO Unit := do
   let name := "typed-first"
   let typed := s!"{e.dir}/{name}.typed"
   attachedStill e name (typist typed) "early" "" "the program reads what is typed"
       (reads name typed "early") true
 
-/-- Ctrl-C at an attach that begins while the session's worker is stopped interrupts the program, as
-the session shows once that worker goes on (`attachedStill`). -/
 private def interruptedFirst (e : Env) : IO Unit := do
   let name := "interrupted-first"
   let ints := s!"{e.dir}/{name}.ints"
@@ -561,10 +474,6 @@ private def interruptedFirst (e : Env) : IO Unit := do
   attachedStill e name #["/bin/sh", "-c", script] "\x03" "caught" "Ctrl-C interrupts the program"
       (await s!"the program of {name} to be interrupted" (return !(← readText ints).isEmpty)) false
 
-/-- A program none of whose processes holds its terminal for a while, as one that sends its output to
-a file, is heard once one opens it again, as to ask for a password: it reads what was typed meanwhile
-and what is typed then, and runs on however much it writes. Its terminal closes only as it ends,
-since its holder keeps it open (`Os.Shell.ptyPeer`). -/
 private def reopened (e : Env) : IO Unit := do
   let name := "reopened"
   let file (what : String) := s!"{e.dir}/{name}.{what}"
@@ -590,8 +499,6 @@ private def reopened (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A person types and detaches at once while the session's worker is stopped: the attach leaves,
-and the program reads what they typed, before the worker runs again. -/
 private def leavesWhole (e : Env) : IO Unit := do
   let name := "leaver"
   let typed := s!"{e.dir}/{name}.typed"
@@ -620,9 +527,6 @@ private def leavesWhole (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A program that reads nothing holds the person who types at it back once it has as much to read
-as the holder keeps, and loses nothing of what they type, though the session's worker is killed
-meanwhile: once it reads, it reads all of it, in order. -/
 private def heldBack (e : Env) : IO Unit := do
   let name := "held-back"
   let typed := s!"{e.dir}/{name}.typed"
@@ -630,7 +534,6 @@ private def heldBack (e : Env) : IO Unit := do
   let script :=
     s!"stty raw -echo; echo up; while [ ! -e {shellQuote go} ]; do sleep 0.05; done; \
       exec cat > {shellQuote typed}"
-  -- more than the holder, the attach and the connection between them keep
   let pasted := printable (Session.Hold.typeAhead + 3 * Linger.Session.Attach.holdCap)
   try
     let (up, served) ← started e name #["/bin/sh", "-c", script]
@@ -671,13 +574,6 @@ private def heldBack (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A program that writes ten megabytes while its session's worker is stopped writes them all, and
-reads what is typed at an attach, before that worker does anything more. The session keeps what its
-worker was told of it, the first, and what the program wrote last, and shows one line in place of
-the rest, between them: each row ends with sequences that show nothing, 1250 bytes in all, so that
-the history holds all the session keeps. With `ends`, the program ends meanwhile too, and the worker
-is killed, so that the next one tells how it ended; otherwise the worker goes on, and what the
-program writes next follows what it wrote last. -/
 private def runsOn (e : Env) (ends : Bool) : IO Unit := do
   let name := if ends then "ends-unheard" else "runs-on"
   let wrote := s!"{e.dir}/{name}.wrote"
@@ -704,8 +600,6 @@ private def runsOn (e : Env) (ends : Bool) : IO Unit := do
         let ran ← awaitPath wrote
         attach.client.type "meanwhile\r"
         let one ← reads name typed "meanwhile\n"
-        -- the round of the holder that read this began after the one that read that, which then read
-        -- what the terminal still held
         attach.client.type "again\r"
         let heard := one && (← reads name typed "meanwhile\nagain\n")
         if ends then
@@ -718,16 +612,12 @@ private def runsOn (e : Env) (ends : Bool) : IO Unit := do
               stopped {still})"
         discard <| worker.signal (if ends then sigkill else sigcont)
         unless ends do
-          -- once the worker took what it was told, it is told the rest, that line first
           discard <| attach.says Crash.skipped
           attach.client.type "after\r"
           discard <| attach.says "read after"
           attach.client.type "\x04"
         let (code, shown) ← attach.ends s!"the attach of {name} to exit"
         let told := hasText shown s!"session '{name}' ended (status 7)"
-        -- the rows its worker was told, after `up` and of which the loss cut the last, the line in
-        -- place of what the session lost, the rows the program wrote last, of which the loss cut
-        -- the first, and what it wrote then
         let (kept, rest) :=
           ((lines (← e.out #["capture", "--history", name])).filter (· != "")).span
             (· != Crash.skipped)
@@ -747,7 +637,6 @@ private def runsOn (e : Env) (ends : Bool) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A read-only attach stays through the end of its session's worker too, and types nothing. -/
 private def watchedAcross (e : Env) : IO Unit := do
   let name := "watched"
   let typed := s!"{e.dir}/{name}.typed"
@@ -777,14 +666,6 @@ private def watchedAcross (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- Take the name of the session `name`, which is over, for `stopMs` while `act` runs, as a listing
-may, once an attach that `goesOn` lets go on found it free and before it looks at what the session
-left: it reads the end record in between, a FIFO until then, whose open for writing waits for a
-reader. The name is tried once for each reader and waited for by none (`nameTry`): one that reads
-holding it, as a listing does and as the check does first, has the record's bytes at once, as the
-file would give them, with another FIFO in the record's place for the next reader, and the one on
-whose read the name is taken read without it, as that attach does; once the hold is let go, the
-next reader finds the file. -/
 private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) (act : IO α) :
     IO (Hold α) := do
   let record := s!"{e.dir}/{name}.end"
@@ -796,7 +677,6 @@ private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) 
         discard release
         return taken
   let bytes ← IO.FS.readBinFile record
-  -- put a FIFO in the record's place, which `gate` names too: whether one is there
   let plant : IO Bool := do
     try
       let made ← IO.Process.output { cmd := "mkfifo", args := #[gate] }
@@ -813,7 +693,6 @@ private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) 
     IO.asTask (prio := .dedicated) do
         let mut planted := made
         while planted do
-          -- the open waits for a reader of the record, whose FIFO then has no other name
           let (taken, again) ←
             IO.FS.withFile gate .write fun writer => do
                 IO.FS.removeFile gate
@@ -823,7 +702,6 @@ private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) 
                       pure false
                     else
                       attempt
-                  -- a name taken as the hold was let go counts for nothing, and goes below
                   let taken := took && !(← over.get)
                   let again ←
                     if taken || (← over.get) then
@@ -838,13 +716,11 @@ private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) 
                   writer.flush
           if taken then
             return true
-          -- only once the reader has its bytes: what an attempt took of the name goes everywhere
           discard release
           planted := again
         return false
   whileHeld
       (do
-        -- first a reader that holds the name: it has the record, and the name is not taken for it
         let (holds, lets) ← nameTry e.dir name
         let held ← holds
         let reading ← IO.asTask (prio := .dedicated) (IO.FS.readBinFile record)
@@ -865,13 +741,6 @@ private def whileTaken {α : Type} (e : Env) (name : String) (goesOn : IO Bool) 
         release)
       stopMs act
 
-/-- A session whose program exits while an attach has no worker to tell it, the one there stopped
-and then killed: the attach shows the screen the program left and tells how it ended, answering as
-the program did, never that the connection was lost. With `gone`, the attach is stopped until the
-session let its name go, and finds nothing to attach to again but what the session left, which it
-then shows until its person leaves; otherwise it may find that or the next worker, which tells it.
-With `taken`, another process takes the name just before the attach looks at what the session left
-(`whileTaken`), and the attach looks again. -/
 private def endedAway (e : Env) (gone : Bool) (taken : Bool := false) : IO Unit := do
   let name := if taken then "ended-taken" else if gone then "ended-gone" else "ended-away"
   let go := s!"{e.dir}/{name}.go"
@@ -930,8 +799,6 @@ private def endedAway (e : Env) (gone : Bool) (taken : Bool := false) : IO Unit 
   finally
     e.killAll #[name]
 
-/-- An attach that another command detaches leaves for good, as one its person detaches, saying so:
-it does not take the end of its connection for a worker's. -/
 private def detachedElsewhere (e : Env) : IO Unit := do
   let name := "detached"
   try
@@ -952,12 +819,6 @@ private def detachedElsewhere (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-! ## A session that loses its clients' connections -/
-
-/-- What the fixture session says of the attach `nth`, as `turn` says, and whether it then closes
-the connection: `cut`, part of a screen, which ends inside a control sequence, and closes; `whole`,
-a screen, and that it is whole, as a session's word on its saves, which follows its repaint, does,
-and closes; `stays`, as `whole`, and stays; and `mute`, nothing, and stays. -/
 private def turnSays (turn : String) (nth : Nat) : List Linger.Session.Wire.Msg × Bool :=
   let screen := s!"turn {nth}\r\n"
   match turn with
@@ -966,11 +827,6 @@ private def turnSays (turn : String) (nth : Nat) : List Linger.Session.Wire.Msg 
   | "stays" => ([.output screen.toUTF8.toList, .saving false false], false)
   | _ => ([], false)
 
-/-- A session at `base` with the suffix of each of its sockets that answers any `info` as this
-linger's daemon does and takes attaches as `turns` name, one after another and the last for every
-one after (`turnSays`). How many attaches it took is what `base.attaches` holds, how many sizes it
-heard of from them, `base.sizes`, and what was typed at its keyboard, `base.typed`. It ends when its
-check ends it. -/
 def losingSession (base : String) (turns : List String) : IO UInt32 := do
   let listener ← unixListen s!"{base}.sock"
   let keyboard ← unixListen s!"{base}.keys"
@@ -1020,7 +876,6 @@ def losingSession (base : String) (turns : List String) : IO UInt32 := do
             pure []
           | _ =>
             pure []
-        -- a client that left hears nothing
         discard <|
             (writeAll fd (ByteArray.mk (says.flatMap Linger.Session.wire.encode).toArray)).toBaseIO
       if closes then
@@ -1047,9 +902,6 @@ def losingSession (base : String) (turns : List String) : IO UInt32 := do
     lines := open'
   return 1
 
-/-- What was typed so far at the keyboard of the fixture session at `base`, which reads its lines in
-the order they were opened: all that comes before a mark typed on a line of its own, one more than
-it had read. -/
 private def typedAt (base : String) : IO String := do
   let mark := "\x00"
   let marks (text : String) : Nat := (text.splitOn mark).length
@@ -1066,9 +918,6 @@ private def typedAt (base : String) : IO String := do
     close fd
   return (← text.get).replace mark ""
 
-/-- Give `attach`, which the fixture session at `base` has, one size after another, each once the
-session heard of the one before: by then the attach went more than once around its loop, and passed
-on what was typed at it before, wherever that goes. -/
 private def passedOn (attach : Attached) (base : String) : IO Bool := do
   let mut heard := true
   for k in [1:4] do
@@ -1079,9 +928,6 @@ private def passedOn (attach : Attached) (base : String) : IO Bool := do
     heard := heard && next
   return heard
 
-/-- Attach to the fixture session `name`, which takes attaches as `turns` name (`losingSession`),
-and run `f` with the attach: what `f` gave, how the attach exited, all it wrote, how many attaches
-the session took and what was typed at its keyboard. -/
 private def besideLosing {α : Type} (e : Env) (name : String) (turns : List String)
     (f : Attached → IO α) : IO (α × Int64 × ByteArray × String × String) := do
   let base := s!"{e.dir}/{name}"
@@ -1105,11 +951,6 @@ private def besideLosing {α : Type} (e : Env) (name : String) (turns : List Str
     for suffix in ["sock", "keys"] do
       discard <| (IO.FS.removeFile s!"{base}.{suffix}").toBaseIO
 
-/-- What an attach does with connections that end: it attaches again on another however many end
-once their repaint was whole, and gives up after `futileCap` in a row that ended before, saying that
-the connection is lost. Where one ended inside a control sequence, the attach ends the sequence, so
-that the next one's repaint does not go on with it. What its person types before the session let it
-in goes to the keyboard at once. -/
 private def lostConnections (e : Env) : IO Unit := do
   let cap := Linger.Session.Attach.futileCap
   let whole := cap + 2
@@ -1150,7 +991,6 @@ private def lostConnections (e : Env) : IO Unit := do
       s!"what is typed before the session lets the attach in goes to the keyboard at once, and \
         once (before its person leaves {early.quote}, after {typed.quote}, exit {code})"
 
-/-- The checks of what is typed at attaches and by sends, and of an attach whose connections end. -/
 def run : IO UInt32 :=
   Env.suite "keyboard" fun e => do
     together

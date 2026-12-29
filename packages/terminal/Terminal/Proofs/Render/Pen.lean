@@ -5,45 +5,25 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Quiet
 
-/-! # The pen round trip, and one glyph placed
-
-The restore stream's value claims begin here: `applySgr` inverts `penSgr`'s encoding
-(semantic half), the accumulator delivers the numbers the encoder wrote (parser half), and
-one glyph lands in one cell. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## The painted cells come back
-
-The strategy that makes this tractable: reduce the byte stream to *emulator
-operations* first — one lemma per emitted construct saying "feeding these
-bytes **is** this `Vt` function" — and only then argue about fidelity, with
-no bytes left in the argument. `utf8_feed` below is the load-bearing one: it
-turns a repaint into a chain of `Vt.print`s.
--/
-
 theorem u8_ofNat_toNat (m : Nat) (h : m < 256) : (UInt8.ofNat m).toNat = m := by
   simp [UInt8.toNat_ofNat', Nat.mod_eq_of_lt h]
 
-/-- Every `Char` is at most the largest scalar value, so `utf8`'s clamp is
-the identity — the reason that clamp costs nothing. -/
 theorem char_le (c : Char) : c.toNat ≤ 0x10FFFF := by
   have h := c.valid
   unfold UInt32.isValidChar Nat.isValidChar at h
   simp only [Char.toNat]
   omega
 
-/-- A `Char` is no surrogate: the reason Table 3-7 lets each of its encodings through. -/
 theorem char_not_surrogate (c : Char) : c.toNat < 0xD800 ∨ 0xDFFF < c.toNat := by
   have h := c.valid
   unfold UInt32.isValidChar Nat.isValidChar at h
   simp only [Char.toNat]
   omega
 
-/-- `utf8` is core's encoder: the clamp is the identity, and each lead byte's offset
-equals core's masked form on its range. -/
 theorem utf8_eq_utf8EncodeChar (c : Char) : utf8 c = String.utf8EncodeChar c := by
   have hle := char_le c
   unfold utf8 String.utf8EncodeChar
@@ -59,30 +39,23 @@ theorem utf8_eq_utf8EncodeChar (c : Char) : utf8 c = String.utf8EncodeChar c := 
         repeat' constructor
         all_goals (congr 1; omega))
 
-/-- A codepoint that came from a `Char` is always valid, so `acceptChar`
-never falls back to U+FFFD, and one that is no C1 control prints. -/
 theorem acceptChar_toNat (v : Vt) {c : Char} (h : ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) :
     v.acceptChar c.toNat = v.print c := by
   unfold Vt.acceptChar
   rw [ite_eq_right h, ite_eq_left (show c.toNat.isValidChar from c.valid), Char.ofNat_toNat]
 
-/-- With nothing pending, `abortUtf8` is the identity. -/
 theorem abortUtf8_of_uz {v : Vt} (b : UInt8) (h : v.u8need = 0) : v.abortUtf8 b = v := by
   unfold Vt.abortUtf8; rw [ite_eq_right (by simp [h])]
 
-/-- With nothing pending, `step` is `stepGround`, settled. -/
 theorem step_of_ground_quiet {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.step b = Vt.settle (v.prints b) (v.stepGround b) := by
   rw [Terminal.Vt.step_of_ground b hg, abortUtf8_of_uz b hu]
 
-/-- With one byte to come, any continuation byte fits. -/
 theorem fits_of_one {v : Vt} (h : v.u8need = 1) (b : UInt8) :
     v.fits b = (0x80 ≤ b && b < 0xC0) := by
   unfold Vt.fits
   simp [h]
 
-/-- A printable ASCII byte, or the last byte of a character but a C1 control, prints from
-ground. -/
 theorem prints_of_toNat {v : Vt} {b : UInt8} (hg : v.pstate = .ground)
     (h :
       (0x20 ≤ b.toNat ∧ b.toNat < 0x7F) ∨
@@ -100,25 +73,17 @@ theorem prints_of_toNat {v : Vt} {b : UInt8} (hg : v.pstate = .ground)
       decide_eq_false_iff_not]
     omega
 
-/-- Inside CSI nothing prints. -/
 theorem prints_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s) :
     v.prints b = false := by
   unfold Vt.prints
   simp [hg]
 
-/-- A line feed neither reads nor writes REP's character. -/
 theorem lineFeed_last (w : Vt) (l : Option Char) :
     Vt.lineFeed { w with last := l } = { w.lineFeed with last := l } := by
   unfold Vt.lineFeed Vt.scrollUp Vt.scrollUpIn Vt.clearPending
   dsimp only
   split <;> (try split) <;> (try split) <;> rfl
 
-/-! #### Byte comparisons, once
-
-`stepGround` is a nine-way ladder of byte comparisons. One rewrite set turns
-every guard on a literal-offset byte into `Nat` arithmetic that `omega` reads. -/
-
-/-- An ASCII byte ≥ 0x20 other than DEL prints. -/
 theorem step_ascii {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0) (h20 : 0x20 ≤ m)
     (hlt : m < 0x80) (hdel : m ≠ 0x7F) : v.step (UInt8.ofNat m) = v.acceptChar m := by
   rw [step_of_ground_quiet _ hg hu,
@@ -131,10 +96,6 @@ theorem step_ascii {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
     u8_ofNat_toNat m (by omega), UInt8.reduceToNat]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left hlt]
 
-/-- The three lead bytes, each announcing how many continuations follow.
-Stated separately rather than parameterised: they take different rungs of
-`stepGround`'s ladder, so a shared statement would only move the case
-split somewhere less readable. -/
 theorem step_lead2 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hm : 2 ≤ m ∧ m < 32) :
     v.step (UInt8.ofNat (0xC0 + m)) =
@@ -188,8 +149,6 @@ theorem step_lead4 {v : Vt} {m : Nat} (hg : v.pstate = .ground) (hu : v.u8need =
   rw [h]
   exact settle_of_u8 _ (by simp)
 
-/-- A continuation byte `0x80 + m` fits the character pending with `k + 2` bytes to come from
-`acc`, within the bounds Unicode's Table 3-7 sets the byte after `E0`, `ED`, `F0` and `F4`. -/
 theorem fits_cont {v : Vt} {k acc m : Nat} (hu : v.u8need = k + 2) (hacc : v.u8acc = acc)
     (hm : m < 64)
     (h :
@@ -203,8 +162,6 @@ theorem fits_cont {v : Vt} {k acc m : Nat} (hu : v.u8need = k + 2) (hacc : v.u8a
   repeat' split
   all_goals (simp only [Bool.and_eq_true, decide_eq_true_eq]; omega)
 
-/-- A continuation byte that fits never aborts a sequence — that is what makes the
-`abortUtf8` guard invisible to a well-formed encoding. -/
 theorem abortUtf8_cont (v : Vt) {m : Nat} (hf : v.fits (UInt8.ofNat (0x80 + m)) = true) :
     v.abortUtf8 (UInt8.ofNat (0x80 + m)) = v := by
   unfold Vt.abortUtf8
@@ -212,17 +169,12 @@ theorem abortUtf8_cont (v : Vt) {m : Nat} (hf : v.fits (UInt8.ofNat (0x80 + m)) 
       (by
         rw [hf]; simp)]
 
-/-- A continuation byte that fits reaches \`stepGround\` whatever is pending: unlike
-\`step_of_ground_quiet\` this needs no \`u8need = 0\`, because such a byte is exactly the
-byte \`abortUtf8\` lets through. Stated as its own lemma so the \`pstate\` rewrite cannot
-touch the callers' right-hand sides. -/
 theorem step_cont_bridge {v : Vt} {m : Nat} (hg : v.pstate = .ground)
     (hf : v.fits (UInt8.ofNat (0x80 + m)) = true) :
     v.step (UInt8.ofNat (0x80 + m)) =
       Vt.settle (v.prints (UInt8.ofNat (0x80 + m))) (v.stepGround (UInt8.ofNat (0x80 + m))) := by
   rw [Terminal.Vt.step_of_ground _ hg, abortUtf8_cont v hf]
 
-/-- A continuation byte with more to come: folds six bits in. -/
 theorem step_cont_more {v : Vt} {k acc m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = k + 2)
     (hacc : v.u8acc = acc) (hm : m < 64) (hb2 : acc * 64 + m ≤ 2097151)
     (hfit :
@@ -247,8 +199,6 @@ theorem step_cont_more {v : Vt} {k acc m : Nat} (hg : v.pstate = .ground) (hu : 
   rw [h]
   exact settle_of_u8 _ (by simp)
 
-/-- The last continuation byte: the codepoint is complete, so it prints, unless it is a C1
-control, which `acceptChar` ignores. -/
 theorem step_cont_last {v : Vt} {acc m : Nat} (hg : v.pstate = .ground) (hu : v.u8need = 1)
     (hacc : v.u8acc = acc) (hm : m < 64) (hb2 : acc * 64 + m ≤ 2097151)
     (hc1 : ¬(acc = 2 ∧ m < 0x20) := by omega) :
@@ -275,9 +225,6 @@ theorem step_cont_last {v : Vt} {acc m : Nat} (hg : v.pstate = .ground) (hu : v.
     ite_eq_right (by omega), ite_eq_left (by omega), ite_true,
     show min (acc * 64 + (0x80 + m - 0x80)) 2097151 = acc * 64 + m by omega]
 
-/-- Collapsing the nested `u8need`/`u8acc` writes that a completed sequence
-leaves behind: from a quiet start, decoding one codepoint returns the
-accumulator to exactly where it was. -/
 theorem reset_u8 {v : Vt} (hu : v.u8need = 0) (ha : v.u8acc = 0) (x y : Nat) :
     ({
           { v with
@@ -298,11 +245,6 @@ theorem feed3 (w : Vt) (a b c : UInt8) : w.feed [a, b, c] = ((w.step a).step b).
 theorem feed4 (w : Vt) (a b c d : UInt8) :
     w.feed [a, b, c, d] = (((w.step a).step b).step c).step d := by simp [Vt.feed]
 
-/-- **The UTF-8 round trip.** The bytes `utf8` emits for a printable
-codepoint decode back to exactly that codepoint: feeding them *is*
-printing it. This is the lemma that turns a repaint's byte stream into a
-chain of `Vt.print`s, after which the fidelity argument has no bytes left
-in it. -/
 theorem utf8_feed {v : Vt} (c : Char) (hc : Printable c) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) (ha : v.u8acc = 0) : v.feed (utf8 c) = v.print c := by
   obtain ⟨hc1, hc2, hc3⟩ := hc
@@ -345,8 +287,6 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : Printable c) (hg : v.pstate = .groun
     reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega,
     acceptChar_toNat _ hc3]
 
-/-- "Quiet" in the decoder's sense: ground parser, nothing half-decoded.
-Printing preserves it, which is what makes the run below an induction. -/
 theorem print_quiet {v : Vt} (c : Char) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (ha : v.u8acc = 0) :
     (v.print c).pstate = .ground ∧ (v.print c).u8need = 0 ∧ (v.print c).u8acc = 0 :=
@@ -355,8 +295,6 @@ theorem print_quiet {v : Vt} (c : Char) (hg : v.pstate = .ground) (hu : v.u8need
     rw [Terminal.Vt.un_print]; exact hu, by
     rw [Terminal.Vt.ua_print]; exact ha⟩
 
-/-- **A glyph run is a chain of prints.** The emitted bytes of a scrubbed
-char list feed back as exactly those characters printed, in order. -/
 theorem utf8s_feed :
     ∀ (cs : List Char) {v : Vt},
       v.pstate = .ground →
@@ -371,13 +309,9 @@ theorem utf8s_feed :
     rw [utf8s_feed cs h1 h2 h3]
     rfl
 
-/-- A base that takes a column is written as itself. -/
 theorem baseGlyph_of_width {c : Char} (h : charWidth c ≠ 0) : baseGlyph c = c := by
   simp [baseGlyph, h]
 
-/-- **A painted cell is a chain of prints**: its base glyph, then each of
-its combining marks. Where those land is `Vt.print`'s business: `Vt.printMark` moves a
-mark aimed at a wide glyph's shadow onto the glyph. -/
 theorem cellText_feed {v : Vt} (c : Cell) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (ha : v.u8acc = 0) :
     v.feed (cellText c) =
@@ -388,17 +322,12 @@ theorem cellText_feed {v : Vt} (c : Cell) (hg : v.pstate = .ground) (hu : v.u8ne
   obtain ⟨h1, h2, h3⟩ := print_quiet (safeChar (baseGlyph c.base)) hg hu ha
   exact utf8s_feed c.marks h1 h2 h3
 
-/-- `cellText_feed` for a base that takes a column, the one every cell of a renderable grid
-holds. -/
 theorem cellText_feed_of_width {v : Vt} (c : Cell) (hw : charWidth c.base ≠ 0)
     (hg : v.pstate = .ground) (hu : v.u8need = 0) (ha : v.u8acc = 0) :
     v.feed (cellText c) =
       c.marks.foldl (fun w m => w.print (safeChar m)) (v.print (safeChar c.base)) := by
   rw [cellText_feed c hg hu ha, baseGlyph_of_width hw]
 
-/-- The row separator is a carriage return and a line feed, nothing more.
-`joinCRLF` emits no trailing one, which is what keeps the last row from
-scrolling the screen away. -/
 theorem crlf_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed [0x0D, 0x0A] = { v.carriageReturn.lineFeed with last := none } := by
   have hcr : v.step 0x0D = { v.carriageReturn with last := none } := by
@@ -431,39 +360,14 @@ theorem crlf_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     rw [h, lineFeed_last, settle_of_none _ rfl]
   rw [feed2, hcr, hlf]
 
-/-! ### The pen round trip, semantic half — `applySgr` inverts the encoding
-
-`penSgr` emits parameter *numbers* (`penAttrCodes`, `colorCodes`) and the
-parser folds them back into a `Pen` with `Vt.applySgr`. This section proves
-that fold recovers exactly the pen that was encoded, from **any** starting
-pen — the attribute sequence leads with `0`, so it resets first.
-
-Two shapes of proof, both driven by the guards in `applySgr`'s fold:
-
-* the attributes are nine independent `Bool`s, so 512 concrete branches
-  settle it outright — cheaper than nine step lemmas plus a composition;
-* a colour lands in one of four forms, and the 16-colour ones are 8
-  concrete codes each, which lets `sgrAttr`'s long `if`-chain decide by
-  computation instead of needing a disequality per rung.
-
-What is *not* here: that the parser's CSI accumulator delivers these
-numbers in the first place, which is the parser half below. This half is
-about `Vt.applySgr` alone.
--/
-
 theorem u8_lt256 (x : UInt8) : x.toNat < 256 := x.toNat_lt_size
 
-/-- Parameters as the accumulator delivers them: no sub-parameter flags,
-since `joinSemi` separates with `;` and never `:`. -/
 def sgrParamsOf (ns : List Nat) : List (Nat × Bool) := ns.map (fun n => (n, false))
 
-/-- The pen after one emitted SGR. -/
 def penAfter (q : Pen) (ns : List Nat) : Pen := Vt.applySgr.go q (sgrParamsOf ns)
 
-/-- `SGR 0` resets the pen, colours included. -/
 theorem sgrAttr_zero (p : Pen) : Vt.sgrAttr p 0 = {} := rfl
 
-/-- Codes with no colour among them, each of which `applySgr` reads alone. -/
 theorem penAfter_plain (q : Pen) :
     ∀ ns : List Nat,
       (ns.all fun n => !(n == 38 || n == 48 || n == 58)) = true →
@@ -485,8 +389,6 @@ theorem penAfter_plain (q : Pen) :
     rw [step]
     exact ih
 
-/-- Every pen's attribute codes, in the kernel: no colour among them, and from the default pen
-the pen's attributes. -/
 theorem attr_table :
     ∀ b d i u bl r s c du : Bool,
       let p : Pen :=
@@ -496,9 +398,6 @@ theorem attr_table :
         List.foldl Vt.sgrAttr {} (penAttrCodes p).tail = p := by
   decide +kernel
 
-/-- **The attribute sequence resets, then re-establishes `p`'s attributes.**
-Both colours come out default because the leading `0` resets them and no
-attribute code touches a colour. -/
 theorem penAfter_attrCodes (q : Pen) (p : Pen) :
     penAfter q (penAttrCodes p) =
       { bold := p.bold, dim := p.dim, italic := p.italic, underline := p.underline,
@@ -508,8 +407,6 @@ theorem penAfter_attrCodes (q : Pen) (p : Pen) :
   have h := attr_table b d i u bl r s c du
   exact (penAfter_plain q _ h.1).trans h.2
 
-/-- **A colour sequence writes exactly that colour**, in all four emitted
-forms (16-colour, bright, 256-colour, truecolour). -/
 theorem penAfter_colorCodes (q : Pen) (c : Color) (isFg : Bool) (hne : colorCodes c isFg ≠ []) :
     penAfter q (colorCodes c isFg) = (if isFg then { q with fg := c } else { q with bg := c }) := by
   cases c with
@@ -550,8 +447,6 @@ theorem penAfter_colorCodes (q : Pen) (c : Color) (isFg : Bool) (hne : colorCode
         show min r.toNat 255 = r.toNat from by omega, show min g.toNat 255 = g.toNat from by omega,
         show min b.toNat 255 = b.toNat from by omega]
 
-/-- `colorCodes` is empty exactly for the default colour — which is why
-`sgrColorSeq` can use emptiness as its "send nothing" test. -/
 theorem colorCodes_eq_nil_iff (c : Color) (isFg : Bool) :
     colorCodes c isFg = [] ↔ c = .default := by
   cases c with
@@ -567,8 +462,6 @@ theorem colorCodes_eq_nil_iff (c : Color) (isFg : Bool) :
     · rw [ite_eq_right h16]; simp
   | rgb r g b => simp [colorCodes]
 
-/-- The pen after a colour sequence *as the emitter decides whether to send
-one* — mirroring `sgrColorSeq`, which sends nothing for a default colour. -/
 def penAfterColor (q : Pen) (c : Color) (isFg : Bool) : Pen :=
   if c = .default then q else penAfter q (colorCodes c isFg)
 
@@ -583,10 +476,6 @@ theorem penAfterColor_eq (q : Pen) (c : Color) (isFg : Bool)
   · rw [ite_eq_right hc]
     exact penAfter_colorCodes q c isFg (fun h => hc ((colorCodes_eq_nil_iff c isFg).mp h))
 
-/-- **The pen encoding is invertible.** Feeding the three sequences
-`penSgr` emits — attributes, then foreground, then background — to *any*
-starting pen recovers exactly `p`. The semantic half of the pen round trip;
-`sgrOf_feed` is the parser half. -/
 theorem pen_codes_recover (q : Pen) (p : Pen) :
     penAfterColor (penAfterColor (penAfter q (penAttrCodes p)) p.fg true) p.bg false = p := by
   rw [penAfter_attrCodes]
@@ -594,24 +483,10 @@ theorem pen_codes_recover (q : Pen) (p : Pen) :
   rw [penAfterColor_eq _ _ false rfl]
   simp
 
-/-! ### The pen round trip, parser half — the accumulator delivers the numbers
-
-`joinSemi` emits `<n1>;<n2>;…`, and the CSI accumulator turns that into the
-parameter array `applySgr` folds over. Two lemmas, deliberately separate:
-`csi_param_run_frame` says a parameter run changes *nothing but the parser
-state*, and `csi_joinSemi_feed` says what that state contains. The second is
-stated in terms of the array *after* the final push, because that push is
-exactly what `csiFinish` performs — carrying `dropLast`/`getLast` through the
-induction instead would fight `joinSemi`'s three-arm recursion for no gain.
--/
-
-/-- Inside a CSI with nothing half-decoded, `step` is `stepCsi`, settled with nothing printed. -/
 theorem step_of_csi_quiet {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hu : v.u8need = 0) : v.step b = Vt.settle false (v.stepCsi s b) := by
   rw [Terminal.Vt.step_of_csi b hg, abortUtf8_of_uz b hu, prints_csi b hg]
 
-/-- From ground, `ESC` only arms the parser. Stated as an equation (not just a
-`pstate` fact) so the layers that care about other fields can use it. -/
 theorem esc_step_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.step 0x1B = { v with pstate := .esc } := by
   rw [step_of_ground_quiet _ hg hu]
@@ -621,15 +496,12 @@ theorem esc_step_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
   rw [h]
   exact settle_of_ps _ (by simp)
 
-/-- `ESC [` from a quiet ground state opens an empty CSI and touches nothing
-else. -/
 theorem csi_open_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ((v.step 0x1B).step 0x5B) = { v with pstate := .csi {} } := by
   rw [esc_step_eq hg hu, Terminal.Vt.step_of_esc (v := { v with pstate := .esc }) 0x5B rfl,
     abortUtf8_of_uz (v := { v with pstate := .esc }) 0x5B hu]
   rfl
 
-/-- A parameter byte moves the accumulator and nothing else. -/
 theorem csi_param_step_frame {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hu : v.u8need = 0) (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3B) :
     ∃ s', v.step b = { v with pstate := .csi s' } := by
@@ -647,7 +519,6 @@ theorem csi_param_step_frame {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate 
     exact ⟨_, rfl⟩
   · grind
 
-/-- …and so does a whole run of them: only `pstate` differs at the end. -/
 theorem csi_param_run_frame :
     ∀ (bs : Bytes) {v : Vt} {s : CsiState},
       v.pstate = .csi s →
@@ -661,8 +532,6 @@ theorem csi_param_run_frame :
         (fun b hb => hp b (by simp [hb]))
     exact ⟨s2, by rw [hs2]⟩
 
-/-- One `<digits>;` group: the number closes into the array and the
-accumulator is clear for the next. -/
 theorem csi_group_step {v : Vt} {s : CsiState} (n : Nat) (hg : v.pstate = .csi s) (hi : s.inter = 0)
     (hcur : s.cur = 0) (hsize : s.params.size < 30) :
     (v.feed (digits n ++ [0x3B])).pstate =
@@ -680,9 +549,6 @@ theorem csi_group_step {v : Vt} {s : CsiState} (n : Nat) (hg : v.pstate = .csi s
   obtain ⟨p, ps, c, cs, hc, it, ig⟩ := s1
   simp_all
 
-/-- **The parameter run.** Feeding a `;`-joined list of numbers leaves the
-last one pending; pushing it — which is what `csiFinish` does — yields
-exactly those numbers as the parameter array. -/
 theorem csi_joinSemi_feed :
     ∀ (codes : List Nat) {v : Vt} {s : CsiState},
       v.pstate = .csi s →
@@ -723,9 +589,6 @@ theorem csi_joinSemi_feed :
     rw [h7, hsub]
     simp
 
-/-- **The pen round trip.** Feeding one emitted SGR sets the pen to exactly
-what its parameter numbers encode, clears REP's character, as a sequence does, and touches
-nothing else. With `pen_codes_recover`, this is what makes a pen replay. -/
 theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : codes.length ≤ 30)
     (hle : ∀ n ∈ codes, n ≤ 65535) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (sgrOf codes) =
@@ -783,8 +646,6 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
   simp only [sgrParamsOf]
   rw [← hg]
 
-/-! ### A pen replays exactly -/
-
 theorem penAttrCodes_ne_nil (p : Pen) : penAttrCodes p ≠ [] := by
   unfold penAttrCodes; simp
 
@@ -806,8 +667,6 @@ theorem colorCodes_le (c : Color) (isFg : Bool) : ∀ n ∈ colorCodes c isFg, n
     have hr := u8_lt256 r; have hg := u8_lt256 g; have hb := u8_lt256 b
     cases isFg <;> (simp [colorCodes] at hn; omega)
 
-/-- `sgrColorSeq` as an `if`, which is what the proofs want: rewriting a
-`match` scrutinee runs into "motive is not type correct". -/
 theorem sgrColorSeq_eq (c : Color) (isFg : Bool) :
     sgrColorSeq c isFg = if c = .default then [] else sgrOf (colorCodes c isFg) := by
   unfold sgrColorSeq
@@ -824,8 +683,6 @@ theorem sgrColorSeq_eq (c : Color) (isFg : Bool) :
     · rw [ite_eq_right h16]; simp
   | rgb r g b => simp [colorCodes]
 
-/-- A colour sequence after REP's character is cleared sets the colour and nothing else, sent or
-not. -/
 theorem sgrColorSeq_feed {v : Vt} (c : Color) (isFg : Bool) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) (hl : v.last = none) :
     v.feed (sgrColorSeq c isFg) = { v with pen := penAfterColor v.pen c isFg } := by
@@ -840,10 +697,6 @@ theorem sgrColorSeq_feed {v : Vt} (c : Color) (isFg : Bool) (hg : v.pstate = .gr
         (colorCodes_le c isFg) hg hu,
       ← hl]
 
-/-- **A pen replays exactly.** Feeding the sequences `penSgr` emits to a
-quiet emulator sets its pen to `p` and changes nothing else — the parser
-half (`sgrOf_feed`) composed with the semantic half
-(`pen_codes_recover`). The restore's pen claim, `restore_pen_any`, rests on it. -/
 theorem penSgr_feed {v : Vt} (p : Pen) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (penSgr p) =
       { v with
@@ -872,33 +725,14 @@ theorem penSgr_feed {v : Vt} (p : Pen) (hg : v.pstate = .ground) (hu : v.u8need 
           pen := q, last := none })
       (pen_codes_recover v.pen p)
 
-/-! ### One glyph, placed
-
-`print` is five stages; under the conditions a repaint actually runs in
-(insert mode off, no charset translation, no pending wrap) four of them are
-the identity and the fifth writes one cell. That is the rung a row induction
-steps by.
-
-Note the **grid-shape hypotheses**. `putCell` writes through
-`setIfInBounds`, so a row shorter than `cols` would swallow the write
-silently. Every reachable state satisfies `row.size = cols` and
-`grid.size = rows` — `Vt.init` builds them that way and `resize` re-fits —
-but `Good` does not say so: `Renderable` does (`GridOk`), so here the shape
-is a hypothesis.
--/
-
-/-- REP's character is no cell. -/
 theorem getCell_last (w : Vt) (l : Option Char) (x y : Nat) :
     Vt.getCell { w with last := l } x y = w.getCell x y := rfl
 
-/-- …and no row. -/
 theorem getRow_last (w : Vt) (l : Option Char) (y : Nat) :
     Vt.getRow { w with last := l } y = w.getRow y := rfl
 
-/-- …nor any part of the grid. -/
 theorem grid_last (w : Vt) (l : Option Char) : ({ w with last := l } : Vt).grid = w.grid := rfl
 
-/-- How the rows end is no cell either. -/
 theorem getCell_lastEnds (w : Vt) (l : Option Char) (e : Array End) (x y : Nat) :
     Vt.getCell
         { w with
@@ -906,7 +740,6 @@ theorem getCell_lastEnds (w : Vt) (l : Option Char) (e : Array End) (x y : Nat) 
         x y =
       w.getCell x y := rfl
 
-/-- …and no row. -/
 theorem getRow_lastEnds (w : Vt) (l : Option Char) (e : Array End) (y : Nat) :
     Vt.getRow
         { w with
@@ -914,11 +747,6 @@ theorem getRow_lastEnds (w : Vt) (l : Option Char) (e : Array End) (y : Nat) :
         y =
       w.getRow y := rfl
 
-/-- **One narrow glyph writes one cell.** `hpc` says the glyph is stored as
-itself: no charset translation is in effect — true of a fresh emulator, and the
-reason `charsetAnsi` is emitted *after* the repaint, since with `ESC ( 0` in
-force every ASCII glyph would be re-drawn as a box character — and it is not a
-control codepoint, which `Vt.printableChar` would otherwise replace. -/
 theorem print_narrow {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hrow : (v.getRow v.cursor.y).size = v.cols) (hgrid : v.grid.size = v.rows)
@@ -932,11 +760,6 @@ theorem print_narrow {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : char
   · show v.cursor.x < (v.getRow v.cursor.y).size
     rw [hrow]; exact hx
 
-/-- **…and touches no other row.** The frame a grid induction needs: a glyph
-paints inside one row. *Within* that row the claim is deliberately absent — the
-print ends in a repair of the columns beside it (`Row.mendNear`), which may rewrite
-them in a row that was not already pair-consistent — so the one-cell form is stated
-where the row is known pair-consistent (`Renderable`), not here. -/
 theorem print_narrow_frame {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : v.modes.insert = false) (harm : v.cursor.armed = false) (x' y' : Nat)
     (hne : y' ≠ v.cursor.y) : (v.print ch).getCell x' y' = v.getCell x' y' := by
@@ -944,10 +767,6 @@ theorem print_narrow_frame {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw 
   rw [getCell_write_mendRow_other _ _ _ _ _ _ (show y' ≠ v.cursor.y from hne)]
   rfl
 
-/-- **A wide glyph that joins no flag (`Vt.joinsFlag`) writes two cells**: the glyph at the cursor
-with width 2, and a width-0 *shadow* to its right, which carries nothing of its own — a repaint of
-the base re-creates it, which is why marks are stored on the base
-(`Vt.printMark`) and why a half pair is repaired rather than emitted. -/
 theorem print_wide {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
     (hins : v.modes.insert = false) (harm : v.cursor.armed = false) (hfit : v.cursor.x + 1 < v.cols)
     (hj : v.joinsFlag ch = false) (hrow : (v.getRow v.cursor.y).size = v.cols)
@@ -964,25 +783,12 @@ theorem print_wide {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWi
   · show v.cursor.x + 1 < (v.getRow v.cursor.y).size
     rw [hrow]; exact hfit
 
-/-! ### The cursor lands where the session had it
-
-The `dims` layer: the repaint cannot resize the emulator out from under the cursor
-bounds. `restore_cursor_placed_any` composes it with `restoreBody_grounds` and
-`restoreBody_origin`, which leave the parser ground with DECOM off, so the final `CUP`
-(`cup_feed_eq`) reads its parameters as an absolute address. `origin = false` stays a
-hypothesis: under DECOM the final `CUP` is region-relative, and the proof covers only the
-absolute address. -/
-
-/-- A fresh emulator of the session's own size is `Good`, so `clampDim` is
-the identity on its dimensions. -/
 theorem init_dims (v : Vt) (h : Good v) :
     (Vt.init v.cols v.rows).cols = v.cols ∧ (Vt.init v.cols v.rows).rows = v.rows := by
   have hc := h.colsPos; have hcl := h.colsLe
   have hr := h.rowsPos; have hrl := h.rowsLe
   refine ⟨?_, ?_⟩ <;> simp only [Vt.init, clampDim] <;> omega
 
-/-- Projecting `dims`, proved on a variable so that no call site has to reduce the
-state it is applied to. -/
 theorem dims_fst (w : Vt) : (dims w).1 = w.cols := by rfl
 
 theorem dims_snd (w : Vt) : (dims w).2 = w.rows := by rfl

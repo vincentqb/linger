@@ -11,64 +11,20 @@ import Linger.App.WorldCode.Api
 
 public section
 
-/-! # Linger.Session.Suites.Perf — what the largest workloads cost, opt-in
-
-The resume, robust, title, status, remote and attach suites check what their largest workloads,
-remote discovery, a summary among stalled peers and a session's ending produce, whatever the host's
-speed (`Linger.Session.Suites.Resume.scaleRun`, `Linger.Session.Suites.Robust.hostileRun`,
-`Linger.Display.Suites.Title.idleRun`,
-`Linger.Display.Suites.Status.deadlineRun`, `Linger.Target.Suites.Remote`'s `barrierRun`,
-`deadlineRun` and `cancelRun`, `Linger.Session.Suites.Attach`'s `stubbornKillRun` and `sigkillRun`,
-and `Linger.Session.Suites.Resume.readFailRun`); this suite runs the same workloads and reports what
-they cost. Discovery's costs are those of its speed, which its deadline turns into results:
-overlapping local and remote queries, a completed job's slot given to the next host, and a cancelled
-chooser that does not wait for its listing, each within `remoteQueryTimeoutMs`, the deadline: a
-result the deadline cut short is a cost over it, which fails only when strict, and its label says
-what the deadline cut. A summary among stalled peers ends within half the time one reply window for
-each would take, and, when strict, counts the responsive peer behind them, which answers within the
-shared window. A second kill ends a program that ignores the first one's hang-up within a second;
-SIGKILL ends a process within a second, far within the hang bound its claim states (`Signal.Ends`);
-an attach whose daemon cannot read its checkpoint gives up long before the 30 s cap of its wait.
-First, and without a budget, it prints what each call of `Os.Shell` that Lean's runtime answers
-costs (`callsRun`). Each cost prints with its budget and the host's one-minute load average, so a
-slow run says how busy the host was. Budgets are about five times the cost measured when they were
-set, so on an idle host only a pathological regression exceeds one.
-
-`suites perf` reports: a cost over its budget says so and fails nothing. `suites perf strict`
-fails it. In either mode a workload that did not complete fails, since its cost would measure
-nothing, and a cost the platform cannot measure (CPU time without `/proc`) says SKIP. Neither
-runs in `scripts/verify.sh`, whose verdict must not depend on how fast the host is. -/
-
 namespace Linger.Session.Suites.Perf
 
 open Verify.Harness
 
-/-- Budgets for `Resume.scaleRun` in milliseconds, about five times the cost measured when they
-were set (fill 1.1 s, capture 0.56 s, replay 0.22 s, save 0.25 s): the 10,000-row fill,
-`capture --history`, the reattach replay and the detach checkpoint. -/
 def scaleBudgetMs : Nat × Nat × Nat × Nat := (5500, 3000, 1200, 1300)
 
-/-- Budgets for `Robust.hostileRun` in milliseconds, about five times the cost measured when they
-were set (write 0.33 s, info 0.15 s): the counted CSI write and the `info` answer after the
-history flood. -/
 def hostileBudgetMs : Nat × Nat := (1700, 800)
 
-/-- Budget for `Title.idleRun`: the attached client's own CPU over `Title.idleWindowMs`, in
-milliseconds, about five times the cost measured when it was set. It took 70 ms at a load of
-134 (2026-11-12), so CPU time, too, grows with the host's load. -/
 def idleBudgetMs : Nat := 100
 
-/-- Budget for `Resume.readFailRun` in milliseconds: an attach whose daemon exits without listening
-gives up once that daemon has gone, and this is its wait's 30 s cap less ten seconds, the window
-the resume suite held it to before its time became this suite's claim. -/
 def readFailBudgetMs : Nat := 20000
 
-/-- How many times `callsRun` makes each call. -/
 def callCount : Nat := 200
 
-/-- What the calls of `Os.Shell` that Lean's runtime answers cost, in microseconds a call over
-`callCount` calls each: the user's id, which each call answers as `id -ru` prints it, and a link to
-a free name, which it places. Each label comes with whether every call answered so. -/
 def callsRun : IO (List (String × Bool × Nat)) := do
   let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
   let real := printed.stdout.trimAscii.toString.toNat?
@@ -85,8 +41,6 @@ def callsRun : IO (List (String × Bool × Nat)) := do
             time "linkNew" fun i =>
                 Os.Shell.linkNew (dir / "file").toString (dir / s!"link{i}").toString]
 
-/-- The host's one-minute load average as the system reports it: the first field of
-`/proc/loadavg`, else of `sysctl -n vm.loadavg` (macOS, `{ 1.23 1.45 1.67 }`), else `unknown`. -/
 def loadAverage : IO String := do
   let text ←
     if ← System.FilePath.pathExists "/proc/loadavg" then
@@ -99,9 +53,6 @@ def loadAverage : IO String := do
   let fields := (text.split fun c => c.isWhitespace || c == '{').toStringList.filter (· != "")
   return fields.headD "unknown"
 
-/-- One cost in milliseconds, with its budget and the load average when it was reported: it fails
-when the workload did not complete, and when it exceeds `budget` only if `strict`. A cost the
-platform did not measure, `none`, says SKIP (`expectMeasured`). -/
 def cost (strict : Bool) (label : String) (completed : Bool) (ms : Option Nat) (budget : Nat) :
     IO Unit := do
   let load ← loadAverage
@@ -113,8 +64,6 @@ def cost (strict : Bool) (label : String) (completed : Bool) (ms : Option Nat) (
   expectMeasured ms.isSome (completed && (!over || !strict))
       s!"{label}: {shown}, {verdict} ({budget} ms), at load {load}"
 
-/-- The performance suite: what the workloads above cost against their budgets, failing a cost
-over its budget only when `strict`. -/
 def run (strict : Bool) : IO UInt32 :=
   Env.suite "perf" fun e => do
     IO.println

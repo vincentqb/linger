@@ -5,36 +5,22 @@ import all Fuzzy.CoreCode
 
 public section
 
-/-! A declarative weighted subsequence semantics, independent of the table.
-
-Every legal path consumes one original target position at a time. A gap earns
-the configured score while a query remains; completing the query leaves the
-trailing positions unmarked and free. Taking a character earns its word bonus
-and the configured adjacency score when the previous position was taken.
-The certificate covers every integer scoring policy.
--/
-
 namespace Fuzzy
 
-/-- Legal alignments over folded characters carrying their original word bonuses. -/
 inductive Walk (scoring : Scoring) : List Char → List (Char × Int) → Bool → Alignment → Prop where
-  /-- An empty query aligns with any target, scoring nothing and marking nothing. -/
   |
   empty (target : List (Char × Int)) (adjacent : Bool) :
     Walk scoring [] target adjacent ⟨0, List.replicate target.length false⟩
-  /-- Skip a target character: the gap cost, and the next match is not adjacent. -/
   |
   gap {q : Char} {qs : List Char} {c : Char} {bonus : Int} {target : List (Char × Int)}
     {adjacent : Bool} {a : Alignment} (rest : Walk scoring (q :: qs) target false a) :
     Walk scoring (q :: qs) ((c, bonus) :: target) adjacent ⟨a.score + scoring.gap, false :: a.marks⟩
-  /-- Match the query's next character: its bonus, plus the adjacency bonus after a match. -/
   |
   take {q : Char} {qs : List Char} {bonus : Int} {target : List (Char × Int)} {adjacent : Bool}
     {a : Alignment} (rest : Walk scoring qs target true a) :
     Walk scoring (q :: qs) ((q, bonus) :: target) adjacent
       ⟨a.score + (bonus + if adjacent then scoring.adjacent else 0), true :: a.marks⟩
 
-/-- True-first lexicographic order on masks, including equality. -/
 private def MaskLE (left right : List Bool) : Prop :=
   left = right ∨ List.Lex (fun a b => a = true ∧ b = false) left right
 
@@ -106,7 +92,6 @@ private theorem unmarked {α β : Type} (target : List α) (f : α → β) :
     simpa only [List.length_cons, List.replicate_succ, List.zip_cons_cons, List.filterMap_cons,
       Bool.false_eq_true, ↓reduceIte] using ih
 
-/-- True mask positions spell the query in order, with no duplication or omission. -/
 theorem Walk.spells {scoring : Scoring} {query : List Char} {target : List (Char × Int)}
     {adjacent : Bool} {a : Alignment} (h : Walk scoring query target adjacent a) :
     ((target.zip a.marks).filterMap fun (c, marked) => if marked then some c.1 else none) =
@@ -195,7 +180,6 @@ private def CellOptimal (scoring : Scoring) (query : List Char) (target : List (
   Optimal (Walk scoring query target false) cell.gap ∧
     Optimal (Walk scoring query target true) cell.adjacent
 
-/-- The row has exactly one certified answer pair for each target suffix. -/
 private inductive TableOptimal (scoring : Scoring) (query : List Char) :
     List (Char × Int) → List Cell → Prop where
   | nil {cell : Cell} : CellOptimal scoring query [] cell → TableOptimal scoring query [] [cell]
@@ -260,8 +244,6 @@ private theorem table_optimal (scoring : Scoring) (query : List Char) (target : 
   | nil => exact emptyRow_optimal scoring target
   | cons q qs ih => exact row_optimal scoring q qs target _ ih
 
-/-- Original characters and their original predecessors define word bonuses.
-The independent specification zips the input rather than recursively tokenizing it. -/
 def weighted (word : Int) (fold : Char → Char) (previous : Char) (target : List Char) :
     List (Char × Int) :=
   ((previous :: target).zip target).map fun (p, c) =>
@@ -299,8 +281,6 @@ private theorem alignWith_certificate (config : Config) (query target : String) 
     (table_optimal config.scoring (query.toList.map (config.caseMode.fold query))
         (letters config.scoring.word (config.caseMode.fold query) ' ' target.toList)).head.1
 
-/-- Failure excludes every legal path. Success maximizes score over all legal
-alignments for the chosen case and scoring policy. -/
 theorem alignWith_optimal (config : Config) (query target : String) :
     match alignWith config query target with
     | none =>
@@ -322,7 +302,6 @@ theorem alignWith_optimal (config : Config) (query target : String) :
     rw [he] at h
     exact ⟨h.1, h.2.1⟩
 
-/-- Acceptance depends on case policy alone, regardless of the scoring weights. -/
 theorem alignWith_isSome_iff_sublist (config : Config) (query target : String) :
     (alignWith config query target).isSome = true ↔
       (query.toList.map (config.caseMode.fold query)).Sublist
@@ -341,13 +320,11 @@ theorem alignWith_isSome_iff_sublist (config : Config) (query target : String) :
     obtain ⟨b, hb, _⟩ := optimal_complete h ha
     simp [hb]
 
-/-- Every mode returns one Boolean per original Unicode scalar. -/
 theorem alignWith_marks_length (config : Config) (query target : String) (a : Alignment)
     (h : alignWith config query target = some a) : a.marks.length = target.length := by
   simpa only [weighted_length, String.length_toList] using
     (optimal_sound (alignWith_certificate config query target) h).length
 
-/-- The original marked characters spell exactly the normalized query. -/
 theorem alignWith_spells (config : Config) (query target : String) (a : Alignment)
     (h : alignWith config query target = some a) :
     ((target.toList.zip a.marks).filterMap fun (c, marked) =>
@@ -374,7 +351,6 @@ theorem alignWith_score_max (config : Config) (query target : String) (a b : Ali
   rw [h] at ho
   exact ho.2 b hb
 
-/-- The chosen mask is globally earliest among every equally scoring legal path. -/
 theorem alignWith_earliest (config : Config) (query target : String) (a b : Alignment)
     (h : alignWith config query target = some a)
     (hb :
@@ -416,14 +392,12 @@ theorem alignWith_scoring_irrelevant (caseMode : CaseMode) (left right : Scoring
   apply Bool.eq_iff_iff.mpr
   rw [alignWith_isSome_iff_sublist, alignWith_isSome_iff_sublist]
 
-/-- The selector retains its original case policy and all three scoring weights. -/
 theorem align_default (query target : String) :
     align query target =
       alignWith { caseMode := .insensitive, scoring := { word := 4, adjacent := 8, gap := -1 } }
         query target := by
   rfl
 
-/-- Existing default semantic contracts are instances of the general certificate. -/
 theorem align_optimal (query target : String) :
     match align query target with
     | none =>

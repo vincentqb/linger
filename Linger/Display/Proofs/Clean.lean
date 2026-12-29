@@ -15,13 +15,6 @@ import all Terminal.Proofs.Conform.Parse
 
 public section
 
-/-! # Clean terminal: what linger writes on its own account
-
-`Clean` bytes are pieces linger may write (`Linger.Display.CoreSpec`): printable text, line breaks,
-tabs, and a short list of control sequences. Clean bytes join into clean bytes; the renderer's
-sequences are pieces; the listing, the window titles, the capture text and the handback are
-clean. -/
-
 namespace Linger.Display
 
 theorem clean_nil : Clean [] := ⟨[], by simp, rfl⟩
@@ -49,7 +42,6 @@ theorem clean_flatMap {α : Type} {xs : List α} {f : α → List UInt8} (h : �
     rw [List.flatMap_cons]
     exact clean_append (h x (by simp)) (ih fun y hy => h y (by simp [hy]))
 
-/-- Lines joined by a clean separator are clean. -/
 theorem clean_intersperse {sep : List UInt8} {xs : List (List UInt8)} (hs : Clean sep)
     (h : ∀ x ∈ xs, Clean x) : Clean (xs.intersperse sep).flatten := by
   induction xs with
@@ -64,7 +56,6 @@ theorem clean_intersperse {sep : List UInt8} {xs : List (List UInt8)} (hs : Clea
 
 theorem clean_piece {p : Piece} (h : p.Ok) : Clean p.bytes := ⟨[p], by simpa using h, by simp⟩
 
-/-- The renderer's decimal digits are the spec's. -/
 theorem render_digits (n : Nat) : Terminal.Render.digits n = digits n := by
   suffices ∀ k, ∀ n < k, Terminal.Render.digits n = digits n from this (n + 1) n (by omega)
   intro k
@@ -79,22 +70,18 @@ theorem render_digits (n : Nat) : Terminal.Render.digits n = digits n := by
     · rfl
     · rw [ih (n / 10) (by omega)]
 
-/-- A style's sequence is the spec's SGR piece. -/
 theorem sgr_bytes (params : List Nat) :
     Listing.sgr params = (Piece.csi false params 0x6D).bytes := by
   simp [Listing.sgr, Piece.bytes, Terminal.Render.csiB, funext render_digits]
 
-/-- `CSI n final`, as the renderer writes it, is the spec's piece. -/
 theorem csiNum_bytes (n : Nat) (final : UInt8) :
     Terminal.Render.csiNum n final = (Piece.csi false [n] final).bytes := by
   simp [Terminal.Render.csiNum, Terminal.Render.csiB, Piece.bytes, render_digits]
 
-/-- `CSI final`, as the renderer writes it, is the spec's piece. -/
 theorem csiPlain_bytes (final : UInt8) :
     Terminal.Render.csiPlain final = (Piece.csi false [] final).bytes := by
   simp [Terminal.Render.csiPlain, Terminal.Render.csiB, Piece.bytes]
 
-/-- A DEC private mode set or reset, as the renderer writes it, is the spec's piece. -/
 theorem modeSet_bytes (n : Nat) (on : Bool) :
     Terminal.Render.modeSet n on = (Piece.csi true [n] (if on then 0x68 else 0x6C)).bytes := by
   simp [Terminal.Render.modeSet, Terminal.Render.csiPriv, Terminal.Render.csiB, Piece.bytes,
@@ -104,7 +91,6 @@ theorem clean_sgr (params : List Nat) : Clean (Listing.sgr params) := by
   rw [sgr_bytes]
   exact clean_piece (by simp [Piece.Ok])
 
-/-- Resetting any DEC private mode is clean, and so is setting mode 7, 25, 1049, 2004 or 2026. -/
 theorem clean_modeSet (n : Nat) (on : Bool) (h : on = true → n ∈ [7, 25, 1049, 2004, 2026]) :
     Clean (Terminal.Render.modeSet n on) := by
   rw [modeSet_bytes]
@@ -115,7 +101,6 @@ theorem clean_modeSet (n : Nat) (on : Bool) (h : on = true → n ∈ [7, 25, 104
 
 theorem clean_crlf : Clean Terminal.Render.crlfB := ⟨[.cr, .lf], by simp [Piece.Ok], rfl⟩
 
-/-- Text of printable characters, line feeds and tabs is clean. -/
 theorem clean_text {cs : List Char} (h : ∀ c ∈ cs, Printable c ∨ c = '\n' ∨ c = '\t') :
     Clean (cs.flatMap String.utf8EncodeChar) := by
   refine clean_flatMap fun c hc => ?_
@@ -129,7 +114,6 @@ theorem printable_of_bounds {c : Char} (h : 32 ≤ c.toNat ∧ (c.toNat < 127 �
   simp only [Printable]
   omega
 
-/-- The renderer's text encoding of printable characters is their UTF-8. -/
 theorem utf8s_printable {cs : List Char} (h : ∀ c ∈ cs, Printable c) :
     Terminal.Render.utf8s cs = cs.flatMap String.utf8EncodeChar := by
   rw [Terminal.Render.utf8s_eq_flatMap]
@@ -147,8 +131,6 @@ theorem clean_utf8s {cs : List Char} (h : ∀ c ∈ cs, Printable c) :
   rw [utf8s_printable h]
   exact clean_text fun c hc => .inl (h c hc)
 
-/-- `ls` prints clean bytes, whatever its paint: each row's pieces are printable text, its badge
-in a status style followed by an SGR reset, and each row ends with a line feed. -/
 theorem terminalListing_clean (p : Listing.Paint) (width : Option Nat)
     (rows : List (List (String × String))) : Clean (Listing.terminalListing p width rows) := by
   unfold Listing.terminalListing
@@ -169,12 +151,6 @@ theorem terminalListing_clean (p : Listing.Paint) (width : Option Nat)
       · exact clean_append (clean_append (clean_sgr _) text) (clean_sgr _)
       · exact text
 
-/-! ## What linger draws is drawn as written
-
-`Drawn` bytes are clean bytes whose text holds no bidirectional control, so that a terminal shows
-them in the order they were written. Drawn bytes join into drawn bytes, and are clean. -/
-
-/-- Drawn bytes are clean. -/
 theorem Drawn.clean {bytes : List UInt8} (h : Drawn bytes) : Clean bytes := by
   obtain ⟨ps, hps, rfl⟩ := h
   exact ⟨ps, fun p hp => (hps p hp).1, rfl⟩
@@ -204,7 +180,6 @@ theorem drawn_flatMap {α : Type} {xs : List α} {f : α → List UInt8} (h : �
     rw [List.flatMap_cons]
     exact drawn_append (h x (by simp)) (ih fun y hy => h y (by simp [hy]))
 
-/-- Lines joined by a separator drawn as written are drawn as written. -/
 theorem drawn_intersperse {sep : List UInt8} {xs : List (List UInt8)} (hs : Drawn sep)
     (h : ∀ x ∈ xs, Drawn x) : Drawn (xs.intersperse sep).flatten := by
   induction xs with
@@ -222,7 +197,6 @@ theorem drawn_piece {p : Piece} (h : p.Drawn) : Drawn p.bytes := ⟨[p], by simp
 theorem drawn_crlf : Drawn Terminal.Render.crlfB :=
   ⟨[.cr, .lf], by simp [Piece.Drawn, Piece.Ok, Piece.chars], rfl⟩
 
-/-- A piece that writes no text is drawn as written when linger may write it. -/
 theorem drawn_piece_ok {p : Piece} (h : p.Ok) (none : p.chars = []) : Drawn p.bytes :=
   drawn_piece ⟨h, by simp [none]⟩
 
@@ -230,7 +204,6 @@ theorem drawn_sgr (params : List Nat) : Drawn (Listing.sgr params) := by
   rw [sgr_bytes]
   exact drawn_piece_ok (by simp [Piece.Ok]) rfl
 
-/-- Text of drawable characters is drawn as written. -/
 theorem drawn_text {cs : List Char} (h : ∀ c ∈ cs, Drawable c) :
     Drawn (cs.flatMap String.utf8EncodeChar) :=
   drawn_flatMap fun c hc =>
@@ -244,7 +217,6 @@ theorem drawn_utf8s {cs : List Char} (h : ∀ c ∈ cs, Drawable c) :
   rw [utf8s_printable fun c hc => (h c hc).1]
   exact drawn_text h
 
-/-- A character as linger draws it is printable when the character is. -/
 theorem drawnChar_printable {c : Char} (h : Printable c) : Printable (drawnChar c) := by
   unfold drawnChar
   split
@@ -252,7 +224,6 @@ theorem drawnChar_printable {c : Char} (h : Printable c) : Printable (drawnChar 
     decide
   · exact h
 
-/-- A character as linger draws it is no bidirectional control. -/
 theorem drawnChar_bidi (c : Char) : Target.Name.bidiControl (drawnChar c) = false := by
   unfold drawnChar
   split
@@ -260,8 +231,6 @@ theorem drawnChar_bidi (c : Char) : Target.Name.bidiControl (drawnChar c) = fals
   · rename_i h
     simpa using h
 
-/-- **`ls` draws what it prints as written**, whatever its paint: each row's pieces are drawable
-text, its badge in a status style followed by an SGR reset, and each row ends with a line feed. -/
 theorem terminalListing_drawn (p : Listing.Paint) (width : Option Nat)
     (rows : List (List (String × String))) : Drawn (Listing.terminalListing p width rows) := by
   unfold Listing.terminalListing
@@ -283,16 +252,8 @@ theorem terminalListing_drawn (p : Listing.Paint) (width : Option Nat)
       · exact drawn_append (drawn_append (drawn_sgr _) text) (drawn_sgr _)
       · exact text
 
-/-! ## What `ls` prints, in styles and without
-
-Plain, `ls` prints each row's text on a line of its own, or `no sessions`; in any paint it prints
-those bytes with styles among them, so leaving out the styles (`unstyled`) gives back the plain
-listing. -/
-
-/-- No bytes have no styles. -/
 theorem unstyled_nil : unstyled [] = [] := by rw [unstyled.eq_def]
 
-/-- A byte other than `ESC` begins no style, so it stays. -/
 theorem unstyled_cons {b : UInt8} (h : b ≠ 0x1B) (rest : List UInt8) :
     unstyled (b :: rest) = b :: unstyled rest := by
   cases rest with
@@ -301,7 +262,6 @@ theorem unstyled_cons {b : UInt8} (h : b ≠ 0x1B) (rest : List UInt8) :
     rw [unstyled.eq_def]
     simp [h]
 
-/-- Bytes without `ESC` stay. -/
 theorem unstyled_prefix {bs : List UInt8} (h : ∀ b ∈ bs, b ≠ 0x1B) (rest : List UInt8) :
     unstyled (bs ++ rest) = bs ++ unstyled rest := by
   induction bs with
@@ -311,7 +271,6 @@ theorem unstyled_prefix {bs : List UInt8} (h : ∀ b ∈ bs, b ≠ 0x1B) (rest :
     rw [List.cons_append, unstyled_cons (h b (by simp)), ih fun x hx => h x (by simp [hx])]
     rfl
 
-/-- A style's parameters end at its final byte. -/
 theorem dropWhile_parameters {ps : List UInt8} (h : ∀ b ∈ ps, sgrParameter b = true)
     (rest : List UInt8) : (ps ++ 0x6D :: rest).dropWhile sgrParameter = 0x6D :: rest := by
   induction ps with
@@ -320,7 +279,6 @@ theorem dropWhile_parameters {ps : List UInt8} (h : ∀ b ∈ ps, sgrParameter b
     rw [List.cons_append, List.dropWhile_cons_of_pos (h p (by simp))]
     exact ih fun x hx => h x (by simp [hx])
 
-/-- A style, `ESC [`, parameters and `m`, goes. -/
 theorem unstyled_sgr_cons {ps : List UInt8} (h : ∀ b ∈ ps, sgrParameter b = true)
     (rest : List UInt8) : unstyled (0x1B :: 0x5B :: (ps ++ 0x6D :: rest)) = unstyled rest := by
   rw [unstyled.eq_def]
@@ -328,14 +286,12 @@ theorem unstyled_sgr_cons {ps : List UInt8} (h : ∀ b ∈ ps, sgrParameter b = 
   rw [dropWhile_parameters h]
   simp
 
-/-- A number's decimal digits are a style's parameters. -/
 theorem digits_parameters (n : Nat) : ∀ b ∈ Terminal.Render.digits n, sgrParameter b = true := by
   intro b hb
   have := Terminal.Render.digits_range n b hb
   simp only [sgrParameter, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
   exact .inl this
 
-/-- Numbers' digits, `;` between them, are a style's parameters. -/
 theorem intersperse_parameters (params : List Nat) :
     ∀ b ∈ ((params.map Terminal.Render.digits).intersperse [0x3B]).flatten,
       sgrParameter b = true := by
@@ -355,14 +311,12 @@ theorem intersperse_parameters (params : List Nat) :
         decide
       · exact ih b (by simpa using hb)
 
-/-- A style linger writes goes. -/
 theorem unstyled_sgr (params : List Nat) (rest : List UInt8) :
     unstyled (Listing.sgr params ++ rest) = unstyled rest := by
   simp only [Listing.sgr, Terminal.Render.csiB, List.append_assoc, List.cons_append,
     List.nil_append]
   exact unstyled_sgr_cons (intersperse_parameters params) rest
 
-/-- Text stays. -/
 theorem unstyled_utf8s (cs : List Char) (rest : List UInt8) :
     unstyled (Terminal.Render.utf8s cs ++ rest) = Terminal.Render.utf8s cs ++ unstyled rest :=
   unstyled_prefix
@@ -372,7 +326,6 @@ theorem unstyled_utf8s (cs : List Char) (rest : List UInt8) :
       exact absurd this (by decide))
     rest
 
-/-- A row's pieces in a paint, without their styles, are its plain pieces. -/
 private theorem unstyled_renderPieces (p : Listing.Paint) (pieces : List Listing.RowPiece)
     (rest : List UInt8) :
     unstyled (Listing.renderPieces p pieces ++ rest) =
@@ -391,7 +344,6 @@ private theorem unstyled_renderPieces (p : Listing.Paint) (pieces : List Listing
       simp only [Listing.renderPieces, List.flatMap_cons, hs, plain, List.append_assoc] at ih ⊢
       rw [unstyled_sgr, unstyled_utf8s, unstyled_sgr, ih]
 
-/-- Rows in a paint, each on a line of its own, without their styles, are the plain rows. -/
 private theorem unstyled_rows (p : Listing.Paint)
     (pieces : List (String × String) → List Listing.RowPiece) (rows : List (List (String × String)))
     (rest : List UInt8) :
@@ -405,7 +357,6 @@ private theorem unstyled_rows (p : Listing.Paint)
     simp only [List.flatMap_cons, List.append_assoc, List.cons_append, List.nil_append]
     rw [unstyled_renderPieces, unstyled_cons (b := 0x0A) (by decide), ih]
 
-/-- Whatever its paint, a listing renders each row's pieces, the plain listing their text. -/
 private theorem terminalListing_pieces (p : Listing.Paint) (width : Option Nat)
     (rows : List (List (String × String))) :
     Listing.terminalListing p width rows =
@@ -427,8 +378,6 @@ private theorem terminalListing_pieces (p : Listing.Paint) (width : Option Nat)
         rfl
     · rfl
 
-/-- **A listing in any paint is the plain listing with styles among it**: leaving out its styles
-gives the plain listing. -/
 theorem terminalListing_unstyled (p : Listing.Paint) (width : Option Nat)
     (rows : List (List (String × String))) :
     unstyled (Listing.terminalListing p width rows) =
@@ -440,9 +389,6 @@ theorem terminalListing_unstyled (p : Listing.Paint) (width : Option Nat)
   · have := unstyled_rows p (Listing.rowPiecesIn width (Listing.layoutOf rows width.isSome)) rows []
     simpa only [List.append_nil, unstyled_nil] using this
 
-/-- **`ls` prints its rows**: a plain listing prints each row's text in the view's layout, within
-the terminal's width when it is known, on a line of its own, or `no sessions` when there is no
-row. -/
 theorem terminalListing_printed (width : Option Nat) (rows : List (List (String × String))) :
     Listing.terminalListing .plain width rows =
       Listing.printed (Listing.rowText width (Listing.Layout.of Listing.cells rows width.isSome))
@@ -459,28 +405,17 @@ theorem terminalListing_printed (width : Option Nat) (rows : List (List (String 
     rw [List.flatMap_append, utf8s_printable (Listing.rowText_printable _ _ r)]
     rfl
 
-/-! ## What `ls` prints in styles
-
-In a paint `ls` prints what `Listing.styled` prints of the rows' texts: each row's attention mark
-and state icon between the sequence that selects its style as the paint keeps it and the one that
-resets every attribute, as the terminal's specification writes a control sequence, and every other
-character as itself. -/
-
-/-- Characters with no style are their UTF-8. -/
 theorem paint_nil (cs : List Char) : Listing.paint [] cs = cs.flatMap String.utf8EncodeChar := by
   induction cs with
   | nil => rfl
   | cons c cs ih => simp only [Listing.paint, ih, List.flatMap_cons]
 
-/-- With no style, a listing in color is the plain one: `Listing.styled` of no style prints what
-`Listing.printed` prints. -/
 theorem styled_none (rowText : List (String × String) → List Char)
     (rows : List (List (String × String))) :
     Listing.styled (fun _ => []) rowText rows = Listing.printed rowText rows := by
   unfold Listing.styled Listing.printed
   split <;> simp [paint_nil]
 
-/-- Parameters with `;` between them, as linger writes them, are the terminal specification's. -/
 theorem params_digits :
     ∀ ps : List Nat,
       Terminal.Vt.Ref.params ps = ((ps.map Terminal.Render.digits).intersperse [0x3B]).flatten
@@ -490,13 +425,9 @@ theorem params_digits :
     simp only [Terminal.Vt.Ref.params, params_digits (m :: ns), Terminal.Vt.Conform.dec_eq_digits,
       List.map_cons, List.intersperse_cons_cons, List.flatten_cons, List.append_assoc]
 
-/-- **A style linger writes is the terminal's select graphic rendition**: `CSI`, the style's
-parameters and `m`, as the terminal's specification writes it. -/
 theorem sgr_csi (params : List Nat) : Listing.sgr params = Terminal.Vt.Ref.csi params 0x6D := by
   simp only [Listing.sgr, Terminal.Vt.Ref.csi, Terminal.Render.csiB, params_digits]
 
-/-- A row in a paint, on its line, is its text, with its line feed, in its badges' styles as the
-paint keeps them. -/
 private theorem renderPieces_badges (p : Listing.Paint) (width : Option Nat)
     (layout : Listing.Layout) (info : List (String × String)) :
     Listing.renderPieces p (Listing.rowPiecesIn width layout info) ++ [0x0A] =
@@ -532,9 +463,6 @@ private theorem renderPieces_badges (p : Listing.Paint) (width : Option Nat)
       sgr_csi, utf8s_printable pm, utf8s_printable pi, utf8s_printable pb, utf8s_printable pt,
       paint_nil, nl]
 
-/-- **`ls` prints its rows in styles**: a listing in a paint is what `Listing.styled` prints of
-each row's text in the view's layout, within the terminal's width when it is known, each row's
-attention mark and state icon in their styles as the paint keeps them. -/
 theorem terminalListing_styled (p : Listing.Paint) (width : Option Nat)
     (rows : List (List (String × String))) :
     Listing.terminalListing p width rows =
@@ -552,7 +480,6 @@ theorem terminalListing_styled (p : Listing.Paint) (width : Option Nat)
     funext r
     exact renderPieces_badges p width _ r
 
-/-- A window title linger sets is clean: one OSC 2 whose payload is printable. -/
 theorem title_ansi_clean (title : String) : Clean (Terminal.Title.ansi title) := by
   have printable : ∀ c ∈ Terminal.Title.payload title, Printable c := fun c hc =>
     Terminal.Title.payload_safe title c hc
@@ -566,8 +493,6 @@ theorem title_update_clean (v : Terminal.Vt.Parser) (title : String) :
   · exact title_ansi_clean title
   · exact clean_nil
 
-/-- A window title linger sets is drawn as written when its title holds no bidirectional control:
-making its payload printable puts none in. -/
 theorem title_ansi_drawn (title : String)
     (free : ∀ c ∈ title.toList, Target.Name.bidiControl c = false) :
     Drawn (Terminal.Title.ansi title) := by
@@ -583,7 +508,6 @@ theorem title_ansi_drawn (title : String)
     exact ⟨printable, bidi⟩
   · simp [Terminal.Title.ansi, Piece.bytes, (utf8s_printable printable).symm]
 
-/-- A title's update is drawn as written when its title holds no bidirectional control. -/
 theorem title_update_drawn (v : Terminal.Vt.Parser) (title : String)
     (free : ∀ c ∈ title.toList, Target.Name.bidiControl c = false) :
     Drawn (Terminal.Title.update v title) := by
@@ -592,22 +516,17 @@ theorem title_update_drawn (v : Terminal.Vt.Parser) (title : String)
   · exact title_ansi_drawn title free
   · exact drawn_nil
 
-/-- A control sequence with no intermediate byte, as the terminal package writes it, is the spec's
-piece. -/
 theorem csi_write_bytes (priv : Bool) (params : List Nat) (final : UInt8) :
     (Terminal.Render.Write.csi priv params [] final).bytes =
       (Piece.csi priv params final).bytes := by
   simp [Terminal.Render.Write.bytes, Piece.bytes, params_digits, funext render_digits]
 
-/-- A control sequence with no intermediate byte that linger may write is clean. -/
 theorem clean_csi_write {priv : Bool} {params : List Nat} {final : UInt8}
     (ok : (Piece.csi priv params final).Ok) :
     Clean (Terminal.Render.Write.csi priv params [] final).bytes := by
   rw [csi_write_bytes]
   exact clean_piece ok
 
-/-- The tab stops the handback writes are clean, at every width: every stop cleared, the cursor
-moved to a column and a stop set there, and a stop every eight columns. -/
 theorem tabStops_clean (width : Nat) :
     Clean ((Terminal.Render.tabStops width).flatMap Terminal.Render.Write.bytes) := by
   refine clean_flatMap fun w hw => ?_
@@ -623,11 +542,6 @@ theorem tabStops_clean (width : Nat) :
       · exact clean_piece (p := .esc 0x48) (by simp [Piece.Ok])
   · exact clean_csi_write (by simp [Piece.Ok])
 
-/-- The handback is clean, at every width: the end of a string, the margins off, the visit to the
-alternate screen with its stop every eight columns and kitty's keyboard flags popped there, the
-main screen, the end of a hyperlink and the colours back to the terminal's own; the tab stops; then
-the pieces that reset what an application may have left on, the terminal's own cursor shape and
-the keyboard quiet among them, and an empty title. -/
 theorem leaveAnsi_clean (width : Nat) : Clean (Terminal.Render.leaveAnsi width) := by
   unfold Terminal.Render.leaveAnsi Terminal.Render.handback
   rw [List.flatMap_append, List.flatMap_append]
@@ -654,9 +568,6 @@ theorem leaveAnsi_clean (width : Nat) : Clean (Terminal.Render.leaveAnsi width) 
       Terminal.Keys.reset, Terminal.Keys.pop, params_digits]
     simp [Piece.bytes, digits, render_digits]
 
-/-- What a client writes to hand a terminal of any width back from between sequences and characters
-is clean, the handback alone, and from inside a sequence, a string or a character it is CAN, which
-cancels it, then that. -/
 theorem leaveFrom_clean (width : Nat) :
     Clean (Terminal.Render.leaveFrom true width) ∧
       Terminal.Render.leaveFrom false width = 0x18 :: Terminal.Render.leaveFrom true width := by
@@ -670,19 +581,16 @@ theorem leaveFrom_clean (width : Nat) :
   · rw [e, e]
     rfl
 
-/-- The screen `capture` prints is clean: printable characters and line feeds. -/
 theorem screenText_clean (v : Terminal.Vt.Vt) : Clean (Terminal.Render.screenText v) := by
   obtain ⟨cs, text, safe⟩ := Terminal.screenText_text v
   rw [text]
   exact clean_text fun c hc => (safe c hc).elim (fun h => .inr (.inl h)) .inl
 
-/-- The history `capture --history` prints is clean: printable characters and line feeds. -/
 theorem history_clean (v : Terminal.Vt.Vt) : Clean (Terminal.Render.history v) := by
   obtain ⟨cs, text, safe⟩ := Terminal.history_text v
   rw [text]
   exact clean_text fun c hc => (safe c hc).elim (fun h => .inr (.inl h)) .inl
 
-/-- `ESC c`, which resets a terminal, begins no clean bytes: no piece starts with it. -/
 theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: rest) := by
   rintro ⟨pieces, ok, eq⟩
   cases pieces with
@@ -720,22 +628,17 @@ theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: re
     | colourReset code => simp [Piece.bytes] at eq
     | marked marker params final => simp [Piece.bytes] at eq
 
-/-- `ESC c`, which resets a terminal, is not clean. -/
 theorem not_clean_reset : ¬Clean [0x1B, 0x63] := not_clean_reset_prefix []
 
-/-- A number's decimal digits are some bytes. -/
 theorem digits_ne_nil (n : Nat) : digits n ≠ [] := by
   rw [digits]
   split <;> simp
 
-/-- A number's decimal digits are digits: `0` to `9`. -/
 theorem digits_range (n : Nat) : ∀ b ∈ digits n, 0x30 ≤ b ∧ b ≤ 0x39 := by
   intro b hb
   rw [← render_digits] at hb
   exact Terminal.Render.digits_range n b hb
 
-/-- `ESC [ 2 K`, which erases a line, begins no clean bytes: a control sequence linger writes that
-starts with `ESC [ 2` goes on with a digit, a separator or a final byte other than `K`. -/
 theorem not_clean_erase_line_prefix (rest : List UInt8) :
     ¬Clean (0x1B :: 0x5B :: 0x32 :: 0x4B :: rest) := by
   rintro ⟨pieces, ok, eq⟩

@@ -3,14 +3,8 @@ module
 import Os.CoreSpec
 import all Os.CoreCode.Write
 
-/-! Each outcome of a write attempt has its one reaction: a full write stops early exactly when
-the reader is gone, waits exactly when an attempt wrote nothing with bytes left, is done exactly
-when every byte is written, and otherwise writes on from exactly where the attempt stopped. -/
-
 namespace Os.Write
 
-/-- **One outcome, one reaction.** What a full write does after an attempt, by what the attempt
-did. -/
 theorem next_iff (size off : Nat) (r : Result) :
     (next size off r = .gone ↔ r = .gone) ∧
       (next size off r = .await ↔ r = .full ∨ r = .wrote 0 ∧ off < size) ∧

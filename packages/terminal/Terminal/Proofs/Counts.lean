@@ -15,23 +15,8 @@ import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Later
 
-/-! # How each step moves a history's counts
-
-A terminal counts the rows pushed onto its history, the rows a grow took back from it and its
-erasures whole. `Moved` reads a history against those counts: none went down, and the history less
-as many of its newest rows as the pushes rose ends the history it was less as many as the takes
-rose, so that it ends that history, less the rows taken back, followed by as many rows as were
-pushed, as `Counted` states (`counted_of_moved`). `Moved` composes (`Moved.trans`), which is how
-`Counted` holds across many steps. Every byte moves a history so and takes no row back (`Fed.step`),
-`CSI 3 J` and `ESC c` among them, which erase it and count the erasure, and so does a resize
-(`Moved.resize`), so every state a session's terminal passes through moves it (`moved_steps`).
-`recounted` states how each step moves the counts, as `Recounted` does. -/
-
 namespace Terminal.Vt
 
-/-! ## A history less its newest rows -/
-
-/-- A list less its newest `k` entries. -/
 def lessNewest {α : Type} (l : List α) (k : Nat) : List α := l.take (l.length - k)
 
 theorem lessNewest_zero {α : Type} (l : List α) : lessNewest l 0 = l := by simp [lessNewest]
@@ -46,7 +31,6 @@ theorem lessNewest_lessNewest {α : Type} (l : List α) (a b : Nat) :
 theorem lessNewest_append {α : Type} (a b : List α) : lessNewest (a ++ b) b.length = a := by
   simp [lessNewest]
 
-/-- A suffix less its newest entries is a suffix of the list less as many. -/
 theorem suffix_lessNewest {α : Type} {a b : List α} (h : a <:+ b) (k : Nat) :
     lessNewest a k <:+ lessNewest b k := by
   obtain ⟨w, rfl⟩ := h
@@ -58,14 +42,12 @@ theorem suffix_lessNewest {α : Type} {a b : List α} (h : a <:+ b) (k : Nat) :
   · rw [show a.length - k = 0 by omega, List.take_zero]
     exact List.nil_suffix
 
-/-- The newest `n` entries of `a` followed by `b`, less as many as `b` holds, end `a`. -/
 theorem lessNewest_newest {α : Type} (n : Nat) (a b : List α) {k : Nat} (hk : b.length = k) :
     lessNewest (newest n (a ++ b)) k <:+ a := by
   subst hk
   have h := suffix_lessNewest (List.drop_suffix ((a ++ b).length - n) (a ++ b)) b.length
   rwa [lessNewest_append] at h
 
-/-- A list whose oldest entries but `n` end `b` ends `b` followed by `n` entries. -/
 theorem exists_of_lessNewest {a b : List Row} {n : Nat} (h : lessNewest a n <:+ b) :
     ∃ added : List Row, added.length = n ∧ a <:+ b ++ added := by
   by_cases hn : n ≤ a.length
@@ -82,11 +64,6 @@ theorem exists_of_lessNewest {a b : List Row} {n : Nat} (h : lessNewest a n <:+ 
         simp; omega, ?_⟩
     exact (List.suffix_append _ _).trans (List.suffix_append _ _)
 
-/-! ## A history read against its counts -/
-
-/-- The history `w` holds read against `v`'s and the counts of both: no count went down, `w`'s
-history less as many of its newest rows as its pushes rose ends `v`'s less as many as its takes
-rose, and a history none of whose counts moved is the one it was. -/
 def Moved (v w : Vt) : Prop :=
   v.pushed ≤ w.pushed ∧
     v.taken ≤ w.taken ∧
@@ -125,8 +102,6 @@ theorem trans {u v w : Vt} (h₁ : Moved u v) (h₂ : Moved v w) : Moved u w := 
 
 end Moved
 
-/-- `w` holds the history `v` holds moved by output: as `Moved` reads it, with no row taken
-back. -/
 def Fed (v w : Vt) : Prop := Moved v w ∧ w.taken = v.taken
 
 namespace Fed
@@ -136,7 +111,6 @@ theorem refl (v : Vt) : Fed v v := ⟨Moved.refl v, rfl⟩
 theorem trans {u v w : Vt} (h₁ : Fed u v) (h₂ : Fed v w) : Fed u w :=
   ⟨h₁.1.trans h₂.1, h₂.2.trans h₁.2⟩
 
-/-- A step that keeps the history's rows and its counts moves it so. -/
 theorem of_same {v w : Vt} (hsb : w.sb.toList = v.sb.toList) (hc : counts w = counts v) :
     Fed v w := by
   obtain ⟨hp, ht, he⟩ := counts_eq hc
@@ -144,7 +118,6 @@ theorem of_same {v w : Vt} (hsb : w.sb.toList = v.sb.toList) (hc : counts w = co
   rw [hp, ht, Nat.sub_self, Nat.sub_self, lessNewest_zero, lessNewest_zero, hsb]
   exact List.suffix_refl _
 
-/-- A step that pushes rows onto the history and counts them moves it so. -/
 theorem of_rows {v w : Vt} (hs : v.sb.data.size ≤ sbCap) (rows : List (Row × End))
     (hsb : w.sb.Like (v.sb.pushAll rows))
     (hc : counts w = (v.pushed + rows.length, v.taken, v.erased)) : Fed v w := by
@@ -167,11 +140,9 @@ theorem of_pushed {n : Nat} {v x y : Vt} {r : Ring} (hs : v.sb.data.size ≤ sbC
   let ⟨rows, _, hx, _, hc⟩ := h
   of_rows hs rows hx hc
 
-/-- What `Pushes` says of an operation it moves the history as. -/
 theorem of_pushes {f : Vt → Vt} {n : Nat} {v : Vt} (hs : v.sb.data.size ≤ sbCap)
     (h : Pushes f n v) : Fed v (f v) := of_pushed hs (h v.sb v.title v.bell (mice v) (counts v))
 
-/-- A step that empties the history and counts the erasure moves it so. -/
 theorem erase {v w : Vt} (hsb : w.sb.toList = [])
     (hc : counts w = (v.pushed, v.taken, v.erased + 1)) : Fed v w := by
   obtain ⟨hp, ht, he⟩ := counts_eq hc
@@ -186,8 +157,6 @@ theorem erase {v w : Vt} (hsb : w.sb.toList = [])
 theorem settle {v w : Vt} (p : Bool) (h : Fed v w) : Fed v (Vt.settle p w) :=
   h.trans (of_same rfl rfl)
 
-/-! ## Every byte -/
-
 theorem csiDispatch_ed3 (v : Vt) (s : CsiState) (hg : ¬(s.ignore || !s.takes 0x4A) = true)
     (h3 : s.arg 0 0 = 3) : v.csiDispatch s 0x4A = v.eraseScreen 3 := by
   unfold Vt.csiDispatch
@@ -199,7 +168,6 @@ theorem csiDispatch_ed3 (v : Vt) (s : CsiState) (hg : ¬(s.ignore || !s.takes 0x
   rw [h3]
   rfl
 
-/-- A dispatch moves the history, `ED 3` too, which erases it. -/
 theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8) :
     Fed v (v.csiDispatch s final) := by
   by_cases hd : final = 0x4A ∧ s.ignore = false ∧ s.arg 0 0 = 3
@@ -243,7 +211,6 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8) : Fed v (v.step
       | exact csiFinish h s c
       | exact of_pushes hs (Pushes.ctl v c)
 
-/-- `ESC c` reads as RIS. -/
 theorem stepEsc_ris (v : Vt) {b : UInt8} (hb : fold b = 0x63) :
     v.stepEsc b =
       { Vt.init v.cols v.rows with
@@ -253,7 +220,6 @@ theorem stepEsc_ris (v : Vt) {b : UInt8} (hb : fold b = 0x63) :
   rw [hb]
   rfl
 
-/-- After ESC, a byte moves the history, the `c` of RIS too, which erases it. -/
 theorem stepEsc {v : Vt} (hs : v.sb.data.size ≤ sbCap) (b : UInt8) : Fed v (v.stepEsc b) := by
   by_cases hb : fold b = 0x63
   · rw [stepEsc_ris v hb]
@@ -312,9 +278,6 @@ theorem stepStr {v : Vt} (hs : v.sb.data.size ≤ sbCap) (sos e : Bool) (b : UIn
   · exact of_pushes hs (Pushes.ctl v b)
   · exact of_same rfl rfl
 
-/-- **Every byte moves the history** of a terminal the emulator can reach, as its counts say, and
-takes no row back: it pushes rows and counts them, or erases the history and counts the
-erasure. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8) : Fed v (v.step b) := by
   have hr := Good.resume b h
   unfold Vt.step
@@ -335,8 +298,6 @@ theorem step {v : Vt} (h : Good v) (b : UInt8) : Fed v (v.step b) := by
   · exact stepStr hs _ _ b
   · exact of_same rfl rfl
 
-/-- **Output moves the history** of a terminal the emulator can reach, as its counts say, and
-takes no row back. -/
 theorem feed {v : Vt} (h : Good v) (bytes : List UInt8) : Fed v (v.feed bytes) := by
   induction bytes generalizing v with
   | nil => exact refl v
@@ -346,9 +307,6 @@ theorem feed {v : Vt} (h : Good v) (bytes : List UInt8) : Fed v (v.feed bytes) :
 
 end Fed
 
-/-! ## A resize -/
-
-/-- **A resize moves the history** of a terminal a repaint can reproduce, as its counts say. -/
 theorem Moved.resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : Nat) :
     Moved v (v.resize cols rows) := by
   have hgs : v.grid.size = v.rows := hr.main.1
@@ -398,8 +356,6 @@ theorem Moved.resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : Nat
 
 theorem Moved.quiesce (v : Vt) : Moved v v.quiesce := (Fed.of_same rfl rfl).1
 
-/-- **Every state a session's terminal passes through moves its history**, as its counts say, and
-is one a live session can hold. -/
 theorem moved_steps {v w : Vt} (hv : LiveReachableVt v)
     (hw : Steps Vt.feed Vt.resize Vt.quiesce v w) : LiveReachableVt w ∧ Moved v w := by
   induction hw with
@@ -417,16 +373,11 @@ theorem moved_steps {v w : Vt} (hv : LiveReachableVt v)
     obtain ⟨hl, hm⟩ := ih
     exact ⟨.quiesce hl, hm.trans (Moved.quiesce _)⟩
 
-/-- A history moved as its counts say is counted (`Counted`). -/
 theorem counted_of_moved {v w : Vt} (h : Moved v w) :
     Counted Vt.scrollback Vt.pushes Vt.takes Vt.erases v w := by
   obtain ⟨hp, ht, he, hs, hc⟩ := h
   exact ⟨hp, ht, he, exists_of_lessNewest hs, fun h1 h2 h3 => hc (Prod.ext h1 (Prod.ext h2 h3))⟩
 
-/-! ## How each step moves the counts -/
-
-/-- Output in which the erase scan finds no erase request pushes rows, the same onto the history
-of every terminal alike, and counts them. -/
 theorem feed_pushed {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
     (bytes : List UInt8) (hb : scan.finds bytes = false) (r : Ring) (t : String) (bl : Bool)
     (m c : Nat × Nat × Nat) :
@@ -462,8 +413,6 @@ theorem feed_pushed {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v
       exact as.trans (ab.pushAll rs)
     · rw [feed_cons, cs, p1, t1, e1, List.length_append, Nat.add_assoc]
 
-/-- Feeding a character's UTF-8 `k` times prints it `k` times, between sequences and characters
-with no character's bytes pending. -/
 theorem prints_feed {u : Vt} {c : Char} (hc : Render.Printable c) (hg : u.pstate = .ground)
     (hu : u.u8need = 0) (ha : u.u8acc = 0) (k : Nat) :
     u.feed (Ref.prints c k) = Nat.repeat (·.print c) k u := by
@@ -476,7 +425,6 @@ theorem prints_feed {u : Vt} {c : Char} (hc : Render.Printable c) (hg : u.pstate
       ih ((ps_print u c).trans hg) ((un_print u c).trans hu) ((ua_print u c).trans ha),
       Render.repeat_succ']
 
-/-- RIS, `ESC c`, between sequences and characters, counts an erasure and pushes nothing. -/
 theorem ris_counts {v : Vt} (hb : v.atBoundary = true) :
     counts (v.feed [0x1B, 0x63]) = (v.pushed, v.taken, v.erased + 1) := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
@@ -485,9 +433,6 @@ theorem ris_counts {v : Vt} (hb : v.atBoundary = true) :
     Render.abortUtf8_of_uz (v := { v with pstate := .esc }) 0x63 hu]
   rfl
 
-/-- **How a resize moves the counts**: it keeps a boundary and the erasures, takes back as many
-rows as `Resized` takes back and, on the main screen, pushes as many as leave its top, and on the
-alternate screen the rows the history shows it pushed. -/
 theorem resize_counts {v : Vt} (hg : Good v) (cols rows : Nat) :
     Vt.atBoundary (v.resize cols rows) = Vt.atBoundary v ∧
       Vt.erases (v.resize cols rows) = Vt.erases v ∧
@@ -540,8 +485,6 @@ theorem resize_counts {v : Vt} (hg : Good v) (cols rows : Nat) :
       rw [List.length_map]
       rfl
 
-/-- **How each step moves the counts** of a terminal a live session can hold, as `Recounted`
-states it. -/
 theorem recounted {v : Vt} (hv : LiveReachableVt v) :
     Recounted sbCap Vt.colCount Vt.rowCount Vt.cursorPos Vt.scrollback stick Vt.atBoundary
       Vt.repeats Vt.feed Vt.resize Vt.quiesce Vt.pushes Vt.takes Vt.erases v := by

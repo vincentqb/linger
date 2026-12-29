@@ -7,41 +7,8 @@ import Std.Async.TCP
 import Std.Async.UDP
 meta import SoftwareChallenge.Attributes -- shake: keep
 
-/-! # The checks of the OS boundary's world claims
-
-`Os.Wait.Lasts` says that a sleep lasts at least as long as it was asked to, `Os.Exec.Keeps` that an
-exec keeps the process, its children and the descriptors it does not close, `Os.Exec.Within` that an
-exec takes at most `Os.Exec.argCap` bytes of words and environment, `Os.Env.Lists` that a program
-lists the environment its exec was given, byte for byte, `Os.Place.NoReplace` that a link or a
-rename that may not replace never replaces a name, `Os.Place.Durable` that a directory keeps what
-linger placed in it, or removed, through a crash once linger flushed it, `Os.Dir.Whole` that a
-listing that reports no error holds every name its directory holds throughout it, and
-`Os.Lock.Tells` that `fstat` and `stat` tell the file a descriptor holds from the one a path names,
-`Os.Signal.Group` that a signal to a process group reaches every member, `Os.Signal.Piped` that the
-signal pipe tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that
-datagrams sent to a Unix socket's path arrive whole and in order, `Os.Channel.Kept` that a connected
-pair of sockets gives what was written to it whatever became of the writer, and `Os.Listen.Reports`
-that what `Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim
-takes the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test
-marked `@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each sleep,
-by running a process that execs, by starting a shell with more environment than an exec takes, by
-starting this driver with an environment no Lean string holds, which it lists back
-(`environHelper`), by placing names in a directory of their own, eight at once onto one, by flushing
-what it placed and removed there and reading it back from a process started after, by listing a
-directory of thousands of files while a task of its own adds and removes others, by locking,
-deleting and creating lock files, by signalling a process group whose members note the signal, by
-signalling this driver, which reads its signal pipe, and makes one and execs itself (`pipedHelper`,
-`pipedExec`, `pipedHeld`), by sending datagrams to a socket of its own, by starting this driver
-to fill a pair of sockets and kill itself (`channelHelper`), by filling a connection and closing it
-before the other end reads, and by holding sockets of every kind the claim names, and connections,
-and closing them. Only this module of the boundary's imports Lean's TCP and UDP sockets, which it
-binds to the loopback address alone. No program module imports this one; the package's test driver,
-`oschecks`, runs its tests, and the programs its checks start. -/
-
 namespace Os.Checks
 
-/-- A sleep lasts at least as long as asked: around sleeps of 0, 1, 7 and 20 milliseconds, the
-monotonic clock advances by at least as much. -/
 @[tests Os.Wait.Lasts]
 public def checkWaitLasts : IO Unit := do
   for ms in [0, 1, 7, 20] do
@@ -51,10 +18,6 @@ public def checkWaitLasts : IO Unit := do
     unless before + ms ≤ after do
       throw (IO.userError s!"a sleep of {ms} ms returned {after - before} ms after it began")
 
-/-- An exec keeps the process: a shell that started a child and holds the check's pipe at descriptor
-3 alone execs a second shell, which reads the same process id, finds the child's parent is still
-that process, and writes through descriptor 3 to the pipe the check reads. The check runs the shell
-to its end under the hang guard alone (`Os.Checks.run`). -/
 @[tests Os.Exec.Keeps]
 public def checkExecKeeps : IO Unit := do
   let script :=
@@ -76,10 +39,6 @@ public def checkExecKeeps : IO Unit := do
           s!"the exec'd shell wrote nothing through the descriptor it kept: {out} \
           {(String.fromUTF8? ran.stderr).getD ""}")
 
-/-- A name is never replaced: in a directory of its own, a link and a rename onto a name that names
-a file both fail and leave both names as they were; onto a free name, a link leaves both names
-naming the file and a rename only the new one; and of eight renames at once onto one free name, from
-eight files, exactly one succeeds, and the name names that one's file. -/
 @[tests Os.Place.NoReplace]
 public def checkPlaceNoReplace : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -129,17 +88,10 @@ public def checkPlaceNoReplace : IO Unit := do
       | _ =>
         throw (IO.userError s!"of eight renames at once onto one free name, {winners} succeeded")
 
-/-- What a directory names once linger flushed a change of it is what a fresh reader finds, as far
-as a check can see it, which cuts no power: in a directory of its own, a file whose bytes were
-flushed is linked at a free name, as an entry is created, then flushed and renamed to another free
-name, as an entry moves, and then removed, as an entry goes, the directory flushed after each; each
-flush succeeds, and a process started after each change finds the bytes at the new name and nothing
-at the old one, and nothing once the file was removed. -/
 @[tests Os.Place.Durable]
 public def checkPlaceDurable : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let at_ (name : String) := (dir / name).toString
-      -- what a process started now finds at the name: its bytes, or nothing
       let fresh (name : String) : IO (Option String) := do
         let ran ←
           run s!"a fresh reader of {name}"
@@ -182,13 +134,6 @@ public def checkPlaceDurable : IO Unit := do
       flushed "the directory" dir.toString true
       finds "a removal took the name" [("b", none)]
 
-/-- A listing that reports no error holds every name its directory holds throughout it, as far as a
-check can see it, which makes no device fail: in a directory of its own, a listing of 5000 files,
-which takes readdir(3) many calls, reports each of them and nothing else, `.` and `..` aside; each
-of 20 listings made while a task of the check creates and removes 2000 other files there reports
-each of the 5000; a path where nothing is reports no directory; and a file, a path below a file
-and a directory this process may not read, unless it runs as root, which reads any, each report a
-failure, never names and never no directory. -/
 @[tests Os.Dir.Whole]
 public def checkDirWhole : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -235,10 +180,6 @@ public def checkDirWhole : IO Unit := do
       finally
         IO.Prim.setAccessRights closed 0o700
 
-/-- `fstat` and `stat` tell a held file from the one a path names, round after round: a locked file
-the path names reads true; once its holder deleted it the path names none, and once another file is
-created there, another, and both read false while the descriptor holds the first; the path's new
-file, locked, reads true, and while it is held no second lock of the path is granted. -/
 @[tests Os.Lock.Tells]
 public def checkLockTells : IO Unit := do
   let dir ← IO.FS.createTempDir
@@ -278,19 +219,12 @@ public def checkLockTells : IO Unit := do
   finally
     IO.FS.removeDirAll dir
 
-/-- A signal to a process group reaches every member: a shell that leads a terminal session and a
-process group of its own starts two jobs in its group, each of which, like the shell, notes SIGTERM
-in a file of its own and keeps running; one SIGTERM to the group, and each of the three notes it. -/
 @[tests Os.Signal.Group]
 public def checkSignalGroup : IO Unit := do
   IO.FS.withTempDir fun dir => do
-      -- No process ends on the signal: a leader that ended would hang up its terminal, whose SIGHUP
-      -- to the group would end a job that had not yet run its trap, as one between two `sleep`s
-      -- runs it only once the next has ended.
       let note (who : String) := s!"trap ': > {dir}/{who}' TERM"
       let member (who : String) :=
         s!"({note who}; : > {dir}/{who}.ready; while :; do sleep 0.05; done) &"
-      -- the group is announced once each job has set its trap, so the signal finds them set
       let script :=
         s!"{member "first"} {member "second"} {note "leader"}; " ++
           s!"while [ ! -e {dir}/first.ready ] || [ ! -e {dir}/second.ready ]; do sleep 0.05; done; " ++
@@ -314,9 +248,6 @@ public def checkSignalGroup : IO Unit := do
               return (← Os.Shell.reapNohang pid) != .running
         Os.Shell.close master
 
-/-- Datagrams sent to a Unix socket's path arrive whole and in order: four of different sizes, one
-of them 4000 bytes long, sent one after another to a socket bound in a directory of its own, read
-back one read each of at most 4096 bytes, are those four, in order, and then none waits. -/
 @[tests Os.Dgram.Whole]
 public def checkDgramWhole : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -349,24 +280,17 @@ public def checkDgramWhole : IO Unit := do
       finally
         Os.Shell.close fd
 
-/-- Whether two reports name the same endpoints. -/
 def sameEndpoints (a b : List Os.Listen.Endpoint) : Bool :=
   a.all (b.contains ·) && b.all (a.contains ·)
 
-/-- Wait until `Os.Shell.listening` reports exactly `want` of this process once `what`, under the
-hang guard alone (`awaitSome`), since a socket Lean holds closes once nothing refers to it. -/
 def awaitListening (pid : UInt32) (want : List Os.Listen.Endpoint) (what : String) : IO Unit :=
   awaitSome
     (fun got => s!"the report, once {what}, to be {reprStr want} (the last was {reprStr got})")
     (Os.Shell.listening pid) fun got => if sameEndpoints got want then some () else none
 
-/-- The sockets of `checkListenReports`, each with the descriptors of Unix ones in `fds` until it
-closes them, and what the report says as each kind closes. The TCP and UDP sockets are Lean's,
-held here alone, so that each closes once its last use here has passed. -/
 def listenIn (dir : System.FilePath) (fds : IO.Ref (List UInt32)) : IO Unit := do
   let pid ← Os.Shell.getpid
   let before ← Os.Shell.listening pid
-  -- the loopback address alone, which nothing off this host reaches
   let loopback (port : UInt16) : Std.Net.SocketAddress :=
     .v4 { addr := Std.Net.IPv4Addr.ofParts 127 0 0 1, port }
   let server ← Std.Async.TCP.Socket.Server.mk
@@ -407,12 +331,10 @@ def listenIn (dir : System.FilePath) (fds : IO.Ref (List UInt32)) : IO Unit := d
   let got ← Os.Shell.listening pid
   unless sameEndpoints got all do
     throw (IO.userError s!"holding sockets, the report is {reprStr got}, not {reprStr all}")
-  -- the listeners close, the TCP one once its last use here has passed
   closed listener
   discard <| server.getSockName
   awaitListening pid (before ++ [.udp udpPort.toNat, .unix dgramPath false])
       "the listeners closed, the connections held"
-  -- then every socket
   discard <| client.getSockName
   discard <| served.getSockName
   discard <| udp.getSockName
@@ -420,14 +342,6 @@ def listenIn (dir : System.FilePath) (fds : IO.Ref (List UInt32)) : IO Unit := d
     closed fd
   awaitListening pid before "every socket closed"
 
-/-- What a process listens on is reported exactly: holding, beyond what it held before, a TCP
-socket that listens and a UDP socket bound, each on the loopback address and a port the system
-picks, a TCP connection to the first, a Unix stream socket that listens at a path with a space and a
-newline in it and a connection to it, a Unix datagram socket bound to a path and a connected pair of
-Unix sockets, the checking process is reported to hold exactly those four endpoints more than
-before; once both sockets that listen are closed, neither of theirs, the connections still held,
-which a connection's socket, bound to the listener's port or path, would name; and once every
-socket is closed, what it held before. -/
 @[tests Os.Listen.Reports]
 public def checkListenReports : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -438,9 +352,6 @@ public def checkListenReports : IO Unit := do
         for fd in ← fds.get do
           Os.Shell.close fd
 
-/-- End the program `pid` that `spawnPty` started and let its terminal go: SIGKILL it, as a child
-not yet reaped (`Os.Shell.signalChild`), wait under the hang guard alone for its reap, in a check's
-cleanup (`settle`), and close its master. -/
 def stopStarted (pid master : UInt32) : IO Unit := do
   discard <| (Os.Shell.signalChild pid 9).toBaseIO
   discard <|
@@ -448,29 +359,19 @@ def stopStarted (pid master : UInt32) : IO Unit := do
         return (← Os.Shell.reapNohang pid) != .running
   Os.Shell.close master
 
-/-- Write `text` to the file `name` in `dir` whole, as a sibling renamed over it, so that a
-reader that finds the file finds all of it. -/
 def put (dir : System.FilePath) (name text : String) : IO Unit := do
   IO.FS.writeFile (dir / (name ++ ".part")) text
   IO.FS.rename (dir / (name ++ ".part")) (dir / name)
 
-/-- The text of the file `name` in `dir` once a process writes it whole there (`put`), waiting
-under the hang guard alone for `what`. -/
 def awaitText (dir : System.FilePath) (name what : String) : IO String := do
   await what (dir / name).pathExists
   IO.FS.readFile (dir / name)
 
-/-- What this driver does as the program `checkEnvLists` starts: write the environment it lists
-(`Os.Shell.environ`) to the file at `out`, each entry and then a NUL, whole. -/
 public def environHelper (out : String) : IO Unit := do
   let listed := (← Os.Shell.environ).foldl (fun bytes entry => (bytes ++ entry).push 0) .empty
   IO.FS.writeBinFile (out ++ ".part") listed
   IO.FS.rename (out ++ ".part") out
 
-/-- A program lists the environment its exec was given, byte for byte: this driver, started in a
-new terminal with exactly the entries an environment holds, among them one that is not UTF-8, one
-with no `=`, one with nothing before its `=`, one whose value holds `=` and an empty one, lists
-them (`environHelper`), in order and byte for byte. -/
 @[tests Os.Env.Lists]
 public def checkEnvLists : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -493,10 +394,6 @@ public def checkEnvLists : IO Unit := do
       finally
         stopStarted pid master
 
-/-- An exec takes at most `Os.Exec.argCap` bytes of words and environment: a shell asked to start
-with an environment of entries each shorter than the most an exec takes of one, Linux's 128 KiB,
-and together more than `Os.Exec.argCap` bytes, fails with E2BIG (`SpawnFailure.tooBig`) and
-starts nothing, and the same shell with one of those entries starts. -/
 @[tests Os.Exec.Within]
 public def checkExecWithin : IO Unit := do
   let entry (i : Nat) : ByteArray := s!"V{i}=".toUTF8 ++ ⟨Array.replicate 120000 0x78⟩
@@ -523,12 +420,8 @@ public def checkExecWithin : IO Unit := do
         (IO.userError
           s!"an exec of one entry of {(entry 0).size} bytes did not start: {reprStr failure}")
 
-/-- `n` bytes that tell where each stands: none is the same as the one 256 before it. -/
 def channelBytes (n : Nat) : ByteArray := ⟨(Array.range n).map fun i => UInt8.ofNat (i % 251)⟩
 
-/-- What this driver does as the program `checkChannelKept` starts, with the end `fd` of a pair of
-sockets: it writes to it until it takes no more, says in the file `out` how many bytes it took, and
-kills itself. -/
 public def channelHelper (fd : UInt32) (out : String) : IO Unit := do
   Os.Shell.setNonblock fd
   let bytes := channelBytes (4 * 1024 * 1024)
@@ -542,10 +435,6 @@ public def channelHelper (fd : UInt32) (out : String) : IO Unit := do
   IO.FS.writeFile out (toString sent)
   Os.Shell.kill (← Os.Shell.getpid) Os.Shell.sigkill
 
-/-- A pair of sockets gives what was written to it whatever became of the writer: this driver,
-started with one end of a pair, writes to it until it takes no more, and kills itself; once the
-check reaped it, and closed its own copy of that end, the reads of the other hold every byte that
-the writes took, in order, and then the end. -/
 @[tests Os.Channel.Kept]
 public def checkChannelKept : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -584,10 +473,6 @@ public def checkChannelKept : IO Unit := do
       finally
         Os.Shell.close mine
 
-/-- A connection gives what was written to it, and then the end, once its writer closed it, whatever
-was unread then: this process connects to a socket of its own, writes to the connection until it
-takes no more and closes it, and the reads of the socket that then takes the connection hold every
-byte that the writes took, in order, and then the end. -/
 @[tests Os.Channel.Kept]
 public def checkConnectionKept : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -628,14 +513,8 @@ public def checkConnectionKept : IO Unit := do
       finally
         Os.Shell.close listener
 
-/-- The number of SIGCHLD, which tells a process that a child ended and which the signal pipe tells
-as 0: 17 on Linux, 20 on macOS. -/
 def sigchld : UInt32 := if System.Platform.isOSX then 20 else 17
 
-/-- Read the signal pipe whose read end is `r`, at waits on it, until `done` holds and the reads
-have heard each of `kinds`, or the hang guard has expired, and then once more after a wait of
-200 ms, in which nothing more may come, which load can make miss a byte but never invent one:
-each read that held a byte, in order (`Os.Shell.signalRead`). -/
 def hearAll (r : UInt32) (kinds : List UInt8) (done : IO Bool := pure true) :
     IO (List (List UInt8)) := do
   let deadline := (← IO.monoMsNow) + hangMs
@@ -652,18 +531,12 @@ def hearAll (r : UInt32) (kinds : List UInt8) (done : IO Bool := pure true) :
   let got := (← Os.Shell.signalRead r).toList
   return if got.isEmpty then reads else reads ++ [got]
 
-/-- The reads `reads`, one to a line, each as its bytes in decimal separated by spaces. -/
 def readsText (reads : List (List UInt8)) : String :=
   "\n".intercalate (reads.map fun read => " ".intercalate (read.map toString))
 
-/-- The reads a file written by `readsText` tells. -/
 def readsOf (text : String) : List (List Nat) :=
   ((text.splitOn "\n").filter (· ≠ "")).map fun line => (line.splitOn " ").filterMap String.toNat?
 
-/-- What `Os.Signal.Piped` says the reads `text` tells (`readsText`) may not hold, of a pipe made
-while the kinds `held` were pending, where `came` came after it, and at least one came: a read that
-holds a kind twice, a byte of a kind that neither was held nor came, or a kind that was held or came
-and that no read holds; `none` when they hold none of these. -/
 def pipedWrong (text : String) (held came : List UInt8) : Option String :=
   let reads := readsOf text
   let sent := (held ++ came).map (·.toNat)
@@ -676,10 +549,6 @@ def pipedWrong (text : String) (held came : List UInt8) : Option String :=
       if let some b := sent.find? fun b => !reads.flatten.contains b then some s!"no read holds {b}"
       else none
 
-/-- What this driver does as the program `checkSignalPiped` starts first, in `dir`: it makes its
-signal pipe (`Os.Shell.signalPipe`) and says so; then waits, reading nothing, until told to, and
-reads what the signals the check sent meanwhile came to (`hearAll`), and says so; and then reads
-in a loop while the check sends a burst, until told the burst is over, and says what it read. -/
 public def pipedHelper (dir : System.FilePath) : IO Unit := do
   let (r, _) ← Os.Shell.signalPipe
   put dir "ready-a" (toString (← Os.Shell.getpid))
@@ -688,15 +557,9 @@ public def pipedHelper (dir : System.FilePath) : IO Unit := do
   put dir "ready-b" ""
   put dir "heard-b" (readsText (← hearAll r Os.Signal.kinds (dir / "go-b").pathExists))
 
-/-- What this driver does as the program `checkSignalPiped` starts second, in `dir`: it execs this
-driver as `--piped-held`. -/
 public def pipedExec (dir : System.FilePath) : IO Unit := do
   Os.Shell.execImage (← IO.appPath).toString #["--piped-held", dir.toString] #[]
 
-/-- What this driver does as the image `pipedExec` execs, in `dir`: before it makes its signal pipe,
-with the pipe's signals blocked in every thread as the exec left them, it says which process it is
-and waits until told to; then it makes the pipe (`Os.Shell.signalPipe`) and says so, waits until
-told to, and reads what the signals the check sent came to (`hearAll`), and says so. -/
 public def pipedHeld (dir : System.FilePath) : IO Unit := do
   put dir "ready-c" (toString (← Os.Shell.getpid))
   await "the check to send signals the exec holds" (dir / "go-c").pathExists
@@ -705,15 +568,6 @@ public def pipedHeld (dir : System.FilePath) : IO Unit := do
   await "the check to send a signal after the pipe is made" (dir / "go-d").pathExists
   put dir "heard-c" (readsText (← hearAll r [1, 2, 15]))
 
-/-- The signal pipe tells each kind of signal that came, none twice in a read: this driver,
-started in a new terminal, makes its pipe and reads nothing while the check sends each kind of
-signal, some twice or three times, a pause between each two, so that each signal's handler runs
-before the next comes; then reads in a loop while the check sends a burst of twenty of each kind;
-and each read holds no kind twice, and the reads of each run every kind sent and nothing else.
-Then the driver, started again, execs itself; the new image, every thread of which blocks the pipe's
-signals, takes a SIGHUP, a SIGINT and a SIGTERM the check sends, which wait pending, makes its pipe,
-which unblocks them, and after one more SIGHUP the check sends reads each of the three, and no read
-holds one twice. SIGCHLD, a child's end, is sent by its number (`sigchld`). -/
 @[tests Os.Signal.Piped]
 public def checkSignalPiped : IO Unit := do
   IO.FS.withTempDir fun dir => do

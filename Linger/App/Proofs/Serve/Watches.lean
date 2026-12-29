@@ -10,34 +10,19 @@ import all Linger.App.CoreCode.Codec
 import Linger.App.Proofs.Codec
 import Linger.App.Proofs.Readers
 
-/-! # The watches a connection holds
-
-What a watch's look, a free writer's update, a watch's end and what an attach's session sent change
-of a connection, and the ids it then holds a watch under; the updates the spec states, each
-naming its subscription. The sessions table's subscriber first holds its subscription's listing, a
-later listing sends nothing and replaces the latest records, and a free writer sends
-`sessions/changed` exactly when the latest records differ from those it told; a screen's and a
-history's looks and updates do likewise. An update brings a view to the latest records, and a log
-keeps the last entries, at most its cap, and counts the ones before them. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value toValue)
 
-/-! ## Watches held -/
-
-/-- A watch set or dropped, or one more asked for, leaves the rest of a connection as it was. -/
 theorem setWatch_eq (s : State) (id : Id) (w : Watch) :
     ∃ ws, s.setWatch id w = { s with watches := ws } := ⟨_, rfl⟩
 
-/-- A watch dropped, with its turn, leaves the rest of a connection as it was. -/
 theorem dropWatch_eq (s : State) (id : Id) :
     ∃ ws qs,
       s.dropWatch id =
         { s with
           watches := ws, queue := qs } := ⟨_, _, rfl⟩
 
-/-- Looking up a key among pairs, one of which is set to a value under its key. -/
 theorem lookup_set {β : Type} (id : Id) (w : β) :
     ∀ (pairs : List (Id × β)) (key : Id),
       (pairs.map fun entry => if entry.1 = id then (id, w) else entry).lookup key =
@@ -61,7 +46,6 @@ theorem lookup_set {β : Type} (id : Id) (w : β) :
       · simp only [here, ↓reduceIte, List.lookup_cons, other]
         exact ih
 
-/-- Looking up a key among pairs less those under one key. -/
 theorem lookup_drop {β : Type} (id : Id) :
     ∀ (pairs : List (Id × β)) (key : Id),
       (pairs.filter fun entry => entry.1 != id).lookup key =
@@ -87,30 +71,23 @@ theorem lookup_drop {β : Type} (id : Id) :
         simp only [List.lookup_cons, other]
         exact ih
 
-/-- What a connection holds for a watch once one is set: the watch, where it held one, and for
-every other id what it held. -/
 theorem setWatch_watching (s : State) (id : Id) (w : Watch) (key : Id) :
     (s.setWatch id w).watching key =
       if key = id then (s.watching key).map fun _ => w else s.watching key :=
   lookup_set id w s.watches key
 
-/-- What a connection holds once a watch is dropped: none for it, and for every other id what it
-held. -/
 theorem dropWatch_watching (s : State) (id : Id) (key : Id) :
     (s.dropWatch id).watching key = if key = id then none else s.watching key :=
   lookup_drop id s.watches key
 
-/-- What a connection holds once a turn is queued: what it held. -/
 @[simp]
 theorem queueTurn_watching (s : State) (t : Turn) (key : Id) :
     (s.queueTurn t).watching key = s.watching key := rfl
 
-/-- What a connection holds once a turn is taken: what it held. -/
 @[simp]
 theorem dropTurn_watching (s : State) (t : Turn) (key : Id) :
     (s.dropTurn t).watching key = s.watching key := rfl
 
-/-- Looking up a key among pairs, one more appended. -/
 theorem lookup_append_one {β : Type} (id : Id) (w : β) :
     ∀ (pairs : List (Id × β)) (key : Id),
       (pairs ++ [(id, w)]).lookup key = (pairs.lookup key).or (if key = id then some w else none)
@@ -129,7 +106,6 @@ theorem lookup_append_one {β : Type} (id : Id) (w : β) :
       simp only [List.cons_append, List.lookup_cons, other]
       exact ih
 
-/-- A watch's look sets the watch it finds and queues its turn, and nothing else. -/
 theorem watched_eq (s : State) (id : Id) (screen : Screen) (left : Log Line) :
     ∃ ws qs,
       (watched s id screen left).1 =
@@ -139,8 +115,6 @@ theorem watched_eq (s : State) (id : Id) (screen : Screen) (left : Log Line) :
   split
   all_goals exact ⟨_, _, rfl⟩
 
-/-- A free writer's update of a watch sets the watch it finds and takes its turn, and nothing
-else. -/
 theorem flushed_eq (s : State) (id : Id) :
     ∃ ws qs,
       (flushed s id).1 =
@@ -153,7 +127,6 @@ theorem flushed_eq (s : State) (id : Id) :
     | exact ⟨_, _, rfl⟩
     | (split <;> exact ⟨_, _, rfl⟩)
 
-/-- A watch's end drops the watch it finds, with its turn, and nothing else. -/
 theorem unwatched_eq (s : State) (id : Id) (found : Api.Found) (said : Log String) :
     ∃ ws qs,
       (unwatched s id found said).1 =
@@ -166,7 +139,6 @@ theorem unwatched_eq (s : State) (id : Id) (found : Api.Found) (said : Log Strin
     | exact dropWatch_eq _ _
     | exact ⟨s.watches, s.queue, rfl⟩
 
-/-- A watch's look holds a watch under an id exactly where the connection held one. -/
 theorem watched_watching (s : State) (id : Id) (screen : Screen) (left : Log Line) (key : Id) :
     ((watched s id screen left).1.watching key).isSome = (s.watching key).isSome := by
   unfold watched
@@ -177,7 +149,6 @@ theorem watched_watching (s : State) (id : Id) (screen : Screen) (left : Log Lin
   · rw [queueTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
-/-- A free writer's update holds a watch under an id exactly where the connection held one. -/
 theorem flushed_watching (s : State) (id : Id) (key : Id) :
     ((flushed s id).1.watching key).isSome = (s.watching key).isSome := by
   unfold flushed
@@ -190,7 +161,6 @@ theorem flushed_watching (s : State) (id : Id) (key : Id) :
     · rw [dropTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
-/-- A watch's end holds a watch under an id only where the connection held one. -/
 theorem unwatched_watching (s : State) (id : Id) (found : Api.Found) (said : Log String) (key : Id)
     (held : ((unwatched s id found said).1.watching key).isSome) : (s.watching key).isSome := by
   unfold unwatched at held
@@ -203,8 +173,6 @@ theorem unwatched_watching (s : State) (id : Id) (found : Api.Found) (said : Log
         · simp at held
         · exact held)
 
-/-- What an attach client writes of an attach's session sets the attach and queues its turn, and
-nothing else. -/
 theorem readAttach_eq (s : State) (id : Id) (bytes : List UInt8) :
     ∃ ws qs,
       (readAttach s id bytes).1 =
@@ -214,8 +182,6 @@ theorem readAttach_eq (s : State) (id : Id) (bytes : List UInt8) :
   split
   all_goals exact ⟨_, _, rfl⟩
 
-/-- What an attach client writes of an attach's session holds a watch under an id exactly where the
-connection held one. -/
 theorem read_watching (s : State) (id : Id) (bytes : List UInt8) (key : Id) :
     ((readAttach s id bytes).1.watching key).isSome = (s.watching key).isSome := by
   unfold readAttach
@@ -224,45 +190,35 @@ theorem read_watching (s : State) (id : Id) (bytes : List UInt8) (key : Id) :
   · rw [queueTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
-/-- The sessions table's update is the one the spec states. -/
 theorem changed_eq (id : Id) (records : List Record) (gone : List String) :
     changed id records gone = update id records gone := toValue_changed _
 
-/-- A screen's update, its last too, is the one the spec states. -/
 theorem Screen.changed_eq (id : Id) (u : Screen.Update) (closed : Option Result) :
     Screen.changed id u closed = Screen.update id u closed := toValue_screenChanged _
 
-/-- A history's update, its last too, is the one the spec states. -/
 theorem Log.changed_eq (id : Id) (log : Log Line) (closed : Option Result) :
     Log.changed id log closed = Log.update id log closed := toValue_historyChanged _
 
-/-- An update's params name the subscription they update. -/
 theorem update_names (id : Id) (records : List Record) (gone : List String) :
     member? "subscription" (changed id records gone) = some id.value := by
   simp [changed_eq, update, Changed.json, member?_tableOf, List.lookup]
 
-/-- A screen's update names its subscription, closed or not. -/
 theorem screen_update_names (id : Id) (u : Screen.Update) (closed : Option Result) :
     member? "subscription" (Screen.changed id u closed) = some id.value := by
   simp only [Screen.changed, toValue_screenChanged, ScreenChanged.json, member?_tableOf, optional]
   cases closed <;> cases u.cursor <;> simp [List.lookup]
 
-/-- A history's update names its subscription, closed or not. -/
 theorem log_update_names (id : Id) (log : Log Line) (closed : Option Result) :
     member? "subscription" (Log.changed id log closed) = some id.value := by
   simp only [Log.changed, toValue_historyChanged, HistoryChanged.json, member?_tableOf, optional]
   cases closed <;> simp [List.lookup]
 
-/-- A table's update names its subscription, closed or not. -/
 theorem table_update_names (id : Id) (f : Table.Frame) (closed : Option Result) :
     member? "subscription" (Table.update id f closed) = some id.value := by
   cases closed <;>
     simp [Table.update, Table.Frame.lead, Table.Frame.head, Table.Frame.tail, member?_tableOf,
       optional, List.lookup]
 
-/-- **What a free writer sends the subscriber**: `sessions/changed`, exactly when the latest
-records differ from what it last told the subscriber, with the records that differ and the keys
-that went; then it has told the latest. -/
 theorem step_writable (s : State) (version : String) (id : Id) (told latest : List Record)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id)
     (was : s.told = some told) (now : s.latest = some latest) :
@@ -278,7 +234,6 @@ theorem step_writable (s : State) (version : String) (id : Id) (told latest : Li
     ⟨by
       simp only [step, changed_eq]; rfl, rfl, rfl, rfl⟩
 
-/-- **The subscription's own listing is the table its subscriber first holds.** -/
 theorem step_opened (s : State) (version : String) (id : Id) (records : List Record)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id) :
     (step s (.opened id records)).2 = [] ∧
@@ -294,8 +249,6 @@ theorem step_opened (s : State) (version : String) (id : Id) (records : List Rec
   rw [opened]
   exact ⟨rfl, subscribed, rfl, rfl⟩
 
-/-- **A later listing sends nothing and replaces the latest records**, keeping what the
-subscriber was told. -/
 theorem step_sampled (s : State) (version : String) (id : Id) (told records : List Record)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id)
     (was : s.told = some told) :
@@ -308,10 +261,6 @@ theorem step_sampled (s : State) (version : String) (id : Id) (told records : Li
   subst ready subscribed was
   exact ⟨rfl, rfl, rfl, rfl⟩
 
-/-! ## A watch's table and log -/
-
-/-- **A screen's first look answers its request with the screen**, which its subscriber then
-holds. -/
 theorem watched_screen_opens (s : State) (version : String) (id : Id) (screen : Screen)
     (left : Log Line) (ready : s.phase = .ready version)
     (asked : s.watching id = some (.asked false)) :
@@ -319,8 +268,6 @@ theorem watched_screen_opens (s : State) (version : String) (id : Id) (screen : 
       (step s (.watched id screen left)).1.watching id = some (.screen screen screen) := by
   refine ⟨?_, ?_⟩ <;> simp [step, watched, ready, asked, setWatch_watching]
 
-/-- **A screen's later look sends nothing and replaces its latest screen**, keeping what its
-subscriber was told. -/
 theorem watched_screen (s : State) (version : String) (id : Id) (told latest screen : Screen)
     (left : Log Line) (ready : s.phase = .ready version)
     (holds : s.watching id = some (.screen told latest)) :
@@ -328,8 +275,6 @@ theorem watched_screen (s : State) (version : String) (id : Id) (told latest scr
       (step s (.watched id screen left)).1.watching id = some (.screen told screen) := by
   refine ⟨?_, ?_⟩ <;> simp [step, watched, ready, holds, setWatch_watching]
 
-/-- **What a free writer sends a screen's subscriber**: its changes, exactly when the latest look
-differs from what the subscriber was told; then it has told the latest. -/
 theorem flush_screen (s : State) (version : String) (id : Id) (told latest : Screen)
     (ready : s.phase = .ready version) (holds : s.watching id = some (.screen told latest)) :
     (step s (.flush id)).2 =
@@ -338,7 +283,6 @@ theorem flush_screen (s : State) (version : String) (id : Id) (told latest : Scr
       (step s (.flush id)).1.watching id = some (.screen latest latest) := by
   refine ⟨?_, ?_⟩ <;> simp [step, flushed, ready, holds, setWatch_watching, Screen.changed_eq]
 
-/-- **A history's first look answers its request**, and keeps the lines that left since. -/
 theorem watched_history_opens (s : State) (version : String) (id : Id) (screen : Screen)
     (left : Log Line) (ready : s.phase = .ready version)
     (asked : s.watching id = some (.asked true)) :
@@ -347,7 +291,6 @@ theorem watched_history_opens (s : State) (version : String) (id : Id) (screen :
         some (.history (Log.append historyCap {} left)) := by
   refine ⟨?_, ?_⟩ <;> simp [step, watched, ready, asked, setWatch_watching]
 
-/-- **A history's later look sends nothing and adds the lines that left to its log.** -/
 theorem watched_history (s : State) (version : String) (id : Id) (pending : Log Line)
     (screen : Screen) (left : Log Line) (ready : s.phase = .ready version)
     (holds : s.watching id = some (.history pending)) :
@@ -356,8 +299,6 @@ theorem watched_history (s : State) (version : String) (id : Id) (pending : Log 
         some (.history (Log.append historyCap pending left)) := by
   refine ⟨?_, ?_⟩ <;> simp [step, watched, ready, holds, setWatch_watching]
 
-/-- **What a free writer sends a history's subscriber**: its log since the last update, when it
-holds a line or a drop; then it holds none. -/
 theorem flush_history (s : State) (version : String) (id : Id) (pending : Log Line)
     (ready : s.phase = .ready version) (holds : s.watching id = some (.history pending)) :
     (step s (.flush id)).2 =
@@ -366,8 +307,6 @@ theorem flush_history (s : State) (version : String) (id : Id) (pending : Log Li
       (step s (.flush id)).1.watching id = some (.history {}) := by
   refine ⟨?_, ?_⟩ <;> simp [step, flushed, ready, holds, setWatch_watching, Log.changed_eq]
 
-/-- The first record under a key that a filter keeps, of records no two of which share a key:
-the first under it, if the filter keeps it. -/
 theorem find_filter_keyed (keep : Record → Bool) (key : String) :
     ∀ (records : List Record),
       (records.map Record.key).Nodup →
@@ -394,9 +333,6 @@ theorem find_filter_keyed (keep : Record → Bool) (key : String) :
       · simp [kept, here, ih]
       · simp [kept, here, ih]
 
-/-- **An update brings a view to the latest records**: applying the records that differ from
-`told` and the keys that went gives, under every key, the latest record, read without the clock,
-when no two latest records share a key. -/
 theorem View.converges (told latest : List Record) (keyed : (latest.map Record.key).Nodup)
     (key : String) :
     (View.apply (View.of told) (changes told latest) (removed told latest) key).map Record.reading =
@@ -438,8 +374,6 @@ theorem View.converges (told latest : List Record) (keyed : (latest.map Record.k
         rw [differs]
         rfl
 
-/-- Pushing onto a log within its cap: its tail with the entry, less the first when it held as
-many as its cap already, which it counts. -/
 theorem Log.push_fits {α : Type} (cap : Nat) (log : Log α) (entry : α)
     (fits : log.tail.length ≤ cap) :
     (Log.push cap log entry).tail = (log.tail ++ [entry]).drop (log.tail.length + 1 - cap) ∧
@@ -454,7 +388,6 @@ theorem Log.push_fits {α : Type} (cap : Nat) (log : Log α) (entry : α)
     have one : log.tail.length + 1 - cap = 1 := by omega
     simp [one]
 
-/-- **A log keeps the last entries, at most its cap, and counts the ones before them.** -/
 theorem Log.fold_push {α : Type} (cap : Nat) :
     ∀ (entries : List α) (log : Log α),
       log.tail.length ≤ cap →

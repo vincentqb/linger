@@ -22,18 +22,10 @@ import all Linger.Session.CoreCode.Wire
 import all Linger.Target.CoreCode.Remote
 import Std.Data.String.ToNat
 
-/-! # A remote host through `serve`: its answer is what it answered
-
-A host's messages read as an answer exactly when it shook hands and answered the call with it, by
-name and code, and as a refusal exactly when its linger is none this one speaks with; an answer's
-name and code read back as exactly that answer; and a host's rows are its records whose names a
-target takes, in order, each named `name@host`. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value toValue)
 
-/-- A value is read exactly as `α` writes it just when it is what `α` writes of the value read. -/
 theorem Remote.exactly_iff {α : Type} [ExactJSON.ToValue α] [ExactJSON.FromValue α]
     [ExactJSON.LawfulValue α] (value : Value) (a : α) :
     Remote.exactly value = some a ↔ toValue a = value := by
@@ -51,7 +43,6 @@ theorem Remote.exactly_iff {α : Type} [ExactJSON.ToValue α] [ExactJSON.FromVal
     subst h
     simp [ExactJSON.LawfulValue.fromValue_toValue]
 
-/-- **Whether a host shook hands is `Remote.Shook`.** -/
 theorem Remote.shook_iff (messages : List Value) :
     Remote.shook messages = true ↔ Remote.Shook messages := by
   unfold Remote.shook Remote.Shook
@@ -79,14 +70,12 @@ theorem Remote.shook_iff (messages : List Value) :
         subst this
         exact ⟨by simpa [versions] using speaks, built⟩
 
-/-- The code of a signal's answer is 128 plus the signal's number. -/
 theorem signal_code (signal : UInt8) : (128 + signal.toUInt32).toNat = 128 + signal.toNat := by
   have small := signal.toNat_lt
   simp only [UInt32.toNat_add, UInt8.toNat_toUInt32]
   rw [show (128 : UInt32).toNat = 128 from rfl]
   omega
 
-/-- **An answer's name and code read back as exactly that answer.** -/
 theorem answerNamed_answerName (answer : Os.Answer) :
     answerNamed (answerName answer) answer.code.toNat = some answer := by
   cases answer with
@@ -133,7 +122,6 @@ theorem answerNamed_answerName (answer : Os.Answer) :
     simp [small, UInt32.ofNat_toNat, Nat.toUInt32, Linger.Os.Answer.code]
   | _ => rfl
 
-/-- An answer `answerNamed` reads has the name and the code it was read of. -/
 theorem answerNamed_eq_some {name : String} {code : Nat} {answer : Os.Answer}
     (read : answerNamed name code = some answer) :
     answerName answer = name ∧ answer.code.toNat = code := by
@@ -141,8 +129,6 @@ theorem answerNamed_eq_some {name : String} {code : Nat} {answer : Os.Answer}
   have found := List.find?_some read
   simpa using found
 
-/-- **An answer and what it shows read back as exactly a result that gives them**: one whose
-`answer` and `code` are its name and code, and which shows what it shows. -/
 theorem Remote.answerIn_eq_some (value : Value) (answer : Os.Answer) (shows : Shows) :
     Remote.answerIn value = some (answer, shows) ↔
       ∃ result : Result,
@@ -162,8 +148,6 @@ theorem Remote.answerIn_eq_some (value : Value) (answer : Os.Answer) (shows : Sh
         (exactly_iff _ _).mpr (toValue_result result)]
     simp only [Option.bind_some, named, coded, answerNamed_answerName, Option.map_some]
 
-/-- **A host's answer reads as an answer exactly when it shook hands and answered the call with
-it.** -/
 theorem Remote.heard_answered (messages : List Value) (status : UInt32) (answer : Os.Answer)
     (shows : Shows) :
     Remote.heard messages status = .answered answer shows ↔
@@ -188,7 +172,6 @@ theorem Remote.heard_answered (messages : List Value) (status : UInt32) (answer 
   · simp only [shook, Bool.false_eq_true, ↓reduceIte, false_and, iff_false]
     split <;> simp
 
-/-- **A host's answer reads as a refusal exactly when its linger is none this one speaks with.** -/
 theorem Remote.heard_refused (messages : List Value) (status : UInt32) :
     Remote.heard messages status = .refused ↔ Remote.Foreign messages status := by
   unfold Remote.heard Remote.Foreign
@@ -200,9 +183,6 @@ theorem Remote.heard_refused (messages : List Value) (status : UInt32) :
   · rename_i notShook
     split <;> simp_all [or_assoc]
 
-/-! ## What linger keeps of a host's messages -/
-
-/-- No message answers both request 1 and request 2: a response has one id. -/
 theorem Remote.answers_one_two (message : Value) :
     ¬(Remote.answers 1 message = true ∧ Remote.answers 2 message = true) := by
   unfold Remote.answers
@@ -213,9 +193,6 @@ theorem Remote.answers_one_two (message : Value) :
     rintro ⟨one, two⟩
     exact absurd (ExactJSON.RPC.RequestId.integer.inj (one.symm.trans two)) (by decide)
 
-/-- One more message kept as `Remote.keep` keeps it leaves the first that answers request 1, and
-the first that answers request 2, the first among the messages before and that one, of messages
-kept whose firsts are those of the messages before. -/
 theorem Remote.keep_find (kept seen : List Value) (message : Value)
     (same :
       ∀ k : Int, k = 1 ∨ k = 2 → kept.find? (Remote.answers k) = seen.find? (Remote.answers k))
@@ -238,9 +215,6 @@ theorem Remote.keep_find (kept seen : List Value) (message : Value)
         rcases named with rfl | rfl <;> simp_all
       simp [List.find?, unanswering]
 
-/-- **The firsts of what linger keeps are the host's**: after the messages `more`, of kept
-messages whose first answers of requests 1 and 2 are those of the messages `seen`, the first
-answer of each is the first among `seen` and `more`. -/
 theorem Remote.foldl_keep_find (more : List Value) :
     ∀ kept seen : List Value,
       (∀ k : Int, k = 1 ∨ k = 2 → kept.find? (Remote.answers k) = seen.find? (Remote.answers k)) →
@@ -259,10 +233,6 @@ theorem Remote.foldl_keep_find (more : List Value) :
         (fun j named => Remote.keep_find kept seen message same j named) k named,
       List.append_assoc, List.singleton_append]
 
-/-- **What linger keeps of a host's messages reads as they do**: the member `key` of the first
-answer of request 1, the handshake's, or of request 2, the call's, is the same of the messages
-linger keeps (`Remote.firsts`) as of every message the host wrote, so that whatever reads them
-through `Remote.answerOf`, as every reader of a host's answer does, reads the same of both. -/
 theorem Remote.answerOf_firsts (messages : List Value) (n : Int) (named : n = 1 ∨ n = 2)
     (key : String) :
     Remote.answerOf (Remote.firsts messages) n key = Remote.answerOf messages n key := by
@@ -271,7 +241,6 @@ theorem Remote.answerOf_firsts (messages : List Value) (n : Int) (named : n = 1 
   unfold Remote.answerOf Remote.firsts
   exact congrArg (·.bind (member? key)) first
 
-/-- **linger keeps at most two of a host's messages** (`Remote.firsts`), however many it wrote. -/
 theorem Remote.firsts_length (messages : List Value) : (Remote.firsts messages).length ≤ 2 := by
   let bound (kept : List Value) : Nat :=
     (if kept.any (Remote.answers 1) then 1 else 0) + (if kept.any (Remote.answers 2) then 1 else 0)
@@ -308,23 +277,17 @@ theorem Remote.firsts_length (messages : List Value) : (Remote.firsts messages).
     split <;> split <;> omega
   exact Nat.le_trans this capped
 
-/-- Whether a host shook hands is the same of the messages linger keeps (`Remote.firsts`) as of
-every message it wrote (`Remote.shook`). -/
 theorem Remote.shook_firsts (messages : List Value) :
     Remote.shook (Remote.firsts messages) = Remote.shook messages := by
   unfold Remote.shook
   rw [Remote.answerOf_firsts messages 1 (.inl rfl) "result"]
 
-/-- What answered a host's call is the same of the messages linger keeps as of every message it
-wrote (`Remote.callAnswer`). -/
 theorem Remote.callAnswer_firsts (messages : List Value) :
     Remote.callAnswer (Remote.firsts messages) = Remote.callAnswer messages := by
   unfold Remote.callAnswer
   rw [Remote.answerOf_firsts messages 2 (.inr rfl) "result",
     Remote.answerOf_firsts messages 2 (.inr rfl) "error"]
 
-/-- **What a host told linger is the same of the messages linger keeps** (`Remote.firsts`) as of
-every message it wrote: the answer of its call, or its refusal (`Remote.heard`). -/
 theorem Remote.heard_firsts (messages : List Value) (status : UInt32) :
     Remote.heard (Remote.firsts messages) status = Remote.heard messages status := by
   unfold Remote.heard
@@ -332,67 +295,52 @@ theorem Remote.heard_firsts (messages : List Value) (status : UInt32) :
     Remote.answerOf_firsts messages 1 (.inl rfl) "result",
     Remote.answerOf_firsts messages 1 (.inl rfl) "error"]
 
-/-! ## A remote request is its host's -/
-
-/-- **A call's object reads as the call**: a method and its params that are a call's object read
-as that call (`Method.reader`). -/
 theorem reader_object {m : Method} {method : String} {params : Value}
     (written : m.json = .tableOf [(method, params)]) :
     Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m := by
   rw [← written]
   exact Method.reader_json m
 
-/-- `sessions/list`'s params read as its call. -/
 theorem reader_list (p : Listed) :
     Method.reader.fromValue? (.tableOf [("sessions/list", p.json)]) =
       .ok (Method.«sessions/list» p.names?) := reader_object rfl
 
-/-- `session/attach`'s params read as its call. -/
 theorem reader_attach (p : Attaching) :
     Method.reader.fromValue? (.tableOf [("session/attach", p.json)]) =
       .ok (Method.«session/attach» p.command? p.name p.readOnly?) := reader_object rfl
 
-/-- `session/start`'s params read as its call. -/
 theorem reader_start (p : Starting) :
     Method.reader.fromValue? (.tableOf [("session/start", p.json)]) =
       .ok (Method.«session/start» p.args? p.name p.program) := reader_object rfl
 
-/-- `session/resume`'s params read as its call. -/
 theorem reader_resume (p : Named) :
     Method.reader.fromValue? (.tableOf [("session/resume", p.json)]) =
       .ok (Method.«session/resume» p.name) := reader_object rfl
 
-/-- `session/send`'s params read as its call. -/
 theorem reader_send (p : Sending) :
     Method.reader.fromValue? (.tableOf [("session/send", p.json)]) =
       .ok (Method.«session/send» p.data p.name) := reader_object rfl
 
-/-- `session/detach`'s params of a session by name read as its call. -/
 theorem reader_detach (p : Named) :
     Method.reader.fromValue? (.tableOf [("session/detach", p.json)]) =
       .ok (Method.«session/detach» (some p.name) none) := reader_object rfl
 
-/-- `session/kill`'s params read as its call. -/
 theorem reader_kill (p : Named) :
     Method.reader.fromValue? (.tableOf [("session/kill", p.json)]) =
       .ok (Method.«session/kill» p.name) := reader_object rfl
 
-/-- `session/rename`'s params read as its call. -/
 theorem reader_rename (p : Renaming) :
     Method.reader.fromValue? (.tableOf [("session/rename", p.json)]) =
       .ok (Method.«session/rename» p.name p.new) := reader_object rfl
 
-/-- `session/capture`'s params read as its call. -/
 theorem reader_capture (p : Capturing) :
     Method.reader.fromValue? (.tableOf [("session/capture", p.json)]) =
       .ok (Method.«session/capture» p.history? p.name) := reader_object rfl
 
-/-- `session/resize`'s params of a session by name read as its call. -/
 theorem reader_resize (p : Resizing) :
     Method.reader.fromValue? (.tableOf [("session/resize", p.json)]) =
       .ok (Method.«session/resize» p.cols (some p.name) p.rows none) := reader_object rfl
 
-/-- `session/wait`'s params read as its call. -/
 theorem reader_wait (p : Named) :
     Method.reader.fromValue? (.tableOf [("session/wait", p.json)]) =
       .ok (Method.«session/wait» p.name) := reader_object rfl
@@ -403,8 +351,6 @@ attribute [local simp] Remote.named Remote.attaching List.lookup Api.parse Comma
   Method.call? Except.toOption Remote.asked toValue_named toValue_listed toValue_attaching
   toValue_starting toValue_sending toValue_renaming toValue_capturing toValue_resizing
 
-/-- **The host reads linger's call of an attach as exactly the attach it performs**, read-only
-on request, with its command, and none for a read-only attach given a command. -/
 theorem Remote.attach_performed (readOnly : Bool) (t : String) (command : List String)
     (name : String) (input : List UInt8) :
     (Remote.call (.attach readOnly t command) name input).bind
@@ -445,8 +391,6 @@ theorem Remote.attach_performed (readOnly : Bool) (t : String) (command : List S
         rfl
       simp (config := { decide := true }) [reader_attach, methods, unparsed, -Api.parse]
 
-/-- **The host reads linger's call as exactly the request it performs for the session**: the
-request of the command line's call it reads. -/
 theorem Remote.call_performed (request : Api.Request) (name : String) (input : List UInt8) :
     (Remote.call request name input).bind
         (fun called =>
@@ -475,7 +419,6 @@ theorem Remote.call_performed (request : Api.Request) (name : String) (input : L
     cases input <;> simp (config := { decide := true }) [reader_send, methods, Base64.decode_encode]
   | attach readOnly t command => exact Remote.attach_performed readOnly t command name input
 
-/-- **A host's rows are its records whose names a target takes, each named `name@host`.** -/
 theorem Remote.rows_keys (host : String) (records : List Record) :
     (Remote.rows host records).map Record.key =
       (records.filter fun record => Linger.Target.Name.accept record.key == some record.key).map
@@ -483,8 +426,6 @@ theorem Remote.rows_keys (host : String) (records : List Record) :
   simp only [Remote.rows, Remote.row, List.map_map, Function.comp_def]
   congr 1
 
-/-- **A host's row of a record is the spec's** (`Remote.hostRow`), of linger's statuses and of
-how its targets make a line clean text. -/
 theorem Remote.row_hostRow (host : String) (record : Record) :
     Remote.row host record =
       Remote.hostRow Linger.Display.status Linger.Target.Remote.scrub host record := by
@@ -492,7 +433,6 @@ theorem Remote.row_hostRow (host : String) (record : Record) :
     Linger.Display.Listing.statusFields, Linger.Display.status_name,
     Linger.Display.status_attentionName, List.cons_append, List.nil_append]
 
-/-- **A host's rows are the spec's rows of its records whose names a target takes**, in order. -/
 theorem Remote.rows_hostRow (host : String) (records : List Record) :
     Remote.rows host records =
       (records.filter fun record => Linger.Target.Name.accept record.key == some record.key).map
@@ -502,7 +442,6 @@ theorem Remote.rows_hostRow (host : String) (records : List Record) :
   funext record
   exact Remote.row_hostRow host record
 
-/-- **What a remote command finds answers as its host answered.** -/
 theorem Remote.found_answer (answer : Os.Answer) (shows : Shows) :
     Api.answer (Remote.found answer shows) = answer := by
   unfold Remote.found
@@ -514,43 +453,27 @@ theorem Remote.found_answer (answer : Os.Answer) (shows : Shows) :
     · simp [Api.answer, Api.Found.answer]
   · simp [Api.answer, Api.Found.answer]
 
-/-- **What a remote command says of its host's answer is each line the host said, as the
-host's.** -/
 theorem Remote.said_eq (host : String) (shows : Shows) :
     Remote.said host shows =
       (shows.said?.getD []).map fun text =>
         Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub text := rfl
 
-/-- **What linger says of a host that gave no answer it reads is each line its transport wrote on
-standard error, as the host's, and then that its `serve` gave none.** -/
 theorem Remote.unheard_eq (host : String) (errors : List String) :
     Remote.Unheard Remote.unheard Linger.Target.Remote.scrub host errors := rfl
 
-/-- **`ls -r` lists the rows of the hosts that listed, and finds `done` exactly when every host
-listed.** -/
 theorem Remote.listing_eq (hosts : List (String × Option (List Record))) :
     Remote.Listing Remote.rows Remote.listing hosts := rfl
 
-/-- **What linger says of a host that gave no answer in time is each line its transport wrote on
-standard error, as the host's, and then that no answer came in time.** -/
 theorem Remote.overdue_eq (host : String) (untold : Bool) (errors : List String) :
     Remote.Overdue Remote.overdueSays Linger.Target.Remote.scrub host untold errors := rfl
 
-/-- **Of a host that gave no answer in time, linger finds that it cannot tell what was done there
-once it wrote any of a call that changes something there, and else that nothing was done.** -/
 theorem Remote.overdue_written (method : String) :
     Remote.overdue method true = if method ∈ Remote.reads then .late else .untold := by
   by_cases h : method ∈ Remote.reads <;> simp [Remote.overdue, h]
 
-/-- **What linger says of a host whose link it found dead is each line its transport wrote on
-standard error, as the host's, and then that the host wrote nothing for that long, and whether the
-command can tell what was done there.** -/
 theorem Remote.dead_eq (host : String) (untold : Bool) (errors : List String) :
     Remote.Dead Remote.deadSays Linger.Target.Remote.scrub host untold errors := rfl
 
-/-! ## A remote attach -/
-
-/-- An attach client writes nothing of a message that ends the attach, nor of what follows it. -/
 theorem shown_ends {m : Session.Wire.Msg} (ends : m.ends = true) (rest : List Session.Wire.Msg) :
     Session.Wire.shown (m :: rest) = [] := by
   cases m <;>
@@ -558,7 +481,6 @@ theorem shown_ends {m : Session.Wire.Msg} (ends : m.ends = true) (rest : List Se
     | rfl
     | cases ends
 
-/-- The message that ends an attach as `closed` says ends it, and fits a frame. -/
 theorem ending_ends (closed : Value) :
     (Remote.ending closed).ends = true ∧ (Remote.ending closed).Fits := by
   unfold Remote.ending
@@ -568,8 +490,6 @@ theorem ending_ends (closed : Value) :
   · simp only [Session.Wire.Msg.Fits, Session.Wire.maxPayload, Remote.endedText]
     decide
 
-/-- An update whose params name a subscription is a notification of `session/output`, its params
-those. -/
 theorem output_notification {update : Value} {value : Value}
     (named : member? "subscription" update = some value) :
     ExactJSON.RPC.notification? (Remote.output update) = some ("session/output", update) := by
@@ -577,8 +497,6 @@ theorem output_notification {update : Value} {value : Value}
   | table members => exact notification?_table "session/output" members
   | _ => simp [member?] at named
 
-/-- **What linger relays of an update that carries bytes**: their frames, then, when it carries
-`closed`, the message that ends the attach. -/
 theorem relay_output {id : Id} {bytes : List UInt8} {update : Value}
     (carried : Carries id bytes update) :
     Remote.relay id (Remote.output update) =
@@ -591,8 +509,6 @@ theorem relay_output {id : Id} {bytes : List UInt8} {update : Value}
     ↓reduceIte, data, decoded, Option.getD_some]
   rfl
 
-/-- **A remote attach shows exactly the bytes the host's `session/attach` sends, and sends exactly
-the keys typed.** -/
 theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) :
     Remote.Relays Remote.relay Remote.keys id stream typed := by
   refine ⟨?_, ?_, ?_, ?_⟩
@@ -649,7 +565,6 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
   · refine ⟨?_, Base64.encode typed, ?_, Base64.decode_encode typed⟩ <;>
       simp [Remote.keys, Keys.json, member?_tableOf, List.lookup]
 
-/-- A relay that writes base64 undecoded shows its text, not the bytes it carries. -/
 theorem Remote.relays_rejects_undecoded :
     ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
         Remote.Relays Remote.undecoded Remote.keys id stream typed := by
@@ -665,8 +580,6 @@ theorem Remote.relays_rejects_undecoded :
     Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, shown_nil,
     shown_cons_output] at shown
 
-/-- A message whose method is `session/output`, its `id` left out, is the object of its members but
-its `id`. -/
 theorem Remote.outputRequest_output (l : List (String × Value))
     (output : l.lookup "method" = some (.string "session/output")) :
     Remote.outputRequest (Value.tableOf l) =
@@ -676,8 +589,6 @@ theorem Remote.outputRequest_output (l : List (String × Value))
   simp only [Remote.outputRequest, listed, output]
   exact tableOf_filterKeys l (fun k => k != "id") ms listed
 
-/-- A relay that takes a request of `session/output`, which carries an id, for an update relays a
-line that is neither a notification nor a response. -/
 theorem Remote.relays_rejects_outputRequest :
     ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
         Remote.Relays (fun id message => Remote.relay id (Remote.outputRequest message)) Remote.keys
@@ -713,9 +624,6 @@ theorem Remote.relays_rejects_outputRequest :
   rw [shown_outputFrames] at shown
   simp [shown_nil] at shown
 
-/-- **The host an attach or a table reaches is the one the command line reaches**: of a target
-`parseTarget` takes, the host `targetHost` reads, which `serve` bridges an attach or a table to, is
-the parsed target's. -/
 theorem targetHost_parseTarget (target : String) (parsed : Linger.Target.Remote.Target)
     (taken : Linger.Target.Remote.parseTarget target = some parsed) :
     targetHost target = parsed.host := by

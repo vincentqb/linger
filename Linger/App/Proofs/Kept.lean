@@ -12,17 +12,8 @@ import all Linger.Session.Proofs.Start
 import Linger.App.Proofs.Recovery
 import all Linger.App.Proofs.Wait
 
-/-! # What a name keeps, every command reads alike
-
-linger's client reads what a name no daemon answers for keeps as `Kept.of` does and discards the
-newest of it as `Kill.discard` says, and `ls NAME`, `wait`, `resume` and `capture` each act on
-that reading as a kill would discard it (`App.KeptAlike`). Of any parts that meet it, a wait tells
-that a signal saved a session only of a name whose save `resume` runs again
-(`KeptAlike.saved_resumes`). -/
-
 namespace Linger.App
 
-/-- A name with a checkpoint keeps a session whose program ended unseen, or a save. -/
 theorem Kept.of_checkpoint (record : Option (List UInt8)) (final pane : Bool) :
     (∃ outcome, Kept.of record true final pane = .unseen outcome) ∨
       ∃ signal, Kept.of record true final pane = .save signal := by
@@ -32,7 +23,6 @@ theorem Kept.of_checkpoint (record : Option (List UInt8)) (final pane : Bool) :
   · exact .inr ⟨_, rfl⟩
   · exact .inr ⟨_, rfl⟩
 
-/-- A name with a final screen and no checkpoint keeps that screen. -/
 theorem Kept.of_final (record : Option (List UInt8)) (pane : Bool) :
     ∃ outcome, Kept.of record false true pane = .screen outcome := by
   simp only [Kept.of, Bool.false_eq_true, ↓reduceIte]
@@ -40,8 +30,6 @@ theorem Kept.of_final (record : Option (List UInt8)) (pane : Bool) :
   · exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
 
-/-- A name with neither a checkpoint nor a final screen keeps how a program ended, a pane, which
-it keeps only of a pane the save has, or nothing. -/
 theorem Kept.of_bare (record : Option (List UInt8)) (pane : Bool) :
     (∃ outcome, Kept.of record false false pane = .ending outcome) ∨
       (Kept.of record false false pane = .pane ∧ pane = true) ∨
@@ -59,8 +47,6 @@ theorem Kept.of_bare (record : Option (List UInt8)) (pane : Bool) :
         exact .inr (.inl ⟨rfl, present⟩)
       · exact .inr (.inr ⟨_, rfl⟩)
 
-/-- What a name keeps reads the latest tmux-resurrect save's pane only when it keeps nothing else,
-so a reader that finds something else kept need not read the save. -/
 theorem Kept.of_pane (record : Option (List UInt8)) (checkpoint final pane : Bool)
     (other : Kept.of record checkpoint final false ≠ .nothing false) :
     Kept.of record checkpoint final pane = Kept.of record checkpoint final false := by
@@ -74,20 +60,11 @@ theorem Kept.of_pane (record : Option (List UInt8)) (checkpoint final pane : Boo
     · rfl
   · rfl
 
-/-- linger's session process resumes a name no daemon answers for exactly when it has a
-checkpoint. -/
 theorem process_resumes_nobody (checkpoint : Bool) :
     Session.process.resumes .nobody checkpoint = .resume ↔ checkpoint = true := by
   rw [Session.process_resumes, Session.Start.resumePlan_resume_iff]
   simp
 
-/-- **Every command reads what a name keeps alike, and a kill discards the newest of it**
-(`kept_alike`): linger's client reads a name no daemon answers for as `Kept.of` does and discards
-as `Kill.discard` says; linger's process resumes exactly a name with a checkpoint, a save or the
-checkpoint of a session whose program ended unseen; a capture shows a screen exactly of a name
-with a checkpoint or a final screen; a wait finds no session exactly of a name that keeps nothing
-or a pane; and `ls NAME` of a name with neither a checkpoint nor a pane lists a row exactly of one
-that keeps how a program ended. -/
 theorem kept_alike_holds : KeptAlike client Session.process := by
   refine
     ⟨fun _ _ _ _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fun _ => rfl,
@@ -158,9 +135,6 @@ theorem kept_alike_holds : KeptAlike client Session.process := by
     · obtain ⟨_, kept⟩ := Kept.of_final record false
       simp [kept, Kept.answer, Kill.discard, Named.decide]
 
-/-- **A wait tells that a signal saved a session only of a name whose save `resume` runs again**:
-of any parts that meet `kept_alike`, a name no daemon answers for whose files say that a signal
-saved its session has a checkpoint, which `resume` runs. -/
 theorem KeptAlike.saved_resumes {V : Type} {K : Client.Policy V} {P : Session.Process}
     (h : KeptAlike K P) (record : Option (List UInt8)) (checkpoint final pane : Bool)
     (signal : UInt8) (saved : (K.kept record checkpoint final pane).answer = some (.saved signal)) :

@@ -1,41 +1,3 @@
-# The program's deadlines, each with what it decides. Deadlines are for tools that hang, never for
-# load: load changes latency, never a verdict, so a wait after which linger decides that something
-# failed, hung or is not there lasts no less than the hang bound (`Os.hangMs`, 10 s). Each duration
-# the program defines, a definition or a field whose name ends in `Ms`, on one line, is one of
-# these: the hang bound itself, or a number of milliseconds no smaller; the pure code's definition
-# of a field the headline `patient` holds to the hang bound or to the wait linger states
-# (`App.Patient`), or a value taken from such a field; a sample window, after which what has not
-# answered shows as `?`, a provisional view the next one replaces, never a verdict: a listing's,
-# listingMs (2 s), an attached title's, titleSampleMs (1 s), a remote listing's,
-# remoteQueryTimeoutMs (3 s), and a daemon's look at its program's foreground, lookMs (100 ms),
-# after which its answer tells what a look that failed tells and the next answer looks again; a
-# cadence, which says only how often linger looks and decides nothing: serve's sampler's next
-# listing, sampleMs (1 s), the next ask of a daemon that a look told nothing of, askAgainMs (20 ms),
-# a `wait`'s next look at a name whose daemon tells it nothing, waitAgainMs (1 s),
-# a daemon's next try at a connection it could not accept, acceptRetryMs (1 s), its next round after
-# one that failed, or a holder's next worker once
-# two in a row failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next try
-# at a writer's thread that could not start (`Process.restartAfter`), its look for the end of a
-# program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), its next look at what
-# runs in its session, once its program has written nothing for quietMs (1 s) or busyMs (5 s) after
-# the last look, which says only how far a save may be behind (`command_known`), the knock at a
-# session's keyboard of whoever waits for its worker, knockMs (a second after the worker last said
-# something, then doubling up to 64 s, `knocksOf`), which has the holder ask its worker for a round
-# and decides nothing of the worker, which the holder alone ends, once it got nowhere for the hang
-# bound, and a talk's look
-# again at its deadline and at its end's close as it reads or writes a host's `serve`, sliceMs (200
-# ms); a notice, which says that something is late and decides nothing: a save's and a held name's,
-# lateMs (5 s), and what a command waits for, a session's daemon or a killed session's end, tellMs
-# (1 s); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as
-# readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes; a cleanup's
-# grace after a verdict, a transport's endGraceMs (1 s), which linger gives a transport it ended,
-# its answer overdue, to put its terminal back after SIGTERM before SIGKILL, and which decides
-# nothing of the verdict; a holder's share of a lock, a sweep's of the names lock, sweepMs (5 s,
-# half of what a rename waits for it, lockWaitMs), after which the sweep starts no write, so that a
-# rename that began to wait as the sweep took the lock has half its wait left, and tells the writes
-# it did not start, which the next listing makes, deciding nothing of them; a program's wait for its
-# session's worker, heldMs (1 s), after which its holder reads what it writes whatever the worker
-# does, and which decides nothing of the worker, that another replaces only once it ended.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
@@ -78,26 +40,13 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
   for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_holds $dl_programs; do
     [ "$dl_name" = "$dl_listed" ] && dl_ok=1
   done
-  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a notice, a key's wait, a cleanup's grace, a holder's share or a program's wait joins the list in scripts/gates/deadlines.sh with its reason"
+  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a notice, a key's wait, a cleanup's grace, a holder's share or a program's wait joins the list in scripts/gates/deadlines.sh"
 done
 for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_holds $dl_programs; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"
 done
-# Each wait the program's code spells as a number, with its reason: the picker's poll, every 50 ms,
-# a cadence; its listing each second, a cadence;
-# the stop of a listing command it no longer wants, a second after SIGTERM, cleanup after a
-# verdict; serve's writer's look whether its output has room for a piece of a line, every 200 ms,
-# a cadence, since the silence after which it gives up is `Client.replySilenceMs`, the hang bound;
-# an attach's and a saved view's polls for a resize, every 200 ms, and an attach's title
-# sample once a second, cadences; an attach's look, once its hold filled and it leaves, for more of
-# what its terminal holds, 100 ms after the last, a window that decides only how much of what the
-# person typed the attach reads before the shell that ran it reads the rest; the daemon's notices
-# that a start's first writes, or those of a loop an error ended, wait on the disk, after a second,
-# which decide nothing, since it then waits for their end; its look for the end of a program whose
-# terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences; and the
-# reap of a tool killed once its patience ran out, for at most a second, cleanup after the verdict.
 dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*[)]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -118,5 +67,5 @@ Linger/Session/WorldCode/Daemon/Hold.lean: h := { h with reapWaitMs := min 1000 
 Linger/Session/WorldCode/Daemon/Loop.lean: unless ← within 1000 10 (IO.hasFinished task) do
 packages/os/Os/WorldCode.lean: let reaped := (← monotonicMs) + 1000'
 [ "$dl_sites" = "$expected_sites" ] \
-  || fail "the waits the program spells as a number changed; a verdict waits the hang bound, \`Os.hangMs\`, and a cadence or cleanup after a verdict joins the list in scripts/gates/deadlines.sh with its reason:
+  || fail "the waits the program spells as a number changed; a verdict waits the hang bound, \`Os.hangMs\`, and a cadence or cleanup after a verdict joins the list in scripts/gates/deadlines.sh:
 $dl_sites"

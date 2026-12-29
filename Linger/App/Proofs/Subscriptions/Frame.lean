@@ -10,29 +10,12 @@ import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Table
 
-/-! # Subscriptions are exact: a connection's first state and each event's frame
-
-The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
-with its first state or the frame of an event made wrong (`Machine`): a subscription, a watch, told
-records or latest records in its first state; a subscription's opening with told records before its
-listing has come; a watch a request's answer ends; an effect, written at the writer's being free or
-at a listing before the subscriber was told anything, that the event does not own; and an answer or
-a notification of a watch at an event that takes none of its kind: an open screen's answer at its
-end, an attach's asked for at a screen's look, a history's update at a read and a screen's answer
-asked for at its `session/detach`. Each holds of the wrong connection's first state, or of a state
-linger's connection reaches from a clean handshake and what followed it, which the wrong connection
-reaches too, and of the event its kill gives. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
-/-! ## Runs a wrong connection steps as linger's -/
-
-/-- **A connection that opens a subscription with what its listing's opening of no records leaves
-steps as linger's** at an event that opens no subscription where none was open. -/
 theorem toldOnOpen_unopened (s : State) (ev : Event)
     (unopened : s.subscription = none → (step s ev).1.subscription = none) :
     toldOnOpen State.subscription step s ev = step s ev := by
@@ -42,8 +25,6 @@ theorem toldOnOpen_unopened (s : State) (ev : Event)
   | none => rw [show State.subscription (step s _).1 = none from unopened held]
   | some id => rfl
 
-/-- **A connection that opens a subscription with what its listing's opening of no records leaves
-holds that state** at a line that opens one where none was open, writing what linger's does. -/
 theorem toldOnOpen_opens (s : State) (r : Except ExactJSON.ReadError Value)
     (unopened : s.subscription = none) (id : Id)
     (opens : (step s (.received r)).1.subscription = some id) :
@@ -53,7 +34,6 @@ theorem toldOnOpen_opens (s : State) (r : Except ExactJSON.ReadError Value)
   rw [show State.subscription s = none from unopened,
     show State.subscription (step s (.received r)).1 = some id from opens]
 
-/-- **A line that is no `sessions/subscribe` opens no subscription** where none was open. -/
 theorem line_unsubscribing (s : State) (v : Value)
     (other : ∀ id params, ExactJSON.RPC.request? v ≠ some (some id, "sessions/subscribe", params))
     (unopened : s.subscription = none) : (step s (.received (.ok v))).1.subscription = none := by
@@ -64,8 +44,6 @@ theorem line_unsubscribing (s : State) (v : Value)
     exact absurd asked (other id params)
   · exact absurd (opened.symm.trans unopened) (Option.some_ne_none _)
 
-/-- **A connection that opens a subscription with what its listing's opening of no records leaves
-steps through a clean handshake as linger's**, which opens no subscription. -/
 theorem reach_toldOnOpen_handshake :
     reach State.init (toldOnOpen State.subscription step) cleanHandshake =
       reach State.init step cleanHandshake := by
@@ -85,8 +63,6 @@ theorem reach_toldOnOpen_handshake :
           rw [request?_initialize] at asked
           simp at asked))]
 
-/-- **A connection that writes more where its subscriber was told nothing holds the states the
-connection it wraps holds.** -/
 theorem addsUntold_fst {σ : Type} (phase : σ → Phase) (told : σ → Option (List Record))
     (extra : σ → Event → List Effect) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (addsUntold phase told extra step s ev).1 = (step s ev).1 := by
@@ -99,15 +75,10 @@ theorem addsUntold_fst {σ : Type} (phase : σ → Phase) (told : σ → Option 
     | rfl
     | exact untold_fst _
 
-/-- **A connection that writes more at each event holds the states the connection it wraps holds**,
-from its first state. -/
 theorem reach_addsAt (extra : State → Event → List Effect) (evs : List Event) :
     reach State.init (addsAt extra step) evs = reach State.init step evs :=
   reach_states State.init (fun _ _ => rfl) evs
 
-/-! ## States the kills hold -/
-
-/-- **A history's first look opens its watch**, holding the lines it left to send. -/
 theorem reach_historyShown :
     reach State.init step (cleanHandshake ++ [historyLine, .watched (.integer 2) blankScreen {}]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -121,14 +92,11 @@ theorem reach_historyShown :
     reach_append, reach_history]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- The state `reach_opened` names: the subscription 2, which told no records. -/
 def openedTwo : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
      listing := [.integer 2], toldRecords := some [], latestRecords := some [] } :
     StateRec)
 
-/-- **`sessions/subscribe` after a clean handshake opens the subscription 2 having told no records**
-in a connection that opens a subscription with what its listing's opening of no records leaves. -/
 theorem toldOnOpen_subscribeLine :
     (toldOnOpen State.subscription step (reach State.init step cleanHandshake) subscribeLine).1 =
       openedTwo := by
@@ -150,8 +118,6 @@ theorem toldOnOpen_subscribeLine :
   show reach State.init step ((cleanHandshake ++ [subscribeLine]) ++ [.opened (.integer 2) []]) = _
   exact reach_opened
 
-/-! ## The kills -/
-
 section
 
 variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCount : V → Nat}
@@ -161,41 +127,30 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {trim : List Char → List Char} {P : Table.Peer.Machine}
   {fields : Linger.Session.Ending → List (String × String)}
 
-/-- **A connection that reads as subscribed under 0 until it is ready** holds a subscription in its
-first state, where it should hold none. -/
 theorem SubscriptionsExact.rejects_subscribedAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.subscribedAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.1
 
-/-- **A connection that reads as watching a screen under 0 until it is ready** holds a watch in its
-first state, where it should hold none. -/
 theorem SubscriptionsExact.rejects_watchedAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.watchedAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ (h.2.2.2.2.1.2.2.2.1 (.integer 0))
 
-/-- **A connection that reads as having told no records from its first state** has told records
-in its first state, where it should have told nothing. -/
 theorem SubscriptionsExact.rejects_toldAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.toldAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.2.1
 
-/-- **A connection that reads as holding no records as the latest from its first state** holds
-latest records in its first state, where it should hold none. -/
 theorem SubscriptionsExact.rejects_latestAtStart :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.latestAtStart impl) json C Sc R colCount utf8s trim P fields := by
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.2.2.1
 
-/-- **A connection that opens a subscription with what its listing's opening of no records leaves**
-has told records once a line opens a subscription, before its listing has come, where it should
-have told nothing. -/
 theorem SubscriptionsExact.rejects_toldOnOpen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.toldOnOpen impl) json C Sc R colCount utf8s trim P fields := by
@@ -210,8 +165,6 @@ theorem SubscriptionsExact.rejects_toldOnOpen :
   rw [toldOnOpen_subscribeLine, reach_cleanHandshake] at held
   simp [openedTwo, State.subscription, State.told, State.latest] at held
 
-/-- **A connection that ends the watch 2 each time a request performed for a line's call answers**
-ends a screen's watch at an answer, an event that names no watch. -/
 theorem SubscriptionsExact.rejects_dropsWatchOnAnswer :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.dropsWatchOnAnswer impl) json C Sc R colCount utf8s trim P fields := by
@@ -227,8 +180,6 @@ theorem SubscriptionsExact.rejects_dropsWatchOnAnswer :
   · exact Option.some_ne_none _ kept.symm
   · exact named
 
-/-- **Each effect a connection that writes more where its subscriber was told nothing writes, at a
-state linger's connection reaches, is one the event owns**, if that connection meets the frame. -/
 theorem SubscriptionsExact.untold_owns {extra : State → Event → List Effect}
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -246,8 +197,6 @@ theorem SubscriptionsExact.untold_owns {extra : State → Event → List Effect}
   rw [reach_states State.init (addsUntold_fst State.phase State.told extra step)] at held
   exact held
 
-/-- **A connection that sends an empty `sessions/changed` when the writer is free before it told
-its subscriber anything** writes `sessions/changed` before it told records, which no event owns. -/
 theorem SubscriptionsExact.rejects_writesUntold :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.writesUntold impl) json C Sc R colCount utf8s trim P fields := by
@@ -256,9 +205,6 @@ theorem SubscriptionsExact.rejects_writesUntold :
   rw [reach_subscribed] at owned
   exact Bool.false_ne_true ((owned _ (List.mem_singleton_self _)).1 rfl).2.1
 
-/-- **A connection that sends a listing's records as `sessions/changed` before it told its
-subscriber anything** writes `sessions/changed` at a listing, which only the writer's being free
-owns. -/
 theorem SubscriptionsExact.rejects_samplesLoud :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.samplesLoud impl) json C Sc R colCount utf8s trim P fields := by
@@ -267,8 +213,6 @@ theorem SubscriptionsExact.rejects_samplesLoud :
   rw [reach_subscribed] at owned
   cases ((owned _ (List.mem_singleton_self _)).1 rfl).1
 
-/-- **A connection that answers the request 0 when the writer is free** answers a request at an
-event that is no request's answer, no line and no watch's. -/
 theorem SubscriptionsExact.rejects_answersFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -285,8 +229,6 @@ theorem SubscriptionsExact.rejects_answersFree :
   · cases read
   · cases parted
 
-/-- **A connection that performs `kill` when the writer is free** performs a request at an event
-that is no line. -/
 theorem SubscriptionsExact.rejects_performsFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.performsFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -296,8 +238,6 @@ theorem SubscriptionsExact.rejects_performsFree :
   obtain ⟨_, heard⟩ := owned _ (List.mem_singleton_self _)
   cases heard
 
-/-- **A connection that sends the screen watch 2's latest look whole when the writer is free**
-notifies the watch at an event that is not its flush or its end. -/
 theorem SubscriptionsExact.rejects_screensFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.screensFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -310,8 +250,6 @@ theorem SubscriptionsExact.rejects_screensFree :
   · cases flushed
   · cases ended
 
-/-- **A connection that writes the line `null` when the writer is free** writes a response at an
-event that is no line and no request's answer. -/
 theorem SubscriptionsExact.rejects_respondsFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.respondsFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -322,8 +260,6 @@ theorem SubscriptionsExact.rejects_respondsFree :
   · cases heard
   · cases answered
 
-/-- **A connection that answers every control the watch 2's link awaits when the writer is free**
-answers a control at an event that is not the watch's. -/
 theorem SubscriptionsExact.rejects_repliesFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.repliesFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -340,8 +276,6 @@ theorem SubscriptionsExact.rejects_repliesFree :
   · cases ended
   · cases replied
 
-/-- **A connection that hands the watch 2's session a size when the writer is free** hands it at an
-event that is no line. -/
 theorem SubscriptionsExact.rejects_relaysFree :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.relaysFree impl) json C Sc R colCount utf8s trim P fields := by
@@ -351,8 +285,6 @@ theorem SubscriptionsExact.rejects_relaysFree :
   obtain ⟨_, heard, -⟩ := owned _ (List.mem_singleton_self _)
   cases heard
 
-/-- **Each effect a connection that writes more at each event writes, at a state linger's
-connection reaches, is one the event owns**, if that connection meets the frame. -/
 theorem SubscriptionsExact.addsAt_owns {extra : State → Event → List Effect}
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -369,8 +301,6 @@ theorem SubscriptionsExact.addsAt_owns {extra : State → Event → List Effect}
   rw [reach_addsAt] at held
   exact held
 
-/-- **A connection that answers an open screen again at its end** answers a watch at its end that
-is no longer asked for, when only a watch not answered yet takes an answer there. -/
 theorem SubscriptionsExact.rejects_answersEnd :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersEnd impl) json C Sc R colCount utf8s trim P fields := by
@@ -400,8 +330,6 @@ theorem SubscriptionsExact.rejects_answersEnd :
   · cases read
   · cases parted
 
-/-- **A connection that answers an attach asked for at a screen's look** answers a watch at a look
-that answers only a screen or a history asked for. -/
 theorem SubscriptionsExact.rejects_answersLook :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersLook impl) json C Sc R colCount utf8s trim P fields := by
@@ -427,8 +355,6 @@ theorem SubscriptionsExact.rejects_answersLook :
   · cases read
   · cases parted
 
-/-- **A connection that sends an open history's update at a read** notifies a watch at an event
-that is not its flush or its end. -/
 theorem SubscriptionsExact.rejects_notifiesRead :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.notifiesRead impl) json C Sc R colCount utf8s trim P fields := by
@@ -451,8 +377,6 @@ theorem SubscriptionsExact.rejects_notifiesRead :
   · cases flushed
   · cases ended
 
-/-- **A connection that answers a screen asked for at its `session/detach`** answers a watch at a
-line that detaches, which answers only an attach or a table. -/
 theorem SubscriptionsExact.rejects_answersDetach :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersDetach impl json.reader) json C Sc R colCount utf8s trim P

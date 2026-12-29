@@ -6,28 +6,12 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Grid
 
-/-! # A repaint is one synchronized update
-
-`Replay.start` streams `restore` between `syncBegin` and `syncEnd`. This module shows the repaint
-holds neither bracket (`restore_noBracket`), so a receiver sees one update open and one close,
-and that the closing bracket leaves a terminal between control sequences and characters as it
-was but for REP's character, which a sequence clears (`feed_syncEnd`), since the emulator keeps no
-DEC mode 2026.
-
-`NoBracket` is the invariant that composes over `++`: no bracket inside, and no nonempty tail a
-following piece could complete to one, which is a prefix of `syncStem`. Every escape the
-renderer writes begins and ends inside one emitter, and text holds no `ESC`, so each emitter keeps
-it. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-- What both brackets open with: `CSI ? 2026`. -/
 def syncStem : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36]
 
-/-- Bytes with no bracket inside and no nonempty tail that bytes after them could complete to
-one. -/
 def NoBracket (b : Bytes) : Prop :=
   ¬syncBegin <:+: b ∧ ¬syncEnd <:+: b ∧ ∀ s, s <:+ b → s ≠ [] → ¬s <+: syncStem
 
@@ -56,7 +40,6 @@ theorem esc_mem_bracket {X : Bytes} (hX : X = syncBegin ∨ X = syncEnd) : 0x1B 
 theorem NoBracket.nil : NoBracket [] :=
   ⟨by decide, by decide, fun _ hs hne _ => hne (List.suffix_nil.mp hs)⟩
 
-/-- Bytes with no `ESC` hold no bracket and no start of one. -/
 theorem NoBracket.of_noEsc {b : Bytes} (h : 0x1B ∉ b) : NoBracket b :=
   ⟨fun hi => h (hi.subset (esc_mem_bracket (.inl rfl))), fun hi =>
     h (hi.subset (esc_mem_bracket (.inr rfl))), fun _ hs hne hp =>
@@ -98,8 +81,6 @@ theorem suffix_append_split {s a b : Bytes} (h : s <:+ a ++ b) :
     · exact .inr ⟨as, ⟨u, ha.symm⟩, has, hs⟩
   · exact .inl ⟨bs, hb.symm⟩
 
-/-- **The invariant composes.** A bracket in `a ++ b` lies in one of them or straddles the seam,
-where `a` would end with a start of it. -/
 theorem NoBracket.append {a b : Bytes} (ha : NoBracket a) (hb : NoBracket b) :
     NoBracket (a ++ b) := by
   have inside : ∀ X, (X = syncBegin ∨ X = syncEnd) → ¬X <:+: a → ¬X <:+: b → ¬X <:+: a ++ b := by
@@ -120,7 +101,6 @@ theorem NoBracket.flatMap {α : Type} {f : α → Bytes} :
     rw [List.flatMap_cons]
     exact (h x (by simp)).append (NoBracket.flatMap fun y hy => h y (by simp [hy]))
 
-/-- One escape, `ESC` and bytes with no other: a bracket in it would start at its `ESC`. -/
 theorem NoBracket.esc {r : Bytes} (hr : 0x1B ∉ r) (h1 : ¬syncBegin <+: 0x1B :: r)
     (h2 : ¬syncEnd <+: 0x1B :: r) (h3 : ¬(0x1B :: r) <+: syncStem) : NoBracket (0x1B :: r) := by
   have only : ∀ X, (X = syncBegin ∨ X = syncEnd) → ¬X <+: 0x1B :: r → ¬X <:+: 0x1B :: r := by
@@ -145,8 +125,6 @@ theorem NoBracket.esc {r : Bytes} (hr : 0x1B ∉ r) (h1 : ¬syncBegin <+: 0x1B :
     rw [← hu.2]
     exact List.mem_append_right _ (esc_mem_stem hp hne)
 
-/-- A control sequence whose bytes after `CSI` hold no `ESC` and no `?`: not private, so no
-bracket. -/
 theorem NoBracket.csi {r : Bytes} (hr : 0x1B ∉ r) (hq : 0x3F ∉ r) (hne : r ≠ []) :
     NoBracket (csiB ++ r) := by
   show NoBracket (0x1B :: 0x5B :: r)
@@ -168,7 +146,6 @@ theorem NoBracket.csi {r : Bytes} (hr : 0x1B ∉ r) (hq : 0x3F ∉ r) (hne : r �
       simp only [syncStem, List.cons_append, List.cons.injEq] at h
       exact hq (by simp [h.2.2.1])
 
-/-- A digit is neither `ESC` nor `?`. -/
 theorem digit_quiet {n : Nat} {b : UInt8} (hb : b ∈ digits n) : b ≠ 0x1B ∧ b ≠ 0x3F := by
   have := digits_range n b hb
   constructor <;> (rintro rfl; revert this; decide)
@@ -194,7 +171,6 @@ theorem NoBracket.ite {c : Prop} [Decidable c] {a b : Bytes} (ha : NoBracket a) 
   · exact ha
   · exact hb
 
-/-- `CSI`, parameter bytes with no `ESC` and no `?`, then a final byte. -/
 theorem params_noBracket {p : Bytes} (hp : ∀ b ∈ p, b ≠ 0x1B ∧ b ≠ 0x3F) {f : UInt8}
     (hf : f ≠ 0x1B ∧ f ≠ 0x3F) : NoBracket (csiB ++ p ++ [f]) := by
   rw [List.append_assoc]
@@ -222,7 +198,6 @@ theorem csiNum2_noBracket (a b : Nat) (f : UInt8) (hf : f ≠ 0x1B ∧ f ≠ 0x3
   · decide
   · exact digit_quiet hx
 
-/-- The clean slate holds no bracket. -/
 theorem cleanAnsi_noBracket : NoBracket cleanAnsi := by
   unfold cleanAnsi csiPlain
   exact
@@ -251,7 +226,6 @@ theorem penSgr_noBracket (p : Pen) : NoBracket (penSgr p) := by
     · exact sgrOf_noBracket _
   exact ((sgrOf_noBracket _).append (color _ _)).append (color _ _)
 
-/-- A DEC private mode, set or reset, whose bytes are no bracket and no start of one. -/
 theorem modeSet_noBracket (n : Nat) (on : Bool)
     (h :
       ∀ on : Bool,
@@ -264,7 +238,6 @@ theorem modeSet_noBracket (n : Nat) (on : Bool)
     cases on <;> decide
   exact NoBracket.esc hr h1 h2 h3
 
-/-- The private modes the renderer writes, each set or reset. -/
 theorem mode_noBracket (n : Nat)
     (hn :
       n ∈
@@ -299,7 +272,6 @@ theorem escCharset_noBracket (i x : UInt8) (hi : i ≠ 0x1B ∧ i ≠ 0x5B) (hx 
 
 theorem noEsc_noBracket {b : Bytes} (h : 0x1B ∉ b) : NoBracket b := NoBracket.of_noEsc h
 
-/-- The end of a hyperlink, `OSC 8 ; ;` and ST, holds no bracket and no start of one. -/
 theorem unlink_noBracket : NoBracket Write.unlink.bytes := by
   rw [show Write.unlink.bytes = [0x1B, 0x5D, 0x38, 0x3B, 0x3B] ++ escSeq 0x5C from rfl]
   refine NoBracket.append ?_ (escSeq_noBracket 0x5C (by decide))
@@ -308,17 +280,14 @@ theorem unlink_noBracket : NoBracket Write.unlink.bytes := by
   · rintro ⟨t, h⟩; simp [syncEnd] at h
   · rintro ⟨t, h⟩; simp [syncStem] at h
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`, holds no bracket and no start of one. -/
 theorem pop_noBracket : NoBracket Keys.pop.bytes := by
   rw [show Keys.pop.bytes = csiB ++ [0x3C, 0x39, 0x39] ++ [0x75] by decide +kernel]
   exact params_noBracket (by decide) (by decide)
 
-/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, holds no bracket and no start of one. -/
 theorem reset_noBracket : NoBracket Keys.reset.bytes := by
   rw [show Keys.reset.bytes = csiB ++ [0x3E, 0x34] ++ [0x6D] by decide +kernel]
   exact params_noBracket (by decide) (by decide)
 
-/-- What a repaint writes first holds no bracket and no start of one. -/
 theorem lead_noBracket : NoBracket (lead.flatMap Write.bytes) := by
   rw [lead_eq]
   exact
@@ -328,7 +297,6 @@ theorem lead_noBracket : NoBracket (lead.flatMap Write.bytes) := by
           reset_noBracket).append
       pop_noBracket
 
-/-- Splits a concatenation of emitters into its pieces and closes each one. -/
 macro "no_bracket" : tactic =>
   `(tactic|
     repeat'
@@ -349,7 +317,6 @@ theorem cellText_noBracket (c : Cell) : NoBracket (cellText c) :=
   (NoBracket.of_noEsc (utf8_noEsc (baseGlyph c.base))).append
     (NoBracket.of_noEsc (utf8s_noEsc c.marks))
 
-/-- The held cell's repaint holds no bracket (`heldText`). -/
 theorem heldText_noBracket (cur : Cursor) (c : Cell) : NoBracket (heldText cur c) := by
   have h7 (on : Bool) : NoBracket (modeSet 7 on) := modeSet_noBracket 7 on (by decide +kernel)
   unfold heldText
@@ -378,7 +345,6 @@ theorem rowAnsi_noBracket (row : Row) (pen : Pen) : NoBracket (rowAnsi row pen).
   unfold rowAnsi
   exact h
 
-/-- Holding no bracket is a property of byte strings closed under concatenation. -/
 theorem noBracket_streamPred : StreamPred NoBracket := ⟨NoBracket.nil, NoBracket.append⟩
 
 theorem heldAnsi_noBracket (row : Row) (pen : Pen) : NoBracket (heldAnsi row pen).1 :=
@@ -466,7 +432,6 @@ theorem prologueAnsi_noBracket (v : Vt) : NoBracket (prologueAnsi v) := by
   no_bracket
   exact lead_noBracket
 
-/-- The mouse's resets and the protocol it sets hold no bracket and no start of one. -/
 theorem mouseAnsi_noBracket (p : Nat) : NoBracket (mouseAnsi p) := by
   unfold mouseAnsi
   refine NoBracket.append ?_ ?_
@@ -477,7 +442,6 @@ theorem mouseAnsi_noBracket (p : Nat) : NoBracket (mouseAnsi p) := by
       rcases h with ((h | h) | h) | h <;> rw [h] <;> exact mode_noBracket _ (by simp) _
     · exact NoBracket.nil
 
-/-- The encodings' resets and the encoding set hold no bracket and no start of one. -/
 theorem encodingAnsi_noBracket (e : Encoding) : NoBracket (encodingAnsi e) := by
   unfold encodingAnsi
   refine NoBracket.append ?_ ?_
@@ -528,7 +492,6 @@ theorem cursorAnsi_noBracket (v : Vt) : NoBracket (cursorAnsi v) := by
   unfold cursorAnsi
   no_bracket
 
-/-- The margin glyph repainted on the receiver's row holds no bracket. -/
 theorem pendingColAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     NoBracket (pendingColAnsi cols grid cur pen) := by
   unfold pendingColAnsi
@@ -539,7 +502,6 @@ theorem pendingColAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) 
           (heldText_noBracket _ _)).append
       (penSgr_noBracket _)
 
-/-- DECRC of the slot that keeps the cursor outside the region holds no bracket. -/
 theorem anchorAnsi_noBracket (v : Vt) : NoBracket (anchorAnsi v) := by
   have h47 (on : Bool) : NoBracket (modeSet 47 on) := modeSet_noBracket 47 on (by decide +kernel)
   unfold anchorAnsi
@@ -548,7 +510,6 @@ theorem anchorAnsi_noBracket (v : Vt) : NoBracket (anchorAnsi v) := by
   · exact ((h47 true).append (escSeq_noBracket 0x38 (by decide))).append (h47 false)
   · exact ((h47 false).append (escSeq_noBracket 0x38 (by decide))).append (h47 true)
 
-/-- A cursor brought back from its slot holds no bracket. -/
 theorem outsideAnsi_noBracket (v : Vt) : NoBracket (outsideAnsi v) := by
   unfold outsideAnsi
   refine NoBracket.ite ?_ NoBracket.nil
@@ -571,14 +532,12 @@ theorem cursorPendingAnsi_noBracket (v : Vt) : NoBracket (cursorPendingAnsi v) :
   refine (NoBracket.append ?_ (pendingAnsi_noBracket _ _ _ _ _))
   no_bracket
 
-/-- The stashed character sets around a save that holds no bracket. -/
 theorem charsetsAround_noBracket (s : Saved) {save : Bytes} (h : NoBracket save) :
     NoBracket (charsetsAround s save) := by
   unfold charsetsAround
   refine NoBracket.ite ((((NoBracket.append ?_ h).append ?_).append ?_).append ?_) h
   all_goals no_bracket
 
-/-- A cursor DECSC saved, parked and saved with a save that holds no bracket, holds none. -/
 theorem slotAnsi_noBracket (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
     (h : NoBracket save) : NoBracket (slotAnsi cols grid s save) := by
   unfold slotAnsi
@@ -594,7 +553,6 @@ theorem slotAnsi_noBracket (cols : Nat) (grid : Array Row) (s : Saved) {save : B
       ((parkAnsi_noBracket _ _ _).append (charsetsAround_noBracket _ h)).append
         (originOffAnsi_noBracket _)
 
-/-- The kept alternate screen's stage holds no bracket and no start of one. -/
 theorem keptAnsi_noBracket (v : Vt) : NoBracket (keptAnsi v) := by
   have h47 (on : Bool) : NoBracket (modeSet 47 on) := modeSet_noBracket 47 on (by decide +kernel)
   unfold keptAnsi
@@ -624,8 +582,6 @@ theorem regionAnsi_noBracket (v : Vt) : NoBracket (regionAnsi v) := by
   unfold regionAnsi
   no_bracket
 
-/-- **A repaint holds no bracket.** Neither `syncBegin` nor `syncEnd` occurs in `restore`, nor
-does it end with a start of one. -/
 theorem restore_noBracket (v : Vt) : NoBracket (restore v) := by
   unfold restore restoreBody
   refine (NoBracket.append ?_ (cursorPendingAnsi_noBracket v))
@@ -642,9 +598,6 @@ theorem restore_noBracket (v : Vt) : NoBracket (restore v) := by
     ((prologueAnsi_noBracket v).append (csiNum_noBracket 0 0x6D (by decide))).append
       cleanAnsi_noBracket
 
-/-- **The closing bracket closes the synchronized update and leaves its terminal as it was but for
-REP's character.** Between control sequences and characters, `CSI ? 2026 l` resets the mode it
-names and returns to where it started, and, a sequence, leaves no character for REP. -/
 theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) :
     u.feed syncEnd =
       { u with

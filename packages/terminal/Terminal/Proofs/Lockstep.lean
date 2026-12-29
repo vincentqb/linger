@@ -12,21 +12,10 @@ import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Mediation
 
-/-! # The scanner keeps step with the terminal
-
-The mediator's scanner reads the terminal's output as the terminal's parser reads it: each state of
-the scanner goes with the parser states the terminal can be in when the scanner is in it
-(`Abreast`), each byte keeps them so (`Abreast.step`), and so does every chunk the mediator feeds
-both (`Abreast.feed`) and a resize, which keeps the parser (`Abreast.resize`). A terminal between
-sequences and characters goes with ground (`abreast_boundary`), and with ground alone
-(`ground_of_abreast`): a scanner abreast of such a terminal holds no sequence, so the mediator ends
-every sequence where the terminal does (`scan_in_step`). -/
-
 namespace Terminal.Mediation
 
 open Terminal.Vt Terminal.Render
 
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -37,11 +26,6 @@ local macro "u8" : tactic =>
               not_or] at *) <;>
         omega))
 
-/-! ## The states that go together -/
-
-/-- The parser state a state of the scanner goes with: ground with ground; ESC with ESC; an escape
-sequence's intermediate bytes, a control sequence, an OSC and a string with that sequence or
-string, its ESC with an ESC within it, and SOS with SOS; and a held C1 byte with none. -/
 abbrev PsIn : Scan → PState → Prop
   | .ground, p | .lead _, p => p = .ground
   | .esc, p => p = .esc
@@ -53,27 +37,19 @@ abbrev PsIn : Scan → PState → Prop
   | .strDrop sos e, p => p = .str sos e
   | .c1 _, _ => False
 
-/-- **The scanner is abreast of the terminal** when its state goes with the terminal's parser
-state and the character its decoder holds: ground with ground, whatever character the decoder
-holds; a UTF-8 character's bytes with ground and a character held; a held C1 byte with one the
-terminal holds within the sequence the scanner holds it in; and any other state with the parser
-state `PsIn` gives it, no character held. -/
 abbrev AbreastAt : Scan → PState → Nat → Prop
   | .ground, p, _ => p = .ground
   | .lead _, p, n => p = .ground ∧ n ≠ 0
   | .c1 inner, p, n => (∃ q, p = .c1 q ∧ inner.folds = true ∧ PsIn inner q) ∧ n = 0
   | s, p, n => PsIn s p ∧ n = 0
 
-/-- The scanner's state `s` is abreast of the terminal `v`. -/
 abbrev Abreast (s : Scan) (v : Vt) : Prop := AbreastAt s v.pstate v.u8need
 
-/-- A terminal between sequences and characters goes with ground, -/
 theorem abreast_boundary {v : Vt} (h : v.atBoundary = true) : Abreast .ground v := by
   unfold Vt.atBoundary at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   exact h.1
 
-/-- …and with ground alone. -/
 theorem ground_of_abreast {s : Scan} {v : Vt} (h : Abreast s v) (hq : v.atBoundary = true) :
     s = .ground := by
   unfold Vt.atBoundary at hq
@@ -84,7 +60,6 @@ theorem ground_of_abreast {s : Scan} {v : Vt} (h : Abreast s v) (hq : v.atBounda
   rw [hp, hn]
   cases s <;> simp [AbreastAt, PsIn]
 
-/-- A state abreast of a terminal outside ground has it hold no character. -/
 theorem uz_of_abreast {s : Scan} {v : Vt} (h : Abreast s v) (hn : v.pstate ≠ .ground) :
     v.u8need = 0 := by
   cases s with
@@ -93,20 +68,16 @@ theorem uz_of_abreast {s : Scan} {v : Vt} (h : Abreast s v) (hn : v.pstate ≠ .
   | c1 _ => exact h.2
   | _ => exact h.2
 
-/-- A state abreast of a terminal depends only on its parser and its decoder's count. -/
 theorem abreast_congr {s : Scan} {v w : Vt} (hp : w.pstate = v.pstate) (hn : w.u8need = v.u8need)
     (h : Abreast s v) : Abreast s w := by
   unfold Abreast
   rw [hp, hn]
   exact h
 
-/-- A state the terminal folds within names no held C1 byte, -/
 theorem folds_ne_c1 {s : Scan} (hs : s.folds = true) (r : Scan) : s ≠ .c1 r := by
   rintro rfl
   simp [Scan.folds] at hs
 
-/-- …and is abreast of a terminal exactly in the parser state `PsIn` gives it, no character
-held, -/
 theorem psIn_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
     PsIn s v.pstate ∧ v.u8need = 0 := by
   cases s <;>
@@ -114,7 +85,6 @@ theorem psIn_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
     | exact h
     | (simp [Scan.folds] at hs)
 
-/-- …so that each such parser state is abreast of it, -/
 theorem abreast_of_psIn {s : Scan} {v : Vt} (hs : s.folds = true) (hp : PsIn s v.pstate)
     (hn : v.u8need = 0) : Abreast s v := by
   cases s <;>
@@ -122,12 +92,10 @@ theorem abreast_of_psIn {s : Scan} {v : Vt} (hs : s.folds = true) (hp : PsIn s v
     | exact ⟨hp, hn⟩
     | (simp [Scan.folds] at hs)
 
-/-- …the terminal holds no C1 byte in it, -/
 theorem psIn_ne_c1 {s : Scan} {p : PState} (h : PsIn s p) (r : PState) : p ≠ .c1 r := by
   rintro rfl
   cases s <;> simp [PsIn] at h
 
-/-- …and reads the byte after it folded, or holds an escape sequence's intermediate bytes. -/
 theorem folding_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
     Conform.Folding v ∨ (∃ i, v.pstate = .escInter i) ∧ v.u8need = 0 := by
   obtain ⟨hp, hn⟩ := psIn_of hs h
@@ -155,32 +123,24 @@ theorem folding_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
     · exact .inl ⟨hn, .inr (.inr (.inl ⟨sos, hp⟩))⟩
   | _ => simp [Scan.folds] at hs
 
-/-! ## The terminal, a byte at a time -/
-
-/-- Settling a step leaves the parser as the step's arm left it, -/
 theorem ps_settle (p : Bool) (w : Vt) : (Vt.settle p w).pstate = w.pstate := rfl
 
-/-- …and the decoder. -/
 theorem un_settle (p : Bool) (w : Vt) : (Vt.settle p w).u8need = w.u8need := rfl
 
-/-- From ground, a byte but ESC leaves the parser in ground, -/
 theorem ground_ps {u : Vt} {c : UInt8} (hg : u.pstate = .ground) (he : c.toNat ≠ 0x1B) :
     (u.step c).pstate = .ground := by
   rw [step_of_ground c hg, ps_settle, ps_stepGround _ c (ne_of_toNat 0x1B he), ps_abortUtf8, hg]
 
-/-- …ESC begins an escape, -/
 theorem ground_esc {u : Vt} (hg : u.pstate = .ground) : Abreast .esc (u.step 0x1B) := by
   refine ⟨?_, uz_step_esc u⟩
   rw [step_of_ground _ hg]
   rfl
 
-/-- …a byte continues the character the decoder holds only from 80 to BF, -/
 theorem fits_lt {v : Vt} {c : UInt8} (h : v.fits c = true) : 0x80 ≤ c.toNat ∧ c.toNat < 0xC0 := by
   unfold Vt.fits at h
   repeat' split at h
   all_goals u8
 
-/-- …a byte that leads a UTF-8 character leaves the decoder holding one, -/
 theorem ground_lead {u : Vt} {c : UInt8} (hg : u.pstate = .ground) (h1 : 0xC2 ≤ c.toNat)
     (h2 : c.toNat < 0xF5) : (u.step c).u8need ≠ 0 := by
   have hf : u.fits c = false := by
@@ -207,8 +167,6 @@ theorem ground_lead {u : Vt} {c : UInt8} (hg : u.pstate = .ground) (h1 : 0xC2 �
     | (exfalso; u8)
     | simp
 
-/-- …and a byte that continues a character with more than one byte to come leaves it holding
-one. -/
 theorem lead_more {u : Vt} {c : UInt8} (hg : u.pstate = .ground) (hf : u.fits c = true)
     (h0 : u.u8need ≠ 0) (h1 : u.u8need ≠ 1) : (u.step c).u8need ≠ 0 := by
   have hc := fits_lt hf
@@ -224,8 +182,6 @@ theorem lead_more {u : Vt} {c : UInt8} (hg : u.pstate = .ground) (hf : u.fits c 
     | (exfalso; u8)
     | (simp; omega)
 
-/-- After ESC, a byte below 80 but CAN and SUB leaves the terminal abreast of the scanner's
-escape. -/
 theorem esc_lock {u : Vt} {c : UInt8} (hg : u.pstate = .esc) (hu : u.u8need = 0)
     (hc : c.toNat < 0x80) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     Abreast (escStep c).scan (u.stepEsc c) := by
@@ -269,8 +225,6 @@ theorem esc_lock {u : Vt} {c : UInt8} (hg : u.pstate = .esc) (hu : u.u8need = 0)
         (Conform.esc_rest u c hu (by u8) (by u8) (by u8) (by u8) (by u8) (by u8) (by u8) (by u8)
             (by u8)).2.1
 
-/-- After an escape sequence's intermediate byte, a byte below 80 but CAN and SUB ends it at a
-final byte, begins an escape at ESC and keeps it open otherwise. -/
 theorem inter_next {u : Vt} {i c : UInt8} (hg : u.pstate = .escInter i) (hu : u.u8need = 0)
     (hc : c.toNat < 0x80) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     (u.step c).u8need = 0 ∧
@@ -301,8 +255,6 @@ theorem inter_next {u : Vt} {i c : UInt8} (hg : u.pstate = .escInter i) (hu : u.
             rw [hf]; exact h)
           h').1
 
-/-- Within a control sequence, a byte below 80 but CAN and SUB ends it at a final byte, begins an
-escape at ESC and keeps it open otherwise. -/
 theorem csi_next {u : Vt} {s : CsiState} {c : UInt8} (hg : u.pstate = .csi s) (hu : u.u8need = 0)
     (hc : c.toNat < 0x80) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     (u.step c).u8need = 0 ∧
@@ -338,8 +290,6 @@ theorem csi_next {u : Vt} {s : CsiState} {c : UInt8} (hg : u.pstate = .csi s) (h
     · exact key (csi_mark hg hu hi (by omega))
     · exact key (csi_ctl hg hu hi (by omega))
 
-/-- Within an OSC, after its ESC, a byte below 80 but CAN and SUB ends it at `\` and BEL, keeps
-the ESC pending at a control or DEL, and otherwise begins an escape, as after ESC. -/
 theorem osc_esc_next {u : Vt} {acc : Array UInt8} {c : UInt8} (hg : u.pstate = .osc acc true)
     (hu : u.u8need = 0) (hc : c.toNat < 0x80) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     (u.step c).u8need = 0 ∧
@@ -366,8 +316,6 @@ theorem osc_esc_next {u : Vt} {acc : Array UInt8} {c : UInt8} (hg : u.pstate = .
   · rw [step_of_osc_quiet c hg hu, ps_settle, Conform.stepOsc_esc u acc hkb, fold_low (by omega)]
     exact (ps_oscEscape_low u acc (by omega) (by omega)).trans hg
 
-/-- Within an OSC, outside its ESC, a byte but CAN and SUB ends it at BEL and otherwise keeps it
-open, with its ESC when the byte is one. -/
 theorem osc_open_next {u : Vt} {acc : Array UInt8} {c : UInt8} (hg : u.pstate = .osc acc false)
     (hu : u.u8need = 0) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     (u.step c).u8need = 0 ∧
@@ -393,8 +341,6 @@ theorem osc_open_next {u : Vt} {acc : Array UInt8} {c : UInt8} (hg : u.pstate = 
     · exact ⟨acc, by rw [show (c == ESC) = false by u8]⟩
     · exact ⟨acc.push c, by rw [show (c == ESC) = false by u8]⟩
 
-/-- Within a string, after its ESC, a byte below 80 but CAN and SUB ends it at `\`, keeps the ESC
-pending at a control or DEL, and otherwise begins an escape, as after ESC. -/
 theorem str_esc_next {u : Vt} {sos : Bool} {c : UInt8} (hg : u.pstate = .str sos true)
     (hu : u.u8need = 0) (hc : c.toNat < 0x80) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     (u.step c).u8need = 0 ∧
@@ -419,8 +365,6 @@ theorem str_esc_next {u : Vt} {sos : Bool} {c : UInt8} (hg : u.pstate = .str sos
       fold_low (by omega)]
     exact (ps_strEscape_low u sos (by omega)).trans hg
 
-/-- Within a string, outside its ESC, a byte but CAN and SUB keeps it open, with its ESC when the
-byte is one. -/
 theorem str_open_next {u : Vt} {sos : Bool} {c : UInt8} (hg : u.pstate = .str sos false)
     (hu : u.u8need = 0) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     (u.step c).u8need = 0 ∧
@@ -443,19 +387,16 @@ theorem str_open_next {u : Vt} {sos : Bool} {c : UInt8} (hg : u.pstate = .str so
   · exact (ps_ctl u c).trans hg
   · rfl
 
-/-- A held C1 byte meets a byte from 21 to 7F as the sequence it was in does, -/
 theorem held_at {u : Vt} {q : PState} {b : UInt8} (hq : u.pstate = .c1 q) (hc : ∀ p, q ≠ .c1 p)
     (hb : 0x21 ≤ b ∧ b ≤ 0x7F) : u.step b = Vt.step { u with pstate := q } b := by
   rw [← held_in ({ u with pstate := q } : Vt) hc hb]
   exact congrArg (Vt.step · b) (with_ps hq).symm
 
-/-- …and any other byte in ground. -/
 theorem held_at_out {u : Vt} {q : PState} {b : UInt8} (hq : u.pstate = .c1 q)
     (hb : ¬(0x21 ≤ b ∧ b ≤ 0x7F)) : u.step b = Vt.step { u with pstate := .ground } b := by
   rw [← held_out ({ u with pstate := q } : Vt) hb]
   exact congrArg (Vt.step · b) (with_ps hq).symm
 
-/-- CAN and SUB leave the terminal in ground from any state abreast of the scanner. -/
 theorem cancel_ground {s : Scan} {u : Vt} {b : UInt8} (h : Abreast s u)
     (hk : b.toNat = 0x18 ∨ b.toNat = 0x1A) : (u.step b).pstate = .ground := by
   by_cases hg : u.pstate = .ground
@@ -467,17 +408,12 @@ theorem cancel_ground {s : Scan} {u : Vt} {b : UInt8} (h : Abreast s u)
   · simp only [not_exists] at hc
     exact ends_cancel hg hc (uz_of_abreast h hg) hk
 
-/-- A terminal that folds reads a byte as it folds, as one does after an intermediate byte. -/
 theorem step_folded {u : Vt} (hv : Conform.Folding u ∨ (∃ i, u.pstate = .escInter i) ∧ u.u8need = 0)
     (b : UInt8) : u.step b = u.step (fold b) := by
   rcases hv with hv | ⟨⟨i, hg⟩, hu⟩
   · exact step_fold hv b
   · exact step_fold_inter hg hu b
 
-/-! ## The scanner, a byte at a time -/
-
-/-- From ground, whatever character the terminal's decoder holds, the scanner's ground step
-keeps it abreast. -/
 theorem ground_low {u : Vt} {c : UInt8} (hg : u.pstate = .ground) :
     Abreast (groundStep c).scan (u.step c) := by
   unfold groundStep
@@ -491,7 +427,6 @@ theorem ground_low {u : Vt} {c : UInt8} (hg : u.pstate = .ground) :
   · exact ⟨ground_ps hg (by u8), ground_lead hg (by u8) (by u8)⟩
   · exact ground_ps hg (by u8)
 
-/-- A DCS's final byte leaves the scanner in a state that goes with the string it begins. -/
 theorem head_end {v : Vt} {rev : List UInt8} {f : UInt8} (hp : v.pstate = .str false false)
     (hn : v.u8need = 0) : Abreast (dcsHeadEnd rev f).scan v := by
   unfold dcsHeadEnd
@@ -499,7 +434,6 @@ theorem head_end {v : Vt} {rev : List UInt8} {f : UInt8} (hp : v.pstate = .str f
   repeat' split
   all_goals exact ⟨hp, hn⟩
 
-/-- A byte a DCS's head reads, neither CAN nor SUB, keeps the scanner abreast of the terminal, -/
 theorem Abreast.low_dcsHead {rev : Bytes} {u x y : Vt} {c : UInt8} (h : Abreast (.dcsHead rev) u)
     (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     Abreast ((Scan.dcsHead rev).stepLow x y c).scan (u.step c) := by
@@ -518,7 +452,6 @@ theorem Abreast.low_dcsHead {rev : Bytes} {u x y : Vt} {c : UInt8} (h : Abreast 
   · exact ⟨hopen (by u8), hz⟩
   · exact ⟨hopen (by u8), hz⟩
 
-/-- …as does one an XTGETTCAP or DECRQSS request reads, -/
 theorem Abreast.low_dcs {kind : UInt8} {payloadRev : Bytes} {e : Bool} {u x y : Vt} {c : UInt8}
     (h : Abreast (.dcs kind payloadRev e) u) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
     (hf : (Scan.dcs kind payloadRev e).folds = true → c.toNat < 0x80) :
@@ -550,7 +483,6 @@ theorem Abreast.low_dcs {kind : UInt8} {payloadRev : Bytes} {e : Bool} {u x y : 
     · exact ⟨hopen (by u8), hz⟩
     · exact ⟨hopen (by u8), hz⟩
 
-/-- …one after `ESC _`, -/
 theorem Abreast.low_apcIntro {u x y : Vt} {c : UInt8} (h : Abreast .apcIntro u)
     (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A) :
     Abreast (Scan.apcIntro.stepLow x y c).scan (u.step c) := by
@@ -565,7 +497,6 @@ theorem Abreast.low_apcIntro {u x y : Vt} {c : UInt8} (h : Abreast .apcIntro u)
   · exact ⟨hopen (by u8), hz⟩
   · exact ⟨hopen (by u8), hz⟩
 
-/-- …one within a string clients are shown, -/
 theorem Abreast.low_strPass {e rang : Bool} {u x y : Vt} {c : UInt8}
     (h : Abreast (.strPass e rang) u) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
     (hf : (Scan.strPass e rang).folds = true → c.toNat < 0x80) :
@@ -595,7 +526,6 @@ theorem Abreast.low_strPass {e rang : Bool} {u x y : Vt} {c : UInt8}
     · exact ⟨hopen (by u8), hz⟩
     · exact ⟨hopen (by u8), hz⟩
 
-/-- …and one within a string withheld until ST. -/
 theorem Abreast.low_strDrop {sos e : Bool} {u x y : Vt} {c : UInt8} (h : Abreast (.strDrop sos e) u)
     (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
     (hf : (Scan.strDrop sos e).folds = true → c.toNat < 0x80) :
@@ -623,9 +553,6 @@ theorem Abreast.low_strDrop {sos e : Bool} {u x y : Vt} {c : UInt8} (h : Abreast
     · exact ⟨hopen (by u8), hz⟩
     · exact ⟨hopen (by u8), hz⟩
 
-/-- **A byte a state reads keeps the scanner abreast of the terminal**: one it reads as it came,
-or folded within a sequence, neither CAN nor SUB, nor from 80 where the terminal folds, with `x`
-the terminal whose decoder the scanner reads, holding the character `u` holds. -/
 theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : ∀ r, s ≠ .c1 r)
     (hx : x.u8need = u.u8need) (hx' : x.u8acc = u.u8acc) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
     (hf : s.folds = true → c.toNat < 0x80) : Abreast (s.stepLow x y c).scan (u.step c) := by
@@ -830,7 +757,6 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
   | strDrop => exact Abreast.low_strDrop h hk hf
   | c1 r => exact absurd rfl (hn r)
 
-/-- **Each byte keeps the scanner abreast of the terminal**, `u` before it and `y` after it. -/
 theorem Abreast.step {s : Scan} {u y : Vt} {b : UInt8} (h : Abreast s u) :
     Abreast (s.step u y b).scan (u.step b) := by
   unfold Scan.step
@@ -879,7 +805,6 @@ theorem Abreast.step {s : Scan} {u y : Vt} {b : UInt8} (h : Abreast s u) :
                   exact Abreast.low h hs rfl rfl (by u8) fun _ => by u8
           · next hfo => exact Abreast.low h hs rfl rfl hk' fun e => absurd e hfo
 
-/-- **Every chunk the mediator feeds keeps the scanner abreast of the terminal.** -/
 theorem Abreast.feed {s : Scan} {v : Vt} (h : Abreast s v) (bytes : Bytes) :
     Abreast (feed v s bytes).scan (v.feed bytes) := by
   induction bytes generalizing v s with
@@ -888,14 +813,10 @@ theorem Abreast.feed {s : Scan} {v : Vt} (h : Abreast s v) (bytes : Bytes) :
     rw [scan_feed_cons]
     exact ih (Abreast.step h)
 
-/-- **The mediator ends every sequence where the terminal does**: fed from between sequences and
-characters to between sequences and characters again, its scanner is at ground. -/
 theorem scan_in_step (v : Vt) (bytes : Bytes) (between : v.atBoundary = true)
     (ended : (v.feed bytes).atBoundary = true) : (feed v .ground bytes).scan = .ground :=
   ground_of_abreast (Abreast.feed (abreast_boundary between) bytes) ended
 
-/-- **A resize keeps the scanner abreast of the terminal**: it keeps the parser and the
-decoder. -/
 theorem Abreast.resize {s : Scan} {v : Vt} (h : Abreast s v) (cols rows : Nat) :
     Abreast s (v.resize cols rows) := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := Vt.resize_with v cols rows

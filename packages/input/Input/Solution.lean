@@ -8,9 +8,6 @@ import all Input.CoreCode
 import Input.Proofs
 import Input.Proofs.Encode
 
-/-! The input package's headline theorems, proved of its decoder and its encoder: `lake comparator`
-checks that these are exactly the statements of `Challenge.lean`. -/
-
 public section
 
 namespace Input
@@ -207,7 +204,6 @@ theorem decode_conforms_rejects_ss3 :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.ss3Dropped Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- SS3 A is Up in application cursor mode
   intro h
   have := congrArg Prod.snd (h (.up true))
   exact
@@ -220,7 +216,6 @@ theorem decode_conforms_rejects_delete :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.delDeletes Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- DEL is what Backspace sends
   intro h
   have := congrArg Prod.snd (h (.backspace false))
   exact
@@ -233,7 +228,6 @@ theorem decode_conforms_rejects_mouse :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.mouseTyped Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- an X10 left press at column 10, row 5, its values typed
   intro h
   exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.mouse 0 10 5)))
 
@@ -241,7 +235,6 @@ theorem decode_conforms_rejects_private :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.privateEnds Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- SGR's `CSI < 0 ; 1 M`, its digits typed
   intro h
   exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.privateCsi 0 [16, 27, 17] 13)))
 
@@ -249,7 +242,6 @@ theorem decode_conforms_rejects_decimal :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.reportAnyM Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- urxvt's `CSI 32 ; 10 ; 5 M`, which then awaits three values
   intro h
   have d32 : Seq.decimal 32 = [0x33, 0x32] := by
     rw [Seq.decimal, Nat.toDigits_of_base_le (by decide) (by decide),
@@ -276,7 +268,6 @@ theorem decode_conforms_rejects_focus :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.focusTab Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- `CSI I`, read as Tab
   intro h
   exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.focus true)))
 
@@ -284,7 +275,6 @@ theorem decode_conforms_rejects_narrow :
     ¬∀ (s : Input.Seq),
         Input.reads (Input.mouseNarrow Input.feed) Input.flush s =
           ({ paste := s.pastes }, s.keys) := by
-  -- private mode 1005's column 200, its lead read as a value of its own
   intro h
   exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.mouseWide 200 0 0)))
 

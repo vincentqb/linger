@@ -9,36 +9,21 @@ import Linger.Display.CoreCode.Status
 
 public section
 
-/-! # Rename: a session keeps its ID and changes its name
-
-A rename of a live, an attached, a saved and an ended session reaches each by its new name alone,
-with its program, terminal, clients and status as they were and every file where it was; the
-refusals change nothing; a rename and a start of one name at once leave one session with it; a
-session whose name is its ID lists, is captured, attaches and is killed with no entry of its name,
-and one whose daemon an older linger started is not renamed; `LINGER_SESSION` holds the ID,
-which the rename keeps, and a `wait` begun before a rename answers; an entry a person wrote
-with a newline after its ID leads to its session; and a rename that waits on a stopped daemon holds
-up no rename of another session. -/
-
 namespace Linger.Session.Suites.Rename
 
 open Verify.Harness
 open Os.Shell
 open Linger.Display.Status (Status)
 
-/-- The names the local listing shows, each once per row. -/
 private def listed (e : Env) : IO (List String) := do
   return (records (← e.out #["ls", "--porcelain"])).filterMap fun (k, v) =>
       if k == "name" then some v else none
 
-/-- What the file at `path` holds, or `none` when there is none. -/
 private def contents (path : String) : IO (Option String) := do
   if ← System.FilePath.pathExists path then
     return some (← IO.FS.readFile path)
   return none
 
-/-- A daemon an older linger started, at `socket`: it answers each `info` with the fields of a
-level-4 daemon, until `stop` is set. -/
 private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
   let lfd ← unixListen socket
   try
@@ -64,12 +49,9 @@ private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
     catch _ =>
       pure ()
 
-/-- Stop the daemon of `name` with SIGTERM, which saves it, through its pin (`Env.withDaemon`), and
-wait until it is gone. -/
 private def save (e : Env) (name : String) : IO Bool := do
   return (← e.withDaemon name (signalEnds · 15 s!"the daemon of {name} to end")).getD false
 
-/-- A live, an attached, a saved and an ended session, each renamed. -/
 private def renameChecks (e : Env) : IO Unit := do
   let (aRc, _, _) ← e.cli #["start", "a", "/bin/cat"]
   let pid ← e.info "a" "pid"
@@ -89,7 +71,6 @@ private def renameChecks (e : Env) : IO Unit := do
         !(← System.FilePath.pathExists s!"{e.dir}/b.sock") &&
         (← contents s!"{e.dir}/names/b") == some "a")
       "a rename moves no file: the session keeps its ID, which the new name's entry holds"
-  -- an attached client stays attached, and what it types still reaches the program
   let _ ← e.cli #["start", "c", "/bin/cat"]
   let client ← e.spawn #["attach", "c"]
   let attached ← await "c to count 1 client" (return (← e.info "c" "clients") == some "1")
@@ -101,7 +82,6 @@ private def renameChecks (e : Env) : IO Unit := do
   expect (attached && cRc == 0 && typed && (← e.info "d" "clients") == some "1")
       "an attached client stays attached through a rename, and its input reaches the program"
   client.bye
-  -- a saved session keeps its screen under its new name
   let _ ← e.cli #["start", "s", "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
   let shown ←
     await "capture of s to show saved-42" (return has (← e.out #["capture", "s"]) "saved-42")
@@ -113,7 +93,6 @@ private def renameChecks (e : Env) : IO Unit := do
         has (← e.out #["capture", "t"]) "saved-42" &&
         oldCapture == 127)
       "a saved session renamed keeps its screen and lists as resumable under its new name alone"
-  -- an ended session still listed keeps how it ended
   let _ ← e.cli #["start", "x", "/bin/sh", "-c", "exit 3"]
   let ended ← await "x to end with a failure" (return (← e.state "x") == .exitedBad)
   let (xRc, _, _) ← e.cli #["rename", "x", "y"]
@@ -122,9 +101,6 @@ private def renameChecks (e : Env) : IO Unit := do
   expect (ended && xRc == 0 && (← e.state "y") == .exitedBad && waitRc == 3 && oldWait == 127)
       s!"an ended session renamed keeps how it ended under its new name alone ({waitRc})"
 
-/-- A session that ended while the disk held up its first save, a FIFO in the place of the
-checkpoint's temporary file, is renamed as one no daemon holds is: the rename waits for the
-checkpoint its daemon has yet to write before it says whether the name has a session. -/
 private def endedUnsaved (e : Env) : IO Unit := do
   let fifo := s!"{e.dir}/late.ckpt.tmp"
   try
@@ -149,7 +125,6 @@ private def endedUnsaved (e : Env) : IO Unit := do
   finally
     freeFifo fifo
 
-/-- Each refusal changes nothing, and nothing is ever replaced. -/
 private def refusalChecks (e : Env) : IO Unit := do
   let pid ← e.info "b" "pid"
   let (invalidRc, _, _) ← e.cli #["rename", "b", "   "]
@@ -172,7 +147,6 @@ private def refusalChecks (e : Env) : IO Unit := do
         (← contents s!"{e.dir}/names/d") == some "c")
       "rename refuses a new name a live, saved or ended session has, itself included, and \
         replaces nothing"
-  -- a daemon an older linger started, which writes no handoff this linger reads
   let stop ← IO.mkRef false
   let older ← IO.asTask (olderDaemon s!"{e.dir}/old.sock" stop) Task.Priority.dedicated
   let up ← await s!"{e.dir}/old.sock to exist" (System.FilePath.pathExists s!"{e.dir}/old.sock")
@@ -187,7 +161,6 @@ private def refusalChecks (e : Env) : IO Unit := do
       s!"rename refuses a session whose daemon an older linger started and does not speak this \
         linger's wire level, saying so on one line, and changes nothing ({olderErr.trimAscii})"
 
-/-- A rename and a start of one name at once leave exactly one session with it. -/
 private def raceChecks (e : Env) : IO Unit := do
   let mut one := true
   let mut seen := #[]
@@ -196,8 +169,6 @@ private def raceChecks (e : Env) : IO Unit := do
     let new := s!"q{round}"
     let _ ← e.cli #["start", old, "/bin/cat"]
     let oldPid ← e.info old "pid"
-    -- in odd rounds the rename sets out once the start has begun its daemon, whose log it makes
-    -- first, so that the start comes first and its daemon may still hold the name's ID
     let starter ← IO.asTask (e.cli #["start", new, "/bin/cat"]) Task.Priority.dedicated
     if round % 2 == 1 then
       discard <|
@@ -218,9 +189,7 @@ private def raceChecks (e : Env) : IO Unit := do
   expect one
       s!"a rename onto a name and a start of it at once leave exactly one session with it ({seen})"
 
-/-- A session whose name is its ID needs no entry, and `LINGER_SESSION` and `wait` follow the ID. -/
 private def layoutChecks (e : Env) : IO Unit := do
-  -- a checkpoint keyed by its session's name
   let vt := (Terminal.Vt.Vt.init 30 3).feedBytes "keyed screen".toUTF8
   IO.FS.writeBinFile s!"{e.dir}/keyed.ckpt"
       (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
@@ -243,8 +212,6 @@ private def layoutChecks (e : Env) : IO Unit := do
       (resumed && (← System.FilePath.pathExists s!"{e.dir}/kept.sock") &&
         !(← System.FilePath.pathExists s!"{e.dir}/names/kept"))
       "a saved session whose name is its ID attaches and resumes, writing no entry"
-  -- LINGER_SESSION holds the ID, which a rename keeps; a name whose ID a renamed session holds
-  -- gets a fresh one. Each program publishes its file by rename, so a file that exists is complete.
   let script := fun file =>
     s!"printf %s \"$LINGER_SESSION\" > {e.dir}/{file}.part && mv {e.dir}/{file}.part \
       {e.dir}/{file}; exec cat"
@@ -269,9 +236,6 @@ private def layoutChecks (e : Env) : IO Unit := do
         (← contents s!"{e.dir}/names/g") == some freshId)
       s!"LINGER_SESSION holds the session's ID, which a rename keeps; a name a renamed session's \
         ID holds gets a fresh one, which no listing shows ({freshId})"
-  -- a wait begun before a rename answers with the program's status, once `start` has said that
-  -- the session started; a start that answers otherwise gave the wait no session it knew of, and
-  -- the check says what it answered and, when its time limit passed, that it ran out of time
   let began ← IO.monoMsNow
   let (startRc, _, startErr) ← e.cli #["start", "w", "/bin/sh", "-c", "read line; exit 7"]
   let startMs := (← IO.monoMsNow) - began
@@ -279,8 +243,6 @@ private def layoutChecks (e : Env) : IO Unit := do
     spawnGuarded
         { cmd := e.bin, args := #["wait", "w"], env := e.procEnv, stdin := .null, stdout := .null,
           stderr := .piped }
-  -- nothing the session reports says a wait is under way, but the waiter connects to the daemon
-  -- only once it has looked the name up, and then waits for that session whatever renames follow
   let lookBegan ← IO.monoMsNow
   let looked ←
     await "the wait of w to connect to its daemon" do
@@ -291,14 +253,11 @@ private def layoutChecks (e : Env) : IO Unit := do
   let waitBegan ← IO.monoMsNow
   let waited ← waitProcess waiter hangMs
   let waitMs := (← IO.monoMsNow) - waitBegan
-  -- the waiter has ended, so what it said is all it says
   let waitSaid ←
     if waited.isSome then
       waiter.stderr.readToEnd
     else
       pure ""
-  -- what a command answers when its time limit passed, as `start`'s does when its daemon did not
-  -- answer in time or did not say whether the program started
   let late := Linger.App.cli.code (Linger.App.cli.answer .late)
   expect (startRc == 0 && looked && wRc == 0 && waited == some 7)
       (if startRc == late then
@@ -313,9 +272,6 @@ private def layoutChecks (e : Env) : IO Unit := do
             {waitMs} ms, saying {waitSaid.quote}; it connected: {looked}, after {lookMs} ms; \
             start took {startMs} ms; rename {wRc} ({wErr.trimAscii}), send {sendRc})")
 
-/-- An entry a person wrote, a session's ID and the newline `echo` ends it with, leads to the
-session, which lists under the entry's name and no longer under its ID (`Names.idOf`). The check
-runs after the others, which made the names directory. -/
 private def handChecks (e : Env) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "hand-id", "/bin/cat"]
@@ -331,9 +287,6 @@ private def handChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["hand", "hand-id"]
 
-/-- A name is clean text, spaces and Unicode included: a session renamed to one is listed under
-it and reached by it, as one argument, by every command, here an attach and a kill; and a session
-started under one is too, its files keyed by a fresh ID. -/
 private def textNameChecks (e : Env) : IO Unit := do
   let name := "my build · ✓ 世界"
   e.typeIn "plain" #["true"]
@@ -360,13 +313,6 @@ private def textNameChecks (e : Env) : IO Unit := do
       s!"a session started under a name with spaces is reached by it, its files keyed by an ID: \
         {sockets}"
 
-/-- A rename waits for what it reads up to the hang bound (`patient`): one of a session whose
-daemon is stopped for a while, which it asks whether an older linger started it, renames it once
-the daemon answers again, and one while another holds the names lock for a while renames once
-the lock is let go, which its holder deletes as it lets it go, as a rename does
-(`Names.withLock`), and one onto a name whose locks another process holds for a while, as an
-offline reader holds them, renames once they are let go. The checks run after the others, which
-made the names directory. -/
 private def stoppedChecks (e : Env) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "slow-a", "/bin/cat"]
@@ -421,10 +367,6 @@ private def stoppedChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["slow-a", "slow-b", "lock-a", "lock-b", "held-a", "held-b"]
 
-/-- A rename asks a session's daemon before it takes the names lock, so that one that waits on a
-daemon holds up no other: while a rename of a session whose daemon is stopped waits, connected to
-the daemon, a rename of another session is done, and the first renames its session once the daemon
-runs again. -/
 private def apartChecks (e : Env) : IO Unit := do
   try
     let (stuckRc, _, _) ← e.cli #["start", "stuck-a", "/bin/cat"]
@@ -439,7 +381,6 @@ private def apartChecks (e : Env) : IO Unit := do
                 { cmd := e.bin, args := #["rename", "stuck-a", "stuck-b"], env := e.procEnv,
                   stdin := .null, stdout := .null, stderr := .piped }
           try
-            -- the rename has looked the name up and asks the stopped daemon
             let asking ←
               await "the rename of stuck-a to connect to its daemon" do
                   return (← socketsHeld renamer.pid).any (· > 0)
@@ -470,7 +411,6 @@ private def apartChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["stuck-a", "stuck-b", "free-a", "free-b"]
 
-/-- The rename suite. -/
 def run : IO UInt32 :=
   Env.suite "rename" fun e => do
     try

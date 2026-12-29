@@ -6,32 +6,13 @@ import all Terminal.CoreSpec.Keys
 import all Terminal.CoreSpec
 import all Terminal.Proofs.Conform.Parse
 
-/-! # What linger's writes make of the keys
-
-The keys model (`Terminal.CoreSpec.Keys`) read over the sequences linger writes: from a boundary
-between sequences, a write the model reads as one sequence or one control function (`Readable`)
-ends at a boundary, having made `effect` of the keys (`acts_write`), and writes in a row act one
-after another (`acts_writes`). The model reads back the parameters linger writes (`params_ref`), so
-that a mode's set or reset leaves the keys unless it switches the screen (`effect_mode`,
-`effect_screen`), a control sequence without a marker leaves them but DECSTR (`effect_plain`), an
-escape sequence leaves them but RIS (`effect_esc`), and keyboard quiet returns modifyOtherKeys to
-the person's own and empties the shown screen's stack (`acts_quiet`), so that keys arrive there as
-legacy bytes (`legacy_quiet`), as they do after input quiet (`acts_inputQuiet`). The handback
-quiets the keys on both screens (`acts_handback`, `handback_quiets`), and input quiet and keyboard
-quiet are sublists of it at every width (`inputQuiet_sublist`, `quiet_sublist`). -/
-
 namespace Terminal.Keys
 
 open Terminal.Render
 
-/-! ## Reading bytes -/
-
-/-- Reading `a ++ b` reads `a`, then `b` from the keys and the place in the stream `a` leaves. -/
 theorem run_append (k : State) (sc : Scan) (a b : List UInt8) :
     run k sc (a ++ b) = run (run k sc a).1 (run k sc a).2 b := by simp only [run, List.foldl_append]
 
-/-- **Bytes that act on the keys as `f`**: read between sequences, they end between sequences,
-having made `f k` of any keys `k`. -/
 def Acts (f : State → State) (bytes : List UInt8) : Prop :=
   ∀ k, run k .ground bytes = (f k, .ground)
 
@@ -51,7 +32,6 @@ theorem Acts.congr {f g : State → State} {bytes : List UInt8} (h : Acts f byte
 theorem Acts.after_eq {f : State → State} {bytes : List UInt8} (h : Acts f bytes) (k : State) :
     after k bytes = f k := by simp only [after, h k]
 
-/-- An ESC begins a sequence from anywhere in the stream, leaving the keys. -/
 theorem step_esc (p : State × Scan) : step p 0x1B = (p.1, .esc) := by
   obtain ⟨k, sc⟩ := p
   simp [step]
@@ -88,8 +68,6 @@ theorem run_body (k : State) (acc body : List UInt8) (hb : ∀ b ∈ body, 0x20 
     have := ih (acc ++ [b]) (fun x hx => hb x (by simp [hx]))
     simpa [run, List.append_assoc] using this
 
-/-- **A control sequence acts as `csi` reads it**: CSI, bytes of parameters and intermediates
-(`0x20` to `0x3F`) and a final byte (`0x40` to `0x7E`). -/
 theorem acts_csi {body : List UInt8} {final : UInt8} (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
     Acts (csi body final) (0x1B :: 0x5B :: (body ++ [final])) := by
@@ -99,8 +77,6 @@ theorem acts_csi {body : List UInt8} {final : UInt8} (hb : ∀ b ∈ body, 0x20 
     simp [run, step]
   rw [hl, run_append, run_body k [] body hb]
   simp [run, step_final k body final h1 h2]
-
-/-! ## Parameters -/
 
 theorem dec_digit (n : Nat) : ∀ b ∈ Vt.Ref.dec n, 0x30 ≤ b ∧ b ≤ 0x39 := by
   induction n using Nat.strongRecOn with
@@ -159,7 +135,6 @@ theorem number_dec (n : Nat) : number (Vt.Ref.dec n) = n := by
             simp [UInt8.size]; omega)]
       omega
 
-/-- Bytes without a semicolon are one field. -/
 theorem fields_one {ds : List UInt8} (h : ∀ b ∈ ds, b ≠ 0x3B) : fields ds = [ds] := by
   induction ds with
   | nil => rfl
@@ -210,7 +185,6 @@ theorem params_all (ns : List Nat) :
       rw [Vt.Ref.params.eq_3 n (m :: ms) (by simp), List.all_append, List.all_append, ih, hd]
       rfl
 
-/-- **The model reads back the parameters linger writes**, each the number written. -/
 theorem params_ref (ns : List Nat) : params (Vt.Ref.params ns) = some (ns.map some) := by
   unfold params
   rw [ite_eq_left (params_all ns)]
@@ -230,9 +204,6 @@ theorem params_ref (ns : List Nat) : params (Vt.Ref.params ns) = some (ns.map so
     intro m _
     simp [dec_ne_nil, number_dec]
 
-/-! ## What linger writes -/
-
-/-- What a write makes of the keys, as the model reads its bytes. -/
 def effect : Render.Write → State → State
   | .csi priv params inter final =>
     csi ((if priv then [0x3F] else []) ++ Vt.Ref.params params ++ inter) final
@@ -240,10 +211,6 @@ def effect : Render.Write → State → State
   | .esc inter final => if inter = [] ∧ final = 0x63 then State.reset true else id
   | _ => id
 
-/-- A write the model reads as one sequence or control function, from a boundary back to one:
-a title of no C0 control, a control sequence or an escape sequence of the forms ECMA-48 gives,
-an escape sequence not one that opens a control sequence or a string, a control function but ESC,
-the end of a hyperlink and the reset of a colour. -/
 def Readable : Render.Write → Prop
   | .title text => ∀ b ∈ text.flatMap String.utf8EncodeChar, 0x20 ≤ b
   | .csi _ _ inter final => (∀ b ∈ inter, 0x20 ≤ b ∧ b ≤ 0x2F) ∧ 0x40 ≤ final ∧ final ≤ 0x7E
@@ -261,16 +228,12 @@ def Readable : Render.Write → Prop
 instance (w : Render.Write) : Decidable (Readable w) := by
   cases w <;> unfold Readable <;> infer_instance
 
-/-- A title, a control function and the end of a hyperlink leave the keys. -/
 theorem effect_title (text : List Char) : effect (.title text) = id := rfl
 
-/-- A control function of one byte leaves the keys. -/
 theorem effect_control (b : UInt8) : effect (.control b) = id := rfl
 
-/-- The end of a hyperlink leaves the keys. -/
 theorem effect_unlink : effect .unlink = id := rfl
 
-/-- The reset of a colour leaves the keys. -/
 theorem effect_colourReset (code : Nat) : effect (.colourReset code) = id := rfl
 
 theorem params_body (ns : List Nat) : ∀ b ∈ Vt.Ref.params ns, 0x20 ≤ b ∧ b ≤ 0x3F := by
@@ -317,8 +280,6 @@ theorem run_inter (k : State) (inter : List UInt8) (h : ∀ b ∈ inter, 0x20 �
     simp only [run, List.foldl_cons, hs]
     exact ih fun x hx => h x (by simp [hx])
 
-/-- **Each write linger writes acts on the keys as `effect` says**, when the model reads it as
-one sequence (`Readable`). -/
 theorem acts_write {w : Render.Write} (h : Readable w) : Acts (effect w) w.bytes := by
   cases w with
   | title text =>
@@ -446,7 +407,6 @@ theorem acts_write {w : Render.Write} (h : Readable w) : Acts (effect w) w.bytes
     simp only [Render.Write.bytes, effect]
     simpa [List.append_assoc] using e
 
-/-- **Writes linger writes act on the keys one after another.** -/
 theorem acts_writes {ws : List Render.Write} (h : ∀ w ∈ ws, Readable w) :
     Acts (fun k => ws.foldl (fun k w => effect w k) k) (ws.flatMap Render.Write.bytes) := by
   induction ws with
@@ -456,8 +416,6 @@ theorem acts_writes {ws : List Render.Write} (h : ∀ w ∈ ws, Readable w) :
     have hs := ih fun x hx => h x (by simp [hx])
     rw [List.flatMap_cons]
     exact (hw.append hs).congr fun k => by simp
-
-/-! ## The sequences linger writes -/
 
 theorem csi_private (rest : List UInt8) (final : UInt8) (k : State) :
     csi (0x3F :: rest) final k =
@@ -495,39 +453,31 @@ theorem csi_less (rest : List UInt8) (final : UInt8) (k : State) :
         | _ => k
       else k := rfl
 
-/-- DECSET and DECRST of modes that do not switch the screen leave the keys. -/
 theorem effect_mode (ns : List Nat) (final : UInt8) (h : (ns.map some).any screenMode = false) :
     effect (.csi true ns [] final) = id := by
   funext k
   simp only [effect, List.append_nil, ite_true, List.singleton_append, csi_private, params_ref, h]
   split <;> rfl
 
-/-- DECSET 1049 shows the alternate screen and DECRST 1049 the main one, switching the stack in
-effect. -/
 theorem effect_screen (on : Bool) :
     effect (.csi true [1049] [] (if on then 0x68 else 0x6C)) = fun k => { k with onAlt := on } := by
   funext k
   cases on <;> simp [effect, csi_private, params_ref, screenMode]
 
-/-- DECRST 1049 shows the main screen. -/
 theorem effect_mainScreen :
     effect (.csi true [1049] [] 0x6C) = fun k => { k with onAlt := false } := effect_screen false
 
-/-- DECSET 1049 shows the alternate screen. -/
 theorem effect_altScreen :
     effect (.csi true [1049] [] 0x68) = fun k => { k with onAlt := true } := effect_screen true
 
-/-- `CSI > 4 m` returns modifyOtherKeys to the person's own. -/
 theorem effect_reset : effect reset = fun k => { k with level := k.resource } := by
   funext k
   simp [reset, effect, csi_greater, params_ref, modify]
 
-/-- `CSI < 99 u` pops 99 entries of the shown screen's stack. -/
 theorem effect_pop : effect pop = State.onShown (Stack.pop 99) := by
   funext k
   simp [pop, effect, csi_less, params_ref, kitty]
 
-/-- The parameters linger writes begin with a digit. -/
 theorem params_head (n : Nat) (ns : List Nat) :
     ∃ d rest, Vt.Ref.params (n :: ns) = d :: rest ∧ 0x30 ≤ d ∧ d ≤ 0x39 := by
   obtain ⟨d, ds, e⟩ : ∃ d ds, Vt.Ref.dec n = d :: ds := by
@@ -542,8 +492,6 @@ theorem params_head (n : Nat) (ns : List Nat) :
     rw [Vt.Ref.params.eq_3 n (m :: ms) (by simp), e]
     simp
 
-/-- A control sequence whose bytes after CSI do not begin with a marker leaves the keys, but
-DECSTR. -/
 theorem csi_plain {body : List UInt8} {final : UInt8} (h : ∀ b, body.head? = some b → b < 0x3C)
     (hs : ¬(body = [0x21] ∧ final = 0x70)) (k : State) : csi body final k = k := by
   unfold csi
@@ -554,7 +502,6 @@ theorem csi_plain {body : List UInt8} {final : UInt8} (h : ∀ b, body.head? = s
   · exact absurd (h 0x3F rfl) (by decide)
   · rw [ite_eq_right hs]
 
-/-- A control sequence without a marker leaves the keys, but DECSTR (`CSI ! p`). -/
 theorem effect_plain (ns : List Nat) (inter : List UInt8) (final : UInt8)
     (hi : ∀ b ∈ inter, b ≤ 0x2F) (hs : ¬(ns = [] ∧ inter = [0x21] ∧ final = 0x70)) :
     effect (.csi false ns inter final) = id := by
@@ -581,12 +528,9 @@ theorem effect_plain (ns : List Nat) (inter : List UInt8) (final : UInt8)
       rw [e'.1] at h1
       exact absurd h1 (by decide)
 
-/-- An escape sequence but RIS leaves the keys. -/
 theorem effect_esc (inter : List UInt8) (final : UInt8) (h : ¬(inter = [] ∧ final = 0x63)) :
     effect (.esc inter final) = id := by simp [effect, h]
 
-/-- **Keyboard quiet** returns modifyOtherKeys to the person's own, then pops every entry of the
-shown screen's stack. -/
 theorem acts_quiet :
     Acts (fun k => ({ k with level := k.resource } : State).onShown (Stack.pop 99))
       (quiet.flatMap Render.Write.bytes) := by
@@ -605,14 +549,11 @@ theorem top_pop99 (s : Stack) : (Stack.pop 99 s).top = 0 := by
   simp only [Stack.top, Stack.pop, List.drop_eq_nil_of_le (by omega : s.flags.length ≤ 99)]
   rfl
 
-/-- After keyboard quiet, keys arrive as legacy bytes on the screen it was written on. -/
 theorem legacy_quiet (k : State) :
     Legacy (({ k with level := k.resource } : State).onShown (Stack.pop 99)) k.onAlt := by
   unfold State.onShown
   cases k.onAlt <;> simp [Legacy, State.stack, top_pop99]
 
-/-- **Input quiet** turns mouse and focus reports and the application keypad off, which leaves the
-keys, then quiets the keyboard. -/
 theorem acts_inputQuiet :
     Acts (fun k => ({ k with level := k.resource } : State).onShown (Stack.pop 99))
       (inputQuiet.flatMap Render.Write.bytes) := by
@@ -620,11 +561,6 @@ theorem acts_inputQuiet :
   refine h.congr fun k => ?_
   simp [inputQuiet, inputOff, quiet, effect_mode, effect_esc, effect_reset, effect_pop, screenMode]
 
-/-! ## The handback -/
-
-/-- **The chooser's quiet is a sublist of the handback**, at every width: input quiet, which the
-chooser writes as it takes the terminal, resets nothing the handback does not reset, in the
-handback's order. -/
 theorem inputQuiet_sublist (width : Nat) : List.Sublist inputQuiet (handback width) := by
   unfold handback
   refine List.sublist_append_of_sublist_right ?_
@@ -639,11 +575,9 @@ theorem inputQuiet_sublist (width : Nat) : List.Sublist inputQuiet (handback wid
       .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| .cons _ <| ?_
   exact .cons_cons _ <| .cons_cons _ <| .cons_cons _ <| List.nil_sublist _
 
-/-- **Keyboard quiet is a sublist of the handback**, at every width, as of the repaint's lead. -/
 theorem quiet_sublist (width : Nat) : List.Sublist quiet (handback width) :=
   (List.suffix_append inputOff quiet).sublist.trans (inputQuiet_sublist width)
 
-/-- Writes that each leave the keys, read one after another from a boundary, leave them. -/
 theorem acts_inert {ws : List Write} (h : ∀ w ∈ ws, Readable w ∧ effect w = id) :
     Acts id (ws.flatMap Write.bytes) := by
   induction ws with
@@ -653,7 +587,6 @@ theorem acts_inert {ws : List Write} (h : ∀ w ∈ ws, Readable w ∧ effect w 
     have hw := (acts_write (h w (by simp)).1).congr fun k => by rw [(h w (by simp)).2]
     exact (hw.append (ih fun x hx => h x (by simp [hx]))).congr fun _ => rfl
 
-/-- The tab stops the handback writes leave the keys, at every width. -/
 theorem tabStops_inert (width : Nat) : ∀ w ∈ tabStops width, Readable w ∧ effect w = id := by
   intro w hw
   simp only [tabStops, List.mem_append, List.mem_singleton] at hw
@@ -669,15 +602,10 @@ theorem tabStops_inert (width : Nat) : ∀ w ∈ tabStops width, Readable w ∧ 
         · exact ⟨by decide, effect_esc _ _ (by simp)⟩
   · exact ⟨by decide, effect_mode _ _ (by decide)⟩
 
-/-- What the handback makes of the keys: each screen's stack empty, the main screen shown and
-modifyOtherKeys the person's own. -/
 def leaveEffect (k : State) : State :=
   { k with
     onAlt := false, alt := Stack.pop 99 k.alt, main := Stack.pop 99 k.main, level := k.resource }
 
-/-- **The handback acts on the keys as `leaveEffect`**, read from a boundary, at every width: its
-visit to the alternate screen pops that screen's stack, and keyboard quiet on the main screen
-returns modifyOtherKeys to the person's own and pops the main screen's. -/
 theorem acts_handback (width : Nat) : Acts leaveEffect ((handback width).flatMap Write.bytes) := by
   unfold handback
   rw [List.flatMap_append, List.flatMap_append]
@@ -704,17 +632,11 @@ theorem acts_handback (width : Nat) : Acts leaveEffect ((handback width).flatMap
     effect_altScreen, effect_unlink, effect_colourReset, effect_plain, effect_title, effect_control,
     screenMode, State.onShown]
 
-/-- **The handback leaves the keys legacy on both screens**, whatever keys the terminal had, read
-from a boundary between sequences, at every width. -/
 theorem handback_quiets (width : Nat) : QuietsBoth ((handback width).flatMap Write.bytes) := by
   intro k
   rw [(acts_handback width).after_eq k]
   simp [leaveEffect, Legacy, State.stack, top_pop99]
 
-/-! ## Keys a program left -/
-
-/-- Keys that xterm sends with their modifiers, at a level of modifyOtherKeys a program set and
-the person did not. -/
 def modified : State where
   main := .empty
   alt := .empty
@@ -722,7 +644,6 @@ def modified : State where
   level := 1
   resource := 0
 
-/-- Keys that kitty encodes on the main screen, which is shown, with flags a program pushed. -/
 def pushedMain : State where
   main := ⟨[1], by decide⟩
   alt := .empty
@@ -730,8 +651,6 @@ def pushedMain : State where
   level := 0
   resource := 0
 
-/-- Keys that kitty encodes on the alternate screen, with flags a program pushed there, the main
-screen shown. -/
 def pushedAlt : State where
   main := .empty
   alt := ⟨[1], by decide⟩

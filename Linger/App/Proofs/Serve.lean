@@ -12,38 +12,18 @@ import all Linger.App.Proofs.Serve.Watches
 import Linger.App.Proofs.Codec
 import Linger.App.Proofs.Method
 
-/-! # A connection: JSON-RPC's answers, its requests command lines, its handshake first
-
-A line is answered as ExactJSON's JSON-RPC answers it (`respondIn`), each call `Method.reader` reads
-of it answered with linger's answer: an error of its own, a result at once, or the result of the
-request it performs, once that request answered. A method's request is the request of its command
-line, of the method's operation, and its result is the answer that command line exits with. Until
-the client says `initialized` a connection writes nothing but errors and `initialize`'s result,
-which carries the version the client asked for, and performs nothing; it answers or performs every
-request it hears. Its notifications go to the subscriptions open, which their requests open and
-`sessions/unsubscribe` closes. A listing's records replace the latest it holds and send nothing;
-each time the writer is free it sends what differs from what it last told the subscriber, which
-brings the subscriber's view to the latest records. A log keeps the last entries, at most its cap,
-and counts the rest. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value toValue)
 
-/-! ## A call handled -/
-
-/-- Whether a connection at `s` hands messages to the session of what `id` names: an attach or a
-table open there and writable. -/
 def Hands (s : State) (id : Id) : Prop := (s.watching id).bind Watch.converses = some false
 
-/-- A watch that converses writable is one whose session the connection hands messages to. -/
 theorem Hands.of {s : State} {id : Id} {w : Watch} (held : s.watching id = some w)
     (writable : w.converses = some false) : Hands s id := by
   unfold Hands
   rw [held]
   exact writable
 
-/-- The session a connection hands messages to is an attach's or a table's, open and writable. -/
 theorem Hands.held {s : State} {id : Id} (hands : Hands s id) :
     (∃ pending link, s.watching id = some (.stream false pending link)) ∨
       ∃ version told latest pending link,
@@ -65,12 +45,6 @@ theorem Hands.held {s : State} {id : Id} (hands : Hands s id) :
       exact .inr ⟨_, _, _, _, _, rfl⟩
     | _ => cases hands
 
-/-- What an effect of a line's call may be, from a connection at `s`, the line holding the call as
-`ctx` says: a request performed as its client, a subscription's only for the request the line
-holds alone, the answer to a subscription's request, messages handed to the session of an attach or
-a table the connection holds open and writable, which await an answer only for the control the line
-holds alone, or the answer of a control that its session did not answer; never a response or a
-notification. -/
 def Quiet (ctx : Option (Option Id)) (s : State) : Effect → Prop
   | .perform (.call _) _ _ _ client => client = s.client
   | .perform (.stream id) _ _ _ client => client = s.client ∧ ctx = some (some id)
@@ -79,14 +53,12 @@ def Quiet (ctx : Option (Option Id)) (s : State) : Effect → Prop
   | .reply _ _ => True
   | .respond _ | .notify _ _ => False
 
-/-- The answers of the controls a link awaits, settled, are quiet. -/
 theorem Quiet.settle {ctx : Option (Option Id)} {s : State} (link : Link) :
     ∀ e ∈ link.settle, Quiet ctx s e := by
   intro e held
   obtain ⟨_, -, rfl⟩ := List.mem_map.mp held
   trivial
 
-/-- The answers of the controls a watch's link awaits, when it has one, settled, are quiet. -/
 theorem Quiet.linked {ctx : Option (Option Id)} {s : State} (w : Watch) :
     ∀ e ∈ (w.link?.map Link.settle).getD [], Quiet ctx s e := by
   cases w.link? with
@@ -94,8 +66,6 @@ theorem Quiet.linked {ctx : Option (Option Id)} {s : State} (w : Watch) :
     intro e held; cases held
   | some link => exact Quiet.settle link
 
-/-- Whether a line's calls are answered later than the line: by a subscription's request performed,
-or by the session a control's messages were handed to. -/
 def Later (effects : List Effect) : Prop :=
   (∃ id method request input client,
       Effect.perform (.stream id) method request input client ∈ effects) ∨
@@ -111,12 +81,9 @@ theorem Later.right (a : List Effect) {b : List Effect} (h : Later b) : Later (a
   · exact .inl ⟨id, method, request, input, client, List.mem_append_right _ held⟩
   · exact .inr ⟨key, asker, messages, List.mem_append_right _ held⟩
 
-/-- A watch that takes another link converses as it did. -/
 theorem withLink_converses (w : Watch) (link : Link) :
     (w.withLink link).converses = w.converses := by cases w <;> rfl
 
-/-- A connection hands messages to the sessions it handed them to before a watch it holds takes
-another link. -/
 theorem Hands.withLink {s : State} {key k : Id} {w : Watch} {link : Link}
     (held : s.watching key = some w) (h : Hands (s.setWatch key (w.withLink link)) k) :
     Hands s k := by
@@ -129,7 +96,6 @@ theorem Hands.withLink {s : State} {key k : Id} {w : Watch} {link : Link}
     exact (withLink_converses w link).symm.trans h
   · exact h
 
-/-- A connection hands messages to the sessions it handed them to before a watch is dropped. -/
 theorem Hands.drop {s : State} {id key : Id} (h : Hands (s.dropWatch id) key) : Hands s key := by
   unfold Hands at h ⊢
   rw [dropWatch_watching] at h
@@ -137,7 +103,6 @@ theorem Hands.drop {s : State} {id key : Id} (h : Hands (s.dropWatch id) key) : 
   · cases h
   · exact h
 
-/-- A watch asked for converses with no session yet. -/
 theorem asking_silent (method : String) (readOnly : Bool) (host : Option String) :
     (Watch.asking method readOnly host).converses = none := by
   unfold Watch.asking
@@ -145,7 +110,6 @@ theorem asking_silent (method : String) (readOnly : Bool) (host : Option String)
   · rfl
   · split <;> rfl
 
-/-- A connection hands messages to the sessions it handed them to before a watch is asked for. -/
 theorem Hands.asked {s : State} {id key : Id} {w : Watch} (silent : w.converses = none)
     (h : Hands { s with watches := s.watches ++ [(id, w)] } key) : Hands s key := by
   unfold Hands State.watching at h ⊢
@@ -161,15 +125,11 @@ theorem Hands.asked {s : State} {id key : Id} {w : Watch} (silent : w.converses 
       cases h
     · cases h
 
-/-- Whether the call `m` opens what `id` names, from a connection at `s`, the line holding it as
-`ctx` says: the line holds it alone, as a request with that id, the connection is ready, and the
-call is a command line's request of one of `methods`. -/
 def Opens (ctx : Option (Option Id)) (s : State) (m : Method) (id : Id) (methods : List String) :
     Prop :=
   ctx = some (some id) ∧
     (∃ version, s.stage = .ready version) ∧ ∃ call, m.call? = some call ∧ call.method ∈ methods
 
-/-- A turn is among the turns `ts` with `u` queued (`enqueue`) when it was among them or is `u`. -/
 theorem mem_enqueue {ts : List Turn} {t u : Turn} : t ∈ enqueue ts u ↔ t ∈ ts ∨ t = u := by
   unfold enqueue
   split
@@ -177,7 +137,6 @@ theorem mem_enqueue {ts : List Turn} {t u : Turn} : t ∈ enqueue ts u ↔ t ∈
     exact ⟨.inl, fun h => h.elim id fun same => same ▸ already⟩
   · simp
 
-/-- Distinct turns stay distinct with one more queued (`enqueue`). -/
 theorem nodup_enqueue {ts : List Turn} (nodup : ts.Nodup) (u : Turn) : (enqueue ts u).Nodup := by
   unfold enqueue
   split
@@ -189,8 +148,6 @@ theorem nodup_enqueue {ts : List Turn} (nodup : ts.Nodup) (u : Turn) : (enqueue 
     subst same
     exact fresh held
 
-/-- The turns `ts` with `u` queued (`enqueue`) are `ts`, or `ts` followed by `u`, which they did not
-hold. -/
 theorem enqueue_cases (ts : List Turn) (u : Turn) :
     enqueue ts u = ts ∨ u ∉ ts ∧ enqueue ts u = ts ++ [u] := by
   unfold enqueue
@@ -199,22 +156,15 @@ theorem enqueue_cases (ts : List Turn) (u : Turn) :
   · rename_i fresh
     exact .inr ⟨fresh, rfl⟩
 
-/-- A turn is among the turns `ts` less `u` when it was among them and is not `u`. -/
 theorem mem_dropped {ts : List Turn} {t u : Turn} : t ∈ ts.filter (· != u) ↔ t ∈ ts ∧ t ≠ u := by
   simp [List.mem_filter]
 
-/-- Nothing passed after nothing is nothing. -/
 @[simp]
 theorem Table.Passed.join_empty : Table.Passed.join {} {} = {} := rfl
 
-/-- What waits of nothing once a frame carried it is nothing. -/
 @[simp]
 theorem Table.Passed.flushed_empty : Table.Passed.flushed {} = {} := rfl
 
-/-- **Whether a watch owes its subscriber an update**, which its flush sends (`flushed`): a screen
-whose latest look is not what its subscriber was told, a history with lines or drops, an attach with
-bytes waiting, or a table whose latest grid is not the one its subscriber holds or to which
-something passed. -/
 def Watch.Owes : Watch → Prop
   | .screen told latest => told ≠ latest
   | .history pending => ¬(pending.tail = [] ∧ pending.dropped = 0)
@@ -222,38 +172,25 @@ def Watch.Owes : Watch → Prop
   | .table _ _ told latest pending _ => ¬(told = some latest ∧ pending.isEmpty = true)
   | _ => False
 
-/-- A watch with another link owes what it owed. -/
 theorem Watch.owes_withLink (w : Watch) (link : Link) : (w.withLink link).Owes ↔ w.Owes := by
   cases w <;> exact Iff.rfl
 
-/-- A watch with another link is open when it was. -/
 theorem Watch.open_withLink (w : Watch) (link : Link) : (w.withLink link).Open ↔ w.Open := by
   cases w <;> exact Iff.rfl
 
-/-- **A connection's turns are kept**: distinct; the sessions table's only of a ready connection's
-open subscription that told records and holds the latest; a watch's only of a ready connection's
-open watch; every watch that owes its subscriber an update has its turn; and the sessions table has
-its turn when the latest records are not those its subscriber was told. -/
 structure Queue (s : State) : Prop where
-  /-- The turns are distinct. -/
   nodup : s.queue.Nodup
-  /-- The sessions table's turn is of a ready connection's open subscription that told records and
-  holds the latest. -/
   table :
     Turn.table ∈ s.queue →
       (∃ v, s.stage = .ready v) ∧ s.open?.isSome ∧ s.toldRecords.isSome ∧ s.latestRecords.isSome
-  /-- A watch's turn is of a ready connection's open watch. -/
   watch :
     ∀ id, Turn.watch id ∈ s.queue → (∃ v, s.stage = .ready v) ∧ ∃ w, s.watching id = some w ∧ w.Open
-  /-- Every watch that owes its subscriber an update has its turn. -/
   owed : ∀ id w, s.watching id = some w → w.Owes → Turn.watch id ∈ s.queue
-  /-- The sessions table has its turn when the latest records are not those told. -/
   told :
     ∀ id was now,
       s.open? = some id →
         s.toldRecords = some was → s.latestRecords = some now → was ≠ now → Turn.table ∈ s.queue
 
-/-- A connection before any message keeps its turns: it holds none. -/
 theorem Queue.init : Queue State.init where
   nodup := List.nodup_nil
   table := fun h => by cases h
@@ -261,8 +198,6 @@ theorem Queue.init : Queue State.init where
   owed := fun _ _ h => by cases h
   told := fun _ _ _ h => by cases h
 
-/-- Turns kept are kept by a connection whose turns, watches and sessions table are those of `s`,
-where a ready connection stays ready. -/
 theorem Queue.of {s s' : State} (q : Queue s) (watches : s'.watches = s.watches)
     (queue : s'.queue = s.queue) (ready : ∀ v, s.stage = .ready v → s'.stage = .ready v)
     (opened : s'.open? = s.open?) (told : s'.toldRecords = s.toldRecords)
@@ -291,7 +226,6 @@ theorem Queue.of {s s' : State} (q : Queue s) (watches : s'.watches = s.watches)
     rw [queue]
     exact q.told id was now a b c d
 
-/-- Turns kept are kept by a watch dropped, with its turn. -/
 theorem Queue.dropWatch {s : State} (q : Queue s) (key : Id) : Queue (s.dropWatch key) := by
   refine
     ⟨List.filter_sublist.nodup q.nodup, fun h => q.table (mem_dropped.mp h).1, fun id h => ?_,
@@ -309,7 +243,6 @@ theorem Queue.dropWatch {s : State} (q : Queue s) (key : Id) : Queue (s.dropWatc
       exact mem_dropped.mpr ⟨q.owed id w h o, fun same => ne (Turn.watch.inj same)⟩
   · exact mem_dropped.mpr ⟨q.told id was now a b c d, by simp⟩
 
-/-- Turns kept are kept by the sessions table closed, with its turn. -/
 theorem Queue.closed {s : State} (q : Queue s) :
     Queue
       { s with
@@ -320,7 +253,6 @@ theorem Queue.closed {s : State} (q : Queue s) :
       q.watch id (mem_dropped.mp h).1, fun id w h o => mem_dropped.mpr ⟨q.owed id w h o, by simp⟩,
       fun _ _ _ a => by cases a⟩
 
-/-- Turns kept are kept by the sessions table opened, which told nothing and has no turn yet. -/
 theorem Queue.subscribed {s : State} (q : Queue s) (id : Id) :
     Queue
       { s with
@@ -331,7 +263,6 @@ theorem Queue.subscribed {s : State} (q : Queue s) (id : Id) :
       q.watch key (mem_dropped.mp h).1, fun key w h o =>
       mem_dropped.mpr ⟨q.owed key w h o, by simp⟩, fun _ _ _ _ b => by cases b⟩
 
-/-- Turns kept are kept by a watch asked for, which owes nothing yet. -/
 theorem Queue.asked {s : State} (q : Queue s) {key : Id} {w : Watch} (owes : ¬w.Owes) :
     Queue { s with watches := s.watches ++ [(key, w)] } := by
   have watching :
@@ -357,8 +288,6 @@ theorem Queue.asked {s : State} (q : Queue s) {key : Id} {w : Watch} (owes : ¬w
         exact absurd o owes
       · cases h
 
-/-- Turns kept are kept by a watch the connection holds set to one that owes only what it owed and
-is open where it was. -/
 theorem Queue.set {s : State} (q : Queue s) {key : Id} {w w' : Watch}
     (held : s.watching key = some w) (owes : w'.Owes → w.Owes) (opened : w.Open → w'.Open) :
     Queue (s.setWatch key w') := by
@@ -382,13 +311,10 @@ theorem Queue.set {s : State} (q : Queue s) {key : Id} {w w' : Watch}
       exact q.owed id w held (owes o)
     · exact q.owed id w'' h o
 
-/-- Turns kept are kept by a watch the connection holds that takes another link. -/
 theorem Queue.withLink {s : State} (q : Queue s) {key : Id} {w : Watch} (link : Link)
     (held : s.watching key = some w) : Queue (s.setWatch key (w.withLink link)) :=
   q.set held (Watch.owes_withLink w link).mp (Watch.open_withLink w link).mpr
 
-/-- Turns kept are kept by a ready connection's look of a watch it holds, the watch set to an open
-one, with its turn queued. -/
 theorem Queue.look {s : State} (q : Queue s) {key : Id} {w w' : Watch}
     (ready : ∃ v, s.stage = .ready v) (held : s.watching key = some w) (opened : w'.Open) :
     Queue ((s.setWatch key w').queueTurn (.watch key)) := by
@@ -423,8 +349,6 @@ theorem Queue.look {s : State} (q : Queue s) {key : Id} {w w' : Watch}
       exact mem_enqueue.mpr (.inr rfl)
     · exact mem_enqueue.mpr (.inl (q.owed id w'' h o))
 
-/-- Turns kept are kept by the writer's flush of a watch the connection holds, which sets it to one
-that owes nothing and takes its turn. -/
 theorem Queue.flush {s : State} (q : Queue s) {key : Id} {w w' : Watch}
     (held : s.watching key = some w) (settled : ¬w'.Owes) :
     Queue ((s.setWatch key w').dropTurn (.watch key)) := by
@@ -452,8 +376,6 @@ theorem Queue.flush {s : State} (q : Queue s) {key : Id} {w w' : Watch}
     · rename_i ne
       exact mem_dropped.mpr ⟨q.owed id w'' h o, fun same => ne (Turn.watch.inj same)⟩
 
-/-- Turns kept are kept by the writer's flush of a watch that owes nothing, which takes its turn
-and nothing else. -/
 theorem Queue.taken {s : State} (q : Queue s) {key : Id} {w : Watch}
     (held : s.watching key = some w) (settled : ¬w.Owes) : Queue (s.dropTurn (.watch key)) := by
   refine
@@ -467,8 +389,6 @@ theorem Queue.taken {s : State} (q : Queue s) {key : Id} {w : Watch}
   cases at_
   exact settled o
 
-/-- Turns kept are kept by a listing's records taken as the latest at a ready connection whose open
-subscription told records, with the sessions table's turn queued. -/
 theorem Queue.sampled {s : State} (q : Queue s) (records : List Record)
     (ready : ∃ v, s.stage = .ready v) (subscribed : s.open?.isSome) (told : s.toldRecords.isSome) :
     Queue
@@ -482,8 +402,6 @@ theorem Queue.sampled {s : State} (q : Queue s) (records : List Record)
   · exact q.watch id h
   · cases h
 
-/-- Turns kept are kept by the writer's telling the latest records, with the sessions table's turn
-taken. -/
 theorem Queue.toldLatest {s : State} (q : Queue s) {latest : List Record}
     (at_ : s.latestRecords = some latest) :
     Queue
@@ -500,8 +418,6 @@ theorem Queue.toldLatest {s : State} (q : Queue s) {latest : List Record}
   cases c'
   exact absurd rfl d
 
-/-- Turns kept are kept by the sessions table's opening, which tells its first records and holds
-them as the latest. -/
 theorem Queue.opened {s : State} (q : Queue s) (records : List Record) :
     Queue
       { s with
@@ -515,15 +431,10 @@ theorem Queue.opened {s : State} (q : Queue s) (records : List Record) :
     cases c'
     exact absurd rfl d
 
-/-- **What a line keeps of a connection's turns**, from `s` to `s'`: the turns `s'` queues are some
-of those `s` queued, in their order, kept (`Queue`) when they were. -/
 def Turned (s s' : State) : Prop := s'.queue.Sublist s.queue ∧ (Queue s → Queue s')
 
-/-- A connection as it was keeps its turns. -/
 theorem Turned.refl (s : State) : Turned s s := ⟨List.Sublist.refl _, id⟩
 
-/-- A connection whose turns, watches and sessions table are those of `s`, where a ready connection
-stays ready, keeps its turns. -/
 theorem Turned.of {s s' : State} (watches : s'.watches = s.watches) (queue : s'.queue = s.queue)
     (ready : ∀ v, s.stage = .ready v → s'.stage = .ready v) (opened : s'.open? = s.open?)
     (told : s'.toldRecords = s.toldRecords) (latest : s'.latestRecords = s.latestRecords) :
@@ -531,16 +442,12 @@ theorem Turned.of {s s' : State} (watches : s'.watches = s.watches) (queue : s'.
   ⟨by
     rw [queue]; exact List.Sublist.refl _, fun q => q.of watches queue ready opened told latest⟩
 
-/-- Turns kept, then kept again, are kept. -/
 theorem Turned.trans {s s1 s2 : State} (first : Turned s s1) (next : Turned s1 s2) :
     Turned s s2 := ⟨next.1.trans first.1, fun q => next.2 (first.2 q)⟩
 
-/-- A watch dropped, with its turn, keeps the connection's turns. -/
 theorem Turned.drop (s : State) (key : Id) : Turned s (s.dropWatch key) :=
   ⟨List.filter_sublist, fun q => q.dropWatch key⟩
 
-/-- The sessions table closed, with its turn, then a watch dropped, with its turn, keeps the
-connection's turns. -/
 theorem Turned.closed (s : State) (key : Id) :
     Turned s
       (State.dropWatch
@@ -549,8 +456,6 @@ theorem Turned.closed (s : State) (key : Id) :
           queue := s.queue.filter (· != .table) }
         key) := ⟨List.filter_sublist.trans List.filter_sublist, fun q => q.closed.dropWatch key⟩
 
-/-- The sessions table opened, which told nothing and has no turn yet, keeps the connection's
-turns. -/
 theorem Turned.subscribed (s : State) (id : Id) :
     Turned s
       { s with
@@ -558,35 +463,27 @@ theorem Turned.subscribed (s : State) (id : Id) :
         queue := s.queue.filter (· != .table), listing := s.listing ++ [id] } :=
   ⟨List.filter_sublist, fun q => q.subscribed id⟩
 
-/-- A watch asked for, owing nothing yet, keeps the connection's turns. -/
 theorem Turned.asked {s : State} {key : Id} {w : Watch} (owes : ¬w.Owes) :
     Turned s { s with watches := s.watches ++ [(key, w)] } :=
   ⟨List.Sublist.refl _, fun q => q.asked owes⟩
 
-/-- A watch the connection holds that takes another link keeps the connection's turns. -/
 theorem Turned.withLink {s : State} {key : Id} {w : Watch} (link : Link)
     (held : s.watching key = some w) : Turned s (s.setWatch key (w.withLink link)) :=
   ⟨List.Sublist.refl _, fun q => q.withLink link held⟩
 
-/-- **A connection keeps each table's latest grid and what passed**, from `s` to `s'`: each table
-`s'` holds is one `s` held under its id, with the same latest grid and the same passed, whatever
-its other fields. -/
 def Tabled (s s' : State) : Prop :=
   ∀ id readOnly version told latest pending link,
     s'.watching id = some (.table readOnly version told latest pending link) →
       ∃ readOnly' version' told' link',
         s.watching id = some (.table readOnly' version' told' latest pending link')
 
-/-- A connection as it was keeps its tables. -/
 theorem Tabled.refl (s : State) : Tabled s s := fun _ _ _ _ _ _ _ held => ⟨_, _, _, _, held⟩
 
-/-- Tables kept, then kept again, are kept. -/
 theorem Tabled.trans {s s1 s2 : State} (first : Tabled s s1) (next : Tabled s1 s2) : Tabled s s2 :=
   fun id _ _ _ _ _ _ held => by
   obtain ⟨_, _, _, _, held⟩ := next id _ _ _ _ _ _ held
   exact first id _ _ _ _ _ _ held
 
-/-- A connection whose watches are those of `s` keeps its tables. -/
 theorem Tabled.of {s s' : State} (watches : s'.watches = s.watches) : Tabled s s' :=
   fun id _ _ _ _ _ _ held =>
   ⟨_, _, _, _, by
@@ -594,7 +491,6 @@ theorem Tabled.of {s s' : State} (watches : s'.watches = s.watches) : Tabled s s
     rw [← watches]
     exact held⟩
 
-/-- A watch dropped from a connection whose watches are those of `s` keeps its tables. -/
 theorem Tabled.drop {s s' : State} (watches : s'.watches = s.watches) (key : Id) :
     Tabled s (s'.dropWatch key) := fun id _ _ _ _ _ _ held => by
   rw [dropWatch_watching] at held
@@ -602,7 +498,6 @@ theorem Tabled.drop {s s' : State} (watches : s'.watches = s.watches) (key : Id)
   · cases held
   · exact Tabled.of watches id _ _ _ _ _ _ held
 
-/-- A watch asked for, with no link, keeps the connection's tables. -/
 theorem Tabled.asked {s : State} {key : Id} {w : Watch} (unlinked : w.link? = none) :
     Tabled s { s with watches := s.watches ++ [(key, w)] } := fun id _ _ _ _ _ _ held => by
   change (s.watches ++ [(key, w)]).lookup id = _ at held
@@ -620,7 +515,6 @@ theorem Tabled.asked {s : State} {key : Id} {w : Watch} (unlinked : w.link? = no
       cases unlinked
     · cases held
 
-/-- A watch the connection holds that takes another link keeps the connection's tables. -/
 theorem Tabled.withLink {s : State} {key : Id} {w : Watch} (link : Link)
     (held : s.watching key = some w) : Tabled s (s.setWatch key (w.withLink link)) :=
   fun id _ _ _ _ _ _ after => by
@@ -637,13 +531,8 @@ theorem Tabled.withLink {s : State} {key : Id} {w : Watch} (link : Link)
     | _ => simp [Watch.withLink] at after
   · exact ⟨_, _, _, _, after⟩
 
-/-- **No two watches a connection holds share an id, and it holds at most `maxWatches`**: the ids of
-its watches, in order, are distinct, so that it holds as many watches as ids it holds one under
-(`Keyed.counts`), and they are at most `maxWatches`. -/
 def Keyed (s : State) : Prop := (s.watches.map Prod.fst).Nodup ∧ s.watches.length ≤ maxWatches
 
-/-- A watch dropped from a connection whose watches are those of `s` leaves no two under one id,
-when `s` held none. -/
 theorem Keyed.drop {s s' : State} {key : Id} (same : s'.watches = s.watches) (keyed : Keyed s) :
     Keyed (s'.dropWatch key) := by
   unfold Keyed State.dropWatch
@@ -653,7 +542,6 @@ theorem Keyed.drop {s s' : State} {key : Id} (same : s'.watches = s.watches) (ke
     ⟨(List.filter_sublist.map Prod.fst).nodup keyed.1,
       Nat.le_trans (List.length_filter_le _ _) keyed.2⟩
 
-/-- A watch set keeps the ids of the connection's watches. -/
 theorem Keyed.set {s : State} {key : Id} {w : Watch} (keyed : Keyed s) :
     Keyed (s.setWatch key w) := by
   unfold Keyed State.setWatch
@@ -671,8 +559,6 @@ theorem Keyed.set {s : State} {key : Id} {w : Watch} (keyed : Keyed s) :
   rw [keys]
   exact keyed
 
-/-- A watch asked for under an id the connection holds no watch under, while it holds fewer than
-`maxWatches`, leaves no two under one id and at most `maxWatches`. -/
 theorem Keyed.asked {s : State} {key : Id} {w : Watch} (keyed : Keyed s)
     (fresh : s.watching key = none) (room : s.watches.length < maxWatches) :
     Keyed { s with watches := s.watches ++ [(key, w)] } := by
@@ -687,8 +573,6 @@ theorem Keyed.asked {s : State} {key : Id} {w : Watch} (keyed : Keyed s)
   have := List.lookup_eq_none_iff.mp fresh p mem
   simp at this
 
-/-- **A connection holds as many watches as ids it holds one under**, when no two share an id: the
-ids of its watches are distinct, each held, and as many as its watches. -/
 theorem Keyed.counts {s : State} (keyed : Keyed s) :
     (s.watches.map Prod.fst).Nodup ∧
       (∀ i ∈ s.watches.map Prod.fst, (s.watching i).isSome) ∧
@@ -699,7 +583,6 @@ theorem Keyed.counts {s : State} (keyed : Keyed s) :
   rw [List.lookup_isSome_iff]
   exact ⟨p, mem, by simp⟩
 
-/-- What a watch's request asks for owes its subscriber nothing yet. -/
 theorem asking_unowed (method : String) (readOnly : Bool) (host : Option String) :
     ¬(Watch.asking method readOnly host).Owes := by
   unfold Watch.asking
@@ -707,7 +590,6 @@ theorem asking_unowed (method : String) (readOnly : Bool) (host : Option String)
   · exact id
   · split <;> exact id
 
-/-- A watch asked for has no link yet: it opens one once its request is answered. -/
 theorem asking_unlinked (method : String) (readOnly : Bool) (host : Option String) :
     (Watch.asking method readOnly host).link? = none := by
   unfold Watch.asking
@@ -715,20 +597,15 @@ theorem asking_unlinked (method : String) (readOnly : Bool) (host : Option Strin
   · rfl
   · split <;> rfl
 
-/-- **A watch's link is bounded, and a read-only one awaits nothing**, when it has one. -/
 def Watch.Within (w : Watch) : Prop :=
   ∀ link, w.link? = some link → link.Bounded ∧ (w.converses = some true → link.awaits = [])
 
-/-- **Every link of a connection is bounded, and a read-only one awaits nothing**
-(`awaits_bounded`). -/
 def Awaits (s : State) : Prop := ∀ id w, s.watching id = some w → w.Within
 
-/-- A link that awaits nothing is bounded. -/
 theorem Link.Bounded.idle {link : Link} (idle : link.awaits = []) : link.Bounded := by
   simp only [Link.awaits, List.map_eq_nil_iff] at idle
   simp [Link.Bounded, idle]
 
-/-- A session's answer leaves no more messages to be answered than there were. -/
 theorem Awaiting.hear_sum (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error) :
     ∀ awaiting : List Awaiting,
       ((Awaiting.hear done asker fault awaiting).1.map (·.owed)).sum ≤ (awaiting.map (·.owed)).sum
@@ -741,7 +618,6 @@ theorem Awaiting.hear_sum (done : Value) (asker : Id) (fault : Option ExactJSON.
     · simp only [List.map_cons, List.sum_cons]
       omega
 
-/-- A session's answer leaves awaiting some of the controls that awaited, in their order. -/
 theorem Awaiting.hear_awaits (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error) :
     ∀ awaiting : List Awaiting,
       ((Awaiting.hear done asker fault awaiting).1.map (·.asker)).Sublist (awaiting.map (·.asker))
@@ -755,30 +631,24 @@ theorem Awaiting.hear_awaits (done : Value) (asker : Id) (fault : Option ExactJS
       · exact List.Sublist.refl _
     · exact ih.cons_cons _
 
-/-- A watch with no link is within. -/
 theorem Watch.Within.unlinked {w : Watch} (none : w.link? = none) : w.Within := fun _ h => by
   rw [none] at h
   cases h
 
-/-- A watch whose link awaits nothing is within. -/
 theorem Watch.Within.idle {w : Watch} (idle : ∀ link, w.link? = some link → link.awaits = []) :
     w.Within := fun link held => ⟨Link.Bounded.idle (idle link held), fun _ => idle link held⟩
 
-/-- A watch with the link and the conversation of another is within when that one is. -/
 theorem Watch.Within.same {w w' : Watch} (within : w.Within) (link : w'.link? = w.link?)
     (converses : w'.converses = w.converses) : w'.Within := fun l h => by
   rw [converses]
   exact within l (link ▸ h)
 
-/-- What a watch within says of its link. -/
 theorem Watch.Within.of {w : Watch} {link : Link} {readOnly : Bool} (within : w.Within)
     (held : w.link? = some link) (converses : w.converses = some readOnly) :
     link.Bounded ∧ (readOnly = true → link.awaits = []) := by
   obtain ⟨bound, quiet⟩ := within link held
   exact ⟨bound, fun r => quiet (by rw [converses, r])⟩
 
-/-- A watch's link replaced by one bounded, that awaits nothing when the watch is read-only, is
-within. -/
 theorem Watch.withLink_within (w : Watch) {link : Link} (bound : link.Bounded)
     (quiet : w.converses = some true → link.awaits = []) : (w.withLink link).Within := by
   intro l h
@@ -794,7 +664,6 @@ theorem Watch.withLink_within (w : Watch) {link : Link} (bound : link.Bounded)
     exact ⟨bound, quiet⟩
   | _ => simp [Watch.withLink, Watch.link?] at h
 
-/-- An attach open with a link bounded, that awaits nothing when it is read-only, is within. -/
 theorem Watch.Within.stream {readOnly : Bool} {pending : List UInt8} {link : Link}
     (bound : link.Bounded) (quiet : readOnly = true → link.awaits = []) :
     (Watch.stream readOnly pending link).Within := fun l h => by
@@ -802,7 +671,6 @@ theorem Watch.Within.stream {readOnly : Bool} {pending : List UInt8} {link : Lin
   subst h
   exact ⟨bound, fun c => quiet (by simpa [Watch.converses] using c)⟩
 
-/-- A table open with a link bounded, that awaits nothing when it is read-only, is within. -/
 theorem Watch.Within.table {readOnly : Bool} {version : Nat} {told : Option Table.Grid}
     {latest : Table.Grid} {pending : Table.Passed} {link : Link} (bound : link.Bounded)
     (quiet : readOnly = true → link.awaits = []) :
@@ -811,7 +679,6 @@ theorem Watch.Within.table {readOnly : Bool} {version : Nat} {told : Option Tabl
   subst h
   exact ⟨bound, fun c => quiet (by simpa [Watch.converses] using c)⟩
 
-/-- A connection whose watches are those of another keeps its links within. -/
 theorem Awaits.of {s s' : State} (same : s'.watches = s.watches) (awaits : Awaits s) : Awaits s' :=
   fun id w held => by
   have watching : s'.watching id = s.watching id := by
@@ -820,7 +687,6 @@ theorem Awaits.of {s s' : State} (same : s'.watches = s.watches) (awaits : Await
   rw [watching] at held
   exact awaits id w held
 
-/-- A watch dropped from a connection whose watches are those of another keeps its links within. -/
 theorem Awaits.drop {s s' : State} (same : s'.watches = s.watches) (key : Id) (awaits : Awaits s) :
     Awaits (s'.dropWatch key) := fun id w held => by
   rw [dropWatch_watching] at held
@@ -828,7 +694,6 @@ theorem Awaits.drop {s s' : State} (same : s'.watches = s.watches) (key : Id) (a
   · cases held
   · exact Awaits.of same awaits id w held
 
-/-- A watch set within keeps a connection's links within. -/
 theorem Awaits.set {s : State} {key : Id} {w : Watch} (within : w.Within) (awaits : Awaits s) :
     Awaits (s.setWatch key w) := fun id w' held => by
   rw [setWatch_watching] at held
@@ -838,7 +703,6 @@ theorem Awaits.set {s : State} {key : Id} {w : Watch} (within : w.Within) (await
     exact within
   · exact awaits id w' held
 
-/-- A watch added within keeps a connection's links within. -/
 theorem Awaits.asked {s : State} {key : Id} {w : Watch} (within : w.Within) (awaits : Awaits s) :
     Awaits { s with watches := s.watches ++ [(key, w)] } := fun id w' held => by
   change (s.watches ++ [(key, w)]).lookup id = some w' at held
@@ -856,36 +720,19 @@ theorem Awaits.asked {s : State} {key : Id} {w : Watch} (within : w.Within) (awa
       exact within
     · cases held
 
-/-- What handling the call `m` does, from `s` to `s'`, with `effects` and the slot `slot`, the line
-holding it as `ctx` says and its requests performed under tickets below `limit`. -/
 structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : State)
     (effects : List Effect) (slot : Slot) : Prop where
-  /-- The handshake stands where it stood. -/
   stage : s'.stage = s.stage
-  /-- The client's name is the one it was. -/
   client : s'.clientName = s.clientName
-  /-- The lines that wait are those that waited. -/
   pending : s'.pending = s.pending
-  /-- The listings that wait are those that waited, then those the call performed. -/
   listing : s'.listing = s.listing ++ subscribing effects
-  /-- The requests performed for lines' calls are the one the slot waits for, if any. -/
   tickets : tickets effects = slot.ticket?.toList
-  /-- The next ticket passes the slot's. -/
   next : s'.nextTicket = s.nextTicket + slot.ticket?.toList.length
-  /-- The slot's ticket is the next one, below `limit`. -/
   ticket : ∀ t, slot.ticket? = some t → t = s.nextTicket ∧ t < limit
-  /-- Every effect is quiet. -/
   quiet : ∀ e ∈ effects, Quiet ctx s e
-  /-- A subscription's slot comes with its request performed, and a control's that waits with its
-  messages handed to its session. -/
   streams : slot.streams = true → Later effects
-  /-- The session of an attach or a table handed messages after was handed them before. -/
   streaming : ∀ key, Hands s' key → Hands s key
-  /-- The sessions table opens only as `Opens` says. -/
   opens : ∀ id, s'.open? = some id → s.open? = some id ∨ Opens ctx s m id ["sessions/subscribe"]
-  /-- The sessions table is kept, its subscription, the records told and the latest, or nothing is
-  told and nothing latest after the call, which opens the table as `Opens` says, or, in a ready
-  connection, closes the one open by `sessions/unsubscribe` of its id. -/
   records :
     s'.open? = s.open? ∧ s'.toldRecords = s.toldRecords ∧ s'.latestRecords = s.latestRecords ∨
       s'.toldRecords = none ∧
@@ -894,24 +741,17 @@ structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : 
           ∃ id version,
             s.stage = .ready version ∧
               s.open? = some id ∧ m = .«sessions/unsubscribe» id ∧ s'.open? = none)
-  /-- A watch opens only as `Opens` says. -/
   watches :
     ∀ id,
       (s'.watching id).isSome →
         (s.watching id).isSome ∨
           Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
-  /-- The connection's turns are kept (`Turned`). -/
   turns : Turned s s'
-  /-- The connection keeps each table's latest grid and what passed (`Tabled`). -/
   tables : Tabled s s'
-  /-- No two of its watches share an id after, when none did before (`Keyed`). -/
   keyed : Keyed s → Keyed s'
-  /-- The connection's links stay within (`Awaits`). -/
   awaits : Awaits s → Awaits s'
-  /-- Before the connection is ready, it does nothing and refuses the call. -/
   unready : (∀ version, s.stage ≠ .ready version) → effects = [] ∧ ∃ e, slot = .now (.error e)
 
-/-- A call answered at once, changing nothing. -/
 theorem Handled.idle {ctx : Option (Option Id)} {limit : Nat} {m : Method} {s : State}
     {a : Except ExactJSON.RPC.Error (Api.Found × Shows)}
     (unready : (∀ version, s.stage ≠ .ready version) → ∃ e, a = .error e) :
@@ -943,20 +783,16 @@ theorem ready_unready {s : State} (ready : ∃ version, s.stage = .ready version
   obtain ⟨version, hv⟩ := ready
   exact h version hv
 
-/-- No request is performed for the controls a link awaits, settled. -/
 theorem tickets_settle (link : Link) : tickets link.settle = [] := by simp [Link.settle, tickets]
 
-/-- No request is performed for the controls a watch's link awaits, when it has one, settled. -/
 theorem tickets_linked (w : Watch) : tickets ((w.link?.map Link.settle).getD []) = [] := by
   cases w.link? with
   | none => rfl
   | some link => exact tickets_settle link
 
-/-- No listing is performed for the controls a link awaits, settled. -/
 theorem subscribing_settle (link : Link) : subscribing link.settle = [] := by
   simp [Link.settle, subscribing]
 
-/-- No listing is performed for the controls a watch's link awaits, when it has one, settled. -/
 theorem subscribing_linked (w : Watch) : subscribing ((w.link?.map Link.settle).getD []) = [] := by
   cases w.link? with
   | none => rfl
@@ -965,12 +801,10 @@ theorem subscribing_linked (w : Watch) : subscribing ((w.link?.map Link.settle).
 theorem subscribing_append (a b : List Effect) :
     subscribing (a ++ b) = subscribing a ++ subscribing b := List.filterMap_append
 
-/-- The listings that wait kept, by effects that perform none. -/
 theorem listing_kept {s s' : State} {effects : List Effect} (kept : s'.listing = s.listing)
     (none : subscribing effects = []) : s'.listing = s.listing ++ subscribing effects := by
   rw [none, List.append_nil, kept]
 
-/-- `sessions/unsubscribe`, handled. -/
 theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
     (key : Id) (called : m = .«sessions/unsubscribe» key)
     (ready : ∃ version, s.stage = .ready version) :
@@ -1057,7 +891,6 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
   · rw [ite_eq_right c]
     exact Handled.idle fun h => (ready_unready ready h).elim
 
-/-- An attach or a table dropped, with what its drop writes, handled. -/
 theorem dropped_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State) (key : Id)
     (effects : List Effect) (quiet : ∀ e ∈ effects, Quiet ctx s e) (none : tickets effects = [])
     (unlisted : subscribing effects = []) (ready : ∃ version, s.stage = .ready version) :
@@ -1086,8 +919,6 @@ theorem dropped_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
   awaits := Awaits.drop rfl key
   unready := fun h => (ready_unready ready h).elim
 
-/-- A control's messages handed to the session of an attach or a table, as a notification, which
-awaits nothing, handled. -/
 theorem told_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State) (e : Effect)
     (quiet : Quiet ctx s e) (none : tickets [e] = []) (unlisted : subscribing [e] = [])
     (ready : ∃ version, s.stage = .ready version) :
@@ -1113,7 +944,6 @@ theorem told_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : 
   awaits := Awaits.of rfl
   unready := fun h => (ready_unready ready h).elim
 
-/-- A control of a writable attach or table, handled. -/
 theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State) (key : Id)
     (w : Watch) (link : Link) (control : Control) (ready : ∃ version, s.stage = .ready version)
     (held : s.watching key = some w) (writable : w.converses = some false) :
@@ -1163,7 +993,6 @@ theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
     | some messages => exact told_handled _ limit m s _ ⟨hands, rfl⟩ rfl rfl ready
   · exact Handled.idle fun h => (ready_unready ready h).elim
 
-/-- A request of an attach's or a table's conversation, handled. -/
 theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
     (key : Id) (detach : Bool) (control : Except String Control)
     (ready : ∃ version, s.stage = .ready version) :
@@ -1197,7 +1026,6 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
       · exact idle _
     · exact idle _
 
-/-- A call of a method `methods` lists, performed as its command line's request, handled. -/
 theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
     (call : Call) (called : m.call? = some call) (req : Api.Request) (bytes : List UInt8)
     (host : Option String) (ready : ∃ version, s.stage = .ready version) :
@@ -1300,8 +1128,6 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
           unready := fun h => (ready_unready ready h).elim }
     · exact Handled.idle fun h => (ready_unready ready h).elim
 
-/-- What a ready connection does with a call: closes a subscription, carries a request of an
-attach's conversation, refuses it at once, or performs its command line's request. -/
 theorem readyCall_cases (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
     (∃ key, m = .«sessions/unsubscribe» key ∧ readyCall ctx limit s m = unsubscribe s key) ∨
       (∃ key detach control, readyCall ctx limit s m = converse s ctx key detach control) ∨
@@ -1317,7 +1143,6 @@ theorem readyCall_cases (ctx : Option (Option Id)) (limit : Nat) (s : State) (m 
     | exact .inr (.inr (.inl ⟨_, rfl⟩))
     | exact .inr (.inr (.inr ⟨_, _, _, by assumption, rfl⟩))
 
-/-- A ready connection's call, handled. -/
 theorem readyCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method)
     (ready : ∃ version, s.stage = .ready version) :
     Handled ctx limit m s (readyCall ctx limit s m).1 (readyCall ctx limit s m).2.1
@@ -1333,8 +1158,6 @@ theorem readyCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) (
   · rw [h]
     exact performs_handled ctx limit m s call called req bytes call.host ready
 
-/-- **A ready connection performs a call its method reads as**, as its command line's request with
-its input, when it reads as one. -/
 theorem readyCall_call {ctx : Option (Option Id)} {limit : Nat} {s : State} {m : Method} {c : Call}
     (called : m.call? = some c) {req : Api.Request} {bytes : List UInt8}
     (parsed : c.request? = .ok (req, bytes)) :
@@ -1346,11 +1169,8 @@ theorem readyCall_call {ctx : Option (Option Id)} {limit : Nat} {s : State} {m :
     | (simp [Method.call?] at called; done)
     | (rw [called]; simp only [parsed])
 
-/-- A call's method opens a subscription exactly when the call does (`Call.subscribes`). -/
 theorem subscribes_method (c : Call) : subscribes c.method = c.subscribes := by cases c <;> rfl
 
-/-- **A request that opens no subscription is performed under the next ticket**, when the line has
-performed none yet. -/
 theorem performs_ticket (s : State) (ctx : Option (Option Id)) (method : String) (req : Api.Request)
     (bytes : List UInt8) (host : Option String) (other : subscribes method = false) :
     performs s ctx (s.nextTicket + maxAsks) method req bytes host =
@@ -1362,8 +1182,6 @@ theorem performs_ticket (s : State) (ctx : Option (Option Id)) (method : String)
       (by
         unfold maxAsks; omega)]
 
-/-- **A watch's request, alone with its id, opens the watch**, when the connection holds fewer than
-`maxWatches` watches and no subscription and no watch under the id. -/
 theorem performs_watch (s : State) (id : Id) (limit : Nat) (method : String) (req : Api.Request)
     (bytes : List UInt8) (host : Option String) (subscribing : subscribes method = true)
     (notTable : method ≠ "sessions/subscribe") (room : s.watches.length < maxWatches)
@@ -1378,8 +1196,6 @@ theorem performs_watch (s : State) (id : Id) (limit : Nat) (method : String) (re
       ⟨room, unopened, by
         rw [unwatched]; rfl⟩]
 
-/-- **A watch's request, alone with its id, is refused, changing nothing**, when the connection
-holds `maxWatches` watches, or a subscription or a watch under the id. -/
 theorem performs_watch_refused (s : State) (id : Id) (limit : Nat) (method : String)
     (req : Api.Request) (bytes : List UInt8) (host : Option String)
     (subscribing : subscribes method = true) (notTable : method ≠ "sessions/subscribe")
@@ -1391,8 +1207,6 @@ theorem performs_watch_refused (s : State) (id : Id) (limit : Nat) (method : Str
   simp only [notTable, ↓reduceIte]
   rw [ite_eq_right full]
 
-/-- **`sessions/subscribe`, alone with its id, opens the sessions table under the id**, when the
-connection holds no subscription and no watch under the id. -/
 theorem performs_subscribe (s : State) (id : Id) (limit : Nat) (req : Api.Request)
     (bytes : List UInt8) (host : Option String) (unopened : s.subscription = none)
     (unwatched : s.watching id = none) :
@@ -1409,8 +1223,6 @@ theorem performs_subscribe (s : State) (id : Id) (limit : Nat) (req : Api.Reques
       ⟨unopened, by
         rw [unwatched]; rfl⟩]
 
-/-- **`sessions/subscribe`, alone with its id, is refused, changing nothing**, when the connection
-holds a subscription, or a watch under the id. -/
 theorem performs_subscribe_refused (s : State) (id : Id) (limit : Nat) (req : Api.Request)
     (bytes : List UInt8) (host : Option String)
     (held : s.subscription ≠ none ∨ (s.watching id).isSome) :
@@ -1426,7 +1238,6 @@ theorem performs_subscribe_refused (s : State) (id : Id) (limit : Nat) (req : Ap
   · rw [Option.isSome_iff_ne_none] at watched
     exact watched (Option.isNone_iff_eq_none.mp fresh.2)
 
-/-- **A call, handled.** -/
 theorem handleCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
     Handled ctx limit m s (handleCall ctx limit s m).1 (handleCall ctx limit s m).2.1
       (handleCall ctx limit s m).2.2 := by
@@ -1438,43 +1249,22 @@ theorem handleCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) 
     · exact readyCall_handled ctx limit s _ ⟨_, ‹_›⟩
     · exact Handled.idle fun _ => ⟨_, rfl⟩
 
-/-! ## A line's calls handled -/
-
-/-- What handling a line's calls `ms` in turn does, from `s` to `s'`, with `effects` and `slots`,
-the line holding them as `ctx` says and its requests performed under tickets below `limit`. -/
 structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method) (s s' : State)
     (effects : List Effect) (slots : List Slot) : Prop where
-  /-- The handshake stands where it stood. -/
   stage : s'.stage = s.stage
-  /-- The client's name is the one it was. -/
   client : s'.clientName = s.clientName
-  /-- The lines that wait are those that waited. -/
   pending : s'.pending = s.pending
-  /-- The listings that wait are those that waited, then those the calls performed, in order. -/
   listing : s'.listing = s.listing ++ subscribing effects
-  /-- A slot for each call. -/
   length : slots.length = ms.length
-  /-- The requests performed for the calls are those their slots wait for, in order. -/
   tickets : tickets effects = slots.filterMap Slot.ticket?
-  /-- The tickets are the next ones, in turn. -/
   range : slots.filterMap Slot.ticket? = List.range' s.nextTicket (s'.nextTicket - s.nextTicket)
-  /-- The next ticket only grows. -/
   grows : s.nextTicket ≤ s'.nextTicket
-  /-- The next ticket passes no limit. -/
   bound : s'.nextTicket ≤ max s.nextTicket limit
-  /-- Every effect is quiet. -/
   quiet : ∀ e ∈ effects, Quiet ctx s e
-  /-- A subscription's slot comes with its request performed, and a control's that waits with its
-  messages handed to its session. -/
   streams : slots.any Slot.streams = true → Later effects
-  /-- The session of an attach or a table handed messages after was handed them before. -/
   streaming : ∀ key, Hands s' key → Hands s key
-  /-- The sessions table opens only as `Opens` says, for one of the calls. -/
   opens :
     ∀ id, s'.open? = some id → s.open? = some id ∨ ∃ m ∈ ms, Opens ctx s m id ["sessions/subscribe"]
-  /-- Unless the line holds its call alone as a request, the sessions table is kept, or nothing is
-  told and nothing latest after the calls, in a ready connection, which close the table open by
-  `sessions/unsubscribe` of its id, one of them. -/
   records :
     (∀ id, ctx ≠ some (some id)) →
       s'.open? = s.open? ∧ s'.toldRecords = s.toldRecords ∧ s'.latestRecords = s.latestRecords ∨
@@ -1483,7 +1273,6 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
           ∃ id version,
             s.stage = .ready version ∧
               s.open? = some id ∧ .«sessions/unsubscribe» id ∈ ms ∧ s'.open? = none
-  /-- A watch opens only as `Opens` says, for one of the calls. -/
   watches :
     ∀ id,
       (s'.watching id).isSome →
@@ -1491,15 +1280,10 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
           ∃ m ∈ ms,
             Opens ctx s m id
               ["session/screen", "session/history", "session/attach", "session/table"]
-  /-- The connection's turns are kept (`Turned`). -/
   turns : Turned s s'
-  /-- The connection keeps each table's latest grid and what passed (`Tabled`). -/
   tables : Tabled s s'
-  /-- No two of its watches share an id after, when none did before (`Keyed`). -/
   keyed : Keyed s → Keyed s'
-  /-- The controls the connection's links await stay within the cap (`Awaits`). -/
   awaits : Awaits s → Awaits s'
-  /-- Before the connection is ready, it does nothing and refuses every call. -/
   unready :
     (∀ version, s.stage ≠ .ready version) →
       effects = [] ∧ ∀ slot ∈ slots, ∃ e, slot = .now (.error e)
@@ -1553,7 +1337,6 @@ theorem Opens.back {ctx : Option (Option Id)} {s s' : State} {m : Method} {id : 
   obtain ⟨alone, ⟨version, ready⟩, rest⟩ := opens
   exact ⟨alone, ⟨version, stage ▸ ready⟩, rest⟩
 
-/-- **A line's calls, handled in turn.** -/
 theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
     ∀ (s : State) (ms : List Method),
       HandledAll ctx limit ms s (handleCalls ctx limit s ms).1 (handleCalls ctx limit s ms).2.1
@@ -1682,10 +1465,6 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
           · exact ⟨e, he⟩
           · exact all sl held }
 
-/-! ## A line received -/
-
-/-- How a line holds its call alone: it reads as a request object with this id, or a notification.
--/
 theorem single_some {read : Except ExactJSON.ReadError Value} {asked : Option Id}
     (h : single read = some asked) :
     ∃ v method params, read = .ok v ∧ ExactJSON.RPC.request? v = some (asked, method, params) := by
@@ -1700,13 +1479,10 @@ theorem single_some {read : Except ExactJSON.ReadError Value} {asked : Option Id
       subst h
       exact ⟨v, method, params, rfl, hr⟩
 
-/-- A request object or notification, alone, is held so. -/
 theorem single_request {v : Value} {asked : Option Id} {method : String} {params : Value}
     (h : ExactJSON.RPC.request? v = some (asked, method, params)) :
     single (.ok v) = some asked := by simp [single, h]
 
-/-- **What a connection does with a line**: the handshake's call, alone, answered as `greet` answers
-it, or the line handled (`handleLine`). -/
 theorem received_line (s : State) (read : Except ExactJSON.ReadError Value) :
     (∃ asked m,
         single read = some asked ∧
@@ -1738,9 +1514,6 @@ theorem received_line (s : State) (read : Except ExactJSON.ReadError Value) :
         · exact .inl ⟨asked, m, rfl, rfl, hg, by simp [received, hs, hc, hg]⟩
         · exact .inr (by simp [received, hs, hc, hg])
 
-/-- **What a connection does with a line that is no handshake of its own**: each call handled in
-turn, and then, unless a subscription answers it, its response, at once when every call answered,
-or once the requests it performed answer, the line waiting for them. -/
 theorem handleLine_cases (s : State) (read : Except ExactJSON.ReadError Value) :
     ∃ s' effects slots,
       HandledAll (single read) (s.nextTicket + maxAsks) (Calls Method.reader read) s s' effects
@@ -1771,9 +1544,6 @@ theorem handleLine_cases (s : State) (read : Except ExactJSON.ReadError Value) :
     | true => exact .inr (.inl ⟨rfl, rfl, by simp⟩)
     | false => exact .inr (.inr ⟨rfl, rfl, by simp⟩)
 
-/-! ## A line's response -/
-
-/-- A slot once every request performed for it answered, with what `results` gives its ticket. -/
 def Slot.settle (results : Nat → Api.Found × Shows) : Slot → Slot
   | .later t => .now (.ok ((results t).1, (results t).2))
   | slot => slot
@@ -1855,9 +1625,6 @@ theorem holds_of_ticket {t : Nat} {read : Except ExactJSON.ReadError Value} {slo
   refine ⟨slot, held, ?_⟩
   cases slot <;> simp_all [Slot.ticket?]
 
-/-- **The responses a waiting line gets**, as the requests it performed answer, one at a time, in any
-order of their tickets: none until the last answers, and then the one JSON-RPC gives the line,
-each call answered with its slot's answer, a request's with what it found and shows. -/
 theorem fold_answers (results : Nat → Api.Found × Shows) (read : Except ExactJSON.ReadError Value)
     (rest : List Pending) :
     ∀ (ts : List Nat) (σ : State) (slots : List Slot) (acc : List Value),
@@ -1935,7 +1702,6 @@ theorem fold_answers (results : Nat → Api.Found × Shows) (read : Except Exact
       simp only [List.foldl_nil, responses_respond, Pending.response]
       rw [← settle_quiet results _ wt, settled]
 
-/-- **A line performs at most `maxAsks` requests.** -/
 theorem received_asks (s : State) (read : Except ExactJSON.ReadError Value) :
     (tickets (step s (.received read)).2).length ≤ maxAsks := by
   rcases received_line s read with ⟨asked, m, -, -, -, hstep⟩ | hstep
@@ -1954,12 +1720,6 @@ theorem received_asks (s : State) (read : Except ExactJSON.ReadError Value) :
     · rw [tickets_append, tickets_respond, List.append_nil]
       exact asked
 
-/-! ## The handshake -/
-
-/-- **The handshake's answers**: `initialize`, a request, before anything else, with a clean name
-and a version `serve` speaks, chooses the version and keeps the name, its result the welcome;
-`initialized`, a notification, after it, makes the connection ready; anything else is refused and
-changes nothing. -/
 theorem greet_cases (s : State) (asked : Option Id) (m : Method) :
     (∃ capabilities info version id,
         m = .initialize capabilities info version ∧
@@ -2014,8 +1774,6 @@ theorem greet_cases (s : State) (asked : Option Id) (m : Method) :
       | ready v => exact .inr (.inr ⟨notInitialized, by simp only [greet, State.phase, stage]⟩)
   all_goals exact .inr (.inr ⟨notInitialized, rfl⟩)
 
-/-- **A line keeps a connection's turns**: the handshake's call, which makes a connection ready
-or leaves it so, changes none, and the calls of any other line keep them (`Handled.turns`). -/
 theorem received_turned (s : State) (read : Except ExactJSON.ReadError Value) :
     Turned s (step s (.received read)).1 := by
   rcases received_line s read with ⟨asked, m, -, -, -, h⟩ | h
@@ -2041,8 +1799,6 @@ theorem received_turned (s : State) (read : Except ExactJSON.ReadError Value) :
     · exact handled.turns.trans (Turned.of rfl rfl (fun _ h => h) rfl rfl rfl)
     · exact handled.turns
 
-/-- **A line keeps a connection's tables**: the handshake's call changes no watch, and the calls of
-any other line keep each table's latest grid and what passed (`Handled.tables`). -/
 theorem received_tabled (s : State) (read : Except ExactJSON.ReadError Value) :
     Tabled s (step s (.received read)).1 := by
   rcases received_line s read with ⟨asked, m, -, -, -, h⟩ | h
@@ -2059,8 +1815,6 @@ theorem received_tabled (s : State) (read : Except ExactJSON.ReadError Value) :
     · exact handled.tables.trans (Tabled.of rfl)
     · exact handled.tables
 
-/-- **A line keeps no two watches under one id**: the handshake's call changes no watch, and the
-calls of any other line keep them so (`Handled.keyed`). -/
 theorem received_keyed (s : State) (read : Except ExactJSON.ReadError Value) (keyed : Keyed s) :
     Keyed (step s (.received read)).1 := by
   rcases received_line s read with ⟨asked, m, -, -, -, h⟩ | h
@@ -2072,7 +1826,6 @@ theorem received_keyed (s : State) (read : Except ExactJSON.ReadError Value) (ke
     obtain ⟨s', effects, slots, handled, cases⟩ := handleLine_cases s read
     rcases cases with ⟨-, h'⟩ | ⟨-, -, h'⟩ | ⟨-, -, h'⟩ <;> rw [h'] <;> exact handled.keyed keyed
 
-/-- A screen's or a history's look keeps no two watches under one id. -/
 theorem Keyed.watched {s : State} (keyed : Keyed s) (id : Id) (screen : Screen) (left : Log Line) :
     Keyed (Serve.watched s id screen left).1 := by
   unfold Serve.watched
@@ -2082,7 +1835,6 @@ theorem Keyed.watched {s : State} (keyed : Keyed s) (id : Id) (screen : Screen) 
     | exact keyed.set
     | exact keyed
 
-/-- A table's look keeps no two watches under one id. -/
 theorem Keyed.tabled {s : State} (keyed : Keyed s) (id : Id) (look : Table.Look) :
     Keyed (Serve.tabled s id look).1 := by
   unfold Serve.tabled
@@ -2092,7 +1844,6 @@ theorem Keyed.tabled {s : State} (keyed : Keyed s) (id : Id) (look : Table.Look)
     | exact keyed.set
     | exact keyed
 
-/-- A free writer's update keeps no two watches under one id. -/
 theorem Keyed.flushed {s : State} (keyed : Keyed s) (id : Id) : Keyed (Serve.flushed s id).1 := by
   unfold Serve.flushed
   split
@@ -2106,7 +1857,6 @@ theorem Keyed.flushed {s : State} (keyed : Keyed s) (id : Id) : Keyed (Serve.flu
         | exact keyed.set
         | exact keyed
 
-/-- A watch's end keeps no two watches under one id. -/
 theorem Keyed.unwatched {s : State} (keyed : Keyed s) (id : Id) (found : Api.Found)
     (said : Log String) : Keyed (Serve.unwatched s id found said).1 := by
   unfold Serve.unwatched
@@ -2116,7 +1866,6 @@ theorem Keyed.unwatched {s : State} (keyed : Keyed s) (id : Id) (found : Api.Fou
     | exact Keyed.drop rfl keyed
     | exact keyed
 
-/-- What an attach client writes of an attach's session keeps no two watches under one id. -/
 theorem Keyed.readAttach {s : State} (keyed : Keyed s) (id : Id) (bytes : List UInt8) :
     Keyed (Serve.readAttach s id bytes).1 := by
   unfold Serve.readAttach
@@ -2125,7 +1874,6 @@ theorem Keyed.readAttach {s : State} (keyed : Keyed s) (id : Id) (bytes : List U
   · exact keyed.set
   · exact keyed
 
-/-- A conversation's parting keeps no two watches under one id. -/
 theorem Keyed.parted {s : State} (keyed : Keyed s) (id : Id) (last : Option Table.Look) :
     Keyed (Serve.parted s id last).1 := by
   unfold Serve.parted
@@ -2136,7 +1884,6 @@ theorem Keyed.parted {s : State} (keyed : Keyed s) (id : Id) (last : Option Tabl
     | exact keyed
     | split <;> exact keyed.set
 
-/-- A session's answer keeps no two watches under one id. -/
 theorem Keyed.replied {s : State} (keyed : Keyed s) (id asker : Id)
     (answer : Except ExactJSON.RPC.Error Value) : Keyed (Serve.replied s id asker answer).1 := by
   unfold Serve.replied
@@ -2146,13 +1893,10 @@ theorem Keyed.replied {s : State} (keyed : Keyed s) (id asker : Id)
     · exact keyed
   · exact keyed
 
-/-- **A connection's clock's tick changes nothing.** -/
 theorem step_ticked_state (s : State) : (step s .ticked).1 = s := by
   simp only [step]
   split <;> rfl
 
-/-- **A connection's clock's tick writes at most that it still works on its requests**
-(`Effect.pending`). -/
 theorem step_ticked_mem {s : State} {e : Effect} (held : e ∈ (step s .ticked).2) :
     e = Effect.pending := by
   simp only [step] at held
@@ -2162,7 +1906,6 @@ theorem step_ticked_mem {s : State} {e : Effect} (held : e ∈ (step s .ticked).
     · exact List.mem_singleton.mp held
   · cases held
 
-/-- **Every event keeps no two watches under one id.** -/
 theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.step s ev).1 := by
   cases ev with
   | received read => exact received_keyed s read keyed
@@ -2193,8 +1936,6 @@ theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.ste
     rw [step_ticked_state]
     exact keyed
 
-/-- **At every state a connection reaches, no two of its watches share an id**: a watch is asked
-for only under an id it holds none under. -/
 theorem keyed_reached : Reached State.init step Keyed := by
   intro evs
   suffices kept : ∀ s, Keyed s → Keyed (evs.foldl (fun s ev => (step s ev).1) s) from
@@ -2203,8 +1944,6 @@ theorem keyed_reached : Reached State.init step Keyed := by
   | nil => exact fun _ keyed => keyed
   | cons ev rest ih => exact fun s keyed => ih _ (keyed.step ev)
 
-/-- **A line keeps a connection's links within the cap**: the handshake's call changes no watch,
-and the calls of any other line keep them within it (`Handled.awaits`). -/
 theorem received_awaits (s : State) (read : Except ExactJSON.ReadError Value) (awaits : Awaits s) :
     Awaits (step s (.received read)).1 := by
   rcases received_line s read with ⟨asked, m, -, -, -, h⟩ | h
@@ -2219,8 +1958,6 @@ theorem received_awaits (s : State) (read : Except ExactJSON.ReadError Value) (a
     · exact Awaits.of rfl (handled.awaits awaits)
     · exact handled.awaits awaits
 
-/-- The call a line holds alone: the method and params of its request object or notification, which
-`Method.reader` reads as the call. -/
 theorem single_call {read : Except ExactJSON.ReadError Value} {asked : Option Id} {m : Method}
     (hs : single read = some asked) (hc : Calls Method.reader read = [m]) :
     ∃ v method params,
@@ -2236,11 +1973,8 @@ theorem single_call {read : Except ExactJSON.ReadError Value} {asked : Option Id
     subst hc
     exact ⟨v, method, params, rfl, hr, hm, Method.reader_name hm⟩
 
-/-- Whether an event is a line. -/
 theorem event_line (ev : Event) : (∃ read, ev = .received read) ∨ ∀ read, ev ≠ .received read := by
   cases ev <;> simp
-
-/-! ## What a connection writes -/
 
 theorem no_results {slots : List Slot} (errors : ∀ slot ∈ slots, ∃ e, slot = .now (.error e))
     (x : Value) : .ok x ∉ slots.filterMap Slot.answer? := by
@@ -2261,8 +1995,6 @@ theorem answers_result {slots : List Slot} {x : Value}
   | later t => simp [Slot.answer?] at answer
   | stream => simp [Slot.answer?] at answer
 
-/-- What answering a performed request writes: the responses of lines whose calls all answered,
-each result the result of what a request found. -/
 theorem answerLine_effects (t : Nat) (found : Api.Found) (shows : Shows) :
     ∀ (pending : List Pending),
       ∀ e ∈ (answerLine t found shows pending).2,
@@ -2282,7 +2014,6 @@ theorem answerLine_effects (t : Nat) (found : Api.Found) (shows : Shows) :
         exact answers_result (respondIn_results Method.reader _ _ hr x within)
     · exact answerLine_effects t found shows rest
 
-/-- What a watch's look writes: the result of the request that asked for it. -/
 theorem watched_effects (s : State) (id : Id) (screen : Screen) (left : Log Line) :
     ∀ e ∈ (watched s id screen left).2, ∃ found shows, e = .answer id (result found shows) := by
   unfold watched
@@ -2292,20 +2023,16 @@ theorem watched_effects (s : State) (id : Id) (screen : Screen) (left : Log Line
     intro e sent
     exact ⟨_, _, sent⟩
 
-/-- An update of an attach's stream names its subscription, closed or not. -/
 theorem output_update_names (id : Id) (bytes : List UInt8) (closed : Option Result) :
     member? "subscription" (Output.update id bytes closed) = some id.value := by
   cases closed <;>
     simp [Output.update, toValue_output, Output.json, member?_tableOf, optional, List.lookup]
 
-/-- The controls a link awaits, settled, are answers of controls. -/
 theorem settle_replies (link : Link) : ∀ e ∈ link.settle, ∃ key heard, e = .reply key heard := by
   intro e held
   obtain ⟨_, -, rfl⟩ := List.mem_map.mp held
   exact ⟨_, _, rfl⟩
 
-/-- What a session's answer to the control `asker` writes: at most that control's answer, when it
-awaits one. -/
 theorem hear_replies (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error) :
     ∀ (awaiting : List Awaiting),
       ∀ e ∈ (Awaiting.hear done asker fault awaiting).2,
@@ -2323,14 +2050,11 @@ theorem hear_replies (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.E
     · obtain ⟨heard, rfl, within⟩ := hear_replies done asker fault rest e held
       exact ⟨heard, rfl, List.mem_cons_of_mem _ within⟩
 
-/-- What an attach client writes of an attach's session makes a connection write: at most the
-answer `done` to the request that asked for the attach. -/
 theorem read_effects (s : State) (id : Id) (bytes : List UInt8) :
     ∀ e ∈ (readAttach s id bytes).2, e = .answer id (result .done {}) := by
   unfold readAttach
   split <;> simp
 
-/-- A table's look sets the table it finds and queues its turn, and nothing else. -/
 theorem tabled_eq (s : State) (id : Id) (look : Table.Look) :
     ∃ ws qs,
       (tabled s id look).1 =
@@ -2340,7 +2064,6 @@ theorem tabled_eq (s : State) (id : Id) (look : Table.Look) :
   split
   all_goals exact ⟨_, _, rfl⟩
 
-/-- A table's look holds a watch under an id exactly where the connection held one. -/
 theorem tabled_watching (s : State) (id : Id) (look : Table.Look) (key : Id) :
     ((tabled s id look).1.watching key).isSome = (s.watching key).isSome := by
   unfold tabled
@@ -2349,13 +2072,11 @@ theorem tabled_watching (s : State) (id : Id) (look : Table.Look) (key : Id) :
   · rw [queueTurn_watching, setWatch_watching]; split <;> simp
   · rfl
 
-/-- What a table's look writes: at most the answer `done` to the request that asked for it. -/
 theorem tabled_effects (s : State) (id : Id) (look : Table.Look) :
     ∀ e ∈ (tabled s id look).2, e = .answer id (result .done {}) := by
   unfold tabled
   split <;> simp
 
-/-- A parting changes only the watches and the turns. -/
 theorem parted_eq (s : State) (id : Id) (last : Option Table.Look) :
     ∃ ws qs,
       (parted s id last).1 =
@@ -2367,7 +2088,6 @@ theorem parted_eq (s : State) (id : Id) (last : Option Table.Look) :
   · split <;> exact ⟨_, _, rfl⟩
   all_goals exact ⟨_, _, rfl⟩
 
-/-- A parting holds a watch under an id exactly where the connection held one. -/
 theorem parted_watching (s : State) (id : Id) (last : Option Table.Look) (key : Id) :
     ((parted s id last).1.watching key).isSome = (s.watching key).isSome := by
   unfold parted
@@ -2379,8 +2099,6 @@ theorem parted_watching (s : State) (id : Id) (last : Option Table.Look) (key : 
     | (dsimp only; rw [setWatch_watching]; split <;> simp)
     | rfl
 
-/-- What a parting writes: at most the answer `done` to the request of a table not answered yet,
-and the answers of the controls an open one's link awaited. -/
 theorem parted_effects (s : State) (id : Id) (last : Option Table.Look) :
     ∀ e ∈ (parted s id last).2,
       e = .answer id (result .done {}) ∨ ∃ key heard, e = .reply key heard := by
@@ -2392,7 +2110,6 @@ theorem parted_effects (s : State) (id : Id) (last : Option Table.Look) :
   · exact fun e held => .inr (settle_replies _ e held)
   · simp
 
-/-- A session's answer sets the watch it is of, and nothing else. -/
 theorem replied_eq (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value) :
     ∃ ws, (replied s id asker answer).1 = { s with watches := ws } := by
   unfold replied
@@ -2402,7 +2119,6 @@ theorem replied_eq (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Er
     · exact ⟨s.watches, rfl⟩
   · exact ⟨s.watches, rfl⟩
 
-/-- A session's answer holds a watch under an id exactly where the connection held one. -/
 theorem replied_watching (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value)
     (key : Id) : ((replied s id asker answer).1.watching key).isSome = (s.watching key).isSome := by
   unfold replied
@@ -2412,7 +2128,6 @@ theorem replied_watching (s : State) (id asker : Id) (answer : Except ExactJSON.
     · rfl
   · rfl
 
-/-- What a session's answer writes: the answer of the control it answers, at most. -/
 theorem replied_effects (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value) :
     ∀ e ∈ (replied s id asker answer).2, ∃ key heard, e = .reply key heard := by
   unfold replied
@@ -2424,8 +2139,6 @@ theorem replied_effects (s : State) (id asker : Id) (answer : Except ExactJSON.R
     · simp
   · simp
 
-/-- **What an event other than a line does to a connection**: its handshake, its subscription and
-its client stay as they were, and it holds no watch it did not hold. -/
 theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .received read) :
     (step s ev).1.stage = s.stage ∧
       (step s ev).1.open? = s.open? ∧
@@ -2529,7 +2242,6 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     rw [step_ticked_state]
     exact ⟨rfl, rfl, rfl, fun _ h => h⟩
 
-/-- What an event other than a line or a performed request's answer may write. -/
 def Told (e : Effect) : Prop :=
   (∃ id r, e = .answer id r) ∨
     (∃ method params, e = .notify method params) ∨ ∃ id heard, e = .reply id heard
@@ -2544,9 +2256,6 @@ theorem told_settled {e : Effect} {link : Link} {rest : List Effect}
   · exact .inr (.inr (settle_replies link e settled))
   · exact told e held
 
-/-- **What an event other than a line or a performed request's answer writes**: answers to
-subscriptions' requests, notifications, and answers of controls their session answered or did not;
-never a response, a performance or a forward. -/
 theorem other_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .received read)
     (notCall : ∀ t found shows, ev ≠ .answered (.call t) found shows) :
     ∀ e ∈ (step s ev).2, Told e := by
@@ -2620,7 +2329,6 @@ theorem other_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .rece
     obtain rfl := step_ticked_mem held
     exact .inr (.inl ⟨_, _, rfl⟩)
 
-/-- **Before it is ready, an event other than a line does nothing.** -/
 theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase ≠ .ready version)
     (notLine : ∀ read, ev ≠ .received read) : (step s ev).2 = [] := by
   cases ev with
@@ -2679,8 +2387,6 @@ theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase 
       | (exfalso; apply unready; assumption)
   | ticked => simp only [step]
 
-/-! ## How many responses an event writes -/
-
 theorem toList_short (o : Option Value) : o.toList.length ≤ 1 := by cases o <;> simp
 
 theorem responses_told : ∀ {effects : List Effect}, (∀ e ∈ effects, Told e) → responses effects = []
@@ -2705,8 +2411,6 @@ theorem answerLine_responds (t : Nat) (found : Api.Found) (shows : Shows) :
         exact toList_short _
     · exact ih
 
-/-- **An event writes at most one response**: a line gets at most one when it is read, and the line
-a performed request's answer completes, at most one then; any other event writes none. -/
 theorem step_responds (s : State) (ev : Event) : (responses (step s ev).2).length ≤ 1 := by
   rcases event_line ev with ⟨read, rfl⟩ | notLine
   · rcases received_line s read with ⟨asked, m, -, -, -, hstep⟩ | hstep
@@ -2731,18 +2435,12 @@ theorem step_responds (s : State) (ev : Event) : (responses (step s ev).2).lengt
       rw [none]
       simp
 
-/-! ## The handshake held -/
-
 theorem Quiet.not_respond {ctx : Option (Option Id)} {s : State} {r : Value} :
     ¬Quiet ctx s (.respond r) := fun h => h
 
 theorem Quiet.not_notify {ctx : Option (Option Id)} {s : State} {method : String} {params : Value} :
     ¬Quiet ctx s (.notify method params) := fun h => h
 
-/-- **What a connection does with a line**, in the terms its claims need: the handshake's call
-alone, answered as `greet` answers it, or the line's calls handled, the connection after them
-holding the handshake, the subscription, the watches and the client they leave, and writing what
-they do, then, unless a subscription answers the line or it waits, the line's response. -/
 theorem line_forms (s : State) (read : Except ExactJSON.ReadError Value) :
     (∃ asked m,
         single read = some asked ∧
@@ -2777,15 +2475,12 @@ theorem line_forms (s : State) (read : Except ExactJSON.ReadError Value) :
     · exact ⟨rfl, rfl, rfl, rfl, .inr (.inl ⟨st, wt, rfl⟩)⟩
     · exact ⟨rfl, rfl, rfl, rfl, .inr (.inr ⟨st, wt, rfl⟩)⟩
 
-/-- What the handshake leaves of a connection: its subscription, its watches and, but for an
-accepted `initialize`, its client. -/
 theorem greet_keeps (s : State) (asked : Option Id) (m : Method) :
     (greet s asked m).1.open? = s.open? ∧ (greet s asked m).1.watches = s.watches := by
   rcases greet_cases s asked m with ⟨_, _, _, _, -, -, -, -, -, h⟩ | ⟨_, -, -, -, h⟩ | ⟨_, h⟩ <;>
     rw [h] <;>
     exact ⟨rfl, rfl⟩
 
-/-- What answering a performed request writes: responses, each result a performed request's. -/
 theorem call_effects (s : State) (t : Nat) (found : Api.Found) (shows : Shows) :
     ∀ e ∈ (step s (.answered (.call t) found shows)).2,
       ∃ r, e = .respond r ∧ ∀ x ∈ results r, ∃ f sh, x = result f sh := by
@@ -2795,8 +2490,6 @@ theorem call_effects (s : State) (t : Nat) (found : Api.Found) (shows : Shows) :
   · exact answerLine_effects t found shows s.pending e held
   · cases held
 
-/-- **What an event other than a line writes**: responses whose results are performed requests',
-answers to subscriptions' requests, notifications and answers of controls. -/
 theorem nonline_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .received read) :
     ∀ e ∈ (step s ev).2,
       (∃ r, e = .respond r ∧ ∀ x ∈ results r, ∃ f sh, x = result f sh) ∨ Told e := by
@@ -2807,7 +2500,6 @@ theorem nonline_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .re
   · exact
       .inr (other_effects s ev notLine (fun t found shows h => call ⟨t, found, shows, h⟩) e held)
 
-/-- **Before it is ready, a connection writes only responses whose results are welcomes.** -/
 theorem unready_negotiating (s : State) (ev : Event)
     (unready : ∀ version, s.phase ≠ .ready version) : ∀ e ∈ (step s ev).2, e.Negotiating := by
   intro e held
@@ -2839,8 +2531,6 @@ theorem unready_negotiating (s : State) (ev : Event)
   · rw [others_unready s ev unready notLine] at held
     cases held
 
-/-- **A connection becomes ready only by `initialized`**, a notification of its own, once its
-version is chosen. -/
 theorem ready_after (s : State) (ev : Event) (version : String)
     (after : (step s ev).1.phase = .ready version) :
     s.phase = .ready version ∨
@@ -2872,15 +2562,12 @@ theorem ready_after (s : State) (ev : Event) (version : String)
     rw [← (other_state s ev notLine).1]
     exact after
 
-/-- Two responses are to one id only when their ids are one. -/
 theorem response_id_inj {id id' : Id} {a a' : Except ExactJSON.RPC.Error Value}
     (same : ExactJSON.RPC.response id a = ExactJSON.RPC.response id' a') : id = id' := by
   have read := congrArg ExactJSON.RPC.response? same
   rw [response?_response, response?_response] at read
   exact (Prod.mk.inj (Option.some.inj read)).1
 
-/-- **A welcome answers only `initialize`**, a request of its own in a version `serve` speaks, with
-that version. -/
 theorem welcome_from (s : State) (ev : Event) (id : Id) (version linger : String) (build : Nat)
     (held :
       Effect.respond (ExactJSON.RPC.response id (.ok (welcome version linger build))) ∈
@@ -2946,7 +2633,6 @@ theorem welcome_from (s : State) (ev : Event) (id : Id) (version linger : String
       exact absurd same (notResult f sh)
     all_goals cases same
 
-/-- A ticket among effects is a request performed for a line's call. -/
 theorem tickets_mem {effects : List Effect} {t : Nat} (held : t ∈ tickets effects) :
     ∃ method request input client,
       Effect.perform (.call t) method request input client ∈ effects := by
@@ -2961,8 +2647,6 @@ theorem tickets_mem {effects : List Effect} {t : Nat} (held : t ∈ tickets effe
     | stream _ => cases ticket
   | _ => cases ticket
 
-/-- **Every request of a line of its own is answered**: by its response, by the request it performs
-or by its subscription's. -/
 theorem request_answered (s : State) (v : Value) (id : Id) (method : String) (params : Value)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params)) :
     ∃ e ∈ (step s (.received (.ok v))).2, e.Answers id := by
@@ -2987,10 +2671,6 @@ theorem request_answered (s : State) (v : Value) (id : Id) (method : String) (pa
     · rw [respondIn_request Method.reader asked]
       exact ⟨_, List.mem_append_right _ (List.mem_singleton.mpr rfl), _, rfl⟩
 
-/-- **A connection's notifications name a subscription open**, but at its clock's tick, of their
-kind: `sessions/changed` the sessions table's, `session/screen/changed` a screen's,
-`session/history/changed` a history's, `session/output` an attach's and `session/table/changed` a
-table's. -/
 theorem notify_open (s : State) (ev : Event) (notTick : ev ≠ .ticked) :
     ∀ e ∈ (step s ev).2,
       ∀ method params,
@@ -3134,8 +2814,6 @@ theorem notify_open (s : State) (ev : Event) (notTick : ev ≠ .ticked) :
     cases same
   | ticked => exact absurd rfl notTick
 
-/-- **A connection hands messages only to the session of an attach or a table it holds open and
-writable.** -/
 theorem forward_streams (s : State) (ev : Event) :
     ∀ e ∈ (step s ev).2,
       ∀ id asker messages,
@@ -3161,8 +2839,6 @@ theorem forward_streams (s : State) (ev : Event) :
         ⟨_, _, same⟩ <;>
       cases same
 
-/-- A call that `Opens` what an id names, from a line, is the line's request of its own with that
-id, of one of the methods, in a ready connection. -/
 theorem opens_request {read : Except ExactJSON.ReadError Value} {s : State} {m : Method} {id : Id}
     {methods : List String} (within : m ∈ Calls Method.reader read)
     (opens : Opens (single read) s m id methods) :
@@ -3185,8 +2861,6 @@ theorem opens_request {read : Except ExactJSON.ReadError Value} {s : State} {m :
     rw [Method.reader_name hm, ← Method.call?_name called]
     exact named
 
-/-- **A subscription opens only by `sessions/subscribe`**, a request of its own with its id, in a
-ready connection. -/
 theorem opens_subscription (s : State) (ev : Event) (id : Id)
     (after : (step s ev).1.subscription = some id) :
     s.subscription = some id ∨
@@ -3215,8 +2889,6 @@ theorem opens_subscription (s : State) (ev : Event) (id : Id)
     rw [← (other_state s ev notLine).2.1]
     exact after
 
-/-- **A watch opens only by its request**, `session/screen`, `session/history`, `session/attach`
-or `session/table`, a request of its own with its id, in a ready connection. -/
 theorem opens_watch (s : State) (ev : Event) (id : Id)
     (after : ((step s ev).1.watching id).isSome) :
     (s.watching id).isSome ∨
@@ -3251,10 +2923,6 @@ theorem opens_watch (s : State) (ev : Event) (id : Id)
         · exact .inr (.inr (.inr asked))
   · exact .inl ((other_state s ev notLine).2.2.2 id after)
 
-/-! ## The sessions table's frame -/
-
-/-- What the handshake leaves of the sessions table: its subscription, the records told and the
-latest. -/
 theorem greet_table (s : State) (asked : Option Id) (m : Method) :
     (greet s asked m).1.open? = s.open? ∧
       (greet s asked m).1.toldRecords = s.toldRecords ∧
@@ -3263,7 +2931,6 @@ theorem greet_table (s : State) (asked : Option Id) (m : Method) :
     rw [h] <;>
     exact ⟨rfl, rfl, rfl⟩
 
-/-- A line's handling leaves the sessions table its calls leave. -/
 theorem handleLine_table (s : State) (read : Except ExactJSON.ReadError Value) :
     (handleLine s read).1.open? =
         (handleCalls (single read) (s.nextTicket + maxAsks) s (Calls Method.reader read)).1.open? ∧
@@ -3279,14 +2946,9 @@ theorem handleLine_table (s : State) (read : Except ExactJSON.ReadError Value) :
   · exact ⟨rfl, rfl, rfl⟩
   · split <;> exact ⟨rfl, rfl, rfl⟩
 
-/-- A lone call's calls are the call. -/
 theorem handleCalls_one (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
     (handleCalls ctx limit s [m]).1 = (handleCall ctx limit s m).1 := rfl
 
-/-- **What a line does to the sessions table**: it keeps the subscription, the records told and
-the latest, or nothing is told and nothing latest after it: it is a `sessions/subscribe`, a request
-of its own in a ready connection, which opens the table under its id, or, in a ready connection, it
-calls `sessions/unsubscribe` of the one open, which closes it. -/
 theorem line_table (s : State) (read : Except ExactJSON.ReadError Value) :
     (step s (.received read)).1.open? = s.open? ∧
         (step s (.received read)).1.toldRecords = s.toldRecords ∧
@@ -3345,10 +3007,6 @@ theorem line_table (s : State) (read : Except ExactJSON.ReadError Value) :
       · exact .inl keep
       · exact .inr ⟨t, l, .inr ⟨id, version, ready, was, within, o⟩⟩
 
-/-- **What an event other than a line does to the sessions table**: it keeps the subscription, the
-records told and the latest, or the connection is ready with a subscription open and the event is
-its listing's opening, or, once it told records, a later listing, or, once it also holds the latest,
-the writer's being free. -/
 theorem other_table (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .received read) :
     (step s ev).1.open? = s.open? ∧
         (step s ev).1.toldRecords = s.toldRecords ∧ (step s ev).1.latestRecords = s.latestRecords ∨
@@ -3464,8 +3122,6 @@ theorem other_table (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     rw [step_ticked_state]
     exact .inl ⟨rfl, rfl, rfl⟩
 
-/-- A connection that told its subscriber records holds the latest, and keeps doing so on every
-event. -/
 theorem paired_step (s : State) (ev : Event)
     (paired : s.toldRecords.isSome → s.latestRecords.isSome) :
     (step s ev).1.toldRecords.isSome → (step s ev).1.latestRecords.isSome := by
@@ -3495,8 +3151,6 @@ theorem paired_step (s : State) (ev : Event)
         rw [(step_writable s version id was now ready subscribed hwas hnow).2.2.2]
         rfl
 
-/-- **At every state a connection holds, if it told its subscriber records, it holds the
-latest.** -/
 theorem reach_paired (evs : List Event) :
     ∀ s : State,
       (s.toldRecords.isSome → s.latestRecords.isSome) →
@@ -3506,8 +3160,6 @@ theorem reach_paired (evs : List Event) :
   | nil => exact fun _ paired => paired
   | cons ev evs ih => exact fun s paired => ih _ (paired_step s ev paired)
 
-/-- **linger's connection keeps its sessions table as `TableKept` says**, at every state it
-holds. -/
 theorem table_kept :
     Reached State.init step fun s =>
       ∀ ev,
@@ -3535,17 +3187,12 @@ theorem table_kept :
       · exact
           .inr (.inr ⟨id, version, ready, subscribed, .inr ⟨toldSome, latestSome, .inl writing⟩⟩)
 
-/-! ## Subscriptions opened and closed -/
-
-/-- A ready connection handles a call that is no handshake's as a ready call. -/
 theorem handleCall_ready {ctx : Option (Option Id)} {limit : Nat} {s : State} {m : Method}
     (notGreet : m.greets = false) {version : String} (ready : s.phase = .ready version) :
     handleCall ctx limit s m = readyCall ctx limit s m := by
   cases m <;> simp only [Method.greets, Bool.true_eq_false] at notGreet <;>
     simp only [handleCall, ready]
 
-/-- **A ready connection's request of its own**, of a call that is no handshake's, leaves the
-subscription and the watches its call leaves. -/
 theorem line_one (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -3563,9 +3210,6 @@ theorem line_one (s : State) (v : Value) (id : Id) (method : String) (params : V
   · exact ⟨rfl, rfl⟩
   · split <;> exact ⟨rfl, rfl⟩
 
-/-- **A ready connection's request of its own that its call answers at once, keeping the
-state**, of a call that is no handshake's: the line writes the call's answer, with its id, and
-nothing more. -/
 theorem line_now (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -3586,16 +3230,12 @@ theorem line_now (s : State) (v : Value) (id : Id) (method : String) (params : V
   rw [respondIn_request Method.reader asked, call_read Method.reader read]
   rfl
 
-/-- A call of a command line's request is no handshake's. -/
 theorem greets_call {m : Method} {c : Call} (called : m.call? = some c) : m.greets = false := by
   cases m <;>
     first
     | rfl
     | simp [Method.call?] at called
 
-/-- **A ready connection's request of its own that its call leaves unanswered**, streaming or
-waiting, of a call that is no handshake's, does what its call does and nothing more: the line
-writes no response yet. -/
 theorem line_alone (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -3617,8 +3257,6 @@ theorem line_alone (s : State) (v : Value) (id : Id) (method : String) (params :
     · exact absurd streams notStreams
     · rw [ite_eq_left waits]
 
-/-- **A `sessions/subscribe` in a ready connection that holds no subscription and no watch under
-its id opens its subscription**, named by its id. -/
 theorem subscribe_opens (s : State) (id : Id) (version : String) (ready : s.phase = .ready version)
     (unopened : s.subscription = none) (unwatched : s.watching id = none) :
     (step s
@@ -3643,12 +3281,10 @@ theorem subscribe_opens (s : State) (id : Id) (version : String) (ready : s.phas
   simp only [readyCall, Method.call?, Call.request?, Call.requestOf, parsed, input, method, opens,
     performs, fresh, and_self, ↓reduceIte]
 
-/-- `sessions/unsubscribe`'s params read as the call. -/
 theorem read_unsubscribe (id : Id) :
     Method.reader.fromValue? (.tableOf [("sessions/unsubscribe", Subscription.json ⟨id⟩)]) =
       .ok (.«sessions/unsubscribe» id) := Method.reader_json (.«sessions/unsubscribe» id)
 
-/-- **A `sessions/unsubscribe` of the subscription open closes it.** -/
 theorem unsubscribe_closes (s : State) (id other : Id) (version : String)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id) :
     (step s
@@ -3674,7 +3310,6 @@ theorem unsubscribe_closes (s : State) (id other : Id) (version : String)
       id
   rw [same]
 
-/-- **A `sessions/unsubscribe` of a watch closes it.** -/
 theorem unsubscribe_closes_watch (s : State) (id other : Id) (version : String)
     (ready : s.phase = .ready version) (held : (s.watching id).isSome) :
     (step s
@@ -3694,9 +3329,6 @@ theorem unsubscribe_closes_watch (s : State) (id other : Id) (version : String)
   change (readyCall _ _ s (.«sessions/unsubscribe» id)).1.watching id = none
   simp only [readyCall, unsubscribe, held, or_true, ↓reduceIte, dropWatch_watching]
 
-/-- **A connection negotiates before it acts** (`serve_is_jsonrpc`): the handshake comes first and
-alone, each request of its own is answered, and a notification goes only to the subscription it
-names. -/
 theorem negotiated (s : State) (ev : Event) :
     Negotiated Method.reader State.init State.phase State.subscription State.watching step s ev :=
   ⟨init_phase, unready_negotiating s ev, ready_after s ev, fun id version linger build held =>
@@ -3719,29 +3351,21 @@ theorem negotiated (s : State) (ev : Event) :
     subst happened
     exact unsubscribe_closes_watch s id other version ready held⟩
 
-/-! ## A method's request -/
-
-/-- Each method's command word names the method's operation. -/
 theorem methods_words : ∀ e ∈ methods, (Commands.lookup e.2.2.1).map (·.op) = some e.2.1 := by
   decide
 
-/-- The method a call names is one `methods` lists, with its command word. -/
 theorem Call.words_head (call : Call) :
     ∃ op shape, methods.lookup call.method = some (op, call.words.headD "", shape) := by
   cases call <;> exact ⟨_, _, rfl⟩
 
-/-- A call reads as `Call.requestOf` reads it with `Api.parse`, the command line's. -/
 theorem Call.request?_eq : Call.request? = Call.requestOf Api.parse := rfl
 
-/-- **A call's request is its command line's**: it is performed just when its command line reads
-as the request, with the call's standard input. -/
 theorem Call.request?_iff (call : Call) (request : Api.Request) (bytes : List UInt8) :
     call.request? = .ok (request, bytes) ↔
       Api.parse call.words = some request ∧ call.input = some bytes := by
   unfold Call.request? Call.requestOf
   split <;> simp_all
 
-/-- **A call is one operation**: the request it is performed as is of its method's operation. -/
 theorem Call.request?_op {call : Call} {request : Api.Request} {bytes : List UInt8}
     (performed : call.request? = .ok (request, bytes)) :
     (methods.lookup call.method).map (·.1) = some request.op := by
@@ -3756,9 +3380,6 @@ theorem Call.request?_op {call : Call} {request : Api.Request} {bytes : List UIn
   rw [named] at byWord
   exact Option.some.inj byWord
 
-/-! ## The handshake answered -/
-
-/-- A line holding a handshake's call alone is answered as `greet` answers it. -/
 theorem handshake_line (s : State) (v : Value) (asked : Option Id) (method : String)
     (params : Value) (m : Method) (h : ExactJSON.RPC.request? v = some (asked, method, params))
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -3771,7 +3392,6 @@ theorem handshake_line (s : State) (v : Value) (asked : Option Id) (method : Str
   show received s (.ok v) = _
   simp only [received, hs, hc, greets, ↓reduceIte]
 
-/-- A request whose call `Method.reader` reads, on one answer: that answer, with its id. -/
 theorem respondIn_one {v : Value} {id : Id} {method : String} {params : Value} {m : Method}
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -3779,19 +3399,15 @@ theorem respondIn_one {v : Value} {id : Id} {method : String} {params : Value} {
     respondIn Method.reader (.ok v) [a] = some (ExactJSON.RPC.response id a) := by
   rw [respondIn_request Method.reader asked, call_read Method.reader read a []]
 
-/-- `initialize`'s params read as its call. -/
 theorem read_initialize (asked : Initialize) :
     Method.reader.fromValue? (.tableOf [("initialize", asked.json)]) =
       .ok (.initialize asked.capabilities? asked.clientInfo asked.protocolVersion) :=
   Method.reader_json (.initialize asked.capabilities? asked.clientInfo asked.protocolVersion)
 
-/-- `initialize`, a request `serve` writes, is a request object. -/
 theorem request?_initialize (id : Id) (asked : Initialize) :
     ExactJSON.RPC.request? (ExactJSON.RPC.request id "initialize" asked.json) =
       some (some id, "initialize", asked.json) := request?_request id "initialize" _
 
-/-- **`initialize` in a fresh connection, in a version `serve` speaks and with a clean name, is
-answered with the welcome**, and nothing else. -/
 theorem step_initialize (s : State) (id : Id) (asked : Initialize) (fresh : s.phase = .fresh)
     (spoken : asked.protocolVersion ∈ versions) (named : ClientName asked.clientInfo.name) :
     (step s (.received (.ok (ExactJSON.RPC.request id "initialize" asked.json)))).2 =
@@ -3813,8 +3429,6 @@ theorem step_initialize (s : State) (id : Id) (asked : Initialize) (fresh : s.ph
   rw [greeted, respondIn_one (request?_initialize id asked) (read_initialize asked)]
   rfl
 
-/-- **A connection that negotiated a version is ready in it once it hears `initialized`**, a
-notification of its own that its reader reads. -/
 theorem step_initialized (s : State) (version : String) (v : Value) (params : Value)
     (agreed : s.phase = .negotiated version)
     (asked : ExactJSON.RPC.request? v = some (none, "initialized", params))
@@ -3824,16 +3438,11 @@ theorem step_initialized (s : State) (version : String) (v : Value) (params : Va
   simp only [greet, agreed]
   rfl
 
-/-- **A ready connection answers the request that opened a subscription**, whose listing it waits
-on, with the results of what the request it performed for it found and shows, and does nothing
-else. -/
 theorem step_answered_stream (s : State) (version : String) (id : Id) (found : Api.Found)
     (shows : Shows) (ready : s.phase = .ready version) (waited : id ∈ s.listing) :
     (step s (.answered (.stream id) found shows)).2 = [.answer id (result found shows)] := by
   simp only [step, ready, waited, ↓reduceIte]
 
-/-- **`initialize` with a name that is no `ClientName` is refused** with invalid params and its
-reason, and changes nothing. -/
 theorem step_unclean (s : State) (v : Value) (id : Id) (params : Value)
     (capabilities : Option NoParams) (clientInfo : Info) (version : String)
     (fresh : s.phase = .fresh) (h : ExactJSON.RPC.request? v = some (some id, "initialize", params))
@@ -3856,9 +3465,6 @@ theorem step_unclean (s : State) (v : Value) (id : Id) (params : Value)
   rw [greeted, respondIn_one h read]
   rfl
 
-/-! ## The client -/
-
-/-- A request a line's call performs is performed as the connection's client. -/
 theorem Quiet.client {ctx : Option (Option Id)} {s : State} {asker : Asker} {method : String}
     {request : Api.Request} {input : List UInt8} {client : String}
     (quiet : Quiet ctx s (.perform asker method request input client)) : client = s.client := by
@@ -3866,7 +3472,6 @@ theorem Quiet.client {ctx : Option (Option Id)} {s : State} {asker : Asker} {met
   | call t => exact quiet
   | stream id => exact quiet.1
 
-/-- **A connection performs every request as its client.** -/
 theorem performs_client (s : State) (ev : Event) (asker : Asker) (method : String)
     (request : Api.Request) (input : List UInt8) (client : String)
     (held : Effect.perform asker method request input client ∈ (step s ev).2) :
@@ -3886,8 +3491,6 @@ theorem performs_client (s : State) (ev : Event) (asker : Asker) (method : Strin
         ⟨_, _, same⟩ <;>
       cases same
 
-/-- **A connection's client changes only by an `initialize` it accepts**, a request of its own in
-a fresh connection whose name is clean text, to that name. -/
 theorem client_after (s : State) (ev : Event) :
     (step s ev).1.client = s.client ∨
       ∃ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams) (clientInfo : Info)
@@ -3924,10 +3527,6 @@ theorem client_after (s : State) (ev : Event) :
       rw [client, facts.client]
   · exact .inl (other_state s ev notLine).2.2.1
 
-/-! ## A line no call is read of -/
-
-/-- **A line `Method.reader` reads no call of is answered as JSON-RPC answers it**, and changes
-nothing. -/
 theorem refuses_unread (s : State) (read : Except ExactJSON.ReadError Value)
     (none : Calls Method.reader read = []) :
     step s (.received read) = (s, (respondIn Method.reader read []).toList.map Effect.respond) := by
@@ -3938,8 +3537,6 @@ theorem refuses_unread (s : State) (read : Except ExactJSON.ReadError Value)
     simp only [handleLine, none, handleCalls, List.any_nil, Bool.false_eq_true, ↓reduceIte,
       List.filterMap_nil, List.nil_append]
 
-/-- A subscription's request in a ready connection that holds no subscription and no watch under
-its id performs it as the connection's client and writes nothing else. -/
 theorem subscribe_effects (s : State) (id : Id) (version : String)
     (ready : s.phase = .ready version) (unopened : s.subscription = none)
     (unwatched : s.watching id = none) :

@@ -1,11 +1,3 @@
-# Each bundle is pinned in Lean, where the build checks it: each field `f := N` of a bundle
-# `def X : T where` in a CoreCode module, and each name `def f : T := X.f` that module defines as
-# one, needs a theorem `X_f` of a Proofs module of its component stating `X.f = N` (`X.f = f`) by
-# `rfl`, pointwise or not, with N named in full or by its last parts. A field changed to another
-# function fails the build, and a pin deleted fails here: a pin counts only in its own component,
-# since two components' bundles may share a name and a pin's text, as `Linger.Session.impl` and
-# `Linger.App.Serve.impl` share `impl_State : impl.State = State`.
-# shellcheck disable=SC2086  # deliberate word split, as in code_grep
 pins="$(awk '
   function rx(s) { gsub(/[.?*+]/, "[&]", s); return s }
   function tail(n,   k, p, i, s) { k = split(n, p, "."); s = ""
@@ -32,7 +24,5 @@ pins="$(awk '
       if (!ok) print k } }' \
   $(git ls-files -- 'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/Proofs/*.lean') /dev/null)"
 [ -z "$pins" ] || fail "a bundle's field has no rfl pin in a Proofs module: $(printf '%s\n' "$pins" | sort | tr '\n' ';')"
-# A title is composed from the specification alone and the cut between glyphs (`Terminal.Cut`),
-# which every title linger writes takes and which imports only `Terminal.CoreSpec`.
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreSpec;import Linger.Display.CoreSpec;import Terminal.CoreCode.Cut;'
 import_closure Linger/Os/CoreCode/Env.lean 'public import Linger.Os.CoreSpec;'

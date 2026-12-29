@@ -9,15 +9,8 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreSpec
 
-/-! Kernel-checked importer contracts.
-
-Which panes are listed, what an attach writes and what a kill leaves follow from the records
-the caller read; that it read them holding the name's locks is the caller's.
--/
-
 namespace Linger.Import.Resurrect
 
-/-- Error text excludes C0, DEL and C1, including controls from filesystem errors. -/
 theorem diagnostic_printable (message : String) (c : Char) (hc : c ∈ (diagnostic message).toList) :
     32 ≤ c.toNat ∧ (c.toNat < 127 ∨ 160 ≤ c.toNat) := by
   rw [diagnostic, String.toList_map] at hc
@@ -27,7 +20,6 @@ theorem diagnostic_printable (message : String) (c : Char) (hc : c ∈ (diagnost
     simpa using h
   · decide
 
-/-- Already printable diagnostics retain every character, including Unicode and spaces. -/
 theorem diagnostic_eq_self (message : String)
     (h : ∀ c ∈ message.toList, 32 ≤ c.toNat ∧ (c.toNat < 127 ∨ 160 ≤ c.toNat)) :
     diagnostic message = message := by
@@ -41,11 +33,9 @@ theorem diagnostic_eq_self (message : String)
           simp [h c hc])
     _ = _ := List.map_id _
 
-/-- Common fields retain multiplicity and order while discarding line numbers. -/
 theorem common_cons (pane : Pane) (panes : List Pane) :
     common (pane :: panes) = (pane.name, pane.dir) :: common panes := by rfl
 
-/-- Native identity encoding reverses on the entire valid name alphabet. -/
 theorem encodeName_reversible (name : String) (valid : Linger.Target.Name.Valid name) :
     ((encodeName name).drop 7).toString.map (fun c => if c == '~' then '.' else c) = name := by
   obtain ⟨-, -, alphabet, -⟩ := valid
@@ -80,7 +70,6 @@ theorem projectName_native (name : String) (valid : Linger.Target.Name.Valid nam
   rw [ite_eq_left hprefix, encodeName_reversible name valid]
   simp [Linger.Target.Name.sanitize_eq_self_of_valid name valid]
 
-/-- Reserved names cannot be silently projected after a topology change. -/
 theorem projectName_reserved_topology (session window pane : String)
     (reserved : session.startsWith "linger=" = true) (changed : window ≠ "0" ∨ pane ≠ "0") :
     projectName session window pane = none := by
@@ -98,7 +87,6 @@ theorem parseRow_sound (home : String) (line : Nat) (fields : List String) (pane
   unfold parseRow at h
   grind
 
-/-- Saved command metadata must have its sentinel and contain no NUL. -/
 theorem parseRow_command_valid (home : String) (line : Nat)
     (session window field3 field4 pane field6 cwd field8 field9 savedCommand : String)
     (parsed : Pane)
@@ -111,7 +99,6 @@ theorem parseRow_command_valid (home : String) (line : Nat)
   unfold parseRow at h
   grind
 
-/-- Activity and window flags do not alter a pane's saved data or validation. -/
 theorem parseRow_metadata_irrelevant (home : String) (line : Nat) (session window pane cwd : String)
     (windowActive windowFlags paneTitle paneActive currentCommand savedCommand : String)
     (otherWindowActive otherWindowFlags otherPaneActive : String) :
@@ -123,8 +110,6 @@ theorem parseRow_metadata_irrelevant (home : String) (line : Nat) (session windo
           otherPaneActive, currentCommand, savedCommand] := by
   rfl
 
-/-- Successful parsing retains the exact source identity, title and foreground
-command. Only the command-line sentinel is removed. -/
 theorem parseRow_metadata (home : String) (line : Nat)
     (session window active flags index title cwd paneActive command savedCommand : String)
     (pane : Pane)
@@ -139,8 +124,6 @@ theorem parseRow_metadata (home : String) (line : Nat)
   unfold parseRow at h
   grind
 
-/-- Each layout token contributes at most one leaf; parsing never multiplies
-input-controlled layout nodes. -/
 theorem layoutLeaves_bounded (tokens : List String) :
     (layoutLeaves tokens).length ≤ tokens.length := by
   induction tokens with
@@ -152,14 +135,11 @@ theorem layoutLeaves_bounded (tokens : List String) :
       omega
     · simpa using Nat.le_trans ih (Nat.le_succ _)
 
-/-- The public layout adapter inherits the bound on its delimiter-separated tokens. -/
 theorem layoutSizes_bounded (layout : String) :
     (layoutSizes layout).length ≤
       ((layout.map fun c => if ['{', '}', '[', ']'].contains c then ',' else c).splitOn ",").length :=
   layoutLeaves_bounded _
 
-/-- Window layout enrichment cannot retarget a pane, change its directory, or
-replace its command and title metadata. -/
 theorem preparePane_preserves (content : String) (panes : List Pane) (pane : Pane) :
     (preparePane content panes pane).name = pane.name ∧
       (preparePane content panes pane).dir = pane.dir ∧
@@ -172,8 +152,6 @@ theorem preparePane_preserves (content : String) (panes : List Pane) (pane : Pan
       (preparePane content panes pane).details.savedCommand = pane.details.savedCommand := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- An accepted member uses the validated pane's exact source triple, and requires
-that this triple still projects to a canonical linger identity. -/
 theorem contentMember_exact (pane : Pane) (member : String)
     (h : contentMember pane = some member) :
     ∃ identity,
@@ -191,11 +169,8 @@ theorem contentMember_exact (pane : Pane) (member : String)
     · cases h
   · cases h
 
-/-- Capture retention is fixed at eight MiB per pane. -/
 theorem captureLimit_eq : captureLimit = 8 * 1024 * 1024 := by rfl
 
-/-- Newline conversion can at most double the fixed capture byte budget, including
-for content containing only newlines. -/
 theorem captureBytes_bounded (contents : String) :
     (captureBytes contents).length ≤ 2 * captureLimit := by
   have expand (bytes : List UInt8) :
@@ -213,8 +188,6 @@ theorem captureBytes_bounded (contents : String) :
     omega
   · exact Nat.le_trans (expand _) (Nat.mul_le_mul_left 2 (List.length_take_le _ _))
 
-/-- The notice displays the saved command line, falls back to its name, and adds
-no output when both are absent. Command text passes through the printable adapter. -/
 theorem commandNotice_eq (details : Details) :
     commandNotice details =
       let command :=
@@ -224,8 +197,6 @@ theorem commandNotice_eq (details : Details) :
         "\x1b[0m\x1b(B\x0f\x1b[?7h\r\nSaved foreground command: " ++ diagnostic command ++ "\r\n" :=
   rfl
 
-/-- Notice replay has 43 framing bytes and at most four bytes per input character,
-including Unicode. Sanitization preserves character count. -/
 theorem commandNotice_bounded (details : Details) :
     (commandNotice details).toUTF8.toList.length ≤
       43 + 4 * (details.command.length + details.savedCommand.length) := by
@@ -259,8 +230,6 @@ theorem commandNotice_bounded (details : Details) :
     change 41 + (diagnostic command).utf8ByteSize + 2 ≤ _
     omega
 
-/-- Captured parser state is quiesced before the notice is fed as terminal output,
-and the resulting checkpoint is quiesced before it can be persisted. -/
 theorem checkpoint_notice (pane : Pane) (contents : Option String) :
     (checkpoint pane contents).vt =
       (((Terminal.Vt.Vt.init pane.details.cols pane.details.rows).feed
@@ -268,34 +237,26 @@ theorem checkpoint_notice (pane : Pane) (contents : Option String) :
           (commandNotice pane.details).toUTF8.toList).quiesce :=
   rfl
 
-/-- A pane's capture is its first `captureLimit` bytes as terminal input (`captureInput`). -/
 theorem captureBytes_eq (contents : String) :
     captureBytes contents = captureInput captureLimit contents :=
   rfl
 
-/-- An imported pane's record is the fields that record the pane, then the description its
-window's name gives it. -/
 theorem checkpoint_fields (pane : Pane) (contents : Option String) :
     (checkpoint pane contents).fields =
       paneLabels pane contents ++
         Linger.Session.Checkpoint.importDescription (paneLabels pane contents) :=
   rfl
 
-/-- Imported terminal states are built solely through the public live-state
-constructors and inherit the terminal's proved invariants. -/
 theorem checkpoint_live (pane : Pane) (contents : Option String) :
     Terminal.Vt.LiveReachableVt (checkpoint pane contents).vt :=
   .quiesce (.feed (.quiesce (.feed (.init _ _) _)) _)
 
-/-- Persisting an imported pane reads back the exact screen, scrollback, cwd and
-metadata, including when the capture ended inside a terminal escape sequence. -/
 theorem checkpoint_roundtrip (pane : Pane) (contents : Option String) :
     Linger.Session.Checkpoint.loadBytes (Linger.Session.Checkpoint.saveBytes (checkpoint pane contents)) =
       some (checkpoint pane contents) := by
   rw [Linger.Session.Checkpoint.loadBytes_saveBytes_live _ (checkpoint_live pane contents)]
   simp only [checkpoint, Terminal.Vt.Vt.quiesce]
 
-/-- A pane whose window has a name has that name as its description. -/
 theorem checkpoint_described (pane : Pane) (contents : Option String)
     (named : pane.details.windowTitle ≠ "") :
     (checkpoint pane contents).fields.lookup "description" = some pane.details.windowTitle := by
@@ -306,8 +267,6 @@ theorem checkpoint_described (pane : Pane) (contents : Option String)
     String.isEmpty_iff, named, ↓reduceIte]
   cases contents <;> simp [paneLabels, List.lookup]
 
-/-- Every checkpoint records the exact saved command and distinguishes missing
-captures from empty captures. Commands are data in labels. -/
 theorem checkpoint_metadata (pane : Pane) (contents : Option String) :
     (checkpoint pane contents).cwd = pane.dir ∧
       (checkpoint pane contents).fields.lookup "tmux.command" = some pane.details.command ∧
@@ -316,7 +275,6 @@ theorem checkpoint_metadata (pane : Pane) (contents : Option String) :
         some (if contents.isSome then "saved" else "none") := by
   exact ⟨rfl, rfl, rfl, rfl⟩
 
-/-- A non-pane row contributes no pane, whatever its remaining fields contain. -/
 theorem parseRow_other (home : String) (line : Nat) (fields : List String)
     (ignored : fields.head? ≠ some "pane") : parseRow home line fields = .ok none := by
   simp [parseRow, ignored]
@@ -368,8 +326,6 @@ theorem parseRows_sound (home : String) (line : Nat) (seen rows : List String) (
               · intro hs
                 exact fresh p hp (List.mem_cons_of_mem _ hs)
 
-/-- Every successful save is nonempty, has distinct projected names already valid
-for linger, and has NUL-free decoded directories. -/
 theorem parseSave_valid (home content : String) (panes : List Pane)
     (h : parseSave home content = .ok panes) :
     panes ≠ [] ∧
@@ -389,7 +345,6 @@ theorem parseSave_valid (home content : String) (panes : List Pane)
     obtain ⟨canonical, dir⟩ := valid pane hp
     exact ⟨canonical, (Linger.Target.Name.sanitize_eq_self_iff _).mp canonical, dir⟩
 
-/-- Includes NUL introduced by home expansion, not just NUL in the raw save. -/
 theorem parseSave_no_nul (home content : String) (panes : List Pane)
     (h : parseSave home content = .ok panes) (pane : Pane) (hp : pane ∈ panes) :
     pane.dir.contains '\x00' = false := ((parseSave_valid home content panes h).2.2 pane hp).2.2
@@ -425,8 +380,6 @@ theorem parseRows_home_independent (home : String) (line : Nat) (seen rows : Lis
             rw [ih (line + 1) (pane.name :: seen) rest hrest]
             simpa [hrest, Except.map] using h
 
-/-- A successful parse with a NUL home performed no home expansion, so it
-produces exactly the same panes for any actual home. -/
 theorem parseSave_home_independent (home content : String) (panes : List Pane)
     (h : parseSave "\x00" content = .ok panes) : parseSave home content = .ok panes := by
   unfold parseSave at h ⊢
@@ -466,7 +419,6 @@ theorem renderSave_checked (fields : List (String × String)) (content : String)
         exact ⟨panes, parsed, by simpa using same⟩
       · cases h
 
-/-- Generation cannot hide an unsupported cwd behind the parse certificate. -/
 theorem renderSave_directories (fields : List (String × String)) (content : String)
     (h : renderSave fields = .ok content) : ∀ field ∈ fields, representableDir field.2 = true := by
   unfold renderSave at h
@@ -476,7 +428,6 @@ theorem renderSave_directories (fields : List (String × String)) (content : Str
     intro field member
     simpa using (List.find?_eq_none.mp checked) field member
 
-/-- The generated common fields inherit the parser's complete validity contract. -/
 theorem renderSave_valid (fields : List (String × String)) (content : String)
     (h : renderSave fields = .ok content) :
     fields ≠ [] ∧
@@ -500,30 +451,24 @@ theorem renderSave_empty (content : String) : renderSave [] ≠ .ok content := b
   intro h
   exact (renderSave_valid [] content h).1 rfl
 
-/-- Successful generation certifies the actual serialized text, including its
-delimiters, row layout, names and directories, for any import home. -/
 theorem renderSave_roundtrip (home : String) (fields : List (String × String)) (content : String)
     (h : renderSave fields = .ok content) :
     ∃ panes, parseSave home content = .ok panes ∧ common panes = fields := by
   obtain ⟨panes, parsed, same⟩ := renderSave_checked fields content h
   exact ⟨panes, parseSave_home_independent home content panes parsed, same⟩
 
-/-- A pane is listed exactly when it is one of the save's and no record names it. -/
 theorem mem_listed (records : Linger.Session.Records) (panes : List Pane) (pane : Pane) :
     pane ∈ listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false := by
   simp [listed]
 
-/-- Listing keeps the save's panes in its order and leaves them as they are. -/
 theorem listed_sublist (records : Linger.Session.Records) (panes : List Pane) :
     List.Sublist (listed records panes) panes :=
   List.filter_sublist
 
-/-- An attach writes the pane's checkpoint only when no record names it. -/
 theorem adopt_eq (records : Linger.Session.Records) (pane : Pane) (contents : Option String) :
     adopt records pane contents =
       if records.holds pane.name then none else some (checkpoint pane contents) := rfl
 
-/-- A kill of a pane adds its end record, and the pane is not listed while that record is kept. -/
 theorem dismiss_hides (records later : Linger.Session.Records) (pane : Pane) (panes : List Pane)
     (kept : ∀ name ∈ (dismiss records pane.name).endings, name ∈ later.endings) :
     (dismiss records pane.name).sockets = records.sockets ∧
@@ -538,46 +483,32 @@ theorem dismiss_hides (records later : Linger.Session.Records) (pane : Pane) (pa
 
 end Linger.Import.Resurrect
 
-/-! ## linger's import
-
-Each field of linger's import, `Linger.Import.impl`, is the function of its name, by which simp
-reads the bundle. -/
-
 namespace Linger.Import
 
-/-- linger's import lists the panes `Resurrect.listed` lists. -/
 @[simp]
 theorem impl_listed : impl.listed = Resurrect.listed := rfl
 
-/-- linger's import adopts a pane as `Resurrect.adopt` does. -/
 @[simp]
 theorem impl_adopt : impl.adopt = Resurrect.adopt := rfl
 
-/-- linger's import leaves the records `Resurrect.dismiss` leaves. -/
 @[simp]
 theorem impl_dismiss : impl.dismiss = Resurrect.dismiss := rfl
 
-/-- linger's import leaves the end record `Resurrect.dismissal`. -/
 @[simp]
 theorem impl_dismissal : impl.dismissal = Resurrect.dismissal := rfl
 
-/-- linger's import keeps at most `Resurrect.captureLimit` bytes of a capture. -/
 @[simp]
 theorem impl_captureLimit : impl.captureLimit = Resurrect.captureLimit := rfl
 
-/-- linger's import reads a capture as `Resurrect.captureBytes` does. -/
 @[simp]
 theorem impl_captureBytes : impl.captureBytes = Resurrect.captureBytes := rfl
 
-/-- linger's import gives a pane the checkpoint `Resurrect.checkpoint` gives it. -/
 @[simp]
 theorem impl_checkpoint : impl.checkpoint = Resurrect.checkpoint := rfl
 
-/-- linger's import waits `Resurrect.exportMs` for each live daemon of an export. -/
 @[simp]
 theorem impl_exportMs : impl.exportMs = Resurrect.exportMs := rfl
 
-/-- linger's import gives each command it runs `Resurrect.commandMs`. -/
 @[simp]
 theorem impl_commandMs : impl.commandMs = Resurrect.commandMs := rfl
 

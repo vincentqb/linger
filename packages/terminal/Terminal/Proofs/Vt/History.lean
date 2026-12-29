@@ -7,24 +7,8 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Render.Keeps
 
-/-! # History is the record of what left the screen
-
-Output only adds rows to a terminal's history, at its end, keeping its newest `sbCap` rows, until
-it asks to erase it. `Grows` is that relation between two states, and every step of the emulator
-but the erase of `CSI 3 J` and the reset of `ESC c` moves along it. A scan of the
-output (`EraseScan`) keeps up with the parser: whenever the parser could be completing `CSI 3 J`,
-the scan has seen a `[` and a `3` since, and whenever the parser waits after an ESC, so does the
-scan, so output in which the scan finds no such `J` and no such `c` (`mayErase`) keeps the
-history (`history_feed`). A resize keeps it but for the rows a grow takes back onto the screen,
-adding the rows that leave the main screen's top (`resized_resize`); `CSI 3 J` empties it
-(`history_erase`), and so does a reset (`ESC c`), as xterm's does (`history_reset`). -/
-
 namespace Terminal.Vt
 
-/-! ## Lists that keep their newest rows -/
-
-/-- Keeping the newest `n` of a list, adding `m` and keeping the newest `n` again keeps the newest
-`n` of the list followed by `m`. -/
 theorem newest_append {α : Type} (l m : List α) (n : Nat) :
     newest n (newest n l ++ m) = newest n (l ++ m) := by
   unfold newest
@@ -39,19 +23,15 @@ theorem newest_append {α : Type} (l m : List α) (n : Nat) :
     have h2 : l.length + m.length - n = (l.length - n) + m.length := by omega
     rw [h1, h2, ← List.drop_drop, List.drop_append_of_le_length hd]
 
-/-- A list of at most `n` entries is its own newest `n`. -/
 theorem newest_of_le {α : Type} {l : List α} {n : Nat} (h : l.length ≤ n) : newest n l = l := by
   unfold newest
   rw [Nat.sub_eq_zero_of_le h, List.drop_zero]
 
-/-- A ring's history has one row per stored row. -/
 theorem ring_toList_length (r : Ring) : r.toList.length = r.data.size := by
   simp only [Ring.toList, List.length_append, List.length_drop, List.length_take,
     Array.length_toList]
   omega
 
-/-- Adding a row to a ring of at most `sbCap` rows adds it to the end of its history, of which
-the newest `sbCap` rows stay, however it ends. -/
 theorem ring_toList_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤ sbCap) :
     (r.push row e).toList = newest sbCap (r.toList ++ [row]) := by
   unfold newest
@@ -116,19 +96,15 @@ theorem ring_toList_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤ s
             simp; omega)]
       simp
 
-/-- Pushing no rows keeps the ring. -/
 @[simp]
 theorem Ring.pushAll_nil (r : Ring) : r.pushAll [] = r := rfl
 
-/-- Pushing rows pushes the first, then the rest. -/
 theorem Ring.pushAll_cons (r : Ring) (p : Row × End) (rows : List (Row × End)) :
     r.pushAll (p :: rows) = (r.push p.1 p.2).pushAll rows := rfl
 
-/-- Pushing two runs of rows pushes the first run, then the second. -/
 theorem Ring.pushAll_append (r : Ring) (a b : List (Row × End)) :
     r.pushAll (a ++ b) = (r.pushAll a).pushAll b := List.foldl_append
 
-/-- Adding rows one by one adds them all to the end, and the newest `sbCap` stay. -/
 theorem ring_toList_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.size ≤ sbCap) :
     (r.pushAll rows).toList = newest sbCap (r.toList ++ rows.map Prod.fst) := by
   induction rows generalizing r with
@@ -142,8 +118,6 @@ theorem ring_toList_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.si
       ring_toList_push r p.1 p.2 h, newest_append]
     simp
 
-/-- Adding rows one by one to a ring of at most `sbCap` rows adds them while the ring has room and
-then keeps it full. -/
 theorem ring_size_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.size ≤ sbCap) :
     (r.pushAll rows).data.size = min (r.data.size + rows.length) sbCap := by
   induction rows generalizing r with
@@ -161,7 +135,6 @@ theorem ring_size_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.size
     rw [ih (r.push p.1 p.2) (ring_push_le p.1 p.2 h), hpush]
     omega
 
-/-- The same rows pushed onto rings alike leave them alike. -/
 theorem Ring.Like.pushAll {a b : Ring} (h : a.Like b) (rows : List (Row × End)) :
     (a.pushAll rows).Like (b.pushAll rows) := by
   induction rows generalizing a b with
@@ -170,36 +143,27 @@ theorem Ring.Like.pushAll {a b : Ring} (h : a.Like b) (rows : List (Row × End))
     rw [Ring.pushAll_cons, Ring.pushAll_cons]
     exact ih (h.push p.1 p.2 p.2)
 
-/-! ## How a ring's rows end -/
-
-/-- A ring holds one end for each of its rows. -/
 theorem Ring.endsArr_size (r : Ring) : r.endsArr.size = r.data.size := by
   unfold Ring.endsArr
   split
   · assumption
   · simp
 
-/-- A ring that stores one end for each row reads its ends as stored. -/
 theorem Ring.endsArr_mk (d : Array Row) (s : Nat) (es : Array End) (h : es.size = d.size) :
     Ring.endsArr { data := d, start := s, ends := es } = es := by
   unfold Ring.endsArr
   exact ite_eq_left h
 
-/-- A ring that stores one end for each row reads them from its start, as `toList` reads its
-rows. -/
 theorem Ring.endsList_mk (d : Array Row) (s : Nat) (es : Array End) (h : es.size = d.size) :
     Ring.endsList { data := d, start := s, ends := es } = es.toList.drop s ++ es.toList.take s := by
   unfold Ring.endsList
   rw [Ring.endsArr_mk d s es h]
 
-/-- A ring's history has one end for each row. -/
 theorem ring_endsList_length (r : Ring) : r.endsList.length = r.data.size := by
   simp only [Ring.endsList, List.length_append, List.length_drop, List.length_take,
     Array.length_toList, Ring.endsArr_size]
   omega
 
-/-- Overwriting the oldest of a full ring's entries, read from `s`, drops it and adds the new one
-at the end. -/
 theorem rotate_set {α : Type} (l : List α) (s : Nat) (x : α) (hl : l.length = sbCap)
     (hs : s < l.length) :
     (l.set s x).drop ((s + 1) % sbCap) ++ (l.set s x).take ((s + 1) % sbCap) =
@@ -218,8 +182,6 @@ theorem rotate_set {α : Type} (l : List α) (s : Nat) (x : α) (hl : l.length =
       List.drop_eq_nil_of_le (show l.length ≤ sbCap by omega)]
     simp
 
-/-- Adding a row to a ring of at most `sbCap` rows adds how it ends to the end of the ring's ends,
-of which the newest `sbCap` stay. -/
 theorem ring_endsList_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤ sbCap) :
     (r.push row e).endsList = newest sbCap (r.endsList ++ [e]) := by
   unfold newest
@@ -274,7 +236,6 @@ theorem ring_endsList_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤
         (by
           simp [hA]; omega)
 
-/-- Ending a ring's newest row as `x` ends the last of its ends as `x`. -/
 theorem ring_endsList_setNewest (r : Ring) (x : End) :
     Ring.endsList
         { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt x } =
@@ -307,12 +268,10 @@ theorem ring_endsList_setNewest (r : Ring) (x : End) :
         List.drop_eq_nil_of_le (by omega), List.take_of_length_le (by omega)]
       simp
 
-/-- Ending a ring's newest row hard ends the last of its ends hard. -/
 theorem ring_endsList_hardenNewest (r : Ring) :
     r.hardenNewest.endsList = r.endsList.set (r.data.size - 1) .hard :=
   ring_endsList_setNewest r .hard
 
-/-- The last of a ring's ends, its newest row's, is the one stored at `newestAt`. -/
 theorem ring_endsList_getLast? (r : Ring) (h : r.data.size ≠ 0) :
     r.endsList.getLast? = some (r.endsArr.getD r.newestAt .hard) := by
   have hA := Ring.endsArr_size r
@@ -328,38 +287,27 @@ theorem ring_endsList_getLast? (r : Ring) (h : r.data.size ≠ 0) :
     rw [ring_endsList_length]; omega
   rw [List.getLast?_eq_getElem?, ring_endsList_length, hl, List.getElem?_set_self hlt]
 
-/-! ## A ring's history, each row with how it ends -/
-
-/-- A ring's history, oldest first, each row with how it ends. -/
 def historyOf (r : Ring) : List (Row × End) := r.toList.zip r.endsList
 
-/-- The rows of a ring's history are its rows. -/
 theorem historyOf_fst (r : Ring) : (historyOf r).map Prod.fst = r.toList :=
   List.map_fst_zip
     (by
       rw [ring_toList_length, ring_endsList_length]; exact Nat.le_refl _)
 
-/-- How the rows of a ring's history end is how its rows end. -/
 theorem historyOf_snd (r : Ring) : (historyOf r).map Prod.snd = r.endsList :=
   List.map_snd_zip
     (by
       rw [ring_toList_length, ring_endsList_length]; exact Nat.le_refl _)
 
-/-- A ring's history has one entry for each row. -/
 theorem historyOf_length (r : Ring) : (historyOf r).length = r.data.size := by
   simp [historyOf, ring_toList_length, ring_endsList_length]
 
-/-- An empty ring has no history. -/
 theorem historyOf_empty : historyOf {} = [] := rfl
 
-/-- Keeping the newest `n` of two lists of one length, then pairing them, keeps the newest `n`
-pairs. -/
 theorem newest_zip {α β : Type} (l : List α) (m : List β) (n : Nat) (h : l.length = m.length) :
     (newest n l).zip (newest n m) = newest n (l.zip m) := by
   simp only [newest, List.length_zipWith, h, Nat.min_self, List.zip_eq_zipWith, List.drop_zipWith]
 
-/-- Adding a row to a ring of at most `sbCap` rows adds it, with how it ends, to the end of its
-history, of which the newest `sbCap` stay. -/
 theorem historyOf_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤ sbCap) :
     historyOf (r.push row e) = newest sbCap (historyOf r ++ [(row, e)]) := by
   unfold historyOf
@@ -368,8 +316,6 @@ theorem historyOf_push (r : Ring) (row : Row) (e : End) (h : r.data.size ≤ sbC
     List.zip_append (by rw [ring_toList_length, ring_endsList_length])]
   rfl
 
-/-- Adding rows one by one adds them, with how they end, to the end of the history, and the
-newest `sbCap` stay. -/
 theorem historyOf_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.size ≤ sbCap) :
     historyOf (r.pushAll rows) = newest sbCap (historyOf r ++ rows) := by
   induction rows generalizing r with
@@ -384,7 +330,6 @@ theorem historyOf_pushAll (r : Ring) (rows : List (Row × End)) (h : r.data.size
       newest_append]
     simp
 
-/-- Pairing a list with another whose last entry is replaced pairs the last entry anew. -/
 theorem zip_set_last {α β : Type} (l : List α) (m : List β) (x : β) (h : l.length = m.length) :
     l.zip (m.set (m.length - 1) x) =
       (l.zip m).dropLast ++ (l.zip m).getLast?.toList.map fun p => (p.1, x) := by
@@ -399,7 +344,6 @@ theorem zip_set_last {α β : Type} (l : List α) (m : List β) (x : β) (h : l.
         List.zip_append h', List.zip_append h']
       simp
 
-/-- Ending a ring's newest row as `x` ends its history's newest row as `x`. -/
 theorem historyOf_setNewest (r : Ring) (x : End) :
     historyOf { data := r.data, start := r.start, ends := r.endsArr.setIfInBounds r.newestAt x } =
       (historyOf r).dropLast ++ (historyOf r).getLast?.toList.map fun p => (p.1, x) := by
@@ -412,13 +356,11 @@ theorem historyOf_setNewest (r : Ring) (x : End) :
     ring_endsList_setNewest, ← ring_endsList_length r]
   exact zip_set_last _ _ _ (by rw [ring_toList_length, ring_endsList_length])
 
-/-- Ending a ring's newest row hard ends its history's newest row hard. -/
 theorem historyOf_hardenNewest (r : Ring) :
     historyOf r.hardenNewest =
       (historyOf r).dropLast ++ (historyOf r).getLast?.toList.map fun p => (p.1, End.hard) :=
   historyOf_setNewest r .hard
 
-/-- The newest row of a ring's history ends as stored at `newestAt`. -/
 theorem historyOf_getLast?_snd (r : Ring) :
     ∀ p ∈ (historyOf r).getLast?, p.2 = r.endsArr.getD r.newestAt .hard := by
   intro p hp
@@ -432,7 +374,6 @@ theorem historyOf_getLast?_snd (r : Ring) :
   rw [← List.getLast?_map, historyOf_snd, ring_endsList_getLast? r h0] at hm
   simpa using hm.symm
 
-/-- Unpadding a history whose newest row does not end padded leaves it as it is. -/
 theorem unpadNewest_of_not_padded (h : List (Row × End)) (hl : ∀ p ∈ h.getLast?, p.2 ≠ .padded) :
     Ref.unpadNewest h = h := by
   unfold Ref.unpadNewest
@@ -443,8 +384,6 @@ theorem unpadNewest_of_not_padded (h : List (Row × End)) (hl : ∀ p ∈ h.getL
     have he : e ≠ .padded := hl (row, e) (by simp)
     cases e <;> simp_all [Ref.unpadded]
 
-/-- Softening a ring's newest row when it ends padded (`Ring.newestPadded`) unpads its history's
-newest row (`Ref.unpadNewest`). -/
 theorem historyOf_softenNewest (r : Ring) :
     historyOf (r.softenNewest r.newestPadded) = Ref.unpadNewest (historyOf r) := by
   have hlast := historyOf_getLast?_snd r
@@ -474,22 +413,14 @@ theorem historyOf_softenNewest (r : Ring) :
     rw [hlast p (Option.mem_toList.mp hpm), hE, hpad]
     rfl
 
-/-! ## The relation every operation but an erase moves along -/
-
-/-- `w`'s history is `v`'s ring with rows pushed onto it, one by one, each with how it ends, alike
-it but for how the rows end: an operation may change how the history's newest row ends. -/
 def Grows (v w : Vt) : Prop := ∃ added : List (Row × End), w.sb.Like (v.sb.pushAll added)
 
-/-- An operation that keeps the history's rows moves along `Grows`. -/
 theorem Grows.of_like {v w : Vt} (hsb : w.sb.Like v.sb) : Grows v w := ⟨[], hsb⟩
 
-/-- An operation that keeps the history moves along `Grows`. -/
 theorem Grows.of_eq {v w : Vt} (hsb : w.sb = v.sb) : Grows v w := .of_like (.of_eq hsb)
 
-/-- `Grows` is reflexive. -/
 theorem Grows.refl {v : Vt} : Grows v v := .of_eq rfl
 
-/-- `Grows` composes. -/
 theorem Grows.trans {u v w : Vt} (h₁ : Grows u v) (h₂ : Grows v w) : Grows u w := by
   obtain ⟨a, ha⟩ := h₁
   obtain ⟨b, hb⟩ := h₂
@@ -497,96 +428,71 @@ theorem Grows.trans {u v w : Vt} (h₁ : Grows u v) (h₂ : Grows v w) : Grows u
     ⟨a ++ b, by
       rw [Ring.pushAll_append]; exact hb.trans (ha.pushAll b)⟩
 
-/-- Adding one row moves along `Grows`. -/
 theorem Grows.push {v w : Vt} (row : Row) (e : End) (hsb : w.sb = v.sb.push row e) : Grows v w :=
   ⟨[(row, e)], .of_eq hsb⟩
 
-/-- REP's character is no part of the history. -/
 theorem Grows.withLast {v w : Vt} (h : Grows v w) (l : Option Char) :
     Grows v { w with last := l } := h
 
-/-- What `Grows` says of the history: rows added at its end, of which the newest `sbCap` stay. -/
 theorem Grows.toList {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hg : Grows v w) :
     ∃ added : List Row, w.sb.toList = newest sbCap (v.sb.toList ++ added) := by
   obtain ⟨added, he⟩ := hg
   exact ⟨added.map Prod.fst, by rw [he.toList, ring_toList_pushAll v.sb added h]⟩
 
-/-! ## The scrolls keep the history's rows, but for the row a scroll up pushes -/
-
-/-- The history a scroll up leaves: the evicted row pushed, ending `e`, at the main screen's top
-when it may, and the history's rows otherwise. -/
 theorem like_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
     (v.scrollUpPush t b a e).sb.Like
       (if (t == 0 && v.altGrid.isNone && a) = true then v.sb.push (v.getRow t) e else v.sb) :=
   ⟨rfl, rfl⟩
 
-/-- A scroll that pushes nothing (DL) keeps the history's rows. -/
 theorem like_scrollUpIn_false (v : Vt) (t b : Nat) : (v.scrollUpIn t b false).sb.Like v.sb := by
   rw [frame_scrollUpIn_false]
   exact Ring.like_ends v.sb _
 
-/-- A scroll down keeps the history's rows. -/
 theorem like_scrollDownIn (v : Vt) (t b : Nat) : (v.scrollDownIn t b).sb.Like v.sb := by
   rw [frame_scrollDownIn]
   exact Ring.like_ends v.sb _
 
-/-- RI keeps the history's rows. -/
 theorem like_reverseIndex (v : Vt) : v.reverseIndex.sb.Like v.sb := by
   rw [frame_reverseIndex]
   exact Ring.like_ends v.sb _
 
-/-- IL keeps the history's rows. -/
 theorem like_insertLines (v : Vt) (n : Nat) : (v.insertLines n).sb.Like v.sb := by
   rw [frame_insertLines]
   exact Ring.like_ends v.sb _
 
-/-- DL keeps the history's rows. -/
 theorem like_deleteLines (v : Vt) (n : Nat) : (v.deleteLines n).sb.Like v.sb := by
   rw [frame_deleteLines]
   exact Ring.like_ends v.sb _
 
-/-! ## Each operation moves along it -/
-
-/-- A sequence with an intermediate byte keeps the history: DECSTR resets no history. -/
 theorem sb_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) : (v.csiInterEnd s b).sb = v.sb := by
   unfold Vt.csiInterEnd Vt.softReset
   dsimp only
   split <;> rfl
 
-/-- A sequence with an intermediate byte ends in ground. -/
 theorem ps_csiInterEnd (v : Vt) (s : CsiState) (b : UInt8) :
     (v.csiInterEnd s b).pstate = .ground := by
   unfold Vt.csiInterEnd Vt.softReset
   dsimp only
   split <;> rfl
 
-/-- Whether a parser state waits for the byte after an ESC: an escape sequence's, or a string's,
-an OSC's or another's, whose ESC can begin an escape sequence of its own. -/
 def escAt : PState → Bool
   | .esc => true
   | .osc _ e => e
   | .str _ e => e
   | _ => false
 
-/-- Whether a parser state is after an ESC (`escAt`), or holds a C1 byte met there, whose next
-byte from 21 to 7F that state reads. -/
 def escaped : PState → Bool
   | .c1 q => escAt q
   | p => escAt p
 
-/-- The collector of a parser state inside a control sequence. -/
 def csiAt : PState → Option CsiState
   | .csi s => some s
   | _ => none
 
-/-- The collector of a parser state inside a control sequence (`csiAt`), or holding a C1 byte met
-there, whose next byte from 21 to 7F that sequence reads. -/
 def csiOf : PState → Option CsiState
   | .c1 q => csiAt q
   | p => csiAt p
 
-/-- The state a byte is read in after `Vt.resume`, unless ground: the one the parser held, or the
-one a C1 byte was held in. -/
 theorem resume_in (v : Vt) (b : UInt8) :
     ∀ p, (v.resume b).pstate = p → p ≠ .ground → v.pstate = p ∨ v.pstate = .c1 p := by
   intro p hp hg
@@ -601,10 +507,8 @@ theorem resume_in (v : Vt) (b : UInt8) :
 
 namespace Grows
 
-/-- An operation that keeps the history, from a state the emulator can reach. -/
 theorem frame {v w : Vt} (_ : Good v) (hsb : w.sb = v.sb) : Grows v w := .of_eq hsb
 
-/-- An operation that keeps the history's rows, from a state the emulator can reach. -/
 theorem frameLike {v w : Vt} (_ : Good v) (hsb : w.sb.Like v.sb) : Grows v w := .of_like hsb
 
 theorem clearPending {v : Vt} (h : Good v) : Grows v v.clearPending :=
@@ -627,7 +531,6 @@ theorem tab {v : Vt} (h : Good v) : Grows v v.tab := frame h (by rw [frame_tab])
 
 theorem backTab {v : Vt} (h : Good v) : Grows v v.backTab := frame h (by rw [frame_backTab])
 
-/-- A scroll up pushes the evicted row, or keeps the history's rows. -/
 theorem scrollUpPush {v : Vt} (_ : Good v) (t b : Nat) (a : Bool) (e : End) :
     Grows v (v.scrollUpPush t b a e) := by
   have hl := like_scrollUpPush v t b a e
@@ -666,7 +569,6 @@ theorem eraseLine {v : Vt} (h : Good v) (m : Nat) : Grows v (v.eraseLine m) :=
     (by
       rw [frame_eraseLine]; exact Ring.like_ends v.sb _)
 
-/-- Every erase of the screen but `ED 3` keeps the history's rows. -/
 theorem eraseScreen {v : Vt} (h : Good v) (m : Nat) (hm : m ≠ 3) : Grows v (v.eraseScreen m) :=
   frameLike h
     (by
@@ -687,7 +589,6 @@ theorem insertChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.insertChars n) 
 theorem eraseChars {v : Vt} (h : Good v) (n : Nat) : Grows v (v.eraseChars n) :=
   frameLike h ⟨rfl, rfl⟩
 
-/-- Rule A keeps the history's rows. -/
 theorem unpadAbove (v : Vt) (y : Nat) (on : Bool) : Grows v (v.unpadAbove y on) :=
   .of_like (like_unpadAbove v y on)
 
@@ -732,7 +633,6 @@ theorem foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, Good w → Grows
   | nil => exact refl
   | cons a l ih => exact (hf v a h).trans (ih (hg v a h))
 
-/-- XTRESTORE of one mode sets it, or the mouse or its encoding, and keeps the history. -/
 theorem restoreMode {v : Vt} (h : Good v) (n : Nat) : Grows v (v.restoreMode n) := by
   unfold Vt.restoreMode
   split
@@ -741,7 +641,6 @@ theorem restoreMode {v : Vt} (h : Good v) (n : Nat) : Grows v (v.restoreMode n) 
     | exact setMode h _ _ _
     | exact frame h rfl
 
-/-- XTSAVE of one mode writes only its slot. -/
 theorem saveMode {v : Vt} (h : Good v) (n : Nat) : Grows v (v.saveMode n) := frame h rfl
 
 theorem repeatAtMost {v : Vt} (h : Good v) (cap count : Nat) {f : Vt → Vt}
@@ -749,7 +648,6 @@ theorem repeatAtMost {v : Vt} (h : Good v) (cap count : Nat) {f : Vt → Vt}
     Grows v (v.repeatAtMost cap count f) :=
   foldl (fun w _ hw => hf w hw) (fun w _ hw => hg w hw) _ h
 
-/-- `CNL` and `CPL`: a relative move, then a carriage return. -/
 theorem moveRelReturn {v : Vt} (h : Good v) (dx dy : Int) :
     Grows v (v.moveRel dx dy).carriageReturn :=
   (moveRel h dx dy).trans (carriageReturn (Good.moveRel dx dy h))
@@ -762,8 +660,6 @@ theorem mendRow {v : Vt} (h : Good v) (x y : Nat) : Grows v (v.mendRow x y) :=
 
 theorem setEnd {v : Vt} (h : Good v) (y : Nat) (e : End) : Grows v (v.setEnd y e) := frame h rfl
 
-/-- A wrap moves to the next row, scrolling at the region's bottom, and ends the row it leaves
-`e`. -/
 theorem wrapEnding {v : Vt} (h : Good v) (e : End) : Grows v (v.wrapEnding e) := by
   have hc := Good.carriageReturn h
   have hl := Good.lineFeed hc
@@ -807,7 +703,6 @@ theorem printMark {v : Vt} (h : Good v) (ch : Char) : Grows v (v.printMark ch) :
 theorem printAdvance {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printAdvance w) :=
   frame h (by rw [frame_printAdvance])
 
-/-- An early wrap from the cursor's cell adds what the wrap scrolls off. -/
 theorem wrapEarly {v : Vt} (h : Good v) (p : Pen) : Grows v (v.wrapEarly p) := by
   have h1 := Good.putCell v.cursor.x v.cursor.y (Cell.erased p) h
   have h2 := Good.mendRow v.cursor.x v.cursor.y h1
@@ -816,7 +711,6 @@ theorem wrapEarly {v : Vt} (h : Good v) (p : Pen) : Grows v (v.wrapEarly p) := b
       ((mendRow h1 _ _).trans
         ((unpadAbove _ _ _).trans (wrapEnding (Good.unpadAbove v.cursor.y true h2) _)))
 
-/-- Laying a glyph of two columns adds nothing. -/
 theorem layWide {v : Vt} (h : Good v) (g : Cell) : Grows v (v.layWide g) := by
   unfold Vt.layWide
   dsimp only
@@ -825,7 +719,6 @@ theorem layWide {v : Vt} (h : Good v) (g : Cell) : Grows v (v.layWide g) := by
     refine Grows.trans ?_ (unpadAbove _ _ _)
     exact frame h rfl
 
-/-- A mark that widens its glyph adds what an early wrap scrolls off. -/
 theorem printWiden {v : Vt} (h : Good v) (c : Char) : Grows v (v.printWiden c) := by
   have hw :
     Good
@@ -882,7 +775,6 @@ theorem acceptChar {v : Vt} (h : Good v) (n : Nat) : Grows v (v.acceptChar n) :=
   · exact refl
   · split <;> exact print h _
 
-/-- A dispatch keeps the history unless it is an `ED` whose first parameter is 3. -/
 theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
     (hsafe : final = 0x4A → s.ignore = false → s.arg 0 0 ≠ 3) :
     Grows v (v.csiDispatch s final) := by
@@ -950,16 +842,12 @@ theorem ctl {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.ctl b) := by
 theorem oscFinish {v : Vt} (h : Good v) (acc : Array UInt8) : Grows v (v.oscFinish acc) :=
   frame h (by rw [frame_oscFinish])
 
-/-- A collector whose first parameter may yet be 3: its first closed parameter is 3, or the one
-being read is. -/
 def Dangerous (s : CsiState) : Prop := (s.params.getD 0 (0, false)).1 = 3 ∨ s.cur = 3
 
-/-- An `ED` asks for mode 3 only when its first parameter is 3. -/
 theorem arg_three {s : CsiState} (h : s.arg 0 0 = 3) : (s.params.getD 0 (0, false)).1 = 3 := by
   unfold CsiState.arg at h
   split at h <;> omega
 
-/-- The first entry of an array after a push: the pushed one when the array was empty. -/
 theorem getD_push_zero (a : Array (Nat × Bool)) (x : Nat × Bool) :
     ((a.push x).getD 0 (0, false)).1 = 3 → (a.getD 0 (0, false)).1 = 3 ∨ x.1 = 3 := by
   intro h
@@ -971,18 +859,14 @@ theorem getD_push_zero (a : Array (Nat × Bool)) (x : Nat × Bool) :
     have hpos : 0 < a.size := Nat.pos_of_ne_zero ha
     simpa [Array.getD, hpos, Array.getElem_push_lt hpos] using h
 
-/-- A parameter byte after an intermediate byte asks for no mode 3 that the collector did not
-already hold. -/
 theorem dangerous_late {s : CsiState} (h : Dangerous s.late) : Dangerous s := by
   unfold Dangerous at h ⊢
   rwa [CsiState.late_params, CsiState.late_cur] at h
 
-/-- A private marker asks for no mode 3 that the collector did not already hold. -/
 theorem dangerous_mark {s : CsiState} {b : UInt8} (h : Dangerous (s.mark b)) : Dangerous s := by
   unfold Dangerous at h ⊢
   rwa [CsiState.mark_params, CsiState.mark_cur] at h
 
-/-- Closing the parameter being read keeps a collector whose first parameter is 3 dangerous. -/
 theorem dangerous_csiPush {s : CsiState} (sub : Bool) (h : Dangerous (csiPush s sub)) :
     Dangerous s := by
   unfold csiPush at h
@@ -1000,7 +884,6 @@ theorem dangerous_csiPush {s : CsiState} (sub : Bool) (h : Dangerous (csiPush s 
               simp at h; omega)
     · omega
 
-/-- A final byte dispatches the first parameter its collector held. -/
 theorem csiFinish {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
     (hsafe : final = 0x4A → ¬Dangerous s) : Grows v (v.csiFinish s final) := by
   unfold Vt.csiFinish
@@ -1057,14 +940,11 @@ theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) 
   · exact frame h rfl
   · exact print h _
 
-/-- CAN and SUB cancel the sequence, back in ground, where SUB prints `␦`. -/
 theorem cancel {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.cancel b) :=
   (frame (w := { v with pstate := .ground }) h rfl).trans (ctl (Good.set_ground h) b)
 
-/-- A byte from 0x80 that a sequence does not fold keeps the history. -/
 theorem high {v : Vt} (h : Good v) (p : PState) (b : UInt8) : Grows v (v.high p b) := frame h rfl
 
-/-- After ESC, a byte keeps the history unless it reads as the `c` of RIS. -/
 theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) (hb : fold b ≠ 0x63) : Grows v (v.stepEsc b) := by
   unfold Vt.stepEsc
   dsimp only
@@ -1124,7 +1004,6 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
       | exact refl
       | exact frame h rfl
 
-/-- An OSC's ESC meets a byte: it keeps the history unless the byte reads as the `c` of RIS. -/
 theorem oscEscape {v : Vt} (h : Good v) (acc : Array UInt8) (b : UInt8) (hb : fold b ≠ 0x63) :
     Grows v (v.oscEscape acc b) := by
   unfold Vt.oscEscape
@@ -1156,7 +1035,6 @@ theorem stepOsc {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool) (b : UInt8)
     | exact oscFinish h _
     | exact frame h rfl
 
-/-- A string's ESC meets a byte: it keeps the history unless the byte reads as the `c` of RIS. -/
 theorem strEscape {v : Vt} (h : Good v) (sos : Bool) (b : UInt8) (hb : fold b ≠ 0x63) :
     Grows v (v.strEscape sos b) := by
   unfold Vt.strEscape
@@ -1188,7 +1066,6 @@ theorem stepStr {v : Vt} (h : Good v) (sos e : Bool) (b : UInt8) (hb : e = true 
   · exact ctl h _
   · exact frame h rfl
 
-/-- A byte that does not continue the character the decoder holds prints U+FFFD. -/
 theorem abortUtf8 {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.abortUtf8 b) := by
   unfold Vt.abortUtf8
   split
@@ -1200,17 +1077,12 @@ theorem abortUtf8 {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.abortUtf8 b) :=
         (print (Good.set_u8 0 0 (by omega) h) _)
   · exact refl
 
-/-- A held C1 byte meets the byte after it, which keeps the history. -/
 theorem resume {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.resume b) := by
   unfold Vt.resume
   split <;> exact frame h rfl
 
-/-- REP's character, the one field a step settles after its arm, is no part of the history. -/
 theorem settle {v w : Vt} (p : Bool) (h : Grows v w) : Grows v (Vt.settle p w) := h
 
-/-- **One byte moves along `Grows`** unless it reads as the `J` of a collector whose first
-parameter may be 3, or as the `c` of an `ESC c`, the ESC a string's or with a C1 byte held after
-it. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8)
     (hsafe : ∀ s, csiOf v.pstate = some s → fold b = 0x4A → ¬Dangerous s)
     (hris : escaped v.pstate = true → fold b ≠ 0x63) : Grows v (v.step b) := by
@@ -1241,18 +1113,12 @@ theorem step {v : Vt} (h : Good v) (b : UInt8)
 
 end Grows
 
-/-! ## The scan keeps up with the parser -/
-
-/-- The scan keeps up with the parser `v`: inside a control sequence, or with a C1 byte held in
-one (`csiOf`), the scan is inside one too, and has seen a `3` whenever the sequence's first
-parameter may be 3; after an ESC (`escaped`), the scan is after one too. -/
 def Tracks (scan : EraseScan) (v : Vt) : Prop :=
   (∀ s,
       csiOf v.pstate = some s →
         ∃ three, scan = .inside three ∧ (Grows.Dangerous s → three = true)) ∧
     (escaped v.pstate = true → scan = .escape)
 
-/-- Between sequences the parser collects nothing, so any scan keeps up with it. -/
 theorem tracks_ground {v : Vt} (hg : v.pstate = .ground) (scan : EraseScan) : Tracks scan v := by
   refine ⟨fun s hs => ?_, fun hs => ?_⟩
   · rw [hg] at hs
@@ -1260,16 +1126,13 @@ theorem tracks_ground {v : Vt} (hg : v.pstate = .ground) (scan : EraseScan) : Tr
   · rw [hg] at hs
     simp [escaped, escAt] at hs
 
-/-- CAN and SUB leave the parser in ground. -/
 theorem ps_cancel (v : Vt) (b : UInt8) : (v.cancel b).pstate = .ground := by
   unfold Vt.cancel
   exact ps_ctl _ b
 
-/-- A byte from 0x80 that a sequence does not fold holds it behind a C1 byte, or drops it. -/
 theorem ps_high (v : Vt) (p : PState) (b : UInt8) :
     (v.high p b).pstate = if b < 0xA0 then .c1 p else .ground := rfl
 
-/-- A byte below SP is its fold's only source. -/
 theorem fold_eq_low {b c : UInt8} (h : fold b = c) (hc : c < 0x20) : b = c := by
   unfold fold at h
   split at h
@@ -1285,7 +1148,6 @@ theorem fold_eq_low {b c : UInt8} (h : fold b = c) (hc : c < 0x20) : b = c := by
       omega
   · exact h
 
-/-- From ground, only ESC leaves it, for the state after an ESC. -/
 theorem stepGround_ps (w : Vt) (b : UInt8) :
     (w.stepGround b).pstate = .esc ∨ (w.stepGround b).pstate = w.pstate := by
   by_cases hb : b = 0x1B
@@ -1295,7 +1157,6 @@ theorem stepGround_ps (w : Vt) (b : UInt8) :
     rw [ite_eq_left (by decide)]
   · exact .inr (ps_stepGround w b hb)
 
-/-- The step's parser state is its arm's, the arm of the state the byte is read in. -/
 theorem ps_step (v : Vt) (b : UInt8) :
     (v.step b).pstate =
       (match (v.resume b).pstate with
@@ -1311,8 +1172,6 @@ theorem ps_step (v : Vt) (b : UInt8) :
   rw [ps_abortUtf8]
   rfl
 
-/-- After ESC, the parser stays after one only on a byte that reads as ESC, a control or DEL, or
-holds a C1 byte. -/
 theorem stepEsc_escaped {w : Vt} {b : UInt8} (h : escaped (w.stepEsc b).pstate = true) :
     (fold b < 0x20 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b) ∧ fold b ≠ 0x18 ∧ fold b ≠ 0x1A := by
   unfold Vt.stepEsc at h
@@ -1345,7 +1204,6 @@ theorem stepEsc_escaped {w : Vt} {b : UInt8} (h : escaped (w.stepEsc b).pstate =
                   Nat.not_le] at *
                 omega)
 
-/-- After ESC only a byte that reads as `[` begins a control sequence, with nothing collected. -/
 theorem stepEsc_csi {w : Vt} (hp : w.pstate = .esc) {b : UInt8} {s : CsiState}
     (h : csiOf (w.stepEsc b).pstate = some s) : fold b = 0x5B ∧ s = {} := by
   unfold Vt.stepEsc at h
@@ -1370,8 +1228,6 @@ theorem stepEsc_csi {w : Vt} (hp : w.pstate = .esc) {b : UInt8} {s : CsiState}
           · rw [ps_ctl, hp] at h
             simp [csiOf, csiAt] at h)
 
-/-- After an intermediate byte only a byte that reads as ESC returns the parser to after an
-ESC, -/
 theorem stepEscInter_escaped {w : Vt} {i : UInt8} (hp : w.pstate = .escInter i) {b : UInt8}
     (h : escaped (w.stepEscInter i b).pstate = true) : fold b = 0x1B := by
   unfold Vt.stepEscInter at h
@@ -1386,7 +1242,6 @@ theorem stepEscInter_escaped {w : Vt} {i : UInt8} (hp : w.pstate = .escInter i) 
     | (simp [escaped, escAt] at h; done)
     | (rename_i he; simpa using he)
 
-/-- …and none begins a control sequence. -/
 theorem stepEscInter_csi {w : Vt} {i : UInt8} (hp : w.pstate = .escInter i) (b : UInt8)
     (s : CsiState) : csiOf (w.stepEscInter i b).pstate ≠ some s := by
   intro h
@@ -1401,7 +1256,6 @@ theorem stepEscInter_csi {w : Vt} {i : UInt8} (hp : w.pstate = .escInter i) (b :
     | (rw [ps_ctl, hp] at h; simp [csiOf, csiAt] at h; done)
     | (simp [csiOf, csiAt] at h; done)
 
-/-- Inside a control sequence only a byte that reads as ESC leaves the parser after an ESC. -/
 theorem stepCsi_escaped {w : Vt} {s : CsiState} (hp : w.pstate = .csi s) {b : UInt8}
     (h : escaped (w.stepCsi s b).pstate = true) : fold b = 0x1B := by
   unfold Vt.stepCsi at h
@@ -1425,12 +1279,8 @@ theorem stepCsi_escaped {w : Vt} {s : CsiState} (hp : w.pstate = .csi s) {b : UI
     | (simp [escaped, escAt] at h; done)
     | (rename_i he; simpa using he)
 
-/-- A byte's value, compared in `Nat`. -/
 theorem u8_le {a b : UInt8} : a ≤ b ↔ a.toNat ≤ b.toNat := UInt8.le_iff_toNat_le
 
-/-- Inside a control sequence, the parser stays inside one, a C1 byte held in it included, only on
-a byte that reads below `@`, as DEL or from 0x80, other than `[`, ESC, CAN and SUB, and a first
-parameter of 3 appears only on a byte that reads as `3`. -/
 theorem stepCsi_csi {w : Vt} {s s' : CsiState} (hp : w.pstate = .csi s) {b : UInt8}
     (h : csiOf (w.stepCsi s b).pstate = some s') :
     (fold b < 0x40 ∨ fold b = 0x7F ∨ 0x80 ≤ fold b) ∧
@@ -1543,8 +1393,6 @@ theorem stepCsi_csi {w : Vt} {s s' : CsiState} (hp : w.pstate = .csi s) {b : UIn
         rintro rfl; simp at hc0', by simpa using hesc, hc'.1, hc'.2, fun hd => Or.inl hd⟩
   · simp [csiOf, csiAt] at h
 
-/-- An OSC's ESC stays one only on a byte that reads as ESC, a control or DEL, or holds a C1
-byte; -/
 theorem oscEscape_escaped {w : Vt} {acc : Array UInt8} {c : UInt8} (hc : fold c = c)
     (h : escaped (w.oscEscape acc c).pstate = true) : c < 0x20 ∨ c = 0x7F ∨ 0x80 ≤ c := by
   unfold Vt.oscEscape at h
@@ -1565,7 +1413,6 @@ theorem oscEscape_escaped {w : Vt} {acc : Array UInt8} {c : UInt8} (hc : fold c 
     rw [hc] at this
     exact this
 
-/-- …it begins a control sequence only on `[`, with nothing collected. -/
 theorem oscEscape_csi {w : Vt} {acc : Array UInt8} (hp : w.pstate = .osc acc true) {c : UInt8}
     (hc : fold c = c) {s : CsiState} (h : csiOf (w.oscEscape acc c).pstate = some s) :
     c = 0x5B ∧ s = {} := by
@@ -1586,8 +1433,6 @@ theorem oscEscape_csi {w : Vt} {acc : Array UInt8} (hp : w.pstate = .osc acc tru
     rw [hc] at this
     exact this
 
-/-- In an OSC, the parser is after an ESC only on its ESC, or after one, on a byte that reads as
-a control or DEL, or holds a C1 byte; CAN and SUB cancel it. -/
 theorem stepOsc_escaped {w : Vt} {acc : Array UInt8} {e : Bool} {b : UInt8}
     (h : escaped (w.stepOsc acc e b).pstate = true) :
     b ≠ 0x18 ∧
@@ -1615,7 +1460,6 @@ theorem stepOsc_escaped {w : Vt} {acc : Array UInt8} {e : Bool} {b : UInt8}
       · next h1b => simpa using h1b
       split at h <;> simp [escaped, escAt] at h
 
-/-- In an OSC, only its ESC, then `[`, begins a control sequence. -/
 theorem stepOsc_csi {w : Vt} {acc : Array UInt8} {e : Bool} (hp : w.pstate = .osc acc e) {b : UInt8}
     {s : CsiState} (h : csiOf (w.stepOsc acc e b).pstate = some s) :
     e = true ∧ fold b = 0x5B ∧ s = {} := by
@@ -1631,8 +1475,6 @@ theorem stepOsc_csi {w : Vt} {acc : Array UInt8} {e : Bool} (hp : w.pstate = .os
     | (rw [Render.ps_oscFinish] at h; simp [csiOf, csiAt] at h; done)
     | (simp [csiOf, csiAt] at h; done)
 
-/-- A string's ESC stays one only on a byte that reads as ESC, a control or DEL, or holds a C1
-byte; -/
 theorem strEscape_escaped {w : Vt} {sos : Bool} {c : UInt8} (hc : fold c = c)
     (h : escaped (w.strEscape sos c).pstate = true) : c < 0x20 ∨ c = 0x7F ∨ 0x80 ≤ c := by
   unfold Vt.strEscape at h
@@ -1652,7 +1494,6 @@ theorem strEscape_escaped {w : Vt} {sos : Bool} {c : UInt8} (hc : fold c = c)
     rw [hc] at this
     exact this
 
-/-- …it begins a control sequence only on `[`, with nothing collected. -/
 theorem strEscape_csi {w : Vt} {sos : Bool} (hp : w.pstate = .str sos true) {c : UInt8}
     (hc : fold c = c) {s : CsiState} (h : csiOf (w.strEscape sos c).pstate = some s) :
     c = 0x5B ∧ s = {} := by
@@ -1672,8 +1513,6 @@ theorem strEscape_csi {w : Vt} {sos : Bool} (hp : w.pstate = .str sos true) {c :
     rw [hc] at this
     exact this
 
-/-- In another string, the parser is after an ESC only on its ESC, or after one, on a byte that
-reads as a control or DEL, or holds a C1 byte; CAN and SUB cancel it. -/
 theorem stepStr_escaped {w : Vt} {sos e : Bool} (hp : w.pstate = .str sos e) {b : UInt8}
     (h : escaped (w.stepStr sos e b).pstate = true) :
     b ≠ 0x18 ∧
@@ -1702,7 +1541,6 @@ theorem stepStr_escaped {w : Vt} {sos e : Bool} (hp : w.pstate = .str sos e) {b 
         exact absurd h he
       · simp [escaped, escAt] at h
 
-/-- In another string, only its ESC, then `[`, begins a control sequence. -/
 theorem stepStr_csi {w : Vt} {sos e : Bool} (hp : w.pstate = .str sos e) {b : UInt8} {s : CsiState}
     (h : csiOf (w.stepStr sos e b).pstate = some s) : e = true ∧ fold b = 0x5B ∧ s = {} := by
   unfold Vt.stepStr at h
@@ -1718,13 +1556,10 @@ theorem stepStr_csi {w : Vt} {sos e : Bool} (hp : w.pstate = .str sos e) {b : UI
     simp [csiOf, csiAt] at h
   · simp [csiOf, csiAt] at h
 
-/-- A byte that is not CAN or SUB does not read as one. -/
 theorem ne_of_fold_ne {b c : UInt8} (h : fold b ≠ c) (hc : c < 0xA0) : b ≠ c := by
   rintro rfl
   exact h (fold_of_lt hc)
 
-/-- After a byte the parser is after an ESC (`escaped`) only on that ESC, or, after one, on a
-byte that reads as a control, DEL or a byte from 0x80, CAN and SUB excepted. -/
 theorem escaped_of_step {v : Vt} {b : UInt8} (h : escaped (v.step b).pstate = true) :
     b = 0x1B ∨
       (escaped v.pstate = true ∧
@@ -1760,10 +1595,6 @@ theorem escaped_of_step {v : Vt} {b : UInt8} (h : escaped (v.step b).pstate = tr
         rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
   · simp [escaped, escAt] at h
 
-/-- After a byte the parser is inside a control sequence only after an ESC, on a byte that reads
-as `[`, with nothing collected, or inside one, on a byte that reads below `@`, as DEL or from
-0x80, other than `[`, ESC, CAN and SUB, and a first parameter of 3 appears only on a byte that
-reads as `3`. -/
 theorem csi_of_step {v : Vt} {b : UInt8} {s' : CsiState} (h : csiOf (v.step b).pstate = some s') :
     (escaped v.pstate = true ∧ fold b = 0x5B ∧ s' = {}) ∨
       ∃ s,
@@ -1810,7 +1641,6 @@ theorem csi_of_step {v : Vt} {b : UInt8} {s' : CsiState} (h : csiOf (v.step b).p
       rcases hin _ hr nofun with e | e <;> rw [e] <;> rfl
   · simp [csiOf, csiAt] at h
 
-/-- **The scan keeps up with the parser** across one byte. -/
 theorem tracks_step {v : Vt} {scan : EraseScan} (ht : Tracks scan v) (b : UInt8) :
     Tracks (scan.next b) (v.step b) := by
   refine ⟨fun s' hs' => ?_, fun hs' => ?_⟩
@@ -1852,7 +1682,6 @@ theorem tracks_step {v : Vt} {scan : EraseScan} (ht : Tracks scan v) (b : UInt8)
     dsimp only
     rw [ite_eq_left hl]
 
-/-- **Output in which the scan finds no erase request keeps the history.** -/
 theorem feed_grows {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
     (bytes : List UInt8) (hb : scan.finds bytes = false) : Grows v (v.feed bytes) := by
   induction bytes generalizing v scan with
@@ -1868,21 +1697,11 @@ theorem feed_grows {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
     obtain ⟨three, hscan, hthree⟩ := ht.1 s hs
     exact ⟨by rw [hscan, hthree hd], hJ⟩
 
-/-! ## What a terminal's history does -/
-
-/-- **Output only adds to history, unless it may ask to erase it.** Output fed between control
-sequences and characters, in which no byte that reads as `J` (`fold`) follows a `[` and bytes that
-read below `@`, as DEL or from 0x80, among which one that reads as `3`, and no byte that reads as
-`c` follows an ESC and bytes that read as controls, DEL or from 0x80, keeps the history of a
-terminal the emulator can reach: its history is then the newest `sbCap` rows of the old one
-followed by rows added at its end. -/
 theorem history_feed {v : Vt} (h : Good v) (hb : v.atBoundary = true) (bytes : List UInt8)
     (he : mayErase bytes = false) :
     ∃ added : List Row, (v.feed bytes).scrollback = newest sbCap (v.scrollback ++ added) :=
   (feed_grows h (tracks_ground ((atBoundary_iff v).mp hb).1 .outside) bytes he).toList h.sbLe
 
-/-- **A reset erases history**: `ESC c` between control sequences and characters leaves none, as
-xterm's reset does. -/
 theorem history_reset {v : Vt} (hb : v.atBoundary = true) :
     (v.feed [0x1B, 0x63]).scrollback = [] := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
@@ -1891,8 +1710,6 @@ theorem history_reset {v : Vt} (hb : v.atBoundary = true) :
     Render.abortUtf8_of_uz (v := { v with pstate := .esc }) 0x63 hu]
   rfl
 
-/-- **An erase request empties history**: `CSI 3 J` between control sequences and characters
-leaves none. -/
 theorem history_erase {v : Vt} (hb : v.atBoundary = true) :
     (v.feed [0x1B, 0x5B, 0x33, 0x4A]).scrollback = [] := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb

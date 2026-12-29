@@ -3,16 +3,10 @@ module
 public import Linger.Selector.CoreSpec
 import Input.Proofs
 
-/-! The selector's bindings, the spec's `Key.ofInput`, are checked against concrete byte defaults.
-The generic decoder owns recognition and paste suppression; the bindings own
-actions. These contracts do not claim to verify terminal polling or IO. -/
-
 namespace Linger.Selector.Key
 
 theorem ofInput_text (char : Char) : ofInput (.text char) = some (.text char) := by rfl
 
-/-- The control bindings are exact even for a constructed event carrying an
-arbitrary byte. Controls not listed here cannot request a selector action. -/
 theorem ofInput_control_iff (byte : UInt8) (key : Linger.Selector.Key) :
     ofInput (.control byte) = some key ↔
       (byte = 21 ∧ key = .clear) ∨
@@ -39,7 +33,6 @@ theorem ofInput_special (event : Input.Key) (key : Linger.Selector.Key)
   rcases h with h | h | h | h | h | h | h | h
   all_goals rcases h with ⟨rfl, rfl⟩; rfl
 
-/-- Binding never manufactures text from a non-text event. -/
 theorem ofInput_text_iff (event : Input.Key) (char : Char) :
     ofInput event = some (.text char) ↔ event = .text char := by
   cases event <;> simp only [ofInput]
@@ -49,8 +42,6 @@ theorem ofInput_text_iff (event : Input.Key) (char : Char) :
         | split
         | simp_all)
 
-/-- All 256 possible bytes have their selector meaning at idle.
-This statement fixes the defaults independently of the adapter's body. -/
 theorem feed_byte_bindings (byte : UInt8) :
     (Input.feed Input.init byte).2.filterMap ofInput =
       match byte with
@@ -71,7 +62,6 @@ theorem feed_byte_bindings (byte : UInt8) :
   all_goals simp_all [ofInput, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt]
   all_goals omega
 
-/-- The control-byte shortcuts remain selector policy. -/
 theorem feed_controls (byte : UInt8) (key : Linger.Selector.Key)
     (h :
       (byte, key) ∈
@@ -82,19 +72,14 @@ theorem feed_controls (byte : UInt8) (key : Linger.Selector.Key)
   rcases h with h | h | h | h | h | h | h | h | h | h | h
   all_goals rcases h with ⟨rfl, rfl⟩; rw [feed_byte_bindings]; rfl
 
-/-- Ctrl-L clears and redraws the screen, as in a line editor, and lists the sessions again: it
-is the refresh key. -/
 theorem feed_ctrl_l : (Input.feed Input.init 12).2.filterMap ofInput = [.refresh] := by
   rw [feed_byte_bindings]
   rfl
 
-/-- Ctrl-R, a reverse history search in a line editor, has no meaning here: the chooser has no
-history. -/
 theorem feed_ctrl_r : (Input.feed Input.init 18).2.filterMap ofInput = [] := by
   rw [feed_byte_bindings]
   decide
 
-/-- Ctrl-D deletes the character under the cursor, or ends the input on an empty line. -/
 theorem feed_ctrl_d : (Input.feed Input.init 4).2.filterMap ofInput = [.deleteCharEof] := by
   rw [feed_byte_bindings]
   rfl
@@ -103,7 +88,6 @@ theorem feed_ascii (paste : Bool) (byte : UInt8) (h : 32 ≤ byte ∧ byte < 127
     (Input.feed { paste } byte).2.filterMap ofInput = [.text (Char.ofUInt8 byte)] := by
   simp [Input.feed_ascii paste byte h, ofInput]
 
-/-- Every bound event from paste is the unchanged decoded character. -/
 theorem feed_paste_only_text (state : Input.State) (byte : UInt8) (key : Linger.Selector.Key)
     (hpaste : state.paste = true) (h : key ∈ (Input.feed state byte).2.filterMap ofInput) :
     ∃ char, key = .text char ∧ Input.Key.text char ∈ (Input.feed state byte).2 := by
@@ -128,7 +112,6 @@ theorem feed_paste_no_commands (state : Input.State) (byte : UInt8) (hpaste : st
     obtain ⟨char, impossible, _⟩ := feed_paste_only_text state byte _ hpaste member
     cases impossible
 
-/-- Only a lone escape outside paste cancels after a timeout. -/
 theorem flush_binding (state : Input.State) :
     (Input.flush state).2.filterMap ofInput =
       if state.mode = .escape ∧ state.paste = false then [.cancel] else [] := by

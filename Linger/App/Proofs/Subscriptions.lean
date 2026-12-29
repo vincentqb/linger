@@ -24,21 +24,6 @@ import Linger.App.CoreCode.Screener
 import all Linger.App.Proofs.Screener
 import all Init.Data.String.Legacy
 
-/-! # Subscriptions are exact
-
-`subscriptions_exact` states how a live terminal's screen reads as lines and one renderer draws
-its table's grids, and, at every state a connection holds (`Serve.Reached`) once its handshake made
-it ready, how a history's log, an attach's stream, a screen's table, a table's frames and the
-sessions table follow what they watch, and what a control's answer means; what every event keeps of
-the sessions table (`TableKept`); the connection's first state, and the watches every event keeps,
-the effects it owns and their counts (`WatchesKept`, `EffectsNamed`, proved in
-Linger/App/Proofs/Frame.lean, and `EffectsCounted`, in Linger/App/Proofs/Count.lean); how a remote
-attach is relayed, how a table's projection is serve-table 2's peer, how a log keeps its last
-entries and how linger takes each frame a host's table sends as it is (`Remote.Tables`, proved in
-Linger/App/Proofs/RemoteTable.lean), as `Linger.App.Serve.SubscriptionsExact`. The headlines it
-took the place of are derived here of any parts that meet it, at every state a connection holds
-where they were stated of every ready state, and it is proved of linger's own. -/
-
 public section
 
 namespace Linger.App.Serve
@@ -53,10 +38,6 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {trim : List Char → List Char} {P : Table.Peer.Machine}
   {fields : Linger.Session.Ending → List (String × String)}
 
-/-- **`one_renderer`, which `subscriptions_exact` replaced**: of any parts whose subscriptions are
-exact, a live terminal's screen is a line per row, each with the row's text as `capture` prints it
-and compact spans that expand to its pens, then its cursor and its clean title, so that its lines'
-text is what `capture` prints. -/
 theorem SubscriptionsExact.one_renderer
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -71,8 +52,6 @@ theorem SubscriptionsExact.one_renderer
         { x := (cursorPos v).1, y := (cursorPos v).2, visible := (getModes v).cursorVisible } ∧
       (Sc.render v).title = (windowTitle v).map textChar := h.1 v row hv
 
-/-- **`history_log_exact`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
-are exact, at every state a connection holds once ready, a history's log counts what it drops. -/
 theorem SubscriptionsExact.history_log_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -84,9 +63,6 @@ theorem SubscriptionsExact.history_log_exact
       (reach M.init M.step evs) id pending screen left found
       said := (h.2.2.1 evs version ready).1 id pending screen left found said
 
-/-- **`serve_attach_exact`, which `subscriptions_exact` replaced**: of any parts whose
-subscriptions are exact, at every state a connection holds once ready, an attach's stream is
-exact. -/
 theorem SubscriptionsExact.serve_attach_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -97,9 +73,6 @@ theorem SubscriptionsExact.serve_attach_exact
       (reach M.init M.step evs) id pending bytes found said :=
   (h.2.2.1 evs version ready).2.1 id pending bytes found said
 
-/-- **`screen_table_exact`, which `subscriptions_exact` replaced**: of any parts whose
-subscriptions are exact, at every state a connection holds once ready, a screen's table is
-exact. -/
 theorem SubscriptionsExact.screen_table_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -111,10 +84,6 @@ theorem SubscriptionsExact.screen_table_exact
       (reach M.init M.step evs) id was now screen left found said :=
   (h.2.2.1 evs version ready).2.2.1 id was now screen left found said
 
-/-- **`changed_exactly`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
-are exact, at every state a connection holds once ready with its subscription open, a free writer
-sends exactly the records that changed and the keys that went, when any did, and then has told the
-latest records. -/
 theorem SubscriptionsExact.changed_exactly
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -133,9 +102,6 @@ theorem SubscriptionsExact.changed_exactly
   let held := (h.2.2.1 evs version ready).2.2.2.2.2.2.2 id was now subscribed toldWas latestNow
   ⟨held.1, held.2.1, held.2.2.1, held.2.2.2.1⟩
 
-/-- **`remote_attach_exact`, which `subscriptions_exact` replaced**: of any parts whose
-subscriptions are exact, a remote attach shows exactly the bytes the host's `session/attach` sends,
-and sends it exactly the keys typed. -/
 theorem SubscriptionsExact.remote_attach_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -143,10 +109,6 @@ theorem SubscriptionsExact.remote_attach_exact
     (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) :
     Remote.Relays R.relay R.keys id stream typed := h.2.2.2.2.2.1 id stream typed
 
-/-- **`table_one_renderer`, which `subscriptions_exact` replaced**: of any parts whose
-subscriptions are exact, one renderer draws a table's grids: a row's runs are its cells in maximal
-runs of one pen, and its scalars, trimmed and in UTF-8, are the row as `capture` prints it, and
-every frame of a live terminal's grid is one serve-table 2 admits. -/
 theorem SubscriptionsExact.table_one_renderer
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -154,9 +116,6 @@ theorem SubscriptionsExact.table_one_renderer
     Table.OneRenderer live rowCount colCount getRow getModes utf8s trim rowText Sc.render Sc.runs
       Sc.grid Sc.frames := h.2.1
 
-/-- **`table_follows`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
-are exact, at every state a connection holds once ready, a table follows its screen exactly, in
-numbered frames. -/
 theorem SubscriptionsExact.table_follows
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -166,9 +125,6 @@ theorem SubscriptionsExact.table_follows
     TableFollows M.watching M.step J.result C.answer C.code textChar J.records fields Sc.frames
       (reach M.init M.step evs) := (h.2.2.1 evs version ready).2.2.2.1
 
-/-- **`controls_reach`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
-are exact, at every state a connection holds once ready, a control's answer means what
-happened. -/
 theorem SubscriptionsExact.controls_reach
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -178,8 +134,6 @@ theorem SubscriptionsExact.controls_reach
     ControlsReach M.watching M.step J.result (reach M.init M.step evs) :=
   (h.2.2.1 evs version ready).2.2.2.2.1
 
-/-- **`table_controls`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
-are exact, a table's projection is serve-table 2's peer. -/
 theorem SubscriptionsExact.table_controls
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
@@ -195,10 +149,6 @@ namespace Linger.App.Serve
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
-/-! ## linger's subscriptions -/
-
-/-- **A watch asked for and not answered yet that ends answers its request** with what it found,
-never `done`, and what it said, as a call's result shows them, and is held no more. -/
 theorem unwatched_asked (s : State) (version : String) (id : Id) (history : Bool)
     (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
     (asked : s.watching id = some (.asked history)) :
@@ -210,8 +160,6 @@ theorem unwatched_asked (s : State) (version : String) (id : Id) (history : Bool
       (step s (.unwatched id found said)).1.watching id = none := by
   refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, asked, dropWatch_watching, foundShows_eq]
 
-/-- **An open screen that ends sends its last update**, the changes from what its subscriber was
-told to the latest screen with `closed`, how the watch ended, and is held no more. -/
 theorem unwatched_screen (s : State) (version : String) (id : Id) (told latest : Screen)
     (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
     (holds : s.watching id = some (.screen told latest)) :
@@ -225,8 +173,6 @@ theorem unwatched_screen (s : State) (version : String) (id : Id) (told latest :
   refine ⟨?_, ?_⟩ <;>
     simp [step, unwatched, ready, holds, dropWatch_watching, Screen.changed_eq, closedResult_eq]
 
-/-- **An open history that ends sends its last update**, the log it holds with `closed`, how the
-watch ended, and is held no more. -/
 theorem unwatched_history (s : State) (version : String) (id : Id) (pending : Log Line)
     (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
     (holds : s.watching id = some (.history pending)) :
@@ -240,7 +186,6 @@ theorem unwatched_history (s : State) (version : String) (id : Id) (pending : Lo
   refine ⟨?_, ?_⟩ <;>
     simp [step, unwatched, ready, holds, dropWatch_watching, Log.changed_eq, closedResult_eq]
 
-/-- **A history's log counts what it drops**, at every ready state. -/
 theorem history_log (s : State) (version : String) (id : Id) (pending left : Log Line)
     (screen : Screen) (found : Api.Found) (said : Log String) (ready : s.phase = .ready version) :
     HistoryLog State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar records
@@ -260,7 +205,6 @@ theorem history_log (s : State) (version : String) (id : Id) (pending left : Log
       (unwatched_history s version id pending found said ready holds).1,
       (unwatched_history s version id pending found said ready holds).2⟩⟩
 
-/-- **A screen's table is exact**, at every ready state. -/
 theorem screen_table (s : State) (version : String) (id : Id) (was now screen : Screen)
     (left : Log Line) (found : Api.Found) (said : Log String) (ready : s.phase = .ready version) :
     ScreenTable State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
@@ -279,9 +223,6 @@ theorem screen_table (s : State) (version : String) (id : Id) (was now screen : 
       (unwatched_screen s version id was now found said ready holds).2⟩,
     changes_exact was now⟩
 
-/-- **A subscription's sessions table brings its subscriber to the latest records**, at every
-ready state with the subscription open: an opening and a listing send nothing, and what a free
-writer sends brings what the subscriber reads to the latest records, their keys distinct. -/
 theorem table_converges (s : State) (version : String) (id : Id) (was now : List Record)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id)
     (toldWas : s.told = some was) (latestNow : s.latest = some now) :
@@ -314,7 +255,6 @@ theorem table_converges (s : State) (version : String) (id : Id) (was now : List
       step_sampled s version id was rows ready subscribed toldWas
     exact ⟨opened, toldFirst, latestFirst, sampled, stillOpen, stillTold, nowLatest⟩
 
-/-- **A log keeps the last entries, at most its cap, and counts the ones before them.** -/
 theorem log_bounded {α : Type} (cap : Nat) (entries : List α) :
     (entries.foldl (Log.push cap) {}).tail = entries.drop (entries.length - cap) ∧
       (entries.foldl (Log.push cap) {}).dropped = entries.length - cap ∧
@@ -327,7 +267,6 @@ theorem log_bounded {α : Type} (cap : Nat) (entries : List α) :
   simp only [Nat.zero_add]
   omega
 
-/-- linger's subscriptions are exact. -/
 theorem subscriptions_exact_holds :
     SubscriptionsExact
       (Terminal.Vt.Live Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
@@ -363,16 +302,10 @@ theorem subscriptions_exact_holds :
         ⟨(frame_reached evs ev).1, (frame_reached evs ev).2, count_reached evs ev⟩⟩,
       Remote.relays, Table.Peer.projects, log_bounded, rfl, Remote.tables⟩
 
-/-! ## States a connection reaches, for the kills -/
-
-/-- The state a connection reaches after two runs of events is the one the second reaches from
-the first's. -/
 theorem reach_append {σ : Type} (init : σ) (step : σ → Event → σ × List Effect)
     (evs more : List Event) : reach init step (evs ++ more) = reach (reach init step evs) step more :=
   List.foldl_append
 
-/-- **A request of a subscription's, a call of its own in a ready connection, leaves the state
-its call leaves**: its slot streams, so the line waits for nothing. -/
 theorem stream_line (s : State) (v : Value) (id : Id) (method : String) (params : Value)
     (m : Method) (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
@@ -387,23 +320,18 @@ theorem stream_line (s : State) (v : Value) (id : Id) (method : String) (params 
     handleCall_ready notGreet ready, streams, List.any_cons, List.any_nil, Slot.streams,
     Bool.or_false]
 
-/-- The session `a` names no host. -/
 theorem targetHost_a : targetHost "a" = none := by
   unfold targetHost String.splitOn
   repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
 
-/-- The target `a@h` names a host. -/
 theorem targetHost_ah : ∃ host, targetHost "a@h" = some host := by
   unfold targetHost String.splitOn
   repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
   exact ⟨_, rfl⟩
 
-/-- `session/history` of the session `a`, as the request 2. -/
 def historyLine : Event :=
   .received (.ok (request (.integer 2) "session/history" (.tableOf [("name", .string "a")])))
 
-/-- **A connection that heard a clean handshake and `session/history` watches the history**, its
-first look not yet come. -/
 theorem reach_history :
     reach State.init step (cleanHandshake ++ [historyLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -418,12 +346,9 @@ theorem reach_history :
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
   rfl
 
-/-- `session/attach` of the session `a`, writable, as the request 2. -/
 def attachLine : Event :=
   .received (.ok (request (.integer 2) "session/attach" (.tableOf [("name", .string "a")])))
 
-/-- **A connection that heard a clean handshake and `session/attach` attaches writable**, its
-first read not yet come. -/
 theorem reach_attach :
     reach State.init step (cleanHandshake ++ [attachLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -439,7 +364,6 @@ theorem reach_attach :
     ← targetHost_a]
   rfl
 
-/-- **An attach's first read, of nothing, opens its stream**, with nothing waiting. -/
 theorem reach_stream :
     reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -450,8 +374,6 @@ theorem reach_stream :
     reach_append, reach_attach]
   rfl
 
-/-- **A size a writable attach hands its session awaits its session's answer**: its link awaits the
-one message it became. -/
 theorem reach_sized :
     reach State.init step
         (cleanHandshake ++
@@ -470,8 +392,6 @@ theorem reach_sized :
   rw [(sizing_asks _ protocolVersion rfl (.integer 3) (.integer 2) 1 1).2 _ _ rfl]
   rfl
 
-/-- **Two sizes a writable attach hands its session await its answers in turn**: its link awaits the
-one message each became. -/
 theorem reach_sizedTwice :
     reach State.init step
         (cleanHandshake ++
@@ -497,15 +417,12 @@ theorem reach_sizedTwice :
   rw [(sizing_asks _ protocolVersion rfl (.integer 4) (.integer 2) 1 1).2 _ _ rfl]
   rfl
 
-/-- `session/attach` read-only, as the request 2. -/
 def readOnlyAttachLine : Event :=
   .received
     (.ok
       (request (.integer 2) "session/attach"
         (.tableOf [("name", .string "a"), ("readOnly", .boolean true)])))
 
-/-- **A connection that heard a clean handshake and a read-only `session/attach` attaches
-read-only**, its first read not yet come. -/
 theorem reach_readOnlyAttach :
     reach State.init step (cleanHandshake ++ [readOnlyAttachLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -523,8 +440,6 @@ theorem reach_readOnlyAttach :
     ← targetHost_a]
   rfl
 
-/-- **A read-only attach's first read, of nothing, leaves it streaming read-only**, having shown
-nothing. -/
 theorem reach_readOnlyStream :
     reach State.init step (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -535,12 +450,9 @@ theorem reach_readOnlyStream :
     reach_append, reach_readOnlyAttach]
   rfl
 
-/-- `session/table`, as the request 2. -/
 def tableLine : Event :=
   .received (.ok (request (.integer 2) "session/table" (.tableOf [("name", .string "a")])))
 
-/-- **A connection that heard a clean handshake and `session/table` waits for its table's first
-look**, writable. -/
 theorem reach_tabling :
     reach State.init step (cleanHandshake ++ [tableLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -556,12 +468,9 @@ theorem reach_tabling :
     ← targetHost_a]
   rfl
 
-/-- `sessions/subscribe`, as the request 2. -/
 def subscribeLine : Event :=
   .received (.ok (request (.integer 2) "sessions/subscribe" (.tableOf [])))
 
-/-- **A connection that heard a clean handshake, `sessions/subscribe` and its listing holds the
-sessions table**, having told its subscriber the records it found, none. -/
 theorem reach_opened :
     reach State.init step (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2), listing := [.integer 2],
@@ -578,13 +487,10 @@ theorem reach_opened :
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
   rfl
 
-/-- Whether an event is a line or a listing's opening, the events the kills' runs hear. -/
 def Event.heard : Event → Bool
   | .received _ | .opened _ _ => true
   | _ => false
 
-/-- **A transition that steps lines and openings as `step` does reaches the states `step`
-reaches** over them. -/
 theorem reach_heard {σ : Type} (init : σ) {f g : σ → Event → σ × List Effect}
     (lines : ∀ s r, f s (.received r) = g s (.received r))
     (opened : ∀ s id rows, f s (.opened id rows) = g s (.opened id rows)) (evs : List Event)
@@ -602,8 +508,6 @@ theorem reach_heard {σ : Type} (init : σ) {f g : σ → Event → σ × List E
     rw [same]
     exact ih _ heard.2
 
-/-- **A transition that steps every state as `step` does reaches the states `step` reaches**,
-whatever it hands its connection. -/
 theorem reach_states {σ : Type} (init : σ) {f g : σ → Event → σ × List Effect}
     (same : ∀ s ev, (f s ev).1 = (g s ev).1) (evs : List Event) :
     reach init f evs = reach init g evs := by
@@ -614,14 +518,10 @@ theorem reach_states {σ : Type} (init : σ) {f g : σ → Event → σ × List 
     rw [same]
     exact ih _
 
-/-- Whether an event is a session's answer, the one event `agreeable` and `oldestAnswered` step
-otherwise than the step they wrap. -/
 def Event.reply : Event → Bool
   | .replied .. => true
   | _ => false
 
-/-- **A transition that steps every event but a session's answer as `step` does reaches the states
-`step` reaches** over a run that holds none. -/
 theorem reach_unanswered {σ : Type} (init : σ) {f g : σ → Event → σ × List Effect}
     (same : ∀ s ev, ev.reply = false → f s ev = g s ev) (evs : List Event)
     (unanswered : evs.all (!·.reply) = true) : reach init f evs = reach init g evs := by
@@ -633,14 +533,12 @@ theorem reach_unanswered {σ : Type} (init : σ) {f g : σ → Event → σ × L
     rw [same init ev unanswered.1]
     exact ih _ (by simpa only [Bool.not_eq_true'] using unanswered.2)
 
-/-- `early` steps every state as the step it wraps does. -/
 theorem early_state {σ : Type} (watching : σ → Id → Option Watch) (done : Value)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (early watching done step s ev).1 = (step s ev).1 := by
   unfold early
   split <;> rfl
 
-/-- `typesAlways` steps every state as the step it wraps does. -/
 theorem typesAlways_state {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (typesAlways step s ev).1 = (step s ev).1 := by
   unfold typesAlways

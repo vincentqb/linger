@@ -12,28 +12,10 @@ import Std.Data.String.ToNat
 public import Linger.Session.CoreCode.Hold
 public import Linger.Session.CoreSpec.Wrong.Hold
 
-/-! # A session's holder and its worker
-
-The proofs of the headlines of `Linger/Session/CoreSpec/Hold.lean`, of linger's own talk, notes,
-holder and worker (`Session.talk`, `Session.eventNotes`, `Session.holder`, `Session.worker`), and of
-their kills, which `Theorems/Workers.lean` states.
-
-* `talk_exact`, `talk_frozen`, `talk_refuses`: what a position of the bytes holds (`At`), each
-  reader of the format at it, a note of any events a connection's bytes brought read back, a word
-  whole and a word cut short, each word's bytes and each event's, and bytes of no kind known.
-* `holder_exact`: the holder's machine keeps to the ledger of what it heard (`Ledger.hear`), step by
-  step (`Keeps`).
-* `workers_cost_nothing`: a base and the notes since lead to the session that every round said led
-  to (`Tells`).
-* `no_item_sticks`: how much a worker takes, and what it steps of it. -/
-
 namespace Linger.Session.Hold
 
 open Linger.Session.Checkpoint
 
-/-! ## What bytes hold from a position on -/
-
-/-- The bytes of `b` from `i` on are `l`. -/
 abbrev At (b : ByteArray) (i : Nat) (l : List UInt8) : Prop := i ≤ b.size ∧ b.data.toList.drop i = l
 
 theorem at_start (b : ByteArray) : At b 0 b.data.toList := ⟨Nat.zero_le _, rfl⟩
@@ -112,7 +94,6 @@ theorem bytes_ext {a b : ByteArray} (h : a.data.toList = b.data.toList) : a = b 
 
 theorem toByteArray_toList (l : List UInt8) : l.toByteArray.data.toList = l := by simp
 
-/-- The number that bytes hold and nothing else. -/
 theorem natOf_natB (n : Nat) : natOf (natB .empty n) = some n := by
   have h : At (natB .empty n) 0 (wNat n ++ []) := by
     have := at_start (natB .empty n)
@@ -120,7 +101,6 @@ theorem natOf_natB (n : Nat) : natOf (natB .empty n) = some n := by
   obtain ⟨j, read, -, after⟩ := rNatB_at h
   simp [natOf, read, after.done]
 
-/-- The bytes of a byte array from a position on, as `frames` keeps them. -/
 theorem At.left {b : ByteArray} {i : Nat} {l : List UInt8} (h : At b i l) :
     (if i = 0 then b else b.extract i b.size) = l.toByteArray := by
   apply bytes_ext
@@ -131,13 +111,10 @@ theorem At.left {b : ByteArray} {i : Nat} {l : List UInt8} (h : At b i l) :
   · rw [ByteArray.data_extract, Array.toList_extract, List.extract_eq_take_drop]
     exact List.take_of_length_le (by simp)
 
-/-! ## Frames -/
-
 theorem frame_bytes (t : UInt8) (p : ByteArray) :
     (frame t p).data.toList = t :: (wNat p.size ++ p.data.toList) := by
   simp [frame, head, natB_appends]
 
-/-- A whole frame is read, and reading goes on after it. -/
 theorem framesFrom_whole {b : ByteArray} {i : Nat} (acc : Array (UInt8 × ByteArray)) {t : UInt8}
     {p : ByteArray} {rest : List UInt8}
     (h : At b i (t :: (wNat p.size ++ (p.data.toList ++ rest)))) :
@@ -155,7 +132,6 @@ theorem framesFrom_whole {b : ByteArray} {i : Nat} (acc : Array (UInt8 × ByteAr
   have ok : i < j ∧ j + p.size ≤ b.size := ⟨by omega, fits⟩
   simp only [within, ↓reduceDIte, read, ok, first.1, same, and_self]
 
-/-- Reading a number does not depend on what follows it. -/
 theorem rNat_more {l rest more : List UInt8} {n : Nat} (h : rNat l = some (n, rest)) :
     rNat (l ++ more) = some (n, rest ++ more) := by
   fun_induction rNat l generalizing n rest with
@@ -168,7 +144,6 @@ theorem rNat_more {l rest more : List UInt8} {n : Nat} (h : rNat l = some (n, re
     cases h
     simp [rNat, large, ih read]
 
-/-- Less than a frame is read as none. -/
 theorem framesFrom_part {b : ByteArray} {i : Nat} (acc : Array (UInt8 × ByteArray)) {t : UInt8}
     {p : ByteArray} {l more : List UInt8} (h : At b i l) (short : more ≠ [])
     (part : l ++ more = t :: (wNat p.size ++ p.data.toList)) : framesFrom b i acc = (acc, i) := by
@@ -199,7 +174,6 @@ theorem framesFrom_part {b : ByteArray} {i : Nat} (acc : Array (UInt8 × ByteArr
     · rfl
   · rfl
 
-/-- Whole frames, and then `rest`, are read as those frames, from `i` on. -/
 theorem framesFrom_all {b : ByteArray} (fs : List (UInt8 × ByteArray)) :
     ∀ {i : Nat} (acc : Array (UInt8 × ByteArray)) {rest : List UInt8},
       At b i (fs.flatMap (fun f => (frame f.1 f.2).data.toList) ++ rest) →
@@ -216,8 +190,6 @@ theorem framesFrom_all {b : ByteArray} (fs : List (UInt8 × ByteArray)) :
       ⟨k, by
         rw [first, others]; simp, after⟩
 
-/-- **Frames are read whole or not at all**: whole ones, and less than one more, are read as the
-whole ones, and leave the rest. -/
 theorem frames_heard {b : ByteArray} (fs : List (UInt8 × ByteArray)) {rest : List UInt8}
     (h : b.data.toList = fs.flatMap (fun f => (frame f.1 f.2).data.toList) ++ rest)
     (part :
@@ -231,7 +203,6 @@ theorem frames_heard {b : ByteArray} (fs : List (UInt8 × ByteArray)) {rest : Li
   simp only [frames, read, after.left]
   simp
 
-/-- The last bytes of two byte arrays, when they are the same, hold the same frames. -/
 theorem framesFrom_alike {b c : ByteArray} {l : List UInt8} {i k : Nat}
     (acc more : Array (UInt8 × ByteArray)) (hb : At b i l) (hc : At c k l) :
     ∃ fs j m rest,
@@ -318,7 +289,6 @@ theorem framesFrom_alike {b c : ByteArray} {l : List UInt8} {i k : Nat}
           have noc : ¬(k < m ∧ m + size ≤ c.size) := by omega
           refine stop ?_ ?_ <;> rw [framesFrom] <;> simp [ib, kc, readb, readc, nob, noc]
 
-/-- A frame before any bytes is read first, and those bytes as alone. -/
 theorem frames_cons (t : UInt8) (p : ByteArray) (rest : List UInt8) :
     frames ((frame t p).data.toList ++ rest).toByteArray =
       ((t, p) :: (frames rest.toByteArray).1, (frames rest.toByteArray).2) := by
@@ -334,8 +304,6 @@ theorem frames_cons (t : UInt8) (p : ByteArray) (rest : List UInt8) :
   simp only [frames, first, big, small, atb.left, ats.left]
   simp
 
-/-! ## The bytes of the talk -/
-
 theorem bytes_length (b : ByteArray) : b.data.toList.length = b.size := rfl
 
 theorem toByteArray_size (l : List UInt8) : l.toByteArray.size = l.length := by
@@ -350,7 +318,6 @@ theorem natB_list (n : Nat) : natB .empty n = (wNat n).toByteArray :=
 theorem counted_bytes (l : List UInt8) : counted l = wNat l.length ++ l := by
   rw [counted, Handoff.count_eq_wNat]
 
-/-- The bytes of a frame are those the talk's first version gives it. -/
 theorem framed_bytes (kind : UInt8) (held : List UInt8) :
     framed kind held = (frame kind held.toByteArray).data.toList := by
   rw [frame_bytes, toByteArray_toList, toByteArray_size, framed, counted_bytes]
@@ -384,7 +351,6 @@ theorem observationBytes_observation (o : Observation) :
     Handoff.count_eq_wNat]
   rfl
 
-/-- The bytes of an event's frame are those the talk's first version gives it. -/
 theorem event_bytes (e : Session.Event) :
     (frame (eventParts e).1 (eventParts e).2).data.toList = eventBytes wire e := by
   cases e with
@@ -409,17 +375,11 @@ theorem event_bytes (e : Session.Event) :
     simp only [eventParts, eventBytes, framed_bytes, Handoff.count_eq_wNat, natB_list,
       outcomeBytes_outcome, observationBytes_observation]
 
-/-! ## The words -/
-
-/-- **A word's frame**: the bytes that say `w` are those of the frame of `p` under `t`, which reads
-back as `w`. -/
 structure Framed {α : Type} (say : α → List ByteArray) (r : UInt8 → ByteArray → Option α) (w : α)
     (t : UInt8) (p : ByteArray) : Prop where
   bytes : (say w).flatMap (·.data.toList) = (frame t p).data.toList
   reads : r t p = some w
 
-/-- Every word a frame of its own, both ways, is heard whole or not at all, of bytes that a channel
-kept. -/
 theorem heardWhole {α : Type} {say : α → List ByteArray} {r : UInt8 → ByteArray → Option α}
     {read : List UInt8 → List UInt8} (kept : Os.Channel.Kept read) {parts : α → UInt8 × ByteArray}
     (framed : ∀ w, Framed say r w (parts w).1 (parts w).2) : HeardWhole say read (words r) := by
@@ -452,7 +412,6 @@ theorem heardWhole {α : Type} {say : α → List ByteArray} {r : UInt8 → Byte
         omega, by rw [List.take_append_drop, single]⟩
   simp only [words, heard, reads, Option.map_some]
 
-/-- A list of byte strings, each its count and then its bytes. -/
 theorem rNotes_at {b : ByteArray} (notes : List ByteArray) :
     ∀ {i : Nat} {rest : List UInt8},
       At b i (notes.flatMap (fun n => wNat n.size ++ n.data.toList) ++ rest) →
@@ -468,7 +427,6 @@ theorem rNotes_at {b : ByteArray} (notes : List ByteArray) :
     refine ⟨k, ?_, after⟩
     simp only [List.length_cons, rNotes, first, Option.bind_eq_bind, Option.bind_some, others]
 
-/-- What a start's frame holds. -/
 def startBytes (s : Start) : List UInt8 :=
   wNat talkVersion ++
     (wNat s.deaths ++
@@ -513,7 +471,6 @@ theorem startB_bytes (s : Start) :
 theorem natB_size (n : Nat) : (natB .empty n).size = (wNat n).length := by
   rw [← bytes_length, natB_bytes]
 
-/-- What a word a holder tells is a frame of. -/
 def toldParts : Told → UInt8 × ByteArray
   | .start s => (0, (startBytes s).toByteArray)
   | .item note => (1, note)
@@ -569,7 +526,6 @@ theorem told_framed (w : Told) : Framed tell toldOf w (toldParts w).1 (toldParts
     exact ⟨by simp [tell, toldParts], by simp only [toldOf, toldParts, natOf_natB, Option.map_some]⟩
   | mark => exact ⟨by simp [tell, toldParts], rfl⟩
 
-/-- The bytes of a word a holder tells are those the talk's first version gives it. -/
 theorem told_bytes (w : Told) : (frame (toldParts w).1 (toldParts w).2).data.toList = w.bytes := by
   cases w with
   | start s =>
@@ -593,7 +549,6 @@ theorem bytesB_bytes (acc p : ByteArray) :
     (bytesB acc p).data.toList = acc.data.toList ++ (wNat p.size ++ p.data.toList) := by
   simp [bytesB, natB_appends]
 
-/-- What a round's frame holds. -/
 def roundBytes (r : Round) : List UInt8 :=
   wNat r.took ++
     (wNat (r.asks.map askByte).toByteArray.size ++
@@ -620,7 +575,6 @@ theorem roundOf_bytes {r : Round} {b : ByteArray} (h : b.data.toList = roundByte
   simp only [roundOf, r1, r2, r3, r4, Option.bind_eq_bind, Option.bind_some, toByteArray_toList,
     asks_back, note]
 
-/-- What a word a worker says is a frame of. -/
 def saidParts : Said → UInt8 × ByteArray
   | .here exe => (0, exe.toUTF8)
   | .alone => (1, .empty)
@@ -663,7 +617,6 @@ theorem askByte_byte : askByte = Ask.byte := by
   funext a
   cases a <;> rfl
 
-/-- The bytes of a word a worker says are those the talk's first version gives it. -/
 theorem said_bytes (w : Said) : (frame (saidParts w).1 (saidParts w).2).data.toList = w.bytes := by
   cases w with
   | here exe => simp only [saidParts, Said.bytes, framed_bytes, toByteArray_back]
@@ -685,17 +638,12 @@ theorem said_bytes (w : Said) : (frame (saidParts w).1 (saidParts w).2).data.toL
     simp only [saidParts, Said.bytes, framed_bytes]
     rfl
 
-/-! ## The notes -/
-
-/-- A message is one its peer reads whole when its payload fits and, one of an unknown tag, it is
-as `Wire.Msg.WF` asks. -/
 theorem wf_of {m : Wire.Msg} (short : m.payload.length ≤ Wire.maxPayload)
     (unknown : ∀ t p, m = .unknown t p → Wire.knownTag t = false ∨ t = 0 ∧ p ≠ []) : m.WF := by
   cases m with
   | unknown t p => exact ⟨short, unknown t p rfl⟩
   | _ => exact ⟨short, True.intro⟩
 
-/-- A message that a decoder read reads again from its own bytes. -/
 theorem decodeMsg_again {t : UInt8} {p : List UInt8} (short : p.length ≤ Wire.maxPayload) :
     Wire.decodeMsg (Wire.decodeMsg t p).tag (Wire.decodeMsg t p).payload = Wire.decodeMsg t p := by
   have long := Wire.decodeMsg_payload_le t p short
@@ -729,7 +677,6 @@ theorem decodeMsg_again {t : UInt8} {p : List UInt8} (short : p.length ≤ Wire.
         exact ⟨is.symm, rfl⟩
     · exact ⟨rfl, rfl⟩
 
-/-- Each message a connection's bytes brought is what some frame of at most a payload reads as. -/
 theorem fed_decoded (d : Wire.Decoder) (chunk : List UInt8) :
     ∀ m ∈ (d.feed chunk).2,
       ∃ (t : UInt8) (p : List UInt8), p.length ≤ Wire.maxPayload ∧ m = Wire.decodeMsg t p := by
@@ -754,7 +701,6 @@ theorem fed_decoded (d : Wire.Decoder) (chunk : List UInt8) :
     | case4 =>
       intro m mem; cases mem
 
-/-- A message that a connection's bytes brought reads back from the bytes that say it. -/
 theorem messageOf_encode {m : Wire.Msg}
     (fed : ∃ (d : Wire.Decoder) (chunk : List UInt8), m ∈ (d.feed chunk).2) :
     messageOf (Wire.encode m) = some m := by
@@ -787,7 +733,6 @@ theorem wholeOf_bytes {α : Type} {w : α → List UInt8} {r : R α} (rt : RT w 
   rw [List.append_nil] at reads
   simp [wholeOf, reads]
 
-/-- What the bytes of a byte array hold from `i` on, where a number and then `rest` begin them. -/
 theorem after_nat {n : Nat} {b : ByteArray} {rest : List UInt8}
     (h : b.data.toList = wNat n ++ rest) :
     ∃ i, rNatB b 0 = some (n, i) ∧ (b.extract i b.size).data.toList = rest := by
@@ -799,7 +744,6 @@ theorem after_nat {n : Nat} {b : ByteArray} {rest : List UInt8}
       (by
         rw [there.length]; exact Nat.le_refl _)
 
-/-- **An event reads back from its frame**, a message as long as a connection's bytes brought it. -/
 theorem eventOf_parts (e : Session.Event)
     (fed :
       ∀ id m, e = .msg id m → ∃ (d : Wire.Decoder) (chunk : List UInt8), m ∈ (d.feed chunk).2) :
@@ -830,7 +774,6 @@ theorem eventOf_parts (e : Session.Event)
   | checkpointLate => rfl
   | notified datagram => simp only [eventParts, eventOf, toByteArray_toList]
 
-/-- The bytes of a note: its events' frames, one after another. -/
 theorem note_bytes (events : List Session.Event) :
     (note events).data.toList =
       (events.map eventParts).flatMap (fun f => (frame f.1 f.2).data.toList) := by
@@ -843,14 +786,12 @@ theorem note_bytes (events : List Session.Event) :
     | cons e events ih => simp [ih]
   rw [note, go, empty_bytes, List.nil_append]
 
-/-- No event's frame is of the kind that no session has any more. -/
 theorem eventParts_kept (events : List Session.Event) :
     (events.map eventParts).filter (·.1 != 14) = events.map eventParts :=
   List.filter_eq_self.mpr fun f mem => by
     obtain ⟨e, -, rfl⟩ := List.mem_map.mp mem
     cases e <;> rfl
 
-/-- **A note gives its events back.** -/
 theorem eventsOf_note (events : List Session.Event)
     (fed :
       ∀ id m,
@@ -871,14 +812,11 @@ theorem eventsOf_note (events : List Session.Event)
   simp only [eventsOf, heard, eventParts_kept, back]
   rfl
 
-/-- A note of one event is larger than what the event's frame holds. -/
 theorem note_size (e : Session.Event) : (eventParts e).2.size < (note [e]).size := by
   rw [← bytes_length (note [e]), note_bytes]
   simp only [List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
     frame_bytes, List.length_cons, List.length_append, bytes_length]
   omega
-
-/-! ## The talk -/
 
 theorem begun_begins (id : String) (chan : Nat) (held : Bool) :
     begun (begins id chan held) = some (id, chan, held) := by cases held <;> simp [begins, begun]
@@ -892,7 +830,6 @@ theorem answered_answer (typed : Nat) : answered (answer typed) = some typed := 
   obtain ⟨j, read, -⟩ := rNatB_at h
   simp [answered, read]
 
-/-- Less than a number is read as none. -/
 theorem answered_part {typed n : Nat} (short : n < (answer typed).size) :
     answered ((answer typed).data.toList.take n).toByteArray = none := by
   cases read : rNatB ((answer typed).data.toList.take n).toByteArray 0 with
@@ -911,7 +848,6 @@ theorem answered_part {typed n : Nat} (short : n < (answer typed).size) :
     rw [← bytes_length, answer_bytes] at short
     omega
 
-/-- **A holder and its worker hear each other exactly.** -/
 theorem talk_exact_holds (read : List UInt8 → List UInt8) (kept : Os.Channel.Kept read) :
     TalkExact talk eventNotes wire read :=
   ⟨heardWhole kept told_framed, heardWhole kept said_framed, fun typed =>
@@ -922,12 +858,10 @@ theorem talk_exact_holds (read : List UInt8 → List UInt8) (kept : Os.Channel.K
       rw [kept]; exact answered_part short⟩,
     begun_begins, fun events fed => eventsOf_note events fed⟩
 
-/-- What the bytes that say one word are. -/
 theorem bytesOf_one {α : Type} (say : α → List ByteArray) (w : α) :
     bytesOf say [w] = (say w).flatMap (·.data.toList) := by
   rw [bytesOf, List.flatMap_cons, List.flatMap_nil, List.append_nil]
 
-/-- A message of a client's is one that its connection's bytes bring. -/
 theorem fed_of {m : Wire.Msg} (wf : m.WF) :
     ∃ (d : Wire.Decoder) (chunk : List UInt8), m ∈ (d.feed chunk).2 := by
   refine ⟨{}, Wire.encode m, ?_⟩
@@ -950,17 +884,14 @@ theorem asked1_fed (id : Nat) (m : Wire.Msg) (mem : .msg id m ∈ asked1) :
           | exact True.intro
           | decide⟩
 
-/-- The note of the first version is what this build writes. -/
 theorem note1_bytes : note asked1 = Frozen.note1.toByteArray := by decide +kernel
 
-/-- An event of the kind no session has any more reads as none. -/
 theorem eventsOf_dropped (id bytes : Nat) (rest : List UInt8) :
     eventsOf (droppedBytes id bytes ++ rest).toByteArray = eventsOf rest.toByteArray := by
   rw [droppedBytes, framed_bytes]
   simp only [eventsOf, frames_cons]
   rfl
 
-/-- **The talk of a holder and its worker never changes.** -/
 theorem talk_frozen_holds : TalkFrozen talk eventNotes wire := by
   refine
     ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun word => ?_, fun word => ?_, fun typed => ?_,
@@ -978,7 +909,6 @@ theorem talk_frozen_holds : TalkFrozen talk eventNotes wire := by
     rw [← note1_bytes]
     exact eventsOf_note asked1 asked1_fed
 
-/-- One frame, whole. -/
 theorem frames_one (kind : UInt8) (held : List UInt8) :
     frames (framed kind held).toByteArray = ([(kind, held.toByteArray)], .empty) :=
   frames_heard [(kind, held.toByteArray)] (rest := [])
@@ -986,7 +916,6 @@ theorem frames_one (kind : UInt8) (held : List UInt8) :
       rw [toByteArray_toList, framed_bytes]; simp)
     ⟨0, .empty, (frame 0 .empty).data.toList, by simp [frame_bytes], rfl⟩
 
-/-- A frame of no word known holds no words. -/
 theorem words_unknown {α : Type} {r : UInt8 → ByteArray → Option α} {kind : UInt8}
     {held : List UInt8} (unknown : r kind held.toByteArray = none) :
     words r (framed kind held).toByteArray = none := by
@@ -1014,7 +943,6 @@ theorem eventOf_unknown {kind : UInt8} (past : 14 < kind) (b : ByteArray) :
     | rfl
     | exact absurd past (by decide)
 
-/-- A start of another version is none. -/
 theorem startOf_version {version : Nat} (other : version ≠ 1) (rest : List UInt8) :
     startOf (Handoff.count version ++ rest).toByteArray = none := by
   have h := at_start (Handoff.count version ++ rest).toByteArray
@@ -1037,7 +965,6 @@ theorem mapM_unread {α β : Type} (f : α → Option β) {l : List α} (h : ∃
     · simp [List.mapM_cons, none]
     · simp [List.mapM_cons, ih ⟨b, mem, none⟩]
 
-/-- **What an end of the talk does not know it refuses.** -/
 theorem talk_refuses_holds : TalkRefuses talk eventNotes worker := by
   refine
     ⟨fun kind held past => words_unknown (toldOf_unknown past _), fun version rest other =>
@@ -1054,9 +981,6 @@ theorem talk_refuses_holds : TalkRefuses talk eventNotes worker := by
     simp only [resume, mapM_unread eventsOf unread]
     cases M.unpack s.base <;> rfl
 
-/-! ## The holder -/
-
-/-- The bytes that runs stand for: of each, whether it was typed. -/
 def spread (runs : List (Bool × Nat)) : List Bool :=
   runs.flatMap fun run => List.replicate run.2 run.1
 
@@ -1170,7 +1094,6 @@ theorem Waiting.toList_pushed (items : List ByteArray) (w : Waiting) :
   | cons item items ih =>
     rw [List.foldl_cons, ih, Waiting.toList_push, List.append_assoc, List.singleton_append]
 
-/-- The item of one event begins with the event's tag. -/
 theorem item_tag (e : Session.Event) : (note [e]).data.toList.head? = some (eventParts e).1 := by
   rw [note_bytes]
   simp [frame_bytes]
@@ -1178,19 +1101,15 @@ theorem item_tag (e : Session.Event) : (note [e]).data.toList.head? = some (even
 theorem item_first (e : Session.Event) : (note [e]).data[0]? = some (eventParts e).1 := by
   rw [← item_tag, List.head?_eq_getElem?, Array.getElem?_toList]
 
-/-- **An item is one a session can lose** exactly when its event is. -/
 theorem lost_item (e : Session.Event) : lost (note [e]) = losable e := by
   rw [lost, item_first]
   cases e <;> rfl
 
-/-- **An item is one whose loss a session shows** exactly when its event is. -/
 theorem gaps_item (e : Session.Event) :
     gapOf e = if gaps (note [e]) then [.ptyOut gapLine] else [] := by
   rw [gaps, item_first]
   cases e <;> rfl
 
-/-- What a holder that sheds drops of these items, with what weighs `more` after them
-(`Ledger.sheds`). -/
 def dropped (more : Nat) : List ByteArray → List ByteArray
   | [] => []
   | item :: rest =>
@@ -1198,8 +1117,6 @@ def dropped (more : Nat) : List ByteArray → List ByteArray
       if lost item then item :: dropped more rest else dropped more rest
     else []
 
-/-- What a holder that sheds keeps of these items, with what weighs `more` after them
-(`Ledger.spares`). -/
 def spared (more : Nat) : List ByteArray → List ByteArray
   | [] => []
   | item :: rest =>
@@ -1304,8 +1221,6 @@ theorem Untold.isEmpty_eq (u : Untold) : u.isEmpty = u.toList.isEmpty := by
   rw [Bool.eq_iff_iff]
   cases gapped : u.gapped <;> simp [Untold.isEmpty, Untold.toList, gapped, and_assoc]
 
-/-- What shedding leaves (`Untold.shedOf`), of what a holder had yet to tell, of `items`, the oldest
-of the rest of that, and of what follows them, which weighs `more`. -/
 structure Shed (u : Untold) (held : Nat) (items : List ByteArray) (more : Nat)
     (out : Untold × Nat) : Prop where
   gapped : out.1.gapped = (u.gapped || (dropped more items).any gaps)
@@ -1432,8 +1347,6 @@ theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (m
           stuck := fun kept => kept
           held := fun rest total => total }
 
-/-- What a holder has yet to tell once it shed (`Untold.shed`), of what it had, and how many bytes
-then wait. -/
 structure Sheds (u : Untold) (held : Nat) (out : Untold × Nat) : Prop where
   list :
     out.1.toList =
@@ -1530,8 +1443,6 @@ theorem gaps_gap : gaps gapItem = true := by
   rw [gapItem, gaps, item_first]
   rfl
 
-/-- **What a holder has yet to tell once it shed is what its ledger keeps of it**, item for item:
-the item that says output was lost, once, then what it spares. -/
 theorem Sheds.keeps {u : Untold} {held : Nat} {out : Untold × Nat} (h : Sheds u held out)
     {events : List Session.Event} (list : u.toList = events.map fun e => note [e])
     (stuck : ∀ item ∈ u.stuck.toList, lost item = false) :
@@ -1561,7 +1472,6 @@ theorem Sheds.keeps {u : Untold} {held : Nat} {out : Untold × Nat} (h : Sheds u
             omega)
       simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, List.nil_append, rest]
 
-/-- **What a holder keeps is what its history comes to.** -/
 structure Keeps (s : State) (l : Ledger) : Prop where
   base : s.base = l.base
   short : l.since ≤ l.noted.length
@@ -2058,18 +1968,13 @@ theorem Keeps.trace {s : State} {l : Ledger} (h : Keeps s l) (heard : List Event
   | nil => exact h
   | cons e heard ih => exact ih (h.step e)
 
-/-- **A holder keeps what its history comes to**, whatever it heard. -/
 theorem keeps_after (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) :
     Keeps (holder.after exe own base heard) (Ledger.after eventNotes exe own base heard) :=
   (Keeps.begin exe own base).trace heard
 
-/-! ## A holder does what its ledger says -/
-
 theorem Keeps.reads {s : State} {l : Ledger} (h : Keeps s l) : s.reads = l.reads eventNotes := by
   simp only [State.reads, Ledger.reads, h.full, h.late]
 
-/-- **What a holder that keeps what its history comes to does as it hears a thing is what its ledger
-says**, in the same order. -/
 theorem step_does {s : State} {l : Ledger} (kept : Keeps s l) (e : Event) :
     (step s e).2 = l.does eventNotes e := by
   have some_ (l : List Bool) : (l.count false != 0) = l.contains false := by
@@ -2121,8 +2026,6 @@ theorem holder_exact_holds : HolderExact eventNotes holder :=
   ⟨rfl, fun _ _ _ _ => rfl, fun exe own base heard =>
     have kept := keeps_after exe own base heard
     ⟨kept.hears, kept.reads, kept.wait, step_does kept⟩⟩
-
-/-! ## No item sticks -/
 
 theorem go_length (sizes : List Nat) (room : Nat) : takes.go room sizes ≤ sizes.length := by
   induction sizes generalizing room with
@@ -2181,8 +2084,6 @@ theorem no_item_sticks_holds : NoItemSticks worker := by
       ⟨go_length sizes readAhead, go_one sizes readAhead, fun some => absurd some none,
         go_room sizes readAhead room⟩
 
-/-! ## The end of a worker costs nothing -/
-
 section CostsNothing
 
 variable {V Plan : Type} (M : Machine V Plan)
@@ -2194,8 +2095,6 @@ theorem trace_state_append (s : M.State) (pre post : List Session.Event) :
   | nil => rfl
   | cons e pre ih => exact ih (M.step s e).1
 
-/-- What a session asked as it ended, over a history in two parts: what the later says, when it says
-anything. -/
 theorem endingOf_append (s : M.State) (pre post : List Session.Event) :
     endingOf M s (pre ++ post) =
       if (endingOf M (Session.trace M.step s pre).1 post).isEmpty then endingOf M s pre
@@ -2213,7 +2112,6 @@ theorem endingOf_append (s : M.State) (pre post : List Session.Event) :
     · simp only [none, ↓reduceIte]
     · simp only [none, ↓reduceIte, Bool.false_eq_true]
 
-/-- What a worker's start comes to, over the events of the notes. -/
 theorem resume_folded (events : List Session.Event) (s : M.State)
     (ending : List (Session.Effect Plan)) :
     events.foldl
@@ -2238,8 +2136,6 @@ theorem resume_folded (events : List Session.Event) (s : M.State)
       · rfl
     · simp
 
-/-- **What a holder's workers said is true of the session**, which began at `s₀`: each round's note
-is one, and the base is the session as every round but the noted ones left it, running. -/
 structure Tells (s₀ : M.State) (l : Ledger) : Prop where
   short : l.since ≤ l.noted.length
   reads : ∀ n ∈ l.noted, (eventsOf n).isSome = true
@@ -2320,7 +2216,6 @@ theorem notes_read {notes : List ByteArray} (reads : ∀ n ∈ notes, (eventsOf 
     obtain ⟨events, read⟩ := Option.isSome_iff_exists.mp (reads n List.mem_cons_self)
     simp [List.mapM_cons, read, ih fun m mem => reads m (List.mem_cons_of_mem _ mem)]
 
-/-- **A worker takes up the session that every round led to.** -/
 theorem resume_start {s₀ : M.State} {l : Ledger} (h : Tells M s₀ l) :
     resume M l.start =
       (M.unpack l.base).map fun r =>
@@ -2351,7 +2246,6 @@ theorem resume_start {s₀ : M.State} {l : Ledger} (h : Tells M s₀ l) :
 
 end CostsNothing
 
-/-- **The end of a worker costs the session nothing.** -/
 theorem workers_cost_nothing_holds {V Plan : Type} (M : Machine V Plan) (exe : String) (own : Bool)
     (base : ByteArray) (s₀ : M.State) (heard : List Event)
     (began : (M.unpack base).map Prod.fst = some s₀)
@@ -2359,9 +2253,6 @@ theorem workers_cost_nothing_holds {V Plan : Type} (M : Machine V Plan) (exe : S
     WorkersCostNothing eventNotes worker M exe own base s₀ heard :=
   resume_start (Tells.trace ⟨Nat.le_refl _, fun n mem => (by cases mem), began, rfl⟩ heard honest)
 
-/-! ## The wrong talks -/
-
-/-- A headline of what a channel gives is of one that keeps all, among others. -/
 theorem of_kept {P : (List UInt8 → List UInt8) → Prop}
     (h : ∀ read : List UInt8 → List UInt8, Os.Channel.Kept read → P read) : P id :=
   h id fun _ => rfl
@@ -2444,7 +2335,6 @@ theorem talk_frozen_rejects_asks_renumbered_holds :
   simp only [Notes.renumbersAsks, talk_frozen_holds.2.2.2.2.2.2.2.1] at noted
   simp [asked1, Notes.swapAsks, Wire.Codec.swapAsks] at noted
 
-/-- The bytes of one frame of no word and no event known. -/
 theorem talk_refuses_rejects_told_guess_holds :
     ¬TalkRefuses (Talk.guesses talk) eventNotes worker := by
   intro h
@@ -2463,27 +2353,21 @@ theorem talk_refuses_rejects_events_guess_holds :
   have none := h.2.2.2.1 255 [] (by decide)
   simp [Notes.guesses] at none
 
-/-! ## The wrong holders and workers -/
-
-/-- What a holder held to its ledger does as it hears `e` after `heard`, from an empty base. -/
 theorem HolderExact.does {H : Holder} (h : HolderExact eventNotes H) (heard : List Event)
     (e : Event) :
     (H.step (H.after "" false .empty heard) e).2 =
       (Ledger.after eventNotes "" false .empty heard).does eventNotes e :=
   (h.2.2 "" false .empty heard).2.2.2 e
 
-/-- The lines a holder held to its ledger reads after `heard`. -/
 theorem HolderExact.hears {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
     H.hears (H.after "" false .empty heard) =
       (Ledger.after eventNotes "" false .empty heard).hears := (h.2.2 "" false .empty heard).1
 
-/-- Whether a holder held to its ledger reads the program's output after `heard`. -/
 theorem HolderExact.reads {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
     H.reads (H.after "" false .empty heard) =
       (Ledger.after eventNotes "" false .empty heard).reads eventNotes :=
   (h.2.2 "" false .empty heard).2.1
 
-/-- The wait of a holder held to its ledger for its worker after `heard`. -/
 theorem HolderExact.awaits {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
     H.awaits (H.after "" false .empty heard) =
       (Ledger.after eventNotes "" false .empty heard).wait := (h.2.2 "" false .empty heard).2.2.1
@@ -2513,7 +2397,6 @@ theorem holder_exact_rejects_typing_through_workers_holds :
 theorem holder_exact_rejects_unturned_holds : ¬HolderExact eventNotes (Holder.keepsTurns holder) :=
   fun h => absurd (h.hears [.opened 0, .opened 1, .typed 0 ⟨#[13]⟩]) (by decide +kernel)
 
-/-- A byte array of as many bytes as a holder keeps typed for its program. -/
 theorem typed_much : ∃ input : ByteArray, typeAhead ≤ input.size :=
   ⟨⟨Array.replicate typeAhead 0⟩, by simp [ByteArray.size]⟩
 
@@ -2577,14 +2460,11 @@ theorem holder_exact_rejects_blaming_items_holds :
     ¬HolderExact eventNotes (Holder.blamesItems holder) := fun h =>
   absurd (h.does [.died false] (.said (.here ""))) (by decide +kernel)
 
-/-- An item of output is larger than the output. -/
 theorem output_size (chunk : List UInt8) : chunk.length < (note [.ptyOut chunk]).size := by
   have large := note_size (.ptyOut chunk)
   rw [← bytes_length] at large
   simpa only [eventParts, toByteArray_toList] using large
 
-/-- One read may come to as much as a holder reads ahead, or keeps for a worker that is late, and
-is not the line that stands in place of output lost. -/
 theorem large_item (n : Nat) : ∃ e, n < (note [e]).size ∧ isGap e = false := by
   refine ⟨.ptyOut (List.replicate n 0), ?_, beq_eq_false_iff_ne.mpr fun same => ?_⟩
   · have large := output_size (List.replicate n 0)
@@ -2594,12 +2474,9 @@ theorem large_item (n : Nat) : ∃ e, n < (note [e]).size ∧ isGap e = false :=
       exact List.mem_cons_self
     exact absurd (List.eq_of_mem_replicate can) (by decide)
 
-/-- Output may come to as much as a holder keeps for a worker that is late. -/
 theorem large_output (n : Nat) : ∃ chunk : List UInt8, n < (note [.ptyOut chunk]).size :=
   ⟨List.replicate n 0, by simpa using output_size (List.replicate n 0)⟩
 
-/-- What a holder tells a worker that comes once it lost output, of which as much waited as it keeps
-for a worker that is late: the line that stands in its place, before what it read since. -/
 theorem lost_told {chunk : List UInt8} (large : lateAhead < (note [.ptyOut chunk]).size) :
     Effect.tell (.item (note [.ptyOut gapLine])) ∈
       (Ledger.after eventNotes "" false .empty
@@ -2627,7 +2504,6 @@ theorem holder_exact_rejects_losing_untold_holds :
   rw [← told] at among
   exact absurd (List.mem_filter.mp among).2 (by simp [eventNotes])
 
-/-- An item of output is its tag, its length and its bytes. -/
 theorem output_bytes (chunk : List UInt8) :
     (note [.ptyOut chunk]).size = 1 + (wNat chunk.length).length + chunk.length := by
   rw [← bytes_length (note [.ptyOut chunk]), note_bytes]
@@ -2635,7 +2511,6 @@ theorem output_bytes (chunk : List UInt8) :
     frame_bytes, List.length_cons, List.length_append, bytes_length, eventParts, toByteArray_size]
   omega
 
-/-- Two outputs whose items are one item are one output. -/
 theorem output_noted {a b : List UInt8} (same : note [.ptyOut a] = note [.ptyOut b]) : a = b := by
   have read (chunk : List UInt8) : eventsOf (note [.ptyOut chunk]) = some [.ptyOut chunk] :=
     eventsOf_note _ fun id m mem => by simp at mem
@@ -2643,8 +2518,6 @@ theorem output_noted {a b : List UInt8} (same : note [.ptyOut a] = note [.ptyOut
   rw [same, read b] at one
   simpa using one.symm
 
-/-- Output may weigh as much with one item more as a holder keeps for a worker that is late, be
-fewer bytes than that with two, and is not the line that stands in place of output lost. -/
 theorem heavy_output :
     ∃ chunk : List UInt8,
       lateAhead ≤ (note [.ptyOut chunk]).size + leastItem ∧
@@ -2668,9 +2541,6 @@ theorem heavy_output :
       exact List.mem_cons_self
     exact absurd (List.eq_of_mem_replicate can) (by decide)
 
-/-- What a holder tells a worker that comes once its workers were late and it read two items after
-output that weighs as much with one item more as it keeps for such a worker: the line that stands in
-place of that output, though all it read is fewer bytes. -/
 theorem heavy_told {chunk : List UInt8}
     (heavy : lateAhead ≤ (note [.ptyOut chunk]).size + leastItem)
     (few : (note [.ptyOut chunk]).size + 2 * (note [.ptyOut []]).size < lateAhead) :
@@ -2774,8 +2644,6 @@ theorem holder_exact_rejects_reading_never_holds :
     ¬HolderExact eventNotes (Holder.readsNever holder) := fun h =>
   absurd (h.reads []) (by decide +kernel)
 
-/-- What a holder reads while more waits for its worker than it reads ahead, before the worker is
-late: nothing. -/
 theorem held_up {e : Session.Event} (large : readAhead < (note [e]).size) :
     (Ledger.after eventNotes "" false .empty [.read e]).reads eventNotes = false := by
   have full : readAhead ≤ (note [e]).size := by omega
@@ -2825,13 +2693,10 @@ theorem holder_exact_rejects_late_for_good_holds :
   rw [caught] at reads
   cases reads
 
-/-- What a daemon keeps for a session that keeps nothing. -/
 def noWorld : Handoff.World :=
   { listenFd := 0, ptyFd := 0, childPid := 1, signals := (0, 0), locks := [], conns := [],
     ptyIn := [], login := false, asker := 0 }
 
-/-- A session that counts the events it steps, and asks its daemon to exit as a stop ends it: all
-that a holder's kills need of one. -/
 def counting : Machine Unit Unit where
   State := Nat
   boot _ _ _ := 0
@@ -2860,17 +2725,13 @@ def counting : Machine Unit Unit where
   pack _ _ := none
   unpack _ := some (0, noWorld)
 
-/-- What the kills read of a session taken up: how many events it stepped, and whether its ending
-asked anything. -/
 def shown (r : Option (Resumed Nat Unit)) : Option (Nat × Bool) :=
   r.map fun r => (r.st, r.ending.isEmpty)
 
-/-- A note reads as its event. -/
 theorem one_noted (e : Session.Event) (quiet : ∀ id m, e ≠ .msg id m) :
     eventsOf (note [e]) = some [e] :=
   eventsOf_note [e] fun id m mem => absurd (List.mem_singleton.mp mem).symm (quiet id m)
 
-/-- What a worker said of one event it stepped. -/
 def stepped (e : Session.Event) : Event := .said (.round { note := note [e] })
 
 theorem stepped_honest (e : Session.Event) (quiet : ∀ id m, e ≠ .msg id m) :
@@ -2878,13 +2739,11 @@ theorem stepped_honest (e : Session.Event) (quiet : ∀ id m, e ≠ .msg id m) :
   ⟨by simp only [stepped, Ledger.Honest, eventNotes, one_noted e quiet, Option.isSome_some],
     trivial⟩
 
-/-- A note of an event is not empty. -/
 theorem note_full (e : Session.Event) : (note [e]).isEmpty = false := by
   have := note_size e
   simp only [ByteArray.isEmpty, beq_eq_false_iff_ne, ne_eq]
   omega
 
-/-- What a holder of a session that counts tells a worker once the session stepped one event. -/
 theorem stepped_start (e : Session.Event) :
     (Ledger.after eventNotes "" false .empty [stepped e]).start =
       { deaths := 0, own := true, ended := false, discarded := false, owed := 0, waiting := 0,
@@ -2892,7 +2751,6 @@ theorem stepped_start (e : Session.Event) :
   simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.start, Ledger.owed, stepped, note_full e,
     Ledger.advances]
 
-/-- A session that counts steps events that move it, whose note reads back and is not empty. -/
 theorem counting_moves :
     ∃ events : List Session.Event,
       eventNotes.events (eventNotes.note events) = some events ∧
@@ -2900,8 +2758,6 @@ theorem counting_moves :
         (trace counting.step (0 : Nat) events).1 ≠ (0 : Nat) :=
   ⟨[.checkpointLate], one_noted .checkpointLate nofun, note_full _, Nat.succ_ne_zero 0⟩
 
-/-- The kill of a worker that takes a session up otherwise than linger's: one shows it in a session
-that counts, of some history. -/
 theorem kills_counting {W : Worker} (heard : List Event)
     (honest : AllHonest counting eventNotes (0 : Nat) (Ledger.begin "" false .empty) heard)
     (broken :
@@ -2917,8 +2773,6 @@ theorem kills_counting {W : Worker} (heard : List Event)
   have right := workers_cost_nothing_holds counting "" false .empty (0 : Nat) heard rfl honest
   exact broken (congrArg shown (wrong.trans right.symm))
 
-/-- A session that counts, taken up once it stepped one event: it stepped one, and asks what that
-asked. -/
 theorem stepped_shown (e : Session.Event) (quiet : ∀ id m, e ≠ .msg id m) :
     shown (worker.resume counting (Ledger.after eventNotes "" false .empty [stepped e]).start) =
       some (1, (counting.step (0 : Nat) e).2.isEmpty) := by
@@ -2992,7 +2846,6 @@ theorem talk_refuses_rejects_unread_note_holds :
       ⟨_, List.mem_cons_self, unread⟩
   simp [Worker.skipsUnread, worker, eventNotes, unread, resume, counting] at none
 
-/-- A holder may begin with a session of any machine. -/
 theorem workers_cost_nothing_applies_holds :
     ∃ (V Plan : Type) (M : Machine V Plan) (exe : String) (own : Bool) (base : ByteArray) (s₀ :
       M.State) (heard : List Event) (_ : (M.unpack base).map Prod.fst = some s₀),
@@ -3037,69 +2890,46 @@ end Linger.Session.Hold
 
 namespace Linger.Session
 
-/-! ## The bundles, field by field -/
-
-/-- linger's talk names the directories of a command line as `Hold.within` does. -/
 theorem talk_within : talk.within = Hold.within := rfl
 
-/-- linger's talk begins a word's frame as `Hold.begins` does. -/
 theorem talk_begins : talk.begins = Hold.begins := rfl
 
-/-- linger's talk reads how a word's frame begins as `Hold.begun` does. -/
 theorem talk_begun : talk.begun = Hold.begun := rfl
 
-/-- linger's holder tells its worker a word in the chunks `Hold.tell` gives. -/
 theorem talk_tell : talk.tell = Hold.tell := rfl
 
-/-- linger's worker says its holder a word in the chunks `Hold.say` gives. -/
 theorem talk_say : talk.say = Hold.say := rfl
 
-/-- linger's worker reads its holder's words as `Hold.toldOf` reads each frame. -/
 theorem talk_told : talk.told = Hold.words Hold.toldOf := rfl
 
-/-- linger's holder reads its worker's words as `Hold.saidOf` reads each frame. -/
 theorem talk_said : talk.said = Hold.words Hold.saidOf := rfl
 
-/-- What linger's holder says on a line as it closes it is `Hold.answer`. -/
 theorem talk_answer : talk.answer = Hold.answer := rfl
 
-/-- What a line's client reads of it is `Hold.answered`. -/
 theorem talk_answered : talk.answered = Hold.answered := rfl
 
-/-- linger's notes hold events as `Hold.note` writes them. -/
 theorem eventNotes_note : eventNotes.note = Hold.note := rfl
 
-/-- linger's notes read as `Hold.eventsOf` reads them. -/
 theorem eventNotes_events : eventNotes.events = Hold.eventsOf := rfl
 
-/-- linger's holder's states are `Hold.State`'s. -/
 theorem holder_State : holder.State = Hold.State := rfl
 
-/-- linger's holder starts as `Hold.State.begin`. -/
 theorem holder_begin : holder.begin = Hold.State.begin := rfl
 
-/-- linger's holder steps as `Hold.step` does. -/
 theorem holder_step : holder.step = Hold.step := rfl
 
-/-- linger's holder reads its program as `Hold.State.reads` says. -/
 theorem holder_reads : holder.reads = Hold.State.reads := rfl
 
-/-- linger's holder leaves its program's output unread for `Hold.heldMs` at once. -/
 theorem holder_patience : holder.patience = Hold.heldMs := rfl
 
-/-- linger's holder reads the lines `Hold.State.hears` lists. -/
 theorem holder_hears : holder.hears = Hold.State.hears := rfl
 
-/-- linger's holder waits for its worker as `Hold.State.wait` says. -/
 theorem holder_awaits : holder.awaits = Hold.State.wait := rfl
 
-/-- linger's worker takes a session up as `Hold.resume` does. -/
 theorem worker_resume {V Plan : Type} (M : Machine V Plan) : worker.resume M = Hold.resume M := rfl
 
-/-- linger's worker takes as many items a round as `Hold.takes` says. -/
 theorem worker_takes : worker.takes = Hold.takes := rfl
 
-/-- linger's worker steps for an item what `Hold.steps` says. -/
 theorem worker_steps : worker.steps = Hold.steps := rfl
 
 end Linger.Session

@@ -7,24 +7,10 @@ import all Linger.App.Proofs.Commands
 import all Linger.Session.Proofs.Wire
 import Std.Data.String.ToNat
 
-/-! # A command line as a request, and a request as what it does
-
-A command line is its command's word, the options it gives, each a flag of its row's in its row's
-order, and its operands, after `--` or not (`readLine`), whose names and words its operation reads
-as one request (`ofLine`). So a command line makes a request exactly when it is that request's line
-as it is written or with `--` before its operands (`parse_iff`), each request's line is its row's,
-no two requests take one transition of the same sessions (`act_inj`), each option a row lists is in
-some request's line, a request takes the transition its operation means, and a command answers what
-is true of what it found. -/
-
 open List
 
 namespace Linger.App.Api
 
-/-! ## Options -/
-
-/-- `readOptions` of options that are flags reads no option from words whose first word, if any,
-is `--` or does not start with `-`. -/
 theorem readOptions_stop {allowed rest : List String}
     (flags : ∀ option ∈ allowed, option ≠ "--" ∧ option.startsWith "-" = true)
     (stops : ∀ word more, rest = word :: more → word = "--" ∨ word.startsWith "-" = false) :
@@ -51,8 +37,6 @@ theorem readOptions_stop {allowed rest : List String}
     simp only [readOptions, absent]
     exact ite_eq_left (stops word more rfl)
 
-/-- An option of a list of options in a row's order is found in the row, and the rest of them
-after it. -/
 theorem dropWhile_ne {option : String} {options allowed : List String}
     (sub : option :: options <+ allowed) :
     ∃ later, allowed.dropWhile (· ≠ option) = option :: later ∧ options <+ later := by
@@ -67,8 +51,6 @@ theorem dropWhile_ne {option : String} {options allowed : List String}
       rintro ⟨rest, eq, -⟩
       exact same (List.cons.inj eq).1.symm
 
-/-- **Options a row takes, in its order, each a flag, read back**, before words `readOptions`
-stops at. -/
 theorem readOptions_append {allowed options rest : List String} (sub : options <+ allowed)
     (flags : ∀ option ∈ allowed, option ≠ "--" ∧ option.startsWith "-" = true)
     (stops : ∀ word more, rest = word :: more → word = "--" ∨ word.startsWith "-" = false) :
@@ -82,7 +64,6 @@ theorem readOptions_append {allowed options rest : List String} (sub : options <
     rw [List.cons_append, readOptions, drop]
     simp only [ih sub' (fun other member => flags other (suffix.subset member)), Option.map_some]
 
-/-- The options `readOptions` reads are the words before the rest it leaves. -/
 theorem readOptions_some {allowed args options rest : List String}
     (read : readOptions allowed args = some (options, rest)) : args = options ++ rest := by
   induction args generalizing allowed options rest with
@@ -104,20 +85,14 @@ theorem readOptions_some {allowed args options rest : List String}
         rfl
       · exact absurd read (by simp)
 
-/-! ## Operands -/
-
-/-- The words after a command line's options are its operands, after `--` when `endOptions` says
-`--` ended its options. -/
 theorem endOptions_eq (rest : List String) :
     rest = (if (endOptions rest).1 then ["--"] else []) ++ (endOptions rest).2 := by
   unfold endOptions
   split <;> simp
 
-/-- `--` ends a command line's options. -/
 theorem endOptions_ended (operands : List String) :
     endOptions ("--" :: operands) = (true, operands) := rfl
 
-/-- Operands that do not begin with `--` are the words as they are. -/
 theorem endOptions_plain {operands : List String} (plain : ∀ more, operands ≠ "--" :: more) :
     endOptions operands = (false, operands) := by
   unfold endOptions
@@ -125,7 +100,6 @@ theorem endOptions_plain {operands : List String} (plain : ∀ more, operands �
   · exact absurd rfl (plain _)
   · rfl
 
-/-- A command line's names and the words after them are its operands. -/
 theorem splitNames_some {named : Commands.Named} {operands names words : List String}
     (parsed : splitNames named operands = some (names, words)) : operands = names ++ words := by
   cases named with
@@ -141,7 +115,6 @@ theorem splitNames_some {named : Commands.Named} {operands names words : List St
     obtain ⟨rfl, rfl⟩ := parsed
     simp
 
-/-- As many names as a row reads, and the words after them, read back. -/
 theorem splitNames_fits {named : Commands.Named} {names words : List String}
     (fits : named.Fits names words) : splitNames named (names ++ words) = some (names, words) := by
   cases named with
@@ -154,10 +127,6 @@ theorem splitNames_fits {named : Commands.Named} {names words : List String}
     subst fits
     simp [splitNames]
 
-/-! ## A command line -/
-
-/-- **What a command's words read as is their line**, as it is written or with `--` before its
-operands, of the command's word. -/
 theorem readLine_some {command : Commands.Command} {args : List String} {line : Commands.Line}
     (read : readLine command args = some line) :
     line.word = command.word ∧ (args = line.render.tail ∨ args = line.ended.tail) := by
@@ -186,9 +155,6 @@ theorem readLine_some {command : Commands.Command} {args : List String} {line : 
           rw [args_eq, ended, e, ← operands]
           simp
 
-/-- **A command line of a row reads back**, as it is written and with `--` before its operands:
-its row's word, options its row lists, in its row's order, each a flag, as many names as its row
-reads, and no words after no names. -/
 theorem readLine_line {command : Commands.Command} {line : Commands.Line}
     (word : line.word = command.word) (sub : line.options <+ command.options)
     (flags : ∀ option ∈ command.options, option ≠ "--" ∧ option.startsWith "-" = true)
@@ -231,9 +197,6 @@ theorem readLine_line {command : Commands.Command} {line : Commands.Line}
     simp only [Commands.Line.render, dash, Bool.false_eq_true, ↓reduceIte, List.nil_append,
       List.tail_cons, readLine, read, operands, splitNames_fits fits, true_and, same]
 
-/-! ## A command line's request -/
-
-/-- A size `parseSize` reads is written in plain decimal and kept by the emulator. -/
 theorem parseSize_some {text : String} {size : Nat} (parsed : parseSize text = some size) :
     toString size = text ∧ Terminal.Vt.clampDim size = size := by
   unfold parseSize at parsed
@@ -246,12 +209,10 @@ theorem parseSize_some {text : String} {size : Nat} (parsed : parseSize text = s
     · exact absurd parsed (by simp)
   · exact absurd parsed (by simp)
 
-/-- A size the emulator keeps reads back from plain decimal. -/
 theorem parseSize_repr {size : Nat} (kept : Terminal.Vt.clampDim size = size) :
     parseSize size.repr = some size := by
   simp [parseSize, Nat.toString_eq_repr, Nat.toNat?_repr, kept]
 
-/-- What `ls` reads its options and names as is a listing whose line gives them. -/
 theorem listView_some {options names : List String} {view : View}
     (viewed : listView options names = some view) :
     (Request.list view).Spelled ∧
@@ -260,8 +221,6 @@ theorem listView_some {options names : List String} {view : View}
   split at viewed <;> simp only [Option.some.injEq, reduceCtorEq] at viewed <;> subst viewed <;>
     simp [Request.Spelled, Request.line]
 
-/-- **The request a line makes is its operation's, and its line is that line**: the options, names
-and words of the request's line are the line's. -/
 theorem ofLine_some {op : Commands.Op} {line : Commands.Line} {request : Request}
     (made : ofLine op line = some request) :
     request.op = op ∧
@@ -296,7 +255,6 @@ theorem ofLine_some {op : Commands.Op} {line : Commands.Line} {request : Request
       simp [Request.op, Request.Spelled, Request.line, colsText, rowsText, colsKept, rowsKept]
     · exact absurd made (by simp)
 
-/-- **A request's line makes it**, of its operation. -/
 theorem ofLine_line (request : Request) (spelled : request.Spelled) :
     ofLine request.op request.line = some request := by
   cases request with
@@ -330,23 +288,17 @@ theorem ofLine_line (request : Request) (spelled : request.Spelled) :
   | serveTable readOnly target => cases readOnly <;> rfl
   | _ => rfl
 
-/-! ## The table -/
-
-/-- Every option a row takes is a flag: it starts with `-` and is not `--`. -/
 theorem table_flags :
     ∀ command ∈ Commands.table,
       ∀ option ∈ command.options, option ≠ "--" ∧ option.startsWith "-" = true := by
   simp [Commands.table]
 
-/-- A request's line gives no words after no names. -/
 theorem line_nameless (request : Request) : request.line.names = [] → request.line.words = [] := by
   cases request with
   | list view => cases view <;> simp [Request.line]
   | send target input => cases input <;> simp [Request.line]
   | _ => simp [Request.line]
 
-/-- **Each request's line is its row's**: its row's word, options its row lists, in its row's order,
-and as many names as its row reads. -/
 theorem line_fits (request : Request) (spelled : request.Spelled) :
     ∃ command ∈ Commands.table,
       command.op = request.op ∧
@@ -372,7 +324,6 @@ theorem line_fits (request : Request) (spelled : request.Spelled) :
     cases readOnly <;> simp [Commands.table, Request.op, Request.line, Commands.Named.Fits]
   | _ => simp [Commands.table, Request.op, Request.line, Commands.Named.Fits]
 
-/-- **Each option a row lists is in some request's line**, of the row's operation. -/
 theorem options_read :
     ∀ command ∈ Commands.table,
       ∀ option ∈ command.options,
@@ -394,9 +345,6 @@ theorem options_read :
   · subst given
     exact ⟨.serveTable true "x", trivial, rfl, by simp [Request.line]⟩
 
-/-! ## A session command line -/
-
-/-- **A request's line makes it**, as it is written and with `--` before its operands. -/
 theorem parse_line (request : Request) (spelled : request.Spelled) :
     parse request.argv = some request ∧ parse request.line.ended = some request := by
   obtain ⟨command, member, op, word, sub, fits⟩ := line_fits request spelled
@@ -411,8 +359,6 @@ theorem parse_line (request : Request) (spelled : request.Spelled) :
   · show parse (request.line.word :: request.line.ended.tail) = _
     simp only [parse, ← word, found, Option.bind_some, ended, made]
 
-/-- **A command line that makes a request is that request's line**, as it is written or with `--`
-before its operands. -/
 theorem parse_some {argv : List String} {request : Request} (parsed : parse argv = some request) :
     request.Spelled ∧ (argv = request.argv ∨ argv = request.line.ended) := by
   cases argv with
@@ -441,8 +387,6 @@ theorem parse_some {argv : List String} {request : Request} (parsed : parse argv
       rw [e, ← lineWord]
       rfl
 
-/-- **A command line makes a request exactly when it is that request's line**, as it is written or
-with `--` before its operands. -/
 theorem parse_iff (argv : List String) (request : Request) :
     parse argv = some request ↔
       request.Spelled ∧ (argv = request.argv ∨ argv = request.line.ended) := by
@@ -452,13 +396,9 @@ theorem parse_iff (argv : List String) (request : Request) :
     · exact (parse_line request spelled).1
     · exact (parse_line request spelled).2
 
-/-- **The command line help spells makes the request it names**: each line `Request.argv` writes,
-of a request it writes as it is (`Request.Spelled`), parses as that request. -/
 theorem parse_argv (request : Request) (spelled : request.Spelled) :
     parse request.argv = some request := (parse_line request spelled).1
 
-/-- **A command line that parses is a request of its first word's operation**: the row
-`Commands.lookup` finds for that word. -/
 theorem parse_op {argv : List String} {request : Request} (parsed : parse argv = some request) :
     (Commands.lookup (argv.headD "")).map (·.op) = some request.op := by
   cases argv with
@@ -468,15 +408,10 @@ theorem parse_op {argv : List String} {request : Request} (parsed : parse argv =
     obtain ⟨command, found, line, -, made⟩ := parsed
     simp [found, (ofLine_some made).1]
 
-/-! ## A request's transition -/
-
-/-- **A request takes the transition its operation means.** -/
 theorem plan_act (request : Request) : plan request = request.act := rfl
 
-/-- **A command answers what is true of what it found.** -/
 theorem answer_eq (found : Found) : answer found = found.answer := rfl
 
-/-- Two sizes the emulator keeps that a frame carries alike are one. -/
 theorem size_inj {a b : Nat} (keptA : Terminal.Vt.clampDim a = a)
     (keptB : Terminal.Vt.clampDim b = b) (same : UInt32.ofNat a = UInt32.ofNat b) : a = b := by
   have := congrArg UInt32.toNat same
@@ -484,8 +419,6 @@ theorem size_inj {a b : Nat} (keptA : Terminal.Vt.clampDim a = a)
   unfold Terminal.Vt.clampDim at keptA keptB
   omega
 
-/-- **No two requests take one transition of the same sessions**, of requests a command line
-makes. -/
 theorem act_inj {request other : Request} (spelled : request.Spelled) (spelled' : other.Spelled)
     (same : request.act = other.act) (targets : request.targets = other.targets) :
     request = other := by

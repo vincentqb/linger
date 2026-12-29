@@ -82,12 +82,6 @@ import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 import all Linger.App.Proofs.Json
 
-/-! # Part 10 of `Challenge.lean`, standard signals: the proofs of its headline theorems and their
-kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger

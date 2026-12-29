@@ -6,31 +6,11 @@ import Linger.Session.CoreCode.Record
 
 public section
 
-/-! # Linger.Display.Suites.Status — the status column, the unread mechanism end to end
-
-`unseen` is a property of the SESSION — new lines entered its history while nobody was
-watching — so the two transitions that matter are: attaching marks a session seen, and lines
-that enter the history while detached mark it unread again; this pins them against the
-rendered porcelain rather than against the internals. A session is `⣷` only while its program
-declares progress (`checkDeclared`), and a line rewritten in place or a title adds no line
-(`checkRedraw`). An ask is the same kind of property: a bell or a
-notification with nobody watching makes the session list `⚑`, first, until someone looks
-(`checkAsks`). The two are a row's first column and what the session is its second, each
-read from its own signals (`checkColumns`).
-
-The comparisons are against the `Status` constructors (through `Env.status`, which
-reads `Listing.statusOf`) and against `Status.mark` and `Status.icon` themselves, so renaming
-one is a compile error rather than an assertion passing against a column that no longer exists.
-`Linger.Session.Suites.Watch` covers the one transition this suite never exercises:
-`linger attach --read-only` also marks a session seen. -/
-
 namespace Linger.Display.Suites.Status
 
 open Verify.Harness
 open Linger.Display.Status (Status Attention icon)
 
-/-- `linger ls --summary` against `waiting`'s state dir, under `hangMs`, which only a hang
-outlasts: the exit code (`none` once it had to be killed), elapsed milliseconds and stdout. -/
 private def summaryWithin (waiting : Env) : IO (Option UInt32 × Nat × String) := do
   let start ← Os.Shell.monotonicMs
   let command ←
@@ -43,17 +23,10 @@ private def summaryWithin (waiting : Env) : IO (Option UInt32 × Nat × String) 
     hung "ls --summary to end"
   return (code, (← Os.Shell.monotonicMs) - start, ← command.stdout.readToEnd)
 
-/-- The reply window `ls --summary` gives its peers, all of them together, in milliseconds:
-linger's client's `summaryMs`, the hang bound (`patient`). -/
 def summaryWindowMs : Nat := Linger.App.client.summaryMs
 
-/-- How many peers never answer in `deadlineRun`: forty, so that a summary that waited out the
-reply window once per peer would take forty windows. -/
 def stalledPeers : Nat := 40
 
-/-- `summaryWithin` against fresh fake daemons at the sockets `names` in `waiting`'s state dir:
-`ready` answers, and the rest send a plausible partial reply and never finish it. A fake daemon
-ends after two conversations, so each summary gets its own, at the paths the previous ones left. -/
 private def summaryAmong (waiting : Env) (names : Array String) (ready : String) :
     IO (Option UInt32 × Nat × String) := do
   let self ← IO.appPath
@@ -82,32 +55,17 @@ private def summaryAmong (waiting : Env) (names : Array String) (ready : String)
     for server in servers do
       reapOrKill server 0
 
-/-- What one summary among stalled peers gave (`deadlineRun`): its exit code, `none` once it had to
-be killed, the milliseconds it took, what it printed, and whether every peer's socket was still
-in place after it. -/
 structure DeadlineRun where
-  /-- The summary's exit code, `none` once it had to be killed. -/
   code : Option UInt32
-  /-- The milliseconds from its spawn to its end. -/
   ms : Nat
-  /-- What it printed. -/
   output : String
-  /-- Whether every peer's socket was still in place after it. -/
   retained : Bool
 
-/-- One `ls --summary` among `stalledPeers` peers that never answer and one that does, in a fresh
-state directory `slug` below `e`'s. Four stalled peers are fake daemons that send a plausible
-partial reply and never finish it; the rest are listeners that never accept, whose connections
-the kernel queues. The responsive peer sorts after the four, so a summary that waited for each
-peer in turn would reach it only after four reply windows, and would end only after
-`stalledPeers` of them, past the hang guard; one that asked them one at a time within one shared
-window would never count it, since the first takes the whole window. -/
 def deadlineRun (e : Env) (slug : String) : IO DeadlineRun := do
   let waiting := { e with dir := s!"{e.dir}/{slug}" }
   makeClosed waiting.dir
   let unfinished := #["first", "second", "third", "fourth"]
   let ready := "zz-ready"
-  -- `zz-ready` sorts before `zzz-…`, and after the four unfinished peers.
   let quiet :=
     (List.range (stalledPeers - unfinished.size)).toArray.map fun i =>
       s!"zzz-{if i < 10 then "0" else ""}{i}"
@@ -124,11 +82,6 @@ def deadlineRun (e : Env) (slug : String) : IO DeadlineRun := do
     for listener in ← listeners.get do
       Os.Shell.close listener
 
-/-- Stalled sockets precede a responsive peer and follow it (`deadlineRun`): the summary ends, under
-the hang guard, counts none of the stalled peers, which no load makes answer, and leaves every
-peer's socket in place. That it ends within one shared window rather than one per peer, and counts
-the responsive peer, which answers within that window only when the host lets it, are costs of
-time: `Linger.Session.Suites.Perf`'s. -/
 def checkDeadline (e : Env) : IO Unit := do
   let run ← deadlineRun e "waiting"
   let counted := Linger.Display.Status.summary [.unread] ++ "\n"
@@ -137,12 +90,6 @@ def checkDeadline (e : Env) : IO Unit := do
         ({run.output.trimAscii})"
   expect run.retained "prompt leaves unanswered peers' sockets in place"
 
-/-- Fill a listener without accepting. A reply timeout cannot help a blocking
-connect here; the sampling command must decline the connection promptly. Nonblocking
-connects fill the queue without timing: each one is queued until the queue is full, and the
-next is refused at once, so the fixture knows it is full rather than guessing from a connect
-that is slow. A summary that connected blocking would wait until this check closes the
-listener, past `hangMs`. -/
 def checkBacklog (e : Env) : IO Unit := do
   let waiting := { e with dir := s!"{e.dir}/backlog" }
   makeClosed waiting.dir
@@ -171,46 +118,27 @@ def checkBacklog (e : Env) : IO Unit := do
     for fd in ← queued.get do
       Os.Shell.close fd
 
-/-- Whether `linger ls --summary` comes to print `expected`, under the hang guard: a daemon writes
-what it sees to its name's end record on a thread of its own, a moment after it sees it. -/
 private def summaryBecomes (e : Env) (expected : String) : IO Bool :=
   await s!"ls --summary to print {expected}" do
     let (code, text, _) ← e.cli #["ls", "--summary"]
     return code == 0 && text == expected
 
-/-- The mark a session whose program asks for you lists with. -/
 private def asksGlyph : String := String.singleton (Linger.Display.Status.mark .asked)
 
-/-- The porcelain name of that attention. -/
 private def asksName : String := Linger.Display.Status.attentionName .asked
 
-/-- The row of session `name` in a plain `linger ls` in which its daemon answered (`Env.rows`), or
-`""` when none lists it. -/
 private def rowOf (e : Env) (name : String) : IO String := do
   let rows ← e.rows [name]
   return (rows.find? fun row => rowName row == name).getD ""
 
-/-- Whether session `name`'s history comes to show `marker`, under the hang guard: what its program
-printed before the marker has reached its daemon. Reading the history is an export, not a look,
-so it leaves an ask as it was. -/
 private def printed (e : Env) (name marker : String) : IO Bool :=
   await s!"capture of {name} to show {marker}"
     (return has (← e.out #["capture", "--history", name]) marker)
 
-/-- Send the lines `lines`, joined by newlines, as one datagram to the socket `NOTIFY_SOCKET`
-names, as `sd_notify` does: exit 0 once it was sent whole, 1 when it was not, and 2 with no
-`NOTIFY_SOCKET`. The notification check's program runs it when the host has no
-`systemd-notify`. -/
 def notifyProbe (lines : List String) : IO UInt32 := do
   let some path ← IO.getEnv "NOTIFY_SOCKET" | return 2
   return if ← Os.Shell.dgramSend path ("\n".intercalate lines).toUTF8 then 0 else 1
 
-/-- A program says it is ready, and gives its status, through the socket its `NOTIFY_SOCKET`
-names, as systemd's services do (`fields_from_owners`): `systemd-notify --ready --status=hi`, or, on a
-host without it, the suite's own sender, makes `ls NAME --porcelain` say `ready true` and
-`status_text hi`, and a row with no title show the status as its caption. The same words printed
-to the terminal say nothing. The socket is a file of the live session alone: it is there while
-the session runs, and gone once a kill ends it. -/
 def checkNotify (e : Env) : IO Unit := do
   let sender ←
     if
@@ -240,11 +168,6 @@ def checkNotify (e : Env) : IO Unit := do
   let gone ← await s!"{socket} to go" (return !(← System.FilePath.pathExists socket))
   expect (live && gone) "the notification socket is the live session's, gone once it ends"
 
-/-- What a program owns comes from its own output alone (`fields_from_owners`): a client that types the
-sequences that would title its window, post a notification, ring the bell and mark a command, to a
-program that does not echo them, changes none of what it owns, and the program writing the same
-sequences does. The program reads every line it is sent and answers `synced` to one, so the check
-reads the fields once it has read what came before. -/
 def checkInputUnowned (e : Env) : IO Unit := do
   let marks :=
     "\x1b]2;owned-title\x07\x1b]9;owned-notice\x07\x07\x1b]133;C;cmdline_url=owned-cmd\x07" ++
@@ -264,8 +187,6 @@ def checkInputUnowned (e : Env) : IO Unit := do
       fields.lookup "attention" != some asksName
   expect (ready && synced && untouched) s!"a client's input sets nothing the program owns: {fields}"
   let _ ← e.cli #["send", "typed", "emit\n"]
-  -- the program writes the sequences at once, and its daemon may read them in parts, answering
-  -- between them: the check waits for the record to show each one
   let owned := fun (fields : List (String × String)) =>
     fields.lookup "title" == some "owned-title" && fields.lookup "notice" == some "owned-notice" &&
       fields.lookup "lastcmd" == some "owned-cmd" &&
@@ -280,10 +201,6 @@ def checkInputUnowned (e : Env) : IO Unit := do
   expect set s!"the program's own output sets each of them: {← shown.get}"
   e.killAll #["typed"]
 
-/-- A program asks for you when it rings the bell or posts a desktop notification, OSC 9 or
-OSC 777, and its session lists `⚑`, first, until someone looks: an attach, or output while a
-client is attached. A notification's text is in `info`, the porcelain and the row. Each marker a
-command prints is computed by the shell, so the echo of the typed command cannot show it. -/
 def checkAsks (e : Env) : IO Unit := do
   e.typeIn "a-out" #["seq", "100", "&&", "echo", "out-$((1+1))"]
   e.typeIn "z-bell" #["printf", "'\\a'", "&&", "echo", "bell-$((1+1))"]
@@ -353,27 +270,16 @@ def checkAsks (e : Env) : IO Unit := do
       "a bell while a client is attached leaves no ask, and one after it leaves does"
   e.killAll #["a-out", "z-bell", "n9", "n777", "prog", "seen-bell"]
 
-/-- A `/bin/sh` command that prints the OSC 133 mark `body`, ended by BEL. -/
 private def mark (body : String) : String := s!"printf '\\033]133;{body}\\007'"
 
-/-- What `info` and the porcelain report of session `name`'s last command's ending since a look:
-its command line and its exit status, each in both. -/
 private def endingOf (e : Env) (name : String) :
     IO (Option String × Option String × Option String × Option String) := do
   return (← e.info name "lastcmd", ← e.info name "lastexit", ← e.field name "lastcmd",
       ← e.field name "lastexit")
 
-/-- Nothing reported of a command's ending. -/
 private def untold : Option String × Option String × Option String × Option String :=
   (none, none, none, none)
 
-/-- A shell that marks its commands with OSC 133 reports each command's ending: a `D` after a
-`C` with nobody attached is told in `info`, the porcelain and the row, with the command line the
-`C` gave, URL-encoded or quoted as `printf %q` quotes it, and the status the `D` gave, until
-someone looks; a later `C` replaces it, a `D` with no `C` since the last `D` or `A` tells
-nothing, and the session's status stays its own. The session's shell is `/bin/sh`, which prints
-the marks with `printf`; each marker a command prints is computed by the shell, so the echo of
-the typed command cannot show it. -/
 def checkEndings (e : Env) : IO Unit := do
   e.typeIn "mk"
       #[s!"{mark "A;click_events=1"}; {mark "B"}; {mark "C;cmdline_url=make%%20test"}; (exit 2); \
@@ -420,24 +326,18 @@ def checkEndings (e : Env) : IO Unit := do
       "a shell that marks nothing reports no ending"
   e.killAll #["mk", "plain"]
 
-/-- What three listings give of a directory whose one session is `s`, without `lastsave`. -/
 structure EndedLook where
-  /-- The rows of `ls --porcelain s`. -/
   named : List (List (String × String))
-  /-- The rows of `ls --porcelain`. -/
   every : List (List (String × String))
-  /-- What `ls --summary` prints. -/
   summary : String
   deriving BEq
 
-/-- A look as a check's line says it: of each row, how its session stands. -/
 private def EndedLook.said (look : EndedLook) : String :=
   let stands := fun (rows : List (List (String × String))) =>
     rows.map fun row =>
       row.filter fun kv => ["state", "status", "attention", "exit", "signal", "saved"].contains kv.1
   s!"ls s {stands look.named}, ls {stands look.every}, summary {look.summary.trimAscii}"
 
-/-- The three listings of the directory of `e`, asked at once. -/
 private def endedLook (e : Env) : IO EndedLook := do
   let asked ←
     [#["ls", "--porcelain", "s"], #["ls", "--porcelain"], #["ls", "--summary"]].mapM fun args =>
@@ -448,7 +348,6 @@ private def endedLook (e : Env) : IO EndedLook := do
   return { named := rows (read.getD 0 ""), every := rows (read.getD 1 ""),
            summary := read.getD 2 "" }
 
-/-- Whether a look finds the session `s` ended with status 7, a result nobody saw, saved. -/
 private def EndedLook.unseen (look : EndedLook) : Bool :=
   look.named == look.every && look.every.length == 1 &&
     look.every.all
@@ -458,11 +357,6 @@ private def EndedLook.unseen (look : EndedLook) : Bool :=
           Linger.Display.Listing.statusOf row == ⟨.unread, .exitedBad⟩) &&
     look.summary == Linger.Display.Status.summary [.unread] ++ "\n"
 
-/-- A session in a directory of its own, `slug`, whose program reads a line and exits with 7, and
-which `ends` ends while the disk holds up its next end record (`plantFifo`), the one on disk saying
-that it runs: what its listings give then, what they give once its daemon's last writes landed
-(`readFifo`), which are let go on once one waits in its open of the FIFO (`awaitOpen`), and it is
-gone, and whether each step on the way was taken. -/
 private def endedHeld (e : Env) (slug : String) (ends : Env → IO Bool) :
     IO (EndedLook × EndedLook × Bool) := do
   let own ← e.apart slug
@@ -470,14 +364,11 @@ private def endedHeld (e : Env) (slug : String) (ends : Env → IO Bool) :
   let fifo := s!"{own.dir}/s.end.tmp"
   let (started, _, _) ← own.cli #["start", "s", "/bin/sh", "-c", "read x; exit 7"]
   let made := (← awaitPath s!"{own.dir}/s.end") && (← plantFifo fifo)
-  -- pinned while its program runs, which leads to it
   let daemon ← own.daemon "s"
   try
     let ended ← ends own
     let told ← endedLook own
     let held ← System.FilePath.pathExists socket
-    -- a write that has yet to open the FIFO would open a file in its place once it is moved aside,
-    -- and the reader would wait for good
     let waits ←
       match daemon with
       | some daemon =>
@@ -495,10 +386,6 @@ private def endedHeld (e : Env) (slug : String) (ends : Env → IO Bool) :
     freeFifo fifo
     own.killAll #["s"]
 
-/-- From the moment a session ended, and while the disk still holds up its daemon's last writes,
-each listing shows it as it does once they landed (`saved_listed`): one nobody saw end is a saved
-result nobody saw, which the summary counts; one an attach saw end, or a kill ended, has no row, and
-`ls` of its name says how it ended; and one a signal to its daemon saved is saved. -/
 def checkEndedHeld (e : Env) : IO Unit :=
   together
     [do
@@ -546,12 +433,8 @@ def checkEndedHeld (e : Env) : IO Unit :=
           s!"a session a signal to its daemon saved lists as saved from the moment it ended \
             ({whole}: {told.said}; then {after.said})"]
 
-/-- How many sessions end in `checkEndedRounds`, eight of them at a time. -/
 def endedRounds : Nat := 24
 
-/-- However a listing falls among a daemon's last writes, it shows a session nobody saw end as a
-saved result nobody saw: each of `endedRounds` sessions exits with 7, and as soon as `wait` tells
-it, each listing says so. -/
 def checkEndedRounds (e : Env) : IO Unit := do
   let wrong ← IO.mkRef ([] : List String)
   parallel 8
@@ -571,18 +454,12 @@ def checkEndedRounds (e : Env) : IO Unit := do
       s!"each of {endedRounds} sessions that exit with 7 lists as a saved result nobody saw as \
         soon as wait tells it ({wrong.length} do not: {"; ".intercalate (wrong.take 3)})"
 
-/-- Write the end record of the session with the ID `id` in the state directory `dir`, as a daemon
-publishes what it sees of a session that runs: with `asks`, that it asks for you, and else output
-nobody saw. -/
 private def publish (dir id : String) (asks : Bool) : IO Unit :=
   IO.FS.writeBinFile s!"{dir}/{id}.end"
     (ByteArray.mk
       (Linger.Session.Record.encode
           (.running (some { progress := none, running := false, unseen := !asks, asks }))).toArray)
 
-/-- The longest ID, of `x`s, whose socket's path the system takes in the directory `dir` and whose
-notification socket's, two bytes longer, it does not: `none` where the longest ID leaves room for
-both. -/
 private def longestId (dir : String) : IO (Option String) := do
   for short in List.range Linger.Target.Name.maxLen do
     let id := String.ofList (List.replicate (Linger.Target.Name.maxLen - short) 'x')
@@ -595,12 +472,6 @@ private def longestId (dir : String) : IO (Option String) := do
     return none
   return none
 
-/-- What `ls --summary` prints of a directory of its own, `sub` below `e`'s, whose one session, with
-the ID that `id` gives of that directory, this check plays as one that is ending: it holds the
-name's locks, as the session's daemon does (`nameHold`), a fake daemon at its socket answers that
-the session ended with a result nobody saw, and its end record still says that it runs and asks for
-you, as it does until the daemon's last writes land. Nothing is at the path of its notification
-socket. Why no summary ran, where the session could not be played. -/
 private def unnotified (e : Env) (sub : String) (id : String → IO (Option String)) : IO String := do
   let own ← e.apart sub
   let some id ← id own.dir | return "no ID leaves room for a socket and none for a notification's"
@@ -613,10 +484,6 @@ private def unnotified (e : Env) (sub : String) (id : String → IO (Option Stri
   finally
     discard release
 
-/-- A summary reads a session's end record only on proof that the session has not ended, its
-notification socket open, and asks its daemon otherwise: of a session that has no such socket, and
-of one whose name leaves its path no room, it counts what the daemon answers, a result nobody saw,
-and not the ask its end record still says. -/
 def checkUnnotified (e : Env) : IO Unit := do
   let asked := Linger.Display.Status.summary [.unread] ++ "\n"
   let short ← unnotified e "none" fun _ => pure (some "s")
@@ -628,13 +495,6 @@ def checkUnnotified (e : Env) : IO Unit := do
       s!"a summary asks the daemon of a session whose name leaves a notification socket no room, \
         and counts no ask its end record says ({long.quote})"
 
-/-- A summary looks at a session's end record last, after its notification socket and its name's
-lock, so that what it shows of the record was true at some instant of its call. This check plays a
-session whose notification socket is open and whose name's locks it holds, with nothing listening
-at its socket, so that the summary waits for the name, as it does while an offline reader holds it.
-Meanwhile the record changes, from an ask to output nobody saw, and the session listens, as when a
-session ends and another begins under its name between the summary's looks. The summary counts
-what the record says then, and never what it said when the summary began. -/
 def checkRecordLast (e : Env) : IO Unit := do
   let socket := s!"{e.dir}/s.sock"
   let (hold, release) ← nameHold e.dir "s"
@@ -664,15 +524,6 @@ def checkRecordLast (e : Env) : IO Unit := do
     Os.Shell.close notify
     discard release
 
-/-- A summary whose connect a session's socket refuses, as it does between its holder's close of
-the socket and the removal of its path, takes the socket for a dead session's only once nobody
-holds the name, which it waits for as a listing waits for the name's lock, and then lists the
-session by what its last writes left. A session ends with a result nobody saw; this check puts its
-socket's path back, nothing listening there, and holds the name's locks for a while, as the holder
-does until it has removed the path: the summary waits until they are let go and counts the result,
-never lists the session as one that runs, and leaves the path, since a view keeps no name and
-removes nothing (`Inventory.localRows`); the listing after it, which keeps the name's lock, removes
-it. -/
 def checkRefused (e : Env) : IO Unit := do
   let socket := s!"{e.dir}/s.sock"
   let (started, _, _) ← e.cli #["start", "s", "/bin/sh", "-c", "exit 7"]
@@ -701,13 +552,8 @@ def checkRefused (e : Env) : IO Unit := do
     discard release
     e.killAll #["s"]
 
-/-- How many times a status check reads a session's status while its program holds still. -/
 def statusSamples : Nat := 10
 
-/-- Session `name`'s status, read back to back at least `statusSamples` times and over at least
-`spanMs`, so the reads cover that much of its program's time. A check that a status holds is a
-claim about time, kept as one: load makes each read slower and the span longer, never shorter, so
-it can only widen the window in which a flip would show. -/
 private def sampleStatus (e : Env) (name : String) (spanMs : Nat) : IO (List Status) := do
   let start ← Os.Shell.monotonicMs
   let mut read := []
@@ -715,26 +561,13 @@ private def sampleStatus (e : Env) (name : String) (spanMs : Nat) : IO (List Sta
     read := read ++ [← e.status name]
   return read
 
-/-- The names of statuses, as the porcelain gives them: attention, then state. -/
 private def names (statuses : List Status) : List String :=
   statuses.map fun st =>
     s!"{Linger.Display.Status.attentionName st.attention}/{Linger.Display.Status.name st.state}"
 
-/-- The words of a `/bin/sh` loop that prints nothing and holds its program where it is until the
-file `path` exists, then goes on (`&&`). The suite creates the file once it has read the status the
-program holds, so however long a loaded host makes the reads take, they all fall within the
-hold. -/
 private def holdUntil (path : String) : Array String :=
   #["while", "[", "!", "-e", shellQuote path, "];", "do", "sleep", "0.1;", "done", "&&"]
 
-/-- A program that declares itself busy with ConEmu's progress report, `OSC 9;4;3`, the
-indeterminate state, reads `⣷` at every sample while it holds, whatever time passes, and once it
-clears the report with `OSC 9;4;0` it reads quiet at every sample, as `progress` says. It holds
-the busy state until the samples are read (`holdUntil`). Each marker the program prints is
-computed by the shell, so the echo of the typed command cannot show it. A listing taken while the
-session's daemon is stopped comes back without its answer, and a reading of it takes listings
-until one has it (`Env.reading`), which a check that took one listing for the session's answer
-would read as no progress at all. -/
 def checkDeclared (e : Env) : IO Unit := do
   let read := s!"{e.dir}/decl.read"
   e.typeIn "decl"
@@ -743,8 +576,6 @@ def checkDeclared (e : Env) : IO Unit := do
   let busy ← printed e "decl" "busy-2"
   let progress ← e.info "decl" "progress"
   let during ← sampleStatus e "decl" 6000
-  -- a listing taken while the daemon is stopped comes back without its answer, honestly unknown,
-  -- and a reading takes listings until one has it, once the daemon goes on
   let daemon ← e.daemon "decl"
   let mut held := (0, none)
   if let some pinned := daemon then
@@ -775,10 +606,6 @@ def checkDeclared (e : Env) : IO Unit := do
       s!"a program that cleared its report reads idle, with no flips: {progress} {names after}"
   e.killAll #["decl"]
 
-/-- Each state a program declares has its own state, held until it reports another: an error,
-`OSC 9;4;2`, reads `!`, running with an error, a state the summary does not count, a pause,
-`OSC 9;4;4`, reads `⣤`, and removing the report reads quiet. The program holds each of the first
-two states until the suite has read it (`holdUntil`). -/
 def checkStates (e : Env) : IO Unit := do
   let report (state : Nat) : Array String := #["printf", s!"'\\033]9;4;{state};\\007'", "&&"]
   let failedRead := s!"{e.dir}/states-failed.read"
@@ -791,9 +618,6 @@ def checkStates (e : Env) : IO Unit := do
         #["echo", "cleared-$((3+3))", "&&", "sleep", "600"])
   let failed ← printed e "states" "failed-2"
   let errored ← sampleStatus e "states" 2500
-  -- a summary reads a session from what its end record says the daemon saw, and asks the daemon
-  -- only while the record does not say it, within a reply window a loaded host can make it miss,
-  -- which counts nothing: the summary is read once the record says the program declared an error
   let recorded ←
     await "the end record of states to say that its program declared an error" do
         match ← (IO.FS.readBinFile s!"{e.dir}/states.end").toBaseIO with
@@ -819,10 +643,6 @@ def checkStates (e : Env) : IO Unit := do
   expect (cleared && quiet.all (·.state == .idle)) s!"removing the report reads idle: {names quiet}"
   e.killAll #["states"]
 
-/-- A program that only rewrites one line in place, with a carriage return, and animates its
-window title, as an idle agent's status line and a working agent's spinner do, never reads `⣷`,
-`∙` or `⚑`: no line enters its history and it declares nothing. It redraws until the suite has
-read its status, so every sample falls within the redrawing. -/
 def checkRedraw (e : Env) : IO Unit := do
   let read := s!"{e.dir}/redraw.read"
   e.typeIn "redraw"
@@ -837,8 +657,6 @@ def checkRedraw (e : Env) : IO Unit := do
       s!"a line rewritten in place and an animated title read idle: {names during}"
   e.killAll #["redraw"]
 
-/-- A program that prints a hundred lines with nobody attached, more than the screen holds, puts
-new lines in its history: it reads `∙` at every sample, whatever time passes, until an attach. -/
 def checkLines (e : Env) : IO Unit := do
   e.typeIn "lines" #["seq", "100", "&&", "echo", "lines-$((1+1))", "&&", "sleep", "600"]
   let printedAll ← printed e "lines" "lines-2"
@@ -854,22 +672,17 @@ def checkLines (e : Env) : IO Unit := do
         then {names [seen]}"
   e.killAll #["lines"]
 
-/-- The text of each row of a terminal of `cols` by `rows` that has shown `output`. -/
 private def screenOf (cols rows : Nat) (output : ByteArray) : List String :=
   let vt := (Terminal.Vt.Vt.init cols rows).feedBytes output
   (List.range vt.rowCount).map fun row =>
     String.fromUTF8! (ByteArray.mk (Terminal.Render.rowText (vt.getRow row)).toArray)
 
-/-- The chooser's rows on `screen` that show one of `names`, top to bottom: each one's name and
-its three columns after the cursor's four, its mark, a space and its icon, as a row of `ls` begins
-(`rowName`). -/
 private def chooserRows (names : List String) (screen : List String) : List (String × String) :=
   screen.filterMap fun row =>
     let rest := String.ofList (row.toList.drop 4)
     if names.contains (rowName rest) then some (rowName rest, String.ofList (rest.toList.take 3))
     else none
 
-/-- The titles `bytes` set, in order: the text of each OSC 2, up to the BEL that ends it. -/
 private def titlesIn : List UInt8 → List String
   | [] => []
   | b :: rest =>
@@ -878,36 +691,21 @@ private def titlesIn : List UInt8 → List String
         titlesIn rest
     else titlesIn rest
 
-/-- The attention summary an attached client's title ends with, after its last ` · `, or `""` for
-a title without one. -/
 private def summaryIn (title : String) : String :=
   let parts := title.splitOn " · "
   if parts.length < 2 then "" else parts.getLastD ""
 
-/-- The list with each run of equal neighbours kept once. -/
 private def runs : List String → List String
   | a :: tail@(b :: _) => if a == b then runs tail else a :: runs tail
   | short => short
 
-/-- How many times `needle` occurs in `hay`, overlapping occurrences counted, added to `count`. -/
 private def occurrences (needle hay : List UInt8) (count : Nat := 0) : Nat :=
   match hay with
   | [] => count
   | _ :: rest => occurrences needle rest (if needle.isPrefixOf hay then count + 1 else count)
 
-/-- The sessions of `checkLate`, in the order `ls` lists them. -/
 private def lateNames : List String := ["late-a", "late-b", "late-c", "late-d", "late-e", "late-f"]
 
-/-- A session whose daemon is late keeps what it last answered in each view that samples it again
-and again (`views_stable`): with its daemon stopped, `late-b`, which asks, keeps its row, its mark
-and its icon, and its place first in a chooser, through a listing and the sort the refresh key
-starts, and keeps them once its daemon answers again; and a client attached to another session
-keeps counting its ask in its title, and tells no second time that it asks once its daemon answers
-again, though its end record no longer says what its daemon saw, so that each sample asks the
-daemon. Each wait is for a listing or a sample that began after what it waits on: a title set in
-`late-c`, which its row in the chooser shows as its caption, as long as the one it has when the
-chooser opens, whose column then fits it, a bell another session rings, which the attached client
-tells, and a line it echoes. -/
 def checkLate (e : Env) : IO Unit := do
   for name in lateNames do
     if name == "late-b" then
@@ -917,14 +715,10 @@ def checkLate (e : Env) : IO Unit := do
     else
       e.typeIn name #["true"]
   let rang ← printed e "late-b" "late-2"
-  -- the chooser lays its columns out when it sorts, and until it sorts again it cuts a longer
-  -- caption (`Picker.Snapshot.keepColumns`), so `late-c` has one as long as those it is given
   let titled ←
     await "late-c's title to be late-mark-0"
         (return (← e.info "late-c" "title") == some "late-mark-0")
   let one := Linger.Display.Status.summary [.asked]
-  -- the attached client samples the ask from the record its daemon publishes, so that none of its
-  -- samples finds it new
   let published ← summaryBecomes e (one ++ "\n")
   let shown := String.ofList [Linger.Display.Status.mark .asked, ' ', icon .idle]
   let daemon ← e.daemon "late-b"
@@ -962,17 +756,12 @@ def checkLate (e : Env) : IO Unit := do
             await "late-b's daemon to stop" (stopped pinned.pid)
           else
             pure false
-        -- its end record no longer says what its daemon saw, so each sample from now on asks the
-        -- daemon, which does not answer, rather than read the record
         IO.FS.writeFile s!"{e.dir}/late-b.end" "unreadable"
-        -- the refresh key sorts the rows at once, and the listing it starts sorts them again; the
-        -- second caption shows once a listing that began after the first ended, so after the sort
         chooser.type "\x0c"
         let captioned ← caption "late-mark-1"
         let recaptioned ← caption "late-mark-2"
         during := rowsOf (← painted.get)
         kept := halted && captioned && recaptioned && first (← painted.get)
-        -- a sample that began once late-b's daemon had stopped
         rung ← bell "late-e"
       finally
         try
@@ -992,10 +781,6 @@ def checkLate (e : Env) : IO Unit := do
           answered, through a listing and a sort: {during}"
     expect (listed && resumed && again) s!"and keeps it there once its daemon answers again: {rows}"
     let bytes := (← told.get).toList
-    -- the titles the client composed, which begin with its session's name: the screen its daemon
-    -- replays for an attach sets the program's own title, none here, which the client's follows
-    -- at once, and the client's first sample, which wakes no daemon, may come before that screen
-    -- ends
     let composed := (titlesIn bytes).filter (·.startsWith "late-d")
     let summaries := (runs (composed.map summaryIn)).dropWhile (· != one)
     let expected := [1, 2, 3].map fun n => Linger.Display.Status.summary (List.replicate n .asked)
@@ -1018,10 +803,6 @@ def checkLate (e : Env) : IO Unit := do
     attached.bye
   e.killAll lateNames.toArray
 
-/-- A summary waits for a live daemon it asks up to the hang bound (`patient`), since it counts
-what each session asks and has no `unknown` to show: with the daemon of a session that asks
-stopped for a while, and its end record unreadable, so that the summary asks the daemon,
-`ls --summary` counts the ask once the daemon answers again. -/
 def checkLateSummary (e : Env) : IO Unit := do
   let name := "late-sum"
   try
@@ -1044,28 +825,18 @@ def checkLateSummary (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- The status suite: attaching marks a session seen and detached output marks it unread. The
-checks that wait out a stopped daemon or a window of looks, each of which looks at every session
-of its directory, run beside one another, each in a directory of its own (`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "status" fun e => do
     let (emptyCode, empty, _) ← e.cli #["ls", "--summary"]
     expect (emptyCode == 0 && empty.isEmpty) "empty attention summary prints nothing"
-    -- a long-lived child, so nothing exits under us and the row stays classifiable
-    -- as unread and idle rather than exited-ok, after more lines than the screen holds, which
-    -- enter its history
     e.typeIn "st" #["seq", "100", "&&", "echo", "st-$((1+1))", "&&", "sleep", "600"]
-    -- the shell prints nothing after its marker while it sleeps, so once the marker is in the
-    -- history, `behind` below counts all the output the shell will print
     let _ ← printed e "st" "st-2"
-    -- 1. a session nobody has watched, that has produced output, is unread
     expect (← await "st to be unread" (return (← e.attention "st") == .unread))
         "unwatched output reads unread"
     let unread := Linger.Display.Status.summary [.unread] ++ "\n"
     let before ← e.field "st" "behind"
     expect (← summaryBecomes e unread) "summary counts unread with the shared glyph"
     expect ((← e.field "st" "behind") == before) "summary does not acknowledge unread output"
-    -- 2. attaching marks it seen: detach with no further output and it is idle.
     let c ← e.spawn #["attach", "st"] 80 24
     let _ ← c.awaitFrame "the attach to st to draw its first frame"
     c.detach
@@ -1073,27 +844,16 @@ def run : IO UInt32 :=
     c.bye (sendDetach := false)
     expect ((← e.status "st") == ⟨.none, .idle⟩) "attach marks the session seen"
     expect (← summaryBecomes e "") "idle session does not clutter the summary"
-    -- 3. output while detached makes it unread again
-    -- the line is echoed by the terminal under the bottom of a full screen, so it enters the history
     let _ ← e.cli #["send", "st", "echo later\n"]
-    -- the summary reads its record, which its daemon writes a moment later, and the fixture below
-    -- answers one summary only
     expect
         ((← await "st to be unread" (return (← e.attention "st") == .unread)) &&
           (← summaryBecomes e unread))
         "output while away reads unread"
-    -- `behind` is `toString (Session.behind s)`, a decimal `Nat`, so parse it
-    -- rather than compare the string to "0": `!= "0"` also passes on a field that
-    -- stopped being a number at all.
     let behind := ((← e.field "st" "behind").getD "0").toNat?.getD 0
     expect (behind > 0) "behind counts unseen output"
-    -- 4. the human column renders one mark for it — `Status.mark`'s own,
-    -- which is what `Listing.humanRow` puts at the head of the row.
     let human := "\n".intercalate (← e.rows ["st"])
     expect (has human (String.singleton (Linger.Display.Status.mark .unread)))
         "human listing shows the unread mark"
-    -- A real daemon retires when its child exits. Exercise a completed info
-    -- reply carrying that exit field without racing the daemon's retirement.
     let self ← IO.appPath
     let failedServer ←
       IO.Process.spawn
@@ -1113,13 +873,10 @@ def run : IO UInt32 :=
           "summary counts unread output and a result nobody saw that its daemon reports"
     finally
       reapOrKill failedServer 0
-      -- a daemon removes its socket when it ends; the fixture's own is removed here
       try
         IO.FS.removeFile s!"{e.dir}/failed.sock"
       catch _ =>
         pure ()
-    -- a record is read only while its daemon holds the name: a daemon killed before it could say
-    -- how its program ended is counted as not answering, not from what it last wrote
     let program ← e.program "st"
     let daemon ← e.daemon "st"
     let pins := [daemon, program].filterMap id
@@ -1135,8 +892,6 @@ def run : IO UInt32 :=
     checkInputUnowned e
     checkNotify e
     checkAsks e
-    -- each of these looks at every session of its directory, and most wait out a stopped daemon
-    -- or a window of looks: each runs in a directory of its own, beside the others
     together
         [checkLate (← e.apart "late"), checkLateSummary (← e.apart "late-summary"),
           checkDeclared (← e.apart "declared"), checkRedraw (← e.apart "redraw"),

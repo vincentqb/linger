@@ -9,35 +9,16 @@ import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Conform.Parse
 public import Terminal.CoreSpec
 
-/-! # The control sequences the emulator does not implement
-
-Between `ESC [` and its final byte, a sequence's parameter and private-marker bytes, `0` to `?`,
-move only the collector, one `bodyStep` each (`feed_body`), and the final byte dispatches the
-collector with the parameter being read closed (`closed`, `feed_csi_body`). The collector keeps
-its private marker through the parameters, so a marked sequence the gate does not take does what
-DEL does, ending where it began but for REP's character, which it clears (`marked_keeps`), as a
-marked write of linger's does (`feed_marked`, `feed_pop`), so that it fixes whatever does not read
-that character (`fixes_marked`), and, with `?`, ED and EL erase as they do without
-it (`selective_feed`); a marker after the first byte sets `ignore`, which no later byte clears
-(`late_marked_keeps`); and SD's arm does nothing with XTHIMOUSE's second parameter
-(`himouse_keeps`). -/
-
 namespace Terminal.Vt.Marked
 
 open Terminal.Vt Terminal.Render
 
-/-! ## The walk -/
-
-/-- The collector after a parameter or private-marker byte, `0` to `?`, as `stepCsi` makes it: a
-digit adds to the parameter being read, `;` and `:` close it, and a marker is `CsiState.mark`'s. -/
 def bodyStep (s : CsiState) (b : UInt8) : CsiState :=
   if b ≥ 0x30 && b ≤ 0x39 then
     { s with
       cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true }
   else if b == 0x3B then csiPush s false else if b == 0x3A then csiPush s true else s.mark b
 
-/-- A sequence's body, between `ESC [` and its final byte: parameter and private-marker bytes,
-`0` to `?`. -/
 def Body (bs : Bytes) : Prop := ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F
 
 theorem bodyStep_inter (s : CsiState) (b : UInt8) : (bodyStep s b).inter = s.inter := by
@@ -51,7 +32,6 @@ theorem bodyStep_inter (s : CsiState) (b : UInt8) : (bodyStep s b).inter = s.int
       · unfold CsiState.mark
         split <;> rfl
 
-/-- A body byte, before an intermediate byte, moves only the collector, through `bodyStep`. -/
 theorem step_body {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (hu : v.u8need = 0)
     (hi : s.inter = 0) (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) :
     v.step b = { v with pstate := .csi (bodyStep s b) } := by
@@ -73,8 +53,6 @@ theorem step_body {v : Vt} {s : CsiState} {b : UInt8} (hg : v.pstate = .csi s) (
           rw [ite_eq_left hm]
   rw [step_of_csi_quiet b hg hu, h, settle_of_ps _ (by simp)]
 
-/-- A run of body bytes, before an intermediate byte, moves only the collector, to the fold of
-`bodyStep`. -/
 theorem feed_body :
     ∀ (bs : Bytes) {v : Vt} {s : CsiState},
       v.pstate = .csi s →
@@ -87,7 +65,6 @@ theorem feed_body :
         ((bodyStep_inter s x).trans hi) (fun b hm => hb b (by simp [hm]))
     rw [feed_cons, step_body hg hu hi (hb x (by simp)).1 (hb x (by simp)).2, h, List.foldl_cons]
 
-/-- A property of collectors that each byte of a run keeps holds after the run. -/
 theorem foldl_inv (P : CsiState → Prop) (Q : UInt8 → Prop)
     (hP : ∀ (s : CsiState) (b : UInt8), Q b → P s → P (bodyStep s b)) :
     ∀ (bs : Bytes) (s : CsiState), (∀ b ∈ bs, Q b) → P s → P (bs.foldl bodyStep s)
@@ -100,8 +77,6 @@ theorem foldl_inter (bs : Bytes) (s : CsiState) : (bs.foldl bodyStep s).inter = 
   foldl_inv (fun t => t.inter = s.inter) (fun _ => True)
     (fun t b _ ht => (bodyStep_inter t b).trans ht) bs s (fun _ _ => trivial) rfl
 
-/-- The collector `csiFinish` dispatches: the one it holds, with the parameter being read, or the
-one a separator left omitted, closed. -/
 def closed (s : CsiState) : CsiState :=
   if s.haveCur then
     if s.params.size ≥ 30 then { s with ignore := true }
@@ -114,8 +89,6 @@ def closed (s : CsiState) : CsiState :=
 theorem csiFinish_closed (v : Vt) (s : CsiState) (final : UInt8) :
     v.csiFinish s final = { v.csiDispatch (closed s) final with pstate := .ground } := rfl
 
-/-- `ESC [`, a body and a final byte, from a quiet ground state: one dispatch of the collector the
-body leaves, closed, and back to ground, with REP's character cleared. -/
 theorem feed_csi_body {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {body : Bytes}
     (hb : Body body) {final : UInt8} (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
     v.feed ([0x1B, 0x5B] ++ body ++ [final]) =
@@ -131,20 +104,16 @@ theorem feed_csi_body {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {bo
   rw [csi_final_step_eq (v := { v with pstate := .csi S }) (s := S) final rfl hu hi h1 h2]
   exact congrArg (fun w : Vt => { w with last := none }) (csiFinish_closed _ _ _)
 
-/-- A sequence whose dispatch does nothing does what DEL does: it ends where it began, but for
-REP's character, which it clears. -/
 theorem ground_back {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (s : CsiState) :
     { ({ v with pstate := .csi s } : Vt) with
         pstate := .ground, last := none } =
       v.feed [0x7F] := by
   rw [Conform.del_feed hg hu, ← hg]
 
-/-- A control sequence's bytes, with its marker and parameters as its body. -/
 theorem csi_bytes (m : Option UInt8) (ps : List Nat) (f : UInt8) :
     (Stream.Token.csi m ps f).bytes = [0x1B, 0x5B] ++ (m.toList ++ Ref.params ps) ++ [f] := by
   simp only [Stream.Token.bytes, List.append_assoc]
 
-/-- An unmarked control sequence's bytes, with its parameters as its body. -/
 theorem csi_bytes_none (ps : List Nat) (f : UInt8) :
     (Stream.Token.csi none ps f).bytes = [0x1B, 0x5B] ++ Ref.params ps ++ [f] := rfl
 
@@ -154,7 +123,6 @@ theorem params_bytes (ps : List Nat) : ParamBytes (Ref.params ps) := by
 
 theorem body_params (ps : List Nat) : Body (Ref.params ps) := paramBytes_le_3F (params_bytes ps)
 
-/-- A private marker and parameters make a body. -/
 theorem body_marked {k : UInt8} (h1 : 0x3C ≤ k) (h2 : k ≤ 0x3F) (ps : List Nat) :
     Body ((some k).toList ++ Ref.params ps) := by
   intro b hb
@@ -163,9 +131,6 @@ theorem body_marked {k : UInt8} (h1 : 0x3C ≤ k) (h2 : k ≤ 0x3F) (ps : List N
   · exact ⟨by grind, h2⟩
   · exact body_params ps b hb
 
-/-! ## What the collector keeps -/
-
-/-- A parameter byte keeps the private marker. -/
 theorem bodyStep_priv {s : CsiState} {b : UInt8} (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3B) :
     (bodyStep s b).priv = s.priv := by
   unfold bodyStep
@@ -191,7 +156,6 @@ theorem closed_priv (s : CsiState) : (closed s).priv = s.priv := by
     · rfl
     · exact priv_csiPush s false
 
-/-- No byte clears `ignore`. -/
 theorem bodyStep_ignore {s : CsiState} (h : s.ignore = true) (b : UInt8) :
     (bodyStep s b).ignore = true := by
   unfold bodyStep
@@ -230,7 +194,6 @@ theorem closed_ignore {s : CsiState} (h : s.ignore = true) : (closed s).ignore =
       · rfl
       · exact h
 
-/-- A separator leaves a closed parameter, or `ignore` past 30. -/
 theorem csiPush_size (s : CsiState) (sub : Bool) : (csiPush s sub).params.size ≠ 0 := by
   unfold csiPush
   split
@@ -240,17 +203,14 @@ theorem csiPush_size (s : CsiState) (sub : Bool) : (csiPush s sub).params.size �
   · show (s.params.push _).size ≠ 0
     simp
 
-/-- `;` closes the parameter being read. -/
 theorem bodyStep_semi (s : CsiState) : bodyStep s 0x3B = csiPush s false := by
   unfold bodyStep
   rw [ite_eq_right (by decide), ite_eq_left (by decide)]
 
-/-- A marker byte is `CsiState.mark`'s. -/
 theorem bodyStep_marker (s : CsiState) {k : UInt8} (h1 : 0x3C ≤ k) : bodyStep s k = s.mark k := by
   unfold bodyStep
   rw [ite_eq_right (by grind), ite_eq_right (by grind), ite_eq_right (by grind)]
 
-/-- A byte keeps a closed parameter, or `ignore`. -/
 theorem bodyStep_one {s : CsiState} (h : s.ignore = true ∨ 1 ≤ s.params.size) (b : UInt8) :
     (bodyStep s b).ignore = true ∨ 1 ≤ (bodyStep s b).params.size := by
   unfold bodyStep
@@ -265,7 +225,6 @@ theorem bodyStep_one {s : CsiState} (h : s.ignore = true ∨ 1 ≤ s.params.size
         · exact h
         · exact Or.inl rfl
 
-/-- Closing a collector that holds a parameter, or `ignore`, leaves two, or `ignore`. -/
 theorem closed_two {s : CsiState} (h : s.ignore = true ∨ 1 ≤ s.params.size) :
     (closed s).ignore = true ∨ 2 ≤ (closed s).params.size := by
   have push (x : Nat × Bool) : s.ignore = true ∨ 2 ≤ (s.params.push x).size := by
@@ -296,10 +255,6 @@ theorem closed_two {s : CsiState} (h : s.ignore = true ∨ 1 ≤ s.params.size) 
       · exact Or.inl rfl
       · exact push _
 
-/-! ## A marker after the first byte -/
-
-/-- A collector that has read a byte: a private marker, a closed parameter or a digit, after
-which a marker voids the sequence. -/
 def Spent (s : CsiState) : Prop := s.priv ≠ 0 ∨ s.params.size ≠ 0 ∨ s.haveCur = true
 
 theorem mark_spent {s : CsiState} (h : Spent s) (b : UInt8) :
@@ -338,8 +293,6 @@ theorem head_spent : ∀ {head : Bytes}, head ≠ [] → Body head → Spent (he
     foldl_inv Spent (fun _ => True) (fun t c _ ht => bodyStep_spent ht c) bs _ (fun _ _ => trivial)
       (bodyStep_fresh (hb b (by simp)).1 (hb b (by simp)).2)
 
-/-- **A marker after a sequence's first byte voids it.** The sequence does what DEL does, whatever
-its final byte. -/
 theorem late_marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {body : Bytes}
     (late : LateMarked body) {final : UInt8} (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
     v.feed ([0x1B, 0x5B] ++ body ++ [final]) = v.feed [0x7F] := by
@@ -354,10 +307,6 @@ theorem late_marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
   rw [csiDispatch_ignored _ _ hi]
   exact ground_back hg hu _
 
-/-! ## A marked sequence the gate does not take -/
-
-/-- With a private marker, `<` to `?`, but `?` with `h`, `l`, `J` and `K`, the gate takes no
-final byte. -/
 theorem takes_unimplemented {t : CsiState} {k final : UInt8} (hp : t.priv = k) (hk : 0x3C ≤ k)
     (hn :
       ¬(k = 0x3F ∧
@@ -379,7 +328,6 @@ theorem takes_unimplemented {t : CsiState} {k final : UInt8} (hp : t.priv = k) (
     simp [hq, hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1, hf.2.2.2.2.2]
   · simp [hq]
 
-/-- **A marked sequence the gate does not take does what DEL does.** -/
 theorem marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k : UInt8}
     (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3F) (ps : List Nat) {final : UInt8} (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E)
@@ -396,10 +344,6 @@ theorem marked_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k :
   rw [csiDispatch_untaken _ (takes_unimplemented hp hk1 hn)]
   exact ground_back hg hu _
 
-/-- **A marked write with `<`, `=` or `>` forgets REP's character and nothing else**, from a state
-between control sequences and characters: the gate takes none, so it does what DEL does, which
-there forgets REP's character alone. The keyboard quiet linger writes, `CSI > 4 m` and
-`CSI < 99 u`, is two of them. -/
 theorem feed_marked {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k : UInt8}
     (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8} (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) :
@@ -418,23 +362,19 @@ theorem feed_marked {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {k : 
   rw [hb, marked_keeps hg hu hk1 (UInt8.le_trans hk2 (by decide)) ps h1 h2 hn,
     Conform.del_feed hg hu]
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`, forgets REP's character and nothing else. -/
 theorem feed_pop {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed Terminal.Keys.pop.bytes = { v with last := none } :=
   feed_marked (k := 0x3C) (final := 0x75) hg hu (by decide) (by decide) [99] (by decide) (by decide)
 
-/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, forgets REP's character and nothing else. -/
 theorem feed_reset {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed Terminal.Keys.reset.bytes = { v with last := none } :=
   feed_marked (k := 0x3E) (final := 0x6D) hg hu (by decide) (by decide) [4] (by decide) (by decide)
 
-/-- Keyboard quiet, its reset then its pop, forgets REP's character and nothing else. -/
 theorem feed_quiet {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     (v.feed Terminal.Keys.reset.bytes).feed Terminal.Keys.pop.bytes = { v with last := none } := by
   rw [feed_reset hg hu]
   exact feed_pop (v := { v with last := none }) hg hu
 
-/-- A marked write with `<`, `=` or `>` fixes whatever does not read REP's character. -/
 theorem fixes_marked {α : Type} (π : Vt → α) (hπ : ∀ v : Vt, π { v with last := none } = π v)
     {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8}
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
@@ -443,9 +383,6 @@ theorem fixes_marked {α : Type} (π : Vt → α) (hπ : ∀ v : Vt, π { v with
   rw [feed_marked hg hu hk1 hk2 ps h1 h2]
   exact ⟨hg, hu, hπ v⟩
 
-/-! ## XTHIMOUSE -/
-
-/-- SD's arm does nothing with more than one parameter: xterm's XTHIMOUSE. -/
 theorem csiDispatch_sd_many (v : Vt) {s : CsiState} (hi : s.ignore = false) (hp : s.priv = 0)
     (h : 2 ≤ s.params.size) : v.csiDispatch s 0x54 = v := by
   unfold Vt.csiDispatch
@@ -453,7 +390,6 @@ theorem csiDispatch_sd_many (v : Vt) {s : CsiState} (hi : s.ignore = false) (hp 
   show (if s.params.size ≤ 1 then _ else v) = v
   exact ite_eq_right (by omega)
 
-/-- **`CSI Ps ; Ps … T` with more than one parameter, xterm's XTHIMOUSE, does what DEL does.** -/
 theorem himouse_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps : List Nat)
     (hlen : 2 ≤ ps.length) : v.feed (Stream.Token.csi none ps 0x54).bytes = v.feed [0x7F] := by
   rcases ps with _ | ⟨a, _ | ⟨b, rest⟩⟩
@@ -480,9 +416,6 @@ theorem himouse_keeps {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps
     · rw [csiDispatch_ignored _ _ hi]
       exact ground_back hg hu _
 
-/-! ## DECSED and DECSEL -/
-
-/-- A record update of the parser state passes through a fold of steps that each pass it. -/
 theorem foldl_pstate {α : Type} {p : PState} (f : Vt → α → Vt)
     (hf : ∀ (w : Vt) (a : α), f { w with pstate := p } a = { f w a with pstate := p }) :
     ∀ (l : List α) (w : Vt), l.foldl f { w with pstate := p } = { l.foldl f w with pstate := p }
@@ -528,7 +461,6 @@ theorem csiPush_priv (s : CsiState) (k : UInt8) (sub : Bool) :
     csiPush { s with priv := k } sub = { csiPush s sub with priv := k } := by
   by_cases h : s.params.size ≥ 30 <;> simp [csiPush, h]
 
-/-- A parameter byte reads no private marker. -/
 theorem bodyStep_priv_comm {s : CsiState} {k b : UInt8} (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3B) :
     bodyStep { s with priv := k } b = { bodyStep s b with priv := k } := by
   unfold bodyStep
@@ -568,8 +500,6 @@ theorem closed_priv_comm (s : CsiState) (k : UInt8) :
     | nil => rfl
     | cons x xs => exact csiPush_priv s k false
 
-/-- **`?` with ED and EL, DECSED and DECSEL, erase as ED and EL do**, as xterm's do when nothing
-is protected. -/
 theorem selective_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps : List Nat)
     {final : UInt8} (hf : final = 0x4A ∨ final = 0x4B) :
     v.feed (Stream.Token.csi (some 0x3F) ps final).bytes =

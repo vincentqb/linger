@@ -9,20 +9,12 @@ import all Terminal.Proofs.Render.Ends
 import ExactJSON.CodecLaws
 import ExactJSON.Solution.Write
 
-/-! # A session's record as JSON
-
-A field's codec reads back what it writes, so a record, ExactJSON's dictionary of
-fields, does too (`ExactJSON.LawfulValue`); and a record's fields as a row holds them hold each
-field's text under its key, the one field there. -/
-
 public section
 
 namespace Linger.Display.Listing
 
 open ExactJSON (LawfulValue toValue fromValue?)
 
-/-- **A field's codec is lawful**: it reads a boolean, a natural integer and a string as the field
-it writes so, and nothing else, so it sees all of what it reads. -/
 instance : LawfulValue Field where
   fromValue_iff f w := by
     show fromValue? w = .ok f ↔ w = toValue f
@@ -60,8 +52,6 @@ instance : LawfulValue Field where
   view_part w := ExactJSON.Value.Part.refl w
   view_max _ _ h := h
 
-/-- **A record nests one deep**: it is an object of flags, counts and text, so it reads back within
-any bound on depth but none. -/
 theorem depth_toValue (record : Record) : (toValue record).depth = 1 := by
   rw [(ExactJSON.codec_extTreeMap record).1]
   generalize record.toList = l
@@ -76,13 +66,11 @@ theorem depth_toValue (record : Record) : (toValue record).depth = 1 := by
     cases f <;> exact Nat.le_refl 0
   simp only [ExactJSON.Value.tableOf, ExactJSON.Value.depth, flat]
 
-/-- A record nests within the depth linger reads JSON at. -/
 theorem depth_toValue_le (record : Record) :
     (toValue record).depth ≤ Linger.Display.Listing.depth := by
   rw [depth_toValue]
   decide
 
-/-- **Records as JSON Lines are their canonical texts**, each with a line feed, in order. -/
 theorem jsonLines_eq (records : List Record) :
     jsonLines records =
       String.join (records.map fun record => ExactJSON.write (toValue record) ++ "\n") := by
@@ -100,7 +88,6 @@ theorem jsonLines_eq (records : List Record) :
     apply String.toList_inj.mp
     simp [String.toList_append, String.toList_push, ExactJSON.Value.renderTo_toList]
 
-/-- A list of pairs whose keys are distinct looks a key up as the pair that holds it. -/
 theorem lookup_of_mem {β : Type} :
     ∀ (l : List (String × β)),
       l.Pairwise (fun a b => a.1 ≠ b.1) →
@@ -116,7 +103,6 @@ theorem lookup_of_mem {β : Type} :
       simp only [List.lookup, this]
       exact lookup_of_mem rest (List.pairwise_cons.mp distinct).2 key value inRest
 
-/-- A list of pairs whose keys are distinct looks a key up as none when no pair holds it. -/
 theorem lookup_of_not_mem {β : Type} :
     ∀ (l : List (String × β)) (key : String), (∀ value, (key, value) ∉ l) → l.lookup key = none
   | [], _, _ => rfl
@@ -127,7 +113,6 @@ theorem lookup_of_not_mem {β : Type} :
     exact
       lookup_of_not_mem rest key fun value member => absent value (List.mem_cons_of_mem _ member)
 
-/-- A record's fields, by increasing key, look a key up as the record holds it. -/
 theorem lookup_toList (record : Record) (key : String) :
     record.toList.lookup key = record[key]? := by
   have distinct : record.toList.Pairwise (fun a b => a.1 ≠ b.1) :=
@@ -143,8 +128,6 @@ theorem lookup_toList (record : Record) (key : String) :
         rw [held] at member
         cases member
 
-/-- **A record's fields as a row holds them** look a key up as the text of the field the record
-holds there. -/
 theorem lookup_fields (record : Record) (key : String) :
     record.fields.lookup key = record[key]?.map Field.render := by
   unfold Record.fields
@@ -157,7 +140,6 @@ theorem lookup_fields (record : Record) (key : String) :
     simp only [List.map_cons, List.lookup]
     split <;> simp_all
 
-/-- A record whose key is a valid name holds its name, as text, under `name`. -/
 theorem name_field (record : Record) (named : record.key ≠ "") :
     record.fields.lookup "name" = some record.key := by
   rw [lookup_fields]
@@ -167,7 +149,6 @@ theorem name_field (record : Record) (named : record.key ≠ "") :
     simp [held, Field.render]
   · exact absurd rfl named
 
-/-- The fields after the first a row's record reads leave every key it holds as it holds it. -/
 theorem ofRow_keeps (rest : List (String × String)) (record : Record) (key : String) (field : Field)
     (held : record[key]? = some field) : (rest.foldl Record.add record)[key]? = some field := by
   induction rest generalizing record with
@@ -185,7 +166,6 @@ theorem ofRow_keeps (rest : List (String × String)) (record : Record) (key : St
       · exact held
     · exact held
 
-/-- **A row named first keys its record by that name.** -/
 theorem ofRow_key (name : String) (rest : List (String × String)) :
     (Record.ofRow (("name", name) :: rest)).key = name := by
   have first : Field.of "name" name = some (.text name) := by simp [Field.of, flagKeys, countKeys]
@@ -197,7 +177,6 @@ theorem ofRow_key (name : String) (rest : List (String × String)) :
           Std.ExtTreeMap.not_mem_empty, not_false_eq_true, and_self, ↓reduceIte])]
   rfl
 
-/-- A row's first field read under a key is the field its record holds there. -/
 theorem ofRow_head (key value : String) (field : Field) (rest : List (String × String))
     (read : Field.of key value = some field) :
     (Record.ofRow ((key, value) :: rest))[key]? = some field := by
@@ -209,8 +188,6 @@ theorem ofRow_head (key value : String) (field : Field) (rest : List (String × 
         simp only [Record.add, read, Std.ExtTreeMap.getElem?_insertIfNew, Std.compare_self,
           Std.ExtTreeMap.not_mem_empty, not_false_eq_true, and_self, ↓reduceIte])
 
-/-- What a record a row's fields add to holds: what it held, or a field the row reads under its
-key. -/
 theorem foldl_add_from (row : List (String × String)) (record : Record) (key : String)
     (field : Field) (held : (row.foldl Record.add record)[key]? = some field) :
     record[key]? = some field ∨ ∃ value, (key, value) ∈ row ∧ Field.of key value = some field := by
@@ -232,8 +209,6 @@ theorem foldl_add_from (row : List (String × String)) (record : Record) (key : 
       · exact .inl before
     · exact .inr ⟨value, List.mem_cons_of_mem _ member, read⟩
 
-/-- **A row's record holds only the row's fields**: each key with the field `Field.of` reads of a
-value the row holds under it. -/
 theorem ofRow_from (row : List (String × String)) (key : String) (field : Field)
     (held : (Record.ofRow row)[key]? = some field) :
     ∃ value, (key, value) ∈ row ∧ Field.of key value = some field := by
@@ -241,14 +216,12 @@ theorem ofRow_from (row : List (String × String)) (key : String) (field : Field
   · simp at empty
   · exact found
 
-/-- Clean text is printable. -/
 theorem clean_printable (text : String) : ∀ c ∈ (clean text).toList, Printable c := by
   intro c member
   simp only [clean, String.toList_map, List.mem_map] at member
   obtain ⟨d, -, rfl⟩ := member
   exact Terminal.Render.textChar_safe d
 
-/-- A field read from clean text renders as printable text. -/
 theorem render_printable (key value : String) (field : Field)
     (clean : ∀ c ∈ value.toList, Printable c) (read : Field.of key value = some field) :
     ∀ c ∈ field.render.toList, Printable c := by
@@ -282,7 +255,6 @@ theorem render_printable (key value : String) (field : Field)
     · cases read
       exact clean
 
-/-- A printable character ExactJSON escapes is a line or paragraph separator. -/
 theorem mustEscape_printable {c : Char} (printable : Printable c)
     (escaped : ExactJSON.mustEscape c = true) : c = '\u2028' ∨ c = '\u2029' := by
   simp only [ExactJSON.mustEscape, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true,
@@ -294,8 +266,6 @@ theorem mustEscape_printable {c : Char} (printable : Printable c)
   · left; exact Char.ext (UInt32.toNat_inj.mp (by simpa using separator))
   · right; exact Char.ext (UInt32.toNat_inj.mp (by simpa using separator))
 
-/-- **Every key and field of a listing's records is clean text**: printable, so of the characters
-ExactJSON escapes (`ExactJSON.mustEscape`) it holds only the line and paragraph separators. -/
 theorem records_clean (rows : List (List (String × String))) (record : Record) (key : String)
     (field : Field) (listed : record ∈ records rows) (held : record[key]? = some field) :
     ∀ c ∈ key.toList ++ field.render.toList,

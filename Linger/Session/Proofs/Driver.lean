@@ -8,32 +8,20 @@ public import Linger.Session.CoreSpec.Wrong
 import Linger.Session.Proofs.Machine
 import Linger.Session.WorldSpec
 
-/-! The effect interpreter is an arbitrary total function on an abstract world.
-Its replies are constrained by the same dependent type the daemon implements.
-The execution relation below describes the feedback queue independently of the
-driver's recursive traversal: finishing means an empty queue or explicit exit.
-
-The model assumes each primitive returns and has the meaning of its typed reply.
-It does not assume that writes or checkpoint saves succeed. -/
-
 namespace Linger.Session.Driver
 
 open Linger.Session (State Event Effect step WF LiveVt)
 open Terminal.Replay (Plan)
 variable {World : Type}
 
-/-- A total effect interpreter over an abstract world, with typed replies. -/
 abbrev Interpreter (World : Type) := State → World → (eff : Effect Plan) → World × Reply eff
 
-/-- The events `shallower` keeps of a reply are those of its feedback shallower than `depth`. -/
 theorem shallower_val {P : Type} (eff : Effect P) (reply : Reply eff) (depth : Nat) :
     (shallower eff reply depth).unattach = (feedback eff reply).filter (eventDepth · < depth) := by
   unfold shallower
   rw [List.unattach, List.map_map]
   exact List.attach_map_subtype_val _
 
-/-- A map over a monadic fold is a fold of the images: when each step of `f`, seen through `proj`,
-is the step of `g` on the element's `image`, so is the whole fold. -/
 theorem foldlM_proj {m : Type → Type} [Monad m] [LawfulMonad m] {α α' β γ : Type} (f : β → α → m β)
     (g : γ → α' → m γ) (proj : β → γ) (image : α → α')
     (sim : ∀ b a, proj <$> f b a = g (proj b) (image a)) (l : List α) (b : β) :
@@ -45,8 +33,6 @@ theorem foldlM_proj {m : Type → Type} [Monad m] [LawfulMonad m] {α α' β γ 
     rw [List.foldlM_cons, List.map_cons, List.foldlM_cons, ← sim, bind_map_left, map_bind]
     simp only [ih]
 
-/-- Executing effects as the driver does collects what `performs` collects, less the events no
-shallower than `depth`, in every lawful monad and over any transition's states. -/
 theorem effects_performs {S P : Type} {m : Type → Type} [Monad m] [LawfulMonad m]
     (execute : S → World → (eff : Effect P) → m (World × Reply eff)) (st : S) (world : World)
     (depth : Nat) (effs : List (Effect P)) :
@@ -87,15 +73,12 @@ theorem effects_performs {S P : Type} {m : Type → Type} [Monad m] [LawfulMonad
       simp [shallow, List.filter_append]
   rw [kept, filtered]
 
-/-- Whether effects ask the daemon's exit, read through `Effect.exits`. -/
 theorem contains_exit (effs : List (Effect Plan)) :
     effs.contains .exit = effs.any Effect.exits := by
   induction effs with
   | nil => rfl
   | cons eff rest ih => cases eff <;> simp_all [Effect.exits]
 
-/-- What effects executed in order feed back comes from them: each event is one the accumulator
-held, or one an effect's reply fed back, which is shallower than the effect. -/
 theorem foldl_feedback_shallow (execute : Interpreter World) (st : State) (depth : Nat)
     (effs : List (Effect Plan)) (h : ∀ eff ∈ effs, effectDepth eff ≤ depth)
     (acc : World × List Event) (shallow : ∀ ev ∈ acc.2, eventDepth ev < depth) :
@@ -116,9 +99,6 @@ theorem foldl_feedback_shallow (execute : Interpreter World) (st : State) (depth
     · exact shallow ev held
     · exact Nat.lt_of_lt_of_le (feedback_depth eff _ ev fed) (h eff (by simp))
 
-/-- Erasing the termination witnesses gives ordinary left-to-right effect
-execution and FIFO feedback, every event of which the driver keeps when no effect is deeper than
-its event. Reversing either order changes this equation. -/
 theorem effects_in_order (execute : Interpreter World) (st : State) (world : World) (depth : Nat)
     (effs : List (Effect Plan)) (h : ∀ eff ∈ effs, effectDepth eff ≤ depth) :
     let answered := effects (m := Id) execute st world depth effs
@@ -147,7 +127,6 @@ theorem effects_in_order (execute : Interpreter World) (st : State) (world : Wor
     exact foldl_feedback_shallow execute st depth effs h (world, []) (by simp) ev mem
   exact (congrArg Id.run generic).trans unfolded
 
-/-- One event's complete effect batch, with feedback in execution order. -/
 def batch (execute : Interpreter World) (r : Result State World) (ev : Event) :
     Result State World × List Event :=
   let stepped := step r.st ev
@@ -182,8 +161,6 @@ theorem handle_eq (execute : Interpreter World) (r : Result State World) (ev : E
   split <;>
     simp_all only [Id.run_pure, Result.mk.injEq, and_true, true_and, List.idRun_foldlM] <;> rfl
 
-/-- Feedback-queue semantics: a batch stops at exit or an empty queue, and each event's feedback
-runs before the remaining input. -/
 inductive Execution (execute : Interpreter World) :
     Result State World → List Event → Result State World → Prop where
   | idle (r) : Execution execute r [] r
@@ -243,8 +220,6 @@ theorem handle_execution (execute : Interpreter World) (r : Result State World) 
         intro follow hf r'
         exact ih follow (batch_feedback_decreases execute r ev follow hf) r'
 
-/-- Every finite input batch finishes the actual feedback-queue semantics.
-This quantifies over every permitted pattern of operation failures. -/
 theorem run_execution (execute : Interpreter World) (r : Result State World) (events : List Event) :
     Execution execute r events (runBatch step (m := Id) execute r events) := by
   induction events generalizing r with
@@ -259,8 +234,6 @@ theorem run_execution (execute : Interpreter World) (r : Result State World) (ev
       simpa only [bind, Id.run, List.singleton_append] using
         (handle_execution execute r ev).append tail
 
-/-- Any invariant preserved by a session transition survives all automatically
-generated feedback, for every permitted interpreter. -/
 theorem Execution.preserves {execute : Interpreter World} {r out : Result State World}
     {events : List Event} (h : Execution execute r events out) (P : State → Prop)
     (hstep : ∀ st ev, P st → P (step st ev).1) (hstart : P r.st) : P out.st := by
@@ -269,8 +242,6 @@ theorem Execution.preserves {execute : Interpreter World} {r out : Result State 
   | stopped => exact hstart
   | next _ _ ih => exact ih (hstep _ _ hstart)
 
-/-- Client/parser bounds and live terminal structure survive complete batches,
-including transport failures and failed checkpoint saves. -/
 theorem run_safe (execute : Interpreter World) (r : Result State World) (events : List Event)
     (hwf : WF r.st) (hlive : LiveVt r.st) :
     WF (runBatch step (m := Id) execute r events).st ∧ LiveVt (runBatch step (m := Id) execute r events).st :=
@@ -286,8 +257,6 @@ theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 1) 
     rcases Session.closed_effects st id .exit hexit with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | _ => simp [eventDepth] at h
 
-/-- Transport and persistence failure feedback cannot request daemon exit,
-even when its own effects fail as well. -/
 theorem handle_feedback_keeps_alive (execute : Interpreter World) (r : Result State World)
     (ev : Event) (hactive : r.exiting = false) (hdepth : eventDepth ev < 1) :
     (handle step (m := Id) execute r ev).exiting = false := by
@@ -302,9 +271,6 @@ theorem handle_feedback_keeps_alive (execute : Interpreter World) (r : Result St
     have hlt := batch_feedback_decreases execute r ev follow hf
     exact ih follow hlt acc hacc (Nat.lt_trans hlt hdepth)
 
-/-- How a save ended, or its deadline passing, cannot request daemon exit either, whatever the
-interpreter reports: the session asks for nothing but sends, whose failures feed back only
-disconnects. -/
 theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State World)
     (ev : Event) (hactive : r.exiting = false)
     (save :
@@ -340,8 +306,6 @@ theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State
   intro acc hacc follow hf
   exact handle_feedback_keeps_alive execute acc follow hacc (shallow follow hf)
 
-/-- A batch that does not ask the daemon's exit leaves a session that had not ended unended: an
-event that ends the session asks the exit. -/
 theorem batch_unended (execute : Interpreter World) (r : Result State World) (ev : Event)
     (unended : r.st.ended = none) (stays : ¬(batch execute r ev).1.exiting = true) :
     (batch execute r ev).1.st.ended = none := by
@@ -353,7 +317,6 @@ theorem batch_unended (execute : Interpreter World) (r : Result State World) (ev
       exact absurd (by simpa [batch] using asks) stays
   exact Session.step_unended r.st ev unended quiet
 
-/-- A driver not asked to exit runs a session that has not ended, after any event as before it. -/
 theorem handle_live (execute : Interpreter World) (r : Result State World) (ev : Event)
     (live : r.exiting = true ∨ r.st.ended = none) :
     (handle step (m := Id) execute r ev).exiting = true ∨
@@ -377,8 +340,6 @@ theorem handle_live (execute : Interpreter World) (r : Result State World) (ev :
         intro acc hacc follow hf
         exact ih follow (batch_feedback_decreases execute r ev follow hf) acc hacc
 
-/-- **A driver that did not exit runs a session that has not ended**: from one whose session had not
-ended, after any batch, whatever the interpreter reports. -/
 theorem run_live (execute : Interpreter World) (r : Result State World) (events : List Event)
     (live : r.exiting = true ∨ r.st.ended = none) :
     (runBatch step (m := Id) execute r events).exiting = true ∨
@@ -418,8 +379,6 @@ theorem foldlM_preserves {α β ε : Type} (xs : List α) (f : β → α → Exc
     obtain ⟨out, ho, hout⟩ := ih (fun acc y hp hy => htotal acc y hp (by simp [hy])) next hp
     exact ⟨out, by simpa only [List.foldlM_cons, hn, bind, Except.bind] using ho, hout⟩
 
-/-- The external contract (`Responds`, in `Linger/Session/WorldSpec.lean`) gives every primitive a
-result, so the effects of one event complete. -/
 theorem effects_no_error {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
     (hw : Responds execute) (st : State) (world : World) (depth : Nat) (effs : List (Effect Plan)) :
@@ -458,8 +417,6 @@ theorem handle_total {ε : Type}
           exact ih follow.val follow.property acc hacc
         · exact hstep r.st ev hstart
 
-/-- Total correctness of the shared driver under the external response
-contract: it returns successfully and preserves every transition invariant. -/
 theorem run_total {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
     (hw : Responds execute) (P : State → Prop)
@@ -476,9 +433,6 @@ theorem run_total {ε : Type}
       obtain ⟨out, ho, hout⟩ := ih next hp
       exact ⟨out, by simpa only [hn, bind, Except.bind] using ho, hout⟩
 
-/-- Under the primitive-response contract, every finite batch completes
-without an uncaught modeled exception. No assumption on failure frequency,
-client traffic, terminal bytes or event ordering is needed. -/
 theorem run_no_error {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
     (hw : Responds execute) (r : Result State World) (events : List Event) :
@@ -486,8 +440,6 @@ theorem run_no_error {ε : Type}
   obtain ⟨out, ho, _⟩ := run_total execute hw (fun _ => True) (by simp) r events True.intro
   exact ⟨out, ho⟩
 
-/-- Finite batches return without modeled exceptions and retain the session
-bounds and renderable terminal, including all permitted failure feedback. -/
 theorem run_total_safe {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
     (hw : Responds execute) (r : Result State World) (events : List Event)
@@ -497,16 +449,12 @@ theorem run_total_safe {ε : Type}
     (fun st ev h => ⟨Session.step_wf st ev h.1, Session.step_vt_live st ev h.2⟩)
     r events ⟨hwf, hlive⟩
 
-/-- No queued event or external effect is consumed after exit. This identity
-holds for the shared driver in every monad, including the daemon's interpreter. -/
 theorem run_exited {m : Type → Type} [Monad m]
     (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
     (r : Result State World) (events : List Event) (h : r.exiting = true) :
     runBatch step execute r events = pure r := by
   cases events <;> simp [runBatch, h]
 
-/-- **Disconnects and failed saves never stop the daemon**: handling a batch of them keeps it
-running, whatever the interpreter reports about their own effects. -/
 theorem run_feedback_alive (execute : Interpreter World) (r : Result State World)
     (events : List Event) (running : r.exiting = false)
     (failures : ∀ ev ∈ events, ev = .checkpointFailed ∨ ∃ id, ev = .closed id) :
@@ -523,15 +471,6 @@ theorem run_feedback_alive (execute : Interpreter World) (r : Result State World
     simp only [runBatch, running, Bool.false_eq_true, ↓reduceIte]
     exact hrest
 
-/-! ## Succeeding effects
-
-When every effect succeeds, nothing is fed back: the driver hands the session exactly the events it
-was given, up to the first whose effects ask the exit, as `Handles` says, and executes exactly the
-effects of their trace, in order, each with the state its event left. This pins `run` to
-`Session.trace step`. -/
-
-/-- `Handles` leaves no choice: from a state, the events given decide the events handled and the
-exit flag. -/
 theorem handles_unique {S : Type} {step : S → Event → S × List (Effect Plan)} {s : S}
     {events handled handled' : List Event} {exits exits' : Bool}
     (h : Handles step s events handled exits) (h' : Handles step s events handled' exits') :
@@ -551,11 +490,9 @@ theorem handles_unique {S : Type} {step : S → Event → S × List (Effect Plan
       obtain ⟨rfl, rfl⟩ := ih later
       exact ⟨rfl, rfl⟩
 
-/-- A succeeding effect feeds back nothing. -/
 theorem feedback_success (eff : Effect Plan) : feedback eff (success eff) = [] := by
   cases eff <;> rfl
 
-/-- Executing effects that succeed threads the world through each in order and collects nothing. -/
 theorem foldl_success (execute : Interpreter World)
     (succeeds : ∀ st w eff, (execute st w eff).2 = success eff) (st : State)
     (effs : List (Effect Plan)) (acc : World × List Event) :
@@ -570,9 +507,6 @@ theorem foldl_success (execute : Interpreter World)
     rw [List.foldl_cons, ih]
     simp [succeeds, feedback_success]
 
-/-- With succeeding effects, one event's batch is the session's step: its state and exit flag are
-the step's, its world is the world after executing the step's effects in order with the state the
-step left, and it feeds back nothing. -/
 theorem batch_success (execute : Interpreter World)
     (succeeds : ∀ st w eff, (execute st w eff).2 = success eff) (r : Result State World)
     (ev : Event) :
@@ -597,8 +531,6 @@ theorem batch_success (execute : Interpreter World)
   · unfold batch
     simpa using hfeed
 
-/-- With succeeding effects, an execution from an active driver ends where the trace of the events
-`Handles` describes ends, with the world its effects leave and the exit flag `Handles` gives. -/
 theorem execution_refines {execute : Interpreter World}
     (succeeds : ∀ st w eff, (execute st w eff).2 = success eff) {r out : Result State World}
     {events : List Event} (h : Execution execute r events out) (running : r.exiting = false) :
@@ -635,10 +567,6 @@ theorem execution_refines {execute : Interpreter World}
         simp only [Session.trace, List.foldl_append]
         rfl
 
-/-- **With every effect succeeding, the driver runs the session's trace**: from an active driver,
-it hands the session the events it was given, up to the first whose effects ask the exit, ends in
-the state of their trace through `step` and in the world the trace's effects give when executed in
-order, each with the state its event left, and exits exactly when one of them asked it to. -/
 theorem run_refines (execute : State → World → (eff : Effect Plan) → Id (World × Reply eff))
     (succeeds : ∀ st w eff, (execute st w eff).2 = success eff) (r : Result State World)
     (events : List Event) (running : r.exiting = false) :
@@ -652,15 +580,6 @@ theorem run_refines (execute : State → World → (eff : Effect Plan) → Id (W
         (runBatch step execute r events).exiting = exits :=
   execution_refines (execute := execute) succeeds (run_execution execute r events) running
 
-/-! ## The driver performs the model
-
-`daemon_performs_model` (`Challenge.lean`) states that the driver runs every batch as `spec` runs
-it, over any transition, in every lawful monad, the daemon's own among them; `run_spec` proves it.
-`Linger/Session/Proofs/Machine.lean` derives two of the headlines it took the place of,
-`run_refines` and `run_feedback_alive`, of any driver that performs the model over a machine that
-keeps the ending protocol, as the daemon's does (`run_performs`). -/
-
-/-- The driver settles an event as the model does, over any transition, in every lawful monad. -/
 theorem handle_settle {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type}
     [Monad m] [LawfulMonad m] (execute : S → World → (eff : Effect P) → m (World × Reply eff))
     (r : Result S World) (ev : Event) : handle step execute r ev = settle step execute r ev := by
@@ -711,8 +630,6 @@ theorem handle_settle {S P : Type} (step : S → Event → S × List (Effect P))
             rw [List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl),
               List.unattach_attach]
 
-/-- **The driver performs the model**: over any transition, in every lawful monad, it runs a batch
-as `spec` runs it. -/
 theorem run_spec {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type} [Monad m]
     [LawfulMonad m] (execute : S → World → (eff : Effect P) → m (World × Reply eff))
     (r : Result S World) (events : List Event) :
@@ -727,31 +644,17 @@ theorem run_spec {S P : Type} (step : S → Event → S × List (Effect P)) {m :
     · rw [ite_eq_right exited, handle_settle]
       exact bind_congr fun next => ih next
 
-/-- The daemon's driver performs the model over the session's transition. -/
 theorem run_performs : Performs step (Session.drive.run step) := fun execute r events =>
   run_spec step execute r events
 
-/-! ### Drivers that do not perform the model
-
-The kills of `daemon_performs_model` (`Challenge.lean`) replace the driver with `deaf drive` and
-`restless drive`; a batch below runs differently under each than under the model, through a
-transition that keeps whether it heard a connection close under `deaf drive`, and through the
-session's under `restless drive`. -/
-
-/-- An executor under which every effect succeeds but a send, whose connection went away. -/
 def sendFails {S P : Type} : S → World → (eff : Effect P) → Id (World × Reply eff)
   | _, world, .send .. => pure (world, true)
   | _, world, eff => pure (world, success eff)
 
-/-- A transition that asks for a send on every event but a connection's close, and keeps whether
-it heard one. -/
 def hears : Bool → Event → Bool × List (Effect Unit)
   | _, .closed _ => (true, [])
   | heard, _ => (heard, [.send 0 .done])
 
-/-- **A driver deaf to a connection that went away does not perform the model**: when the send an
-event asks for finds its connection gone, the model hands the transition the connection's close,
-and `deaf drive` never does. -/
 theorem deaf_differs :
     ∃ (r : Result Bool Unit) (events : List Event),
       (deaf Session.drive).run hears (m := Id) sendFails r events ≠
@@ -762,8 +665,6 @@ theorem deaf_differs :
     at heard
   simp [settle_eq, performs, sendFails, hears, feedback, unheard, eventDepth, Effect.exits] at heard
 
-/-- **A driver that forgets it is exiting does not perform the model**: once an event asked the
-daemon to exit, the model settles nothing more, and `restless drive` settles the next event. -/
 theorem restless_differs :
     ∃ (r : Result State Unit) (events : List Event),
       (restless Session.drive).run step (m := Id) sendFails r events ≠
@@ -780,7 +681,6 @@ theorem restless_differs :
   rw [alive] at exited
   cases exited
 
-/-- linger's driver runs a batch as `runBatch` does. -/
 theorem drive_run {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type} [Monad m]
     {World : Type} (execute : S → World → (eff : Effect P) → m (World × Reply eff))
     (r : Result S World) (events : List Event) :

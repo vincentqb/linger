@@ -4,22 +4,6 @@ public import Linger.App.CoreSpec.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.App.Proofs.Method
 
-/-! # Why `serve` and its peer refuse a call: as the spec's params say
-
-`Linger.App.CoreSpec` states the params of the methods `serve` answers (`Method.params`) and of
-serve-table 2's controls (`Table.Peer.Control.params`): each member's key, whether a call may leave
-it out, what a call sees of its value and why its value does not read, and so why a call's params
-do not read (`Params.why`, `Params.callWhy`). This module proves that a reader ExactJSON derives
-for params refuses a value exactly when `Params.why` says why, a member at a time, given that each
-member's reader refuses a value exactly when its member says why (`decodeFields_reason`): so the
-peer's codec refuses a control exactly when `Table.Peer.Control.params` says why
-(`Table.Peer.Control.reason_control`), and `Method`'s codec refuses a call of a method `serve`
-answers exactly when `Method.params` says why (`Method.reason_isSome`), though each words its
-reasons as ExactJSON does. `serve`'s reader and the peer's, which word the codec's refusals as the
-spec does (`Method.refusal`, `Table.Peer.Control.refusal`), thus refuse each such call saying why
-as the spec does; each reader reads its calls as the spec states them (`Params.Reads`), and any two
-readers that do read each such call alike (`Params.Reads.unique`). -/
-
 @[expose] public section
 
 namespace Linger.App.Serve.Params
@@ -27,7 +11,6 @@ namespace Linger.App.Serve.Params
 open ExactJSON ExactJSON.Derive
 universe u
 
-/-- Why a read fails, none when it reads. -/
 def reason {α : Type u} : Except String α → Option String
   | .ok _ => none
   | .error e => some e
@@ -111,8 +94,6 @@ theorem items_reason {α : Type} [FromValue α] {why : Value → Option String}
     rw [reason_withContext, Option.isSome_map, h]
   | _ => rfl
 
-/-! ## Sorted keys -/
-
 theorem pairwise_of_from {a : String} :
     ∀ {l : List String}, keysIncreaseFrom a l = true → (a :: l).Pairwise (· < ·)
   | [], _ => List.pairwise_singleton _ _
@@ -151,8 +132,6 @@ theorem find?_congr' {α : Type} {p q : α → Bool} :
     simp only [List.find?_cons, h x (List.mem_cons_self ..),
       find?_congr' fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
-/-- `slots` of members sorted by key, all of them keys of a sorted schema: the first key the schema
-needs that they lack, or each schema key's value. -/
 theorem slots_sorted {name : String} :
     ∀ {schema : List (String × Bool)} {ms : List (String × Value)},
       (schema.map (·.1)).Pairwise (· < ·) →
@@ -259,15 +238,10 @@ theorem slots_sorted {name : String} :
         | some p => rfl
         | none => simp [Functor.map, Except.map, hnone]
 
-/-! ## A call's params -/
-
-/-- What a member's slot gives: of a value, why it does not read, by the member's key; of none,
-nothing when a call may leave the member out, and else that it is missing. -/
 def slot (m : Member) : Option Value → Option String
   | some v => (m.why v).map fun e => s!"{m.key}: {e}"
   | none => if m.optional then none else some s!"missing key {m.key}"
 
-/-- The first slot of `members` that does not read, saying why; none when each reads. -/
 def firstSlot : List Member → List (Option Value) → Option String
   | m :: ms, e :: es =>
     match slot m e with
@@ -275,19 +249,13 @@ def firstSlot : List Member → List (Option Value) → Option String
     | none => firstSlot ms es
   | _, _ => none
 
-/-- `r` reads the slots of the members `rms` lists in reverse, each as a member's reader of its
-type: by `req` a member a call must give and by `opt` one it may leave out, each read of a value
-refusing it exactly when its member's `why` says why. -/
 inductive Chain : {β : Type} → Rd β → List Member → Prop
-  /-- A reader of no slot, which gives `b`. -/
   | pure {β : Type} (b : β) : Chain (Rd.pure b) []
-  /-- A reader of the slots of `rms` and then of a member a call must give, of key `key`. -/
   |
   req {α β : Type} {r : Rd (α → β)} {rms : List Member} {read : Value → Except String α}
     {m : Member} {key : String} (hk : m.key = key) (hm : m.optional = false)
     (hr : ∀ v, (reason (read v)).isSome = (m.why v).isSome) (h : Chain r rms) :
     Chain (Rd.ap r (Derive.req read key)) (m :: rms)
-  /-- A reader of the slots of `rms` and then of a member a call may leave out, of key `key`. -/
   |
   opt {α β : Type} {r : Rd (Option α → β)} {rms : List Member} {read : Value → Except String α}
     {m : Member} {key : String} (hk : m.key = key) (hm : m.optional = true)
@@ -471,8 +439,6 @@ theorem firstSlot_lookups {ms : List (String × Value)} :
         | some x => rfl
         | none => exact ih
 
-/-- **How a derived reader of params of `members` refuses a value**: exactly when `Params.why`
-says why, given that its slots are read in order as `members`' readers read them. -/
 theorem decodeFields_reason {β : Type} {name : String} {members rms : List Member}
     {schema : List (String × Bool)} {r : Rd β} (hc : Chain r rms) (hm : rms.reverse = members)
     (hschema : members.map (fun m => (m.key, m.optional)) = schema)
@@ -547,8 +513,6 @@ theorem decodeFields_reason {β : Type} {name : String} {members rms : List Memb
         exact hrun
   | _ => rfl
 
-/-- How a derived reader of a sum reads the object of one member that names one of its
-constructors: as that constructor's reader reads the member's value, after its name. -/
 theorem decodeTagged_listed {α : Type u} {alts : List (String × (Value → Except String α))}
     {n : String} {alt : Value → Except String α} {p : Value} (hnd : (alts.map (·.1)).Nodup)
     (hmem : (n, alt) ∈ alts) : decodeTagged alts (.tableOf [(n, p)]) = withContext n (alt p) := by
@@ -556,14 +520,9 @@ theorem decodeTagged_listed {α : Type u} {alts : List (String × (Value → Exc
   simp only [decodeTagged, only_ofTag (List.mem_map_of_mem (f := (·.1)) hmem)]
   exact dispatch_of_mem hnd hmem
 
-/-! ## Members alike -/
-
-/-- Two members alike but in what their reasons say: of one key, both optional or neither, each
-refusing a value when the other does. -/
 def Alike (a b : Member) : Prop :=
   a.key = b.key ∧ a.optional = b.optional ∧ ∀ v, (a.why v).isSome = (b.why v).isSome
 
-/-- Lists of members alike, member by member. -/
 def AllAlike : List Member → List Member → Prop
   | [], [] => True
   | a :: as, b :: bs => Alike a b ∧ AllAlike as bs
@@ -601,8 +560,6 @@ theorem findSome?_alike {t : List (String × Value)} :
       have := hw v
       cases ha : a.why v <;> cases hb : b.why v <;> simp_all [findSome?_alike h]
 
-/-- **Members alike refuse alike**: params of members alike but in what their reasons say are
-refused by both or neither, whatever names them. -/
 theorem why_alike {name name' : String} {ms ms' : List Member} (h : AllAlike ms ms') (v : Value) :
     (Params.why name ms v).isSome = (Params.why name' ms' v).isSome := by
   cases v with
@@ -626,9 +583,6 @@ theorem lookup_bind {calls : List (String × List Member)} {n : String}
     rw [hl] at h; cases h
   | some ms => rfl
 
-/-- **Two readers that read the calls `calls` lists as it states them read each such call alike**:
-each reads it as the call whose object the value is, which they see alike, and refuses it saying
-why as `Params.callWhy` does. -/
 theorem Reads.unique {α : Type} {json : α → Value} {r₁ r₂ : FromValue α}
     {calls : List (String × List Member)} (h₁ : Params.Reads json r₁ calls)
     (h₂ : Params.Reads json r₂ calls) {method : String} {params : Value}
@@ -661,8 +615,6 @@ theorem Reads.unique {α : Type} {json : α → Value} {r₁ r₂ : FromValue α
 
 end Linger.App.Serve.Params
 
-/-- Prove that a derived reader's slots read as their members' readers do (`Params.Chain`), one
-member at a time, each a text, a flag, a count, a request's id or items of text. -/
 local macro "reason_chain" : tactic =>
   `(tactic|
     repeat'
@@ -680,7 +632,6 @@ namespace Linger.App.Serve.Stroke
 
 open ExactJSON ExactJSON.Derive Params
 
-/-- How the codec of key events reads a key's members, as its derived codec does. -/
 def Read.key : Value → Except String Stroke :=
   decodeFields "key" [("alt", true), ("ctrl", true), ("name", false), ("shift", true)]
     (Rd.ap
@@ -688,7 +639,6 @@ def Read.key : Value → Except String Stroke :=
         (req fromValue? "name"))
       (opt fromValue? "shift"))
 
-/-- How the codec of key events reads a mouse event's members, as its derived codec does. -/
 def Read.mouse : Value → Except String Stroke :=
   decodeFields "mouse"
     [("action", false), ("alt", true), ("button", false), ("col", false), ("ctrl", true),
@@ -710,11 +660,9 @@ def Read.mouse : Value → Except String Stroke :=
         (opt fromValue? "x"))
       (opt fromValue? "y"))
 
-/-- How the codec of key events reads a paste's members, as its derived codec does. -/
 def Read.paste : Value → Except String Stroke :=
   decodeFields "paste" [("text", false)] (Rd.ap (Rd.pure Stroke.paste) (req fromValue? "text"))
 
-/-- Each kind's reader, by its name, as the derived codec of key events holds them. -/
 def alts : List (String × (Value → Except String Stroke)) :=
   [("key", Read.key), ("mouse", Read.mouse), ("paste", Read.paste)]
 
@@ -781,7 +729,6 @@ theorem reason_kind {k : String} (p : Value) (hk : k ∈ (["key", "mouse", "past
       reason_withContext, Option.isSome_map, reason_paste p, Params.callWhy, Option.isSome_map]
     rfl
 
-/-- **Why the codec of key events refuses a value**: exactly when `Stroke.why` says why. -/
 theorem reason_stroke (v : Value) :
     (reason (fromValue? v : Except String Stroke)).isSome = (Stroke.why v).isSome := by
   rw [fromValue_eq]
@@ -806,8 +753,6 @@ theorem reason_stroke (v : Value) :
       | cons _ _ _ rest => cases rest <;> rfl
   | _ => rfl
 
-/-- **Why the codec of key events refuses items**: exactly when `Params.items` of `Stroke.why` says
-why. -/
 theorem reason_events (v : Value) :
     (reason (fromValue? v : Except String (List Stroke))).isSome =
       (Params.items Stroke.why v).isSome := items_reason reason_stroke v
@@ -818,8 +763,6 @@ namespace Linger.App.Serve.Method
 
 open ExactJSON ExactJSON.Derive Params
 
-/-- The members of a method's params, as `Method.params` lists them, and none of a method it does
-not list. -/
 def listed (n : String) : List Member := (Method.params.lookup n).getD []
 
 theorem reason_noParams (v : Value) :
@@ -835,7 +778,6 @@ theorem reason_info (v : Value) :
       (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)) v
   reason_chain
 
-/-- `initialize`'s members as the derived reader names its nested tables: by their types. -/
 def initializeTyped : List Member :=
   [{ key := "capabilities", optional := true, view := Params.view [],
      why := Params.why "Linger.App.Serve.NoParams" [] },
@@ -1009,8 +951,6 @@ theorem reason_sessionsUnsubscribe (p : Value) :
       rfl keys_sessionsUnsubscribe p
   reason_chain
 
-/-- **How the derived reader refuses a call of a method `serve` answers**: when `Method.params`
-says why, as it names a nested table by its type rather than by its member. -/
 theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) (p : Value) :
     (reason (fromValue? (Value.tableOf [(n, p)]) : Except String Method)).isSome =
       (Params.callWhy Method.params n p).isSome := by
@@ -1071,11 +1011,8 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) (p : Va
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionsUnsubscribe, reason_withContext,
       Option.isSome_map, reason_sessionsUnsubscribe p]
 
-/-- **How `serve`'s reader sees a call**: as `Method.params` says the params of the methods `serve`
-answers see it. -/
 theorem reader_view : Method.reader.view = Params.callView Method.params := funext fun _ => rfl
 
-/-- **Why `serve` refuses a call of a method it answers**: as `Method.params` says. -/
 theorem reader_says :
     ∀ method params e,
       method ∈ Method.params.map (·.1) →
@@ -1107,15 +1044,9 @@ theorem reader_says :
       cases he
       rfl
 
-/-- **`serve` reads the calls of the methods it answers as `Method.params` states them**:
-lawfully, seeing what their params see, and refusing a call saying why as `Params.callWhy`
-does. -/
 theorem reader_reads : Params.Reads Method.json Method.reader Method.params :=
   ⟨reader_lawful, reader_view, reader_says⟩
 
-/-- **What `serve` does with a call of a method it answers is what `Method.params` states**: a
-reader that reads the calls as `Method.params` states them reads each such call as `serve`'s
-reader does. -/
 theorem reader_unique {r : FromValue Method} (h : Params.Reads Method.json r Method.params)
     {method : String} {params : Value} (hm : method ∈ Method.params.map (·.1)) :
     r.fromValue? (.tableOf [(method, params)]) =
@@ -1128,23 +1059,19 @@ namespace Linger.App.Serve.Table.Peer.Control
 
 open ExactJSON ExactJSON.Derive Params
 
-/-- How the peer's codec reads the params of `ui/input`, as its derived codec does. -/
 def Read.input : Value → Except String Peer.Control :=
   decodeFields "ui/input" [("bytes", false)]
     (Rd.ap (Rd.pure Peer.Control.«ui/input») (req fromValue? "bytes"))
 
-/-- How the peer's codec reads the params of `ui/keys`, as its derived codec does. -/
 def Read.keys : Value → Except String Peer.Control :=
   decodeFields "ui/keys" [("events", false)]
     (Rd.ap (Rd.pure Peer.Control.«ui/keys») (req fromValue? "events"))
 
-/-- How the peer's codec reads the params of `ui/resize`, as its derived codec does. -/
 def Read.resize : Value → Except String Peer.Control :=
   decodeFields "ui/resize" [("cols", false), ("rows", false)]
     (Rd.ap (Rd.ap (Rd.pure Peer.Control.«ui/resize») (req fromValue? "cols"))
       (req fromValue? "rows"))
 
-/-- Each control's reader, by its method, as the peer's derived codec holds them. -/
 def alts : List (String × (Value → Except String Peer.Control)) :=
   [("ui/input", Read.input), ("ui/keys", Read.keys), ("ui/resize", Read.resize)]
 
@@ -1185,8 +1112,6 @@ theorem reason_keys (p : Value) :
       ?_ (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) p
   exact Chain.req rfl rfl Stroke.reason_events (Chain.pure _)
 
-/-- **How the peer's codec refuses a control serve-table 2 has**: when `Peer.Control.params` says
-why. -/
 theorem reason_control {n : String} (hn : n ∈ Peer.Control.params.map (·.1)) (p : Value) :
     (reason (fromValue? (Value.tableOf [(n, p)]) : Except String Peer.Control)).isSome =
       (Params.callWhy Peer.Control.params n p).isSome := by
@@ -1205,7 +1130,6 @@ theorem reason_control {n : String} (hn : n ∈ Peer.Control.params.map (·.1)) 
       reason_withContext, Option.isSome_map, reason_resize p, Params.callWhy, Option.isSome_map]
     rfl
 
-/-- **The peer refuses a control serve-table 2 has saying why as `Peer.Control.params` does.** -/
 theorem reader_says :
     ∀ method params e,
       method ∈ Peer.Control.params.map (·.1) →

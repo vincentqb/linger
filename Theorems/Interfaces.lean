@@ -114,11 +114,6 @@ import all Linger.App.Proofs.Screener
 import all Init.Data.String.Defs
 public import Linger.Session.CoreCode.Machine
 
-/-! # Part 4 of `Challenge.lean`, interfaces: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -478,12 +473,10 @@ theorem one_request_rejects_remote_crossed :
     App.Serve.Remote.call_performed] at crossed
   simp [App.Serve.Remote.asked] at crossed
 
-/-- A notification, which has no id, is read as its method and params. -/
 private theorem request?_notification (method : String) (ms : List (String × ExactJSON.Value)) :
     ExactJSON.RPC.request? (ExactJSON.RPC.notification method (.tableOf ms)) =
       some (none, method, .tableOf ms) := ExactJSON.RPC.request?_notification method rfl
 
-/-- The state `leanvim`'s `initialize` leaves a fresh connection in. -/
 private theorem step_leanvim :
     (App.Serve.step App.Serve.State.init
           (.received
@@ -502,7 +495,6 @@ private theorem step_leanvim :
   simp only [App.Serve.greet, App.Serve.init_phase, clean, spoken, ↓reduceIte]
   rfl
 
-/-- `reinitialized` steps leanvim's handshake as the step it wraps does. -/
 private theorem reach_reinitialized :
     App.Serve.reach App.Serve.State.init
         (App.Serve.reinitialized App.Serve.State.init App.Serve.State.phase App.Serve.step)
@@ -610,7 +602,6 @@ theorem one_request_rejects_one_word :
   revert this
   decide
 
-/-- Two steps that leave the same state on each of some events reach the same state on them. -/
 private theorem reach_agree {σ : Type} {f g : σ → App.Serve.Event → σ × List App.Serve.Effect} :
     ∀ (init : σ) (evs : List App.Serve.Event),
       (∀ s, ∀ ev ∈ evs, (f s ev).1 = (g s ev).1) →
@@ -621,7 +612,6 @@ private theorem reach_agree {σ : Type} {f g : σ → App.Serve.Event → σ × 
     rw [agree init ev (by simp)]
     exact reach_agree _ evs fun s e mem => agree s e (by simp [mem])
 
-/-- Each line of leanvim's handshake performs nothing under a ticket and changes no watch. -/
 private theorem handshake_quiet (s : App.Serve.State) :
     ∀ ev ∈ App.Serve.cleanHandshake,
       App.Serve.tickets (App.Serve.step s ev).2 = [] ∧
@@ -644,7 +634,6 @@ private theorem handshake_quiet (s : App.Serve.State) :
         ⟨_, -, -, -, g⟩ | ⟨_, g⟩ <;>
       rw [g]
 
-/-- `asksNone` steps leanvim's handshake as the step it wraps does. -/
 private theorem asksNone_handshake :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake,
@@ -655,7 +644,6 @@ private theorem asksNone_handshake :
   simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl <;> simp only [App.Serve.asksNone, quiet.1, ↓reduceIte]
 
-/-- `watchesNone` steps leanvim's handshake as the step it wraps does. -/
 private theorem watchesNone_handshake :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake,
@@ -693,7 +681,6 @@ private theorem watchesNone_handshake :
     · rfl
   · simp only [App.Serve.watchesNone, request?_notification]
 
-/-- A line's responses, as effects, are no other effect. -/
 private theorem responds_only {o : Option ExactJSON.Value} {e : App.Serve.Effect}
     (other : ∀ v, e ≠ .respond v) : o.toList.map App.Serve.Effect.respond ≠ [e] := by
   cases o with
@@ -945,19 +932,16 @@ theorem one_request_rejects_blank :
   intro h
   exact Target.Remote.scrub_rejects_blank (h.2.2.2.2.2.2.2.2.1 "a")
 
-/-- `1` as an integer's text. -/
 private theorem repr_one : Int.repr 1 = "1" := by
   rw [Int.repr_eq_ite, ite_eq_left (by decide), Nat.repr_of_lt (by decide),
     Nat.digitChar_eq_one.mpr (show Int.toNat 1 = 1 by decide)]
   rfl
 
-/-- `2` as an integer's text. -/
 private theorem repr_two : Int.repr 2 = "2" := by
   rw [Int.repr_eq_ite, ite_eq_left (by decide), Nat.repr_of_lt (by decide),
     Nat.digitChar_eq_two.mpr (show Int.toNat 2 = 2 by decide)]
   rfl
 
-/-- Values whose canonical texts are the same are the same value. -/
 private theorem write_inj {v w : ExactJSON.Value} (h : ExactJSON.write v = ExactJSON.write w) :
     v = w := by
   have hv := ExactJSON.read_render (d := max v.depth w.depth) (v := v) (Nat.le_max_left _ _)
@@ -965,14 +949,12 @@ private theorem write_inj {v w : ExactJSON.Value} (h : ExactJSON.write v = Exact
   rw [ExactJSON.Value.render_eq_write, h, ← ExactJSON.Value.render_eq_write, hw] at hv
   exact (Except.ok.inj hv).symm
 
-/-- No canonical text holds a newline. -/
 private theorem write_newline (v : ExactJSON.Value) : ∀ c ∈ (ExactJSON.write v).toList, c ≠ '\n' :=
   fun c hc same => by
   have := ExactJSON.write_no_control v c hc
   rw [same] at this
   exact absurd this (by decide)
 
-/-- Texts that hold no newline before one are the same when what follows them from there is. -/
 private theorem lines_eq :
     ∀ {a b r s : List Char},
       (∀ c ∈ a, c ≠ '\n') → (∀ c ∈ b, c ≠ '\n') → a ++ '\n' :: r = b ++ '\n' :: s → a = b
@@ -985,7 +967,6 @@ private theorem lines_eq :
       lines_eq (fun x hx => ha x (List.mem_cons_of_mem _ hx))
         (fun x hx => hb x (List.mem_cons_of_mem _ hx)) rest]
 
-/-- Texts whose first lines are canonical texts are the same only when those are of one value. -/
 private theorem line_inj {v w : ExactJSON.Value} {r s : String}
     (h : (ExactJSON.write v).push '\n' ++ r = (ExactJSON.write w).push '\n' ++ s) : v = w := by
   have := congrArg String.toList h
@@ -993,7 +974,6 @@ private theorem line_inj {v w : ExactJSON.Value} {r s : String}
     List.singleton_append] at this
   exact write_inj (String.ext (lines_eq (write_newline v) (write_newline w) this))
 
-/-- Lines of canonical texts are the same only when those are of one value. -/
 private theorem line_eq {v w : ExactJSON.Value}
     (h : (ExactJSON.write v).push '\n' = (ExactJSON.write w).push '\n') : v = w :=
   write_inj (String.push_inj.mp h).1
@@ -1051,8 +1031,6 @@ theorem one_request_rejects_renumbered :
   simp [ExactJSON.RPC.request, ExactJSON.RPC.RequestId.value, App.Serve.tableOf_eq_tableOf_iff,
     List.lookup] at same
 
-/-- A remote client that reads what a host wrote, `messages`, as linger reads `read`, of a host
-that shook hands, does not refuse a host whose `serve` it cannot speak with. -/
 private theorem misreads {R : App.Serve.RemoteClient} {messages read : List ExactJSON.Value}
     {status : UInt32}
     (h : App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl R Target.impl Display.status)
@@ -1305,7 +1283,6 @@ theorem one_request_rejects_takes_later :
       refused, answered]
   · simp [App.Serve.Remote.answerOf, answered, result]
 
-/-- A reader of no line reads none of chunks of a host's stream, whatever it holds. -/
 private theorem deafHost_run (R : App.Serve.RemoteClient) (chunks : List (List UInt8)) :
     ∀ held, ((App.Serve.RemoteClient.deafHost R).hostRun held chunks).2 = [] := by
   induction chunks with
@@ -1325,15 +1302,12 @@ theorem one_request_rejects_deaf_host :
   rw [deafHost_run] at lines
   simp [App.Serve.Received.linesAt, App.Serve.Received.linesAfter] at lines
 
-/-- A reader with `serve`'s own cap reads of chunks the lines `R` reads, each as `serve`'s reader of
-lines up to `lineCap` reads it. -/
 private theorem serveCapped_run (R : App.Serve.RemoteClient) (chunk : List UInt8) :
     ((App.Serve.RemoteClient.serveCapped R).hostRun (App.Serve.RemoteClient.serveCapped R).hostStart
           [chunk]).2 =
       (R.hostRun R.hostStart [chunk]).2.map App.Serve.HostLine.capped := by
   simp [App.Serve.RemoteClient.hostRun, App.Serve.RemoteClient.serveCapped]
 
-/-- A line of more than `lineCap` bytes, read with `serve`'s own cap, is overlong. -/
 private theorem capped_heard {lines : List App.Serve.HostLine} {line : List UInt8}
     (heard : lines.map App.Serve.HostLine.received = [.text line])
     (long : App.Serve.lineCap < line.length) :
@@ -1366,14 +1340,12 @@ theorem one_request_rejects_serve_capped :
   rw [serveCapped_run] at capped
   exact capped_heard heard (by simp) capped
 
-/-- A hoarding reader holds every byte of the chunk it read. -/
 private theorem hoarding_run (R : App.Serve.RemoteClient) (chunk : List UInt8) :
     ((App.Serve.RemoteClient.hoarding R).hostRun (App.Serve.RemoteClient.hoarding R).hostStart
           [chunk]).1.2 =
       chunk := by
   simp [App.Serve.RemoteClient.hostRun, App.Serve.RemoteClient.hoarding]
 
-/-- A hoarding reader holds every byte it read afresh. -/
 private theorem hoarding_fresh (R : App.Serve.RemoteClient) (bytes : List UInt8) :
     ((App.Serve.RemoteClient.hoarding R).hostFeed (App.Serve.RemoteClient.hoarding R).hostStart
           (ByteArray.mk bytes.toArray)).1.2 =
@@ -1490,8 +1462,6 @@ theorem one_request_rejects_keys_unforwarded :
 theorem dead_links_found : App.Serve.DeadLinksFound App.Serve.impl App.Serve.remote Target.impl :=
   App.Serve.dead_links_found_holds
 
-/-- linger waits for what a host's `serve` writes next, as it awaits its `wait`'s answer, as long as
-`Patience.remoteWaitMs`. -/
 private theorem waits_noticed :
     App.Serve.Remote.deadMs "session/wait" = some App.Patience.remoteWaitMs := by decide
 
@@ -1961,7 +1931,6 @@ theorem serve_is_jsonrpc_rejects_types_always :
     change some true = some false at read
     cases read
 
-/-- `nullId` of any method but `initialized` steps leanvim's handshake as the step it wraps does. -/
 private theorem nullId_handshake (method : String) (other : "initialized" ≠ method) :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake,
@@ -1995,7 +1964,6 @@ theorem serve_is_jsonrpc_rejects_null_subscribe :
     rw [request?_notification] at asked
     simp at asked
 
-/-- `listOnce` steps leanvim's handshake as the step it wraps does. -/
 private theorem listOnce_handshake :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake,
@@ -2024,8 +1992,6 @@ theorem serve_is_jsonrpc_rejects_list_once :
     rw [App.Serve.request?_request] at asked
     simp at asked
 
-/-- `unclosed` steps leanvim's handshake, its subscription and the listing that opens it as the step
-it wraps does. -/
 private theorem unclosed_opened (done : ExactJSON.Value) :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []],
@@ -2092,7 +2058,6 @@ theorem serve_is_jsonrpc_rejects_null_watch :
     subst same
     simp [request?_notification] at asked
 
-/-- `kept` steps leanvim's handshake and its attach as the step it wraps does. -/
 private theorem kept_attach (done : ExactJSON.Value) :
     ∀ s,
       ∀ ev ∈ App.Serve.cleanHandshake ++ [App.Serve.attachLine],
@@ -2234,7 +2199,6 @@ theorem serve_is_jsonrpc_rejects_as_alone :
         (App.Serve.Machine.asAlone App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := App.Serve.IsJsonRpc.rejects_asAlone
 
-/-- Bytes that are no newline end no line of `Received.linesAfter`, whatever its cap. -/
 private theorem linesAfter_replicate {cap : Nat} {b : UInt8} (hb : b ≠ 10) (rest : List UInt8) :
     ∀ (n : Nat) (held : List UInt8),
       App.Serve.Received.linesAfter cap held (List.replicate n b ++ rest) =
@@ -2248,7 +2212,6 @@ private theorem linesAfter_replicate {cap : Nat} {b : UInt8} (hb : b ≠ 10) (re
     rw [List.replicate_succ, List.cons_append, App.Serve.Received.linesAfter, ite_eq_right hb, ih]
     simp
 
-/-- Bytes that are no newline end no line of `Received.cut`. -/
 private theorem cut_replicate (as : List UInt8 → App.Serve.Received) {b : UInt8} (hb : b ≠ 10)
     (rest : List UInt8) :
     ∀ (n : Nat) (held : List UInt8),
@@ -2263,7 +2226,6 @@ private theorem cut_replicate (as : List UInt8 → App.Serve.Received) {b : UInt
     rw [List.replicate_succ, List.cons_append, App.Serve.Received.cut, ite_eq_right hb, ih]
     simp
 
-/-- Bytes that are no newline end no line of `Received.cutStuck`. -/
 private theorem cutStuck_replicate (over : Bool) {b : UInt8} (hb : b ≠ 10) (rest : List UInt8) :
     ∀ (n : Nat) (held : List UInt8),
       App.Serve.Received.cutStuck over held (List.replicate n b ++ rest) =
@@ -2350,7 +2312,6 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
   simp [App.Serve.Received.cutStuck, App.Serve.Received.linesAfter,
     App.Serve.Received.ofLineAt] at lines
 
-/-- Spaces end no line of `Received.cut`, which holds them after what it held. -/
 private theorem cut_spaces (n : Nat) (held : List UInt8) :
     (App.Serve.Received.cut App.Serve.Received.ofLine held (List.replicate n 32)).1 =
       held ++ List.replicate n 32 := by
@@ -2359,13 +2320,11 @@ private theorem cut_spaces (n : Nat) (held : List UInt8) :
   rw [spaces]
   rfl
 
-/-- The hoarding reader holds, after one chunk, what `Received.cut` holds of it. -/
 private theorem hoarding_run_one (bytes : List UInt8) :
     ((App.Serve.Json.hoarding App.Serve.json).run (App.Serve.Json.hoarding App.Serve.json).start
           [bytes]).1 =
       (App.Serve.Received.cut App.Serve.Received.ofLine [] bytes).1 := rfl
 
-/-- The hoarding reader holds, after bytes, what `Received.cut` holds of them. -/
 private theorem hoarding_feed (bytes : List UInt8) :
     ((App.Serve.Json.hoarding App.Serve.json).feed (App.Serve.Json.hoarding App.Serve.json).start
           bytes).1 =
@@ -2387,8 +2346,6 @@ theorem serve_is_jsonrpc_rejects_hoarding :
     List.nil_append, List.length_replicate, List.length_replicate] at same
   omega
 
-/-- What a call sees of an object under `views`, under a key: the first of its members under that
-key that `views` sees, as it sees it. -/
 private theorem get?_keepWith (views : List (String × (ExactJSON.Value → ExactJSON.Value)))
     (ms : ExactJSON.Members none) (k : String) :
     (ExactJSON.Value.keepWith views (.table ms)).get? k =
@@ -2397,11 +2354,9 @@ private theorem get?_keepWith (views : List (String × (ExactJSON.Value → Exac
   show (ExactJSON.Members.ofSorted none _).toList.lookup k = _
   rw [ExactJSON.Value.keepWith_members]
 
-/-- An object's member under a key is the first of its members under that key. -/
 private theorem get?_table (ms : ExactJSON.Members none) (k : String) :
     (ExactJSON.Value.table ms).get? k = ms.toList.lookup k := rfl
 
-/-- A text shows as itself. -/
 private theorem toString_text (s : String) : toString s = s := rfl
 
 theorem serve_is_jsonrpc_rejects_exact_calls :
@@ -2451,7 +2406,6 @@ theorem serve_is_jsonrpc_rejects_forgiving :
     App.Serve.Params.Member.must, App.Serve.Params.Member.may, App.Serve.Params.Member.table,
     App.Serve.Params.flag, List.lookup] at kept
 
-/-- `serve` refuses a `session/kill` that names no session. -/
 private theorem kill_nameless :
     "session/kill" ∈ App.Serve.Method.params.map (·.1) ∧
       ∃ e,

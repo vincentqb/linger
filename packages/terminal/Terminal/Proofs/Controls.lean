@@ -18,26 +18,10 @@ import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Repeat
 public import Terminal.CoreSpec
 
-/-! # The controls a terminal reads inside sequences and strings
-
-CAN and SUB end any sequence or string that output still has open (`feed_cancels`). Within a
-sequence a byte from A0 to FE reads as the byte 0x80 below it (`high_folded`), a C1 byte waits for
-the byte after it (`c1_inside`), a control executes and keeps what a control executed before the
-sequence would keep (`controls_kept`), and within a string an ESC before a byte that is no ST ends
-it as that byte's escape sequence begins (`escape_ends`), a control after it executes as one before
-the string would (`string_controls`), and BEL after an OSC's ESC ends it as ST does
-(`osc_escape_bell`). The mediator releases a CAN or a SUB with what it held (`cancel_released`), and
-a string's ESC that begins an escape sequence as a cancelled string (`escape_released`). -/
-
 namespace Terminal.Vt.Controls
 
 open Terminal.Render
 
-/-! ## Runs that move only the parser -/
-
-/-- Bytes each of which moves only the parser state, the same way from any terminal with no
-character pending, run from a state of a set the run keeps, move only the parser state, the same
-way from any such terminal. -/
 theorem feed_uniform_run (S : PState → Prop) (B : UInt8 → Prop)
     (hstep :
       ∀ p b,
@@ -61,14 +45,12 @@ theorem feed_uniform_run (S : PState → Prop) (B : UInt8 → Prop)
     rw [feed_cons, he w hw]
     exact hrest w hw
 
-/-- After ESC, an intermediate byte begins the escape sequence's intermediate bytes. -/
 theorem esc_inter_step (w : Vt) (hu : w.u8need = 0) {b : UInt8} (hb : 0x20 ≤ b ∧ b ≤ 0x2F) :
     Vt.step { w with pstate := .esc } b = { w with pstate := .escInter b } := by
   rw [step_of_esc_quiet (v := { w with pstate := .esc }) b rfl hu,
     stepEsc_intermediate _ b hb.1 hb.2]
   exact settle_of_ps _ (by simp)
 
-/-- After an intermediate byte, another keeps the sequence open. -/
 theorem inter_inter_step (w : Vt) (hu : w.u8need = 0) (i : UInt8) {b : UInt8}
     (hb : 0x20 ≤ b ∧ b ≤ 0x2F) :
     Vt.step { w with pstate := .escInter i } b = { w with pstate := .escInter 0 } := by
@@ -94,8 +76,6 @@ theorem inter_inter_step (w : Vt) (hu : w.u8need = 0) (i : UInt8) {b : UInt8}
   rw [h]
   exact settle_of_ps _ (by simp)
 
-/-- After ESC, intermediate bytes leave ESC alone without one, and its intermediate bytes with
-one, the same way from any terminal with no character pending. -/
 theorem esc_inters_uniform (inters : List UInt8) (hi : ∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F) :
     ∃ p,
       (inters = [] ∧ p = .esc ∨ inters ≠ [] ∧ ∃ i, p = .escInter i) ∧
@@ -115,7 +95,6 @@ theorem esc_inters_uniform (inters : List UInt8) (hi : ∀ i ∈ inters, 0x20 �
     rw [feed_cons, esc_inter_step w hw (hi i (by simp))]
     exact h w hw
 
-/-- Inside an OSC, a payload byte is collected, up to the cap. -/
 theorem osc_payload_step (w : Vt) (hu : w.u8need = 0) (acc : Array UInt8) {b : UInt8}
     (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07) (h3 : b ≠ 0x18) (h4 : b ≠ 0x1A) :
     Vt.step { w with pstate := .osc acc false } b =
@@ -130,8 +109,6 @@ theorem osc_payload_step (w : Vt) (hu : w.u8need = 0) (acc : Array UInt8) {b : U
   · rw [ite_eq_right hs, ite_eq_right hs]
     exact settle_of_ps _ (by simp)
 
-/-- An open OSC, fed between sequences, leaves the terminal inside it, the same way from any
-terminal between sequences. -/
 theorem open_osc_uniform {pre : List UInt8} (h : OpenOsc pre) :
     ∃ acc,
       ∀ w : Vt,
@@ -152,7 +129,6 @@ theorem open_osc_uniform {pre : List UInt8} (h : OpenOsc pre) :
     settle_of_ps (w := { w with pstate := .osc #[] false }) _ (by simp)]
   exact hrun w hu
 
-/-- An open DCS, SOS, PM or APC string, fed between sequences, leaves the terminal inside it. -/
 theorem open_str_uniform {intro : UInt8} {data : List UInt8}
     (hintro : intro = 0x50 ∨ intro = 0x58 ∨ intro = 0x5E ∨ intro = 0x5F)
     (hd : ∀ b ∈ data, b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A ∧ (intro = 0x58 ∨ b ≠ 0x07)) (w : Vt)
@@ -168,7 +144,6 @@ theorem open_str_uniform {intro : UInt8} {data : List UInt8}
     str_data_run hu (intro == 0x58) data
       (fun b hb => ⟨(hd b hb).1, (hd b hb).2.1, (hd b hb).2.2.1, by simpa using (hd b hb).2.2.2⟩)]
 
-/-- Inside an OSC, ESC is held as what may begin ST, -/
 theorem osc_esc_step (w : Vt) (hu : w.u8need = 0) (acc : Array UInt8) :
     Vt.step { w with pstate := .osc acc false } 0x1B = { w with pstate := .osc acc true } := by
   rw [step_of_osc_quiet (v := { w with pstate := .osc acc false }) 0x1B rfl hu]
@@ -177,7 +152,6 @@ theorem osc_esc_step (w : Vt) (hu : w.u8need = 0) (acc : Array UInt8) :
     ite_eq_left (by decide)]
   exact settle_of_ps _ (by simp)
 
-/-- …and so it is inside a DCS, SOS, PM or APC string. -/
 theorem str_esc_step (w : Vt) (hu : w.u8need = 0) (sos : Bool) :
     Vt.step { w with pstate := .str sos false } 0x1B = { w with pstate := .str sos true } := by
   rw [step_of_str (v := { w with pstate := .str sos false }) 0x1B rfl,
@@ -186,8 +160,6 @@ theorem str_esc_step (w : Vt) (hu : w.u8need = 0) (sos : Bool) :
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
   exact settle_of_ps _ (by simp)
 
-/-- An open OSC or string and the ESC after it leave the terminal at that ESC, the same way from
-any terminal between sequences. -/
 theorem open_string_esc {pre : List UInt8} (h : OpenString pre) :
     ∃ q,
       ((∃ acc, q = .osc acc true ∧ OpenOsc pre) ∨ ∃ sos, q = .str sos true) ∧
@@ -200,7 +172,6 @@ theorem open_string_esc {pre : List UInt8} (h : OpenString pre) :
   · refine ⟨.str (intro == 0x58) true, .inr ⟨_, rfl⟩, fun w hg hu => ?_⟩
     rw [Vt.feed_append, open_str_uniform hintro hd w hg hu, feed1, str_esc_step w hu]
 
-/-- After `ESC [`, parameter, private-marker and intermediate bytes only move the collector. -/
 theorem csi_collect_run {v : Vt} (hu : v.u8need = 0) (body : List UInt8)
     (hbody : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) :
     ∃ s, Vt.feed { v with pstate := .csi {} } body = { v with pstate := .csi s } := by
@@ -218,8 +189,6 @@ theorem csi_collect_run {v : Vt} (hu : v.u8need = 0) (body : List UInt8)
   obtain ⟨p, ⟨s, rfl⟩, h⟩ := feed_pstate_run _ _ hstep body (.csi {}) ⟨{}, rfl⟩ hbody
   exact ⟨s, h⟩
 
-/-- Between sequences, output after which the terminal folds the next byte leaves it in a
-sequence or a string it folds in, or after an intermediate byte, holding no C1 byte. -/
 theorem feed_opening {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8} (h : Ref.Opening pre) :
     ∃ p,
       v.feed pre = { v with pstate := p } ∧
@@ -246,14 +215,11 @@ theorem feed_opening {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8} (h :
       · exact .inl ⟨hu, .inr (.inl ⟨acc, rfl⟩)⟩
       · exact .inl ⟨hu, .inr (.inr (.inl ⟨sos, rfl⟩))⟩
 
-/-- An open OSC or string begins with ESC. -/
 theorem open_string_head {pre : List UInt8} (h : OpenString pre) : ∃ rest, pre = 0x1B :: rest := by
   rcases h with ⟨payload, rfl, -⟩ | ⟨intro, data, rfl, -, -⟩
   · exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
 
-/-- Between sequences, an unfinished sequence or string that begins with ESC leaves the terminal
-inside it, with only the parser state moved, and holding no C1 byte. -/
 theorem feed_escaped {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8} (h : Unfinished pre)
     (he : pre.head? = some 0x1B) :
     ∃ p, v.feed pre = { v with pstate := p } ∧ p ≠ .ground ∧ ∀ q, p ≠ .c1 q := by
@@ -317,8 +283,6 @@ theorem feed_escaped {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8} (h :
       simp only [List.head?_cons, Option.some.injEq] at he
       exact hlead _ (by omega) (by omega) he
 
-/-- Inside a sequence or a string, CAN and SUB cancel it, and execute as they would between
-sequences. -/
 theorem step_cancel_off {w : Vt} {k : UInt8} (hn : w.pstate ≠ .ground) (hc : ∀ p, w.pstate ≠ .c1 p)
     (hu : w.u8need = 0) (hk : k = 0x18 ∨ k = 0x1A) :
     w.step k = Vt.settle false (Vt.ctl { w with pstate := .ground } k) := by
@@ -360,20 +324,15 @@ theorem step_cancel_off {w : Vt} {k : UInt8} (hn : w.pstate ≠ .ground) (hc : �
     rw [ite_eq_left hkb]
     rfl
 
-/-! ## Controls move no parser state -/
-
-/-- A backspace runs alike in any parser state, -/
 theorem backspace_ps (w : Vt) (p : PState) :
     Vt.backspace { w with pstate := p } = { w.backspace with pstate := p } := rfl
 
-/-- …and so does a line feed, -/
 theorem lineFeed_ps (w : Vt) (p : PState) :
     Vt.lineFeed { w with pstate := p } = { w.lineFeed with pstate := p } := by
   unfold Vt.lineFeed Vt.scrollUp Vt.scrollUpIn Vt.clearPending
   dsimp only
   split <;> (try split) <;> (try split) <;> rfl
 
-/-- …and any control but those `Vt.ctl` acts on leaves the terminal as it is, -/
 theorem ctl_other (w : Vt) {c : UInt8} (h7 : c ≠ 0x07) (h8 : c ≠ 0x08) (h9 : c ≠ 0x09)
     (hA : c ≠ 0x0A) (hB : c ≠ 0x0B) (hC : c ≠ 0x0C) (hD : c ≠ 0x0D) (hE : c ≠ 0x0E) (hF : c ≠ 0x0F)
     (h1A : c ≠ 0x1A) : w.ctl c = w := by
@@ -384,7 +343,6 @@ theorem ctl_other (w : Vt) {c : UInt8} (h7 : c ≠ 0x07) (h8 : c ≠ 0x08) (h9 :
     | rfl
     | (exfalso; contradiction)
 
-/-- …so every control but SUB, which prints, runs alike in any parser state. -/
 theorem ctl_ps (w : Vt) (p : PState) {c : UInt8} (hc : c ≠ 0x1A) :
     Vt.ctl { w with pstate := p } c = { w.ctl c with pstate := p } := by
   by_cases h7 : c = 0x07
@@ -416,7 +374,6 @@ theorem ctl_ps (w : Vt) (p : PState) {c : UInt8} (hc : c ≠ 0x1A) :
     rfl
   rw [ctl_other _ h7 h8 h9 hA hB hC hD hE hF hc, ctl_other w h7 h8 h9 hA hB hC hD hE hF hc]
 
-/-- After ESC, a control but ESC, CAN and SUB executes. -/
 theorem stepEsc_ctl (v : Vt) {b : UInt8}
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x1B ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A) :
     v.stepEsc b = v.ctl b := by
@@ -447,7 +404,6 @@ theorem stepEsc_ctl (v : Vt) {b : UInt8}
         decide)
     | rw [ite_eq_right e1, ite_eq_right e2]
 
-/-- After an intermediate byte, a control but ESC, CAN and SUB executes. -/
 theorem stepEscInter_ctl (v : Vt) (i : UInt8) {b : UInt8}
     (hb : b.toNat < 0x20 ∧ b.toNat ≠ 0x1B ∧ b.toNat ≠ 0x18 ∧ b.toNat ≠ 0x1A) :
     v.stepEscInter i b = v.ctl b := by
@@ -466,8 +422,6 @@ theorem stepEscInter_ctl (v : Vt) (i : UInt8) {b : UInt8}
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
     ite_eq_left (by omega)]
 
-/-- Within an escape sequence, alone or after intermediate bytes, a control but ESC, CAN and SUB
-executes, and the sequence stays open. -/
 theorem seq_ctl_step (w : Vt) (hu : w.u8need = 0) {P : PState}
     (hP : P = .esc ∨ ∃ i, P = .escInter i) {c : UInt8}
     (hc : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) :
@@ -483,8 +437,6 @@ theorem seq_ctl_step (w : Vt) (hu : w.u8need = 0) {P : PState}
       stepEscInter_ctl _ i hn, ctl_ps w _ hc.2.2.2]
     exact settle_of_ps _ (by simp)
 
-/-- At a string's ESC, a control but CAN and SUB executes and the ESC stays pending: ESC and DEL
-leave it as they find it, and an OSC's BEL would end it. -/
 theorem string_esc_ctl (w : Vt) (hu : w.u8need = 0) {q : PState} {c : UInt8}
     (hq : (∃ acc, q = .osc acc true ∧ c ≠ 0x07) ∨ ∃ sos, q = .str sos true)
     (hc : c < 0x20 ∨ c = 0x7F) (h18 : c ≠ 0x18) (h1a : c ≠ 0x1A) :
@@ -543,7 +495,6 @@ theorem string_esc_ctl (w : Vt) (hu : w.u8need = 0) {q : PState} {c : UInt8}
       rw [ite_eq_right hh, ite_eq_right h5c, ite_eq_right hd, ite_eq_left hl, ctl_ps w _ h1a]
       exact settle_of_ps _ (by simp)
 
-/-- Between sequences, a control but ESC, or DEL, executes, and leaves REP no character. -/
 theorem ground_ctl_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {c : UInt8}
     (hc : c < 0x20 ∧ c ≠ 0x1B ∨ c = 0x7F) : v.step c = { v.ctl c with last := none } := by
   rcases hc with ⟨hl, he⟩ | rfl
@@ -554,7 +505,6 @@ theorem ground_ctl_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {
     rw [h]
     exact settle_false hg hu
 
-/-- After ESC, another ESC leaves the terminal after an ESC. -/
 theorem esc_esc_step (w : Vt) (hu : w.u8need = 0) :
     Vt.step { w with pstate := .esc } 0x1B = { w with pstate := .esc } := by
   rw [step_of_esc_quiet (v := { w with pstate := .esc }) 0x1B rfl hu]
@@ -562,7 +512,6 @@ theorem esc_esc_step (w : Vt) (hu : w.u8need = 0) :
   rw [h]
   exact settle_of_ps _ (by simp)
 
-/-- In a DCS, PM or APC string, BEL rings, and the string stays open. -/
 theorem str_bel_step (w : Vt) (hu : w.u8need = 0) :
     Vt.step { w with pstate := .str false false } 0x07 =
       { w.ctl 0x07 with pstate := .str false false } := by
@@ -575,8 +524,6 @@ theorem str_bel_step (w : Vt) (hu : w.u8need = 0) :
   rw [h]
   exact settle_of_ps _ (by simp)
 
-/-- Within a sequence or a string the terminal folds in, or after an intermediate byte, FF drops
-it, and REP's character with it. -/
 theorem step_ff {u : Vt} (hv : Conform.Folding u ∨ (∃ i, u.pstate = .escInter i) ∧ u.u8need = 0) :
     u.step 0xFF = Vt.settle false { u with pstate := .ground } := by
   rcases hv with ⟨hz, he | ⟨acc, he⟩ | ⟨sos, he⟩ | ⟨s, he⟩⟩ | ⟨⟨i, he⟩, hz⟩
@@ -591,8 +538,6 @@ theorem step_ff {u : Vt} (hv : Conform.Folding u ∨ (∃ i, u.pstate = .escInte
   · rw [step_of_escInter_quiet _ he hz]
     rfl
 
-/-- From ground, a character's last byte that completes a C1 control, U+0080 to U+009F, leaves the
-decoder idle and the screen as it was, and REP no character. -/
 theorem step_c1_char {W : Vt} {m : Nat} (hg : W.pstate = .ground) (hn : W.u8need = 1)
     (ha : W.u8acc = 2) (hm : m < 0x20) :
     W.step (UInt8.ofNat (0x80 + m)) =
@@ -622,10 +567,6 @@ theorem step_c1_char {W : Vt} {m : Nat} (hg : W.pstate = .ground) (hn : W.u8need
   rw [step_cont_bridge hg hf, hp, hs]
   exact settle_false hg rfl
 
-/-! ## The parser's headlines -/
-
-/-- **CAN and SUB end any sequence or string still open**, an escape sequence, a control
-sequence, an OSC or a DCS, SOS, PM or APC string, and execute as they would between sequences. -/
 theorem feed_cancels (v : Vt) (pre : List UInt8) (k : UInt8) (between : v.atBoundary = true)
     (unfinished : Unfinished pre) (escaped : pre.head? = some 0x1B)
     (cancels : k = 0x18 ∨ k = 0x1A) : v.feed (pre ++ [k]) = v.feed [k] := by
@@ -641,7 +582,6 @@ theorem feed_cancels (v : Vt) (pre : List UInt8) (k : UInt8) (between : v.atBoun
   show Vt.settle false (Vt.ctl { v with pstate := .ground } k) = _
   rw [with_ps hg]
 
-/-- **Within a sequence, a byte from A0 to FE reads as the byte 0x80 below it.** -/
 theorem high_folded (v : Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
     (opening : Ref.Opening pre) (high : 0xA0 ≤ b ∧ b < 0xFF) :
     v.feed (pre ++ [b]) = v.feed (pre ++ [b - 0x80]) := by
@@ -654,9 +594,6 @@ theorem high_folded (v : Vt) (pre : List UInt8) (b : UInt8) (between : v.atBound
   · exact step_fold hf b
   · exact step_fold_inter (v := { v with pstate := .escInter i }) rfl hu b
 
-/-- **Within a sequence, a C1 byte waits for the byte after it**: one from 21 to 7F continues the
-sequence, which ignores the C1 byte, and any other is read between sequences, the sequence
-dropped; and FF drops the sequence as DEL would leave the terminal. -/
 theorem c1_inside (v : Vt) (pre : List UInt8) (c b : UInt8) (between : v.atBoundary = true)
     (opening : Ref.Opening pre) (c1 : 0x80 ≤ c ∧ c < 0xA0) :
     (0x21 ≤ b ∧ b ≤ 0x7F → v.feed (pre ++ [c, b]) = v.feed (pre ++ [b])) ∧
@@ -681,8 +618,6 @@ theorem c1_inside (v : Vt) (pre : List UInt8) (c b : UInt8) (between : v.atBound
     show Vt.settle false { v with pstate := .ground } = _
     rw [with_ps hg]
 
-/-- **Within an OSC or a DCS, SOS, PM or APC string, an ESC before a byte from space to `~` but
-`\` ends the string, and the escape sequence it begins reads as it would between sequences.** -/
 theorem escape_ends (v : Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
     (inside : OpenString pre) (escape : 0x20 ≤ b ∧ b ≤ 0x7E ∧ b ≠ 0x5C) :
     v.feed (pre ++ [0x1B, b]) = v.feed [0x1B, b] := by
@@ -701,7 +636,6 @@ theorem escape_ends (v : Vt) (pre : List UInt8) (b : UInt8) (between : v.atBound
     step_esc_like ht h1 h2 h3, feed2, esc_step_eq hg hu]
   exact (step_of_esc_quiet (v := { v with pstate := .esc }) b rfl hu).symm
 
-/-- **Within an OSC, BEL after its ESC ends it as ST does.** -/
 theorem osc_escape_bell (v : Vt) (pre : List UInt8) (between : v.atBoundary = true)
     (inside : OpenOsc pre) : v.feed (pre ++ [0x1B, 0x07]) = v.feed (pre ++ [0x1B, 0x5C]) := by
   obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
@@ -720,9 +654,6 @@ theorem osc_escape_bell (v : Vt) (pre : List UInt8) (between : v.atBoundary = tr
     step_of_osc_quiet (v := { v with pstate := .osc acc true }) 0x07 rfl hu,
     step_of_osc_quiet (v := { v with pstate := .osc acc true }) 0x5C rfl hu, e7, e5]
 
-/-- **Within an escape sequence, a control executes, and leaves what a control before the
-sequence leaves**, where the sequence then ends: after intermediate bytes, or at a final byte
-that ends an escape sequence alone. -/
 theorem controls_kept (v : Vt) (inters : List UInt8) (c f : UInt8) (between : v.atBoundary = true)
     (intermediate : ∀ i ∈ inters, 0x20 ≤ i ∧ i ≤ 0x2F)
     (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) (final : 0x30 ≤ f ∧ f ≤ 0x7E)
@@ -783,9 +714,6 @@ theorem controls_kept (v : Vt) (inters : List UInt8) (c f : UInt8) (between : v.
   exact
     forgets_off (v := { v.ctl c with pstate := P }) (b := f) (inert_of_ps hPs hPc) hPn hPc hu1 hfin
 
-/-- **Within an OSC or a DCS, SOS, PM or APC string, a control after its ESC executes as one
-before the string would**, ESC and DEL leaving it as they find it, and **so does BEL within a DCS,
-PM or APC string**, where it rings. -/
 theorem string_controls (v : Vt) (pre data : List UInt8) (c : UInt8)
     (between : v.atBoundary = true) :
     (OpenString pre →
@@ -904,8 +832,6 @@ theorem string_controls (v : Vt) (pre data : List UInt8) (c : UInt8)
         (esc_like_st (v := { v.ctl 0x07 with pstate := .str false true })
           ⟨.inr (.inr ⟨false, rfl⟩), hu1⟩)
 
-/-- **Between characters, a C1 control's UTF-8 encoding does nothing but clear REP's character,
-as DEL does.** -/
 theorem c1_ignored (v : Vt) (c : Char) (hv : LiveReachableVt v) (between : v.atBoundary = true)
     (c1 : 0x80 ≤ c.toNat ∧ c.toNat < 0xA0) : v.feed (String.utf8EncodeChar c) = v.feed [0x7F] := by
   obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
@@ -926,14 +852,10 @@ theorem c1_ignored (v : Vt) (c : Char) (hv : LiveReachableVt v) (between : v.atB
     feed1, step_of_ground_quiet _ hg hu, prints_ctl v (.inr rfl), h7, settle_false hg hu]
   exact congrArg (fun x : Vt => { x with last := none }) (reset_u8 hu ha 1 2)
 
-/-! ## What the mediator releases -/
-
 section Mediator
 
 open Terminal.Mediation
 
-/-- A string's ESC the scanner holds: within an OSC, held within `oscCap`, passed or withheld, or a
-DCS, SOS, PM or APC string, held, passed or withheld, or an OSC held whole. -/
 theorem escaped_cases {s : Mediation.Scan} (h : Mediation.EscapedString s) :
     (∃ rev, s = .osc rev true) ∨
       s = .oscPass true ∨
@@ -965,8 +887,6 @@ theorem escaped_cases {s : Mediation.Scan} (h : Mediation.EscapedString s) :
     exact .inr (.inr (.inr (.inr (.inr (.inr ⟨kind, rev, count, rfl⟩)))))
   | _ => exact (h : False).elim
 
-/-- Where the scanner folds, a byte that neither cancels nor folds to 0x80 or above steps it as
-`Scan.stepLow` reads the byte folded. -/
 theorem step_of_folds (u v : Vt) {s : Mediation.Scan} (hc : ∀ inner, s ≠ .c1 inner)
     (hs : s.folds = true) {b : UInt8} (hb : (b == 0x18 || b == 0x1A) = false)
     (hh : ¬0x80 ≤ fold b) : s.step u v b = s.stepLow u v (fold b) := by
@@ -976,9 +896,6 @@ theorem step_of_folds (u v : Vt) {s : Mediation.Scan} (hc : ∀ inner, s ≠ .c1
   · next inner => exact absurd rfl (hc inner)
   · rw [ite_eq_left hs, ite_eq_right hh]
 
-/-- After a string's ESC, a byte from space to `~` but `\` abandons the string: clients see what
-the scanner held of it but the ESC, then CAN when they are inside it (`Scan.inside`), then the
-bell the string owed, and then what the escape that byte begins releases. -/
 theorem string_escape_step (u v : Vt) {s : Mediation.Scan} (hs : Mediation.EscapedString s)
     {f : UInt8} (e1 : 0x20 ≤ f) (e2 : f ≤ 0x7E) (e3 : f ≠ 0x5C) :
     s.stepLow u v f =
@@ -1037,10 +954,6 @@ theorem string_escape_step (u v : Vt) {s : Mediation.Scan} (hs : Mediation.Escap
     rw [ite_eq_left rfl, ite_eq_right c1, ite_eq_right c2, ite_eq_right c3]
     simp [Scan.held, Scan.owed, Scan.inside]
 
-/-- **CAN and SUB end whatever the scanner holds**, as the terminal ends the sequence or the
-string: clients see what it held, then CAN, then `␦` for SUB, then the bell a string owed, and
-the byte answers nothing and tells of no one asking, no notification, mark, progress or clipboard
-write. -/
 theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k = 0x18 ∨ k = 0x1A) :
     (Mediation.feed v s [k]).vt = v.feed [k] ∧
       (Mediation.feed v s [k]).scan = .ground ∧
@@ -1075,10 +988,6 @@ theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k =
   · simp [Mediation.feed, hh]
   · simp [Mediation.feed, hc]
 
-/-- **After a string's ESC, a byte from space to `~` but `\`, as the terminal folds it, abandons
-the string**: clients see what the scanner held of it but the ESC, then CAN when they are inside it
-(`Scan.inside`), and none when they were shown nothing of it, then the bell the string owed, and
-the byte then reads as it would after an ESC alone. -/
 theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     (escaped : Mediation.EscapedString s) (escape : 0x20 ≤ fold b ∧ fold b ≤ 0x7E ∧ fold b ≠ 0x5C) :
     Mediation.feed v s [b] =

@@ -7,42 +7,21 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Session
 import Linger.Session.Proofs.Machine
 
-/-! # Only a writer changes the session, and the pty has the size the size rule gives it
-
-A message from a connection that cannot write, and bytes from it its framer cannot read, ask only
-effects addressed to it, and the message leaves the screen as it was; a message this version does
-not know asks exactly its refusal; a connection's messages alone give it its rights; every event
-keeps the records in the order their connections connected; and every event asks the pty exactly
-the sizes the size rule owes it and leaves the terminal and the records as the rule leaves them,
-read from the records the session holds and the terminal's size, at every state a daemon runs, and
-a writer's `detachAll` asks the save its tick would ask (`writers_only_holds`).
-
-**Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
-private handlers, its records and its size owner. -/
-
 namespace Linger.Session
 
 open Terminal
 open Linger.Session.Wire (Msg)
 open Terminal.Replay (Plan)
 
-/-! ## A connection that cannot write -/
-
-/-- The effects a watcher may cause are those a connection that cannot write may ask. -/
 theorem watcherEffect_eq_only (id : Nat) : watcherEffect id = Effect.only (Plan := Plan) id := by
   funext e
   cases e <;> rfl
 
-/-- A connection that cannot write is one whose record, if the session holds one, is a
-watcher's. -/
 theorem watches_of_inert {s : State} {id : Nat} (inert : Rights.inert (s.client? id) = true) :
     Watches s id := by
   intro c hc
   simpa [Rights.inert, hc, Rights.of, Rights.watcher] using inert
 
-/-- A message from a connection that cannot write asks only effects addressed to it and saves, and
-leaves the terminal as it was; so do bytes from it its framer cannot read, from a session that
-holds each connection once. -/
 theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.client? id) = true)
     (nodup : (s.clients.map (·.id)).Nodup) :
     (step s (.msg id m)).2.all (Effect.only id) = true ∧
@@ -67,10 +46,6 @@ theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.cli
       rw [hcl e he]
       rfl
 
-/-! ## Messages this version does not know -/
-
-/-- A message this version does not know, from a connection the session holds, asks exactly its
-refusal, and leaves the terminal as it was. -/
 theorem step_unknown (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.client? id = some c)
     (unknown : Unknown.is m = true) :
     (step s (.msg id m)).2 = [Unknown.refusal id] ∧
@@ -82,9 +57,6 @@ theorem step_unknown (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.client?
     constructor <;> trivial
   | _ => simp [Unknown.is] at unknown
 
-/-! ## The size owner -/
-
-/-- The session's size owner is the size rule's (`Size.owner`). -/
 theorem sizeOwner_eq (s : State) : sizeOwner s = Size.owner s.clients := by
   unfold sizeOwner Size.owner
   generalize (none : Option Peer) = acc
@@ -107,8 +79,6 @@ theorem sizeOwner_eq (s : State) : sizeOwner s = Size.owner s.clients := by
         · simp only [Option.all_some, ge_iff_le, h, ↓reduceIte, decide_false, Bool.false_eq_true]
           exact ih (some a)
 
-/-- Once a record owns the size, it keeps it while every later record that sizes the session
-ranks below it. -/
 theorem owner_fold_keeps {c : Peer} :
     ∀ l : List Peer,
       (∀ b ∈ l, Size.sizes b = true → b.id ≠ c.id → b.seq < c.seq) →
@@ -134,7 +104,6 @@ theorem owner_fold_keeps {c : Peer} :
       owner_fold_keeps rest (fun x hx => top x (List.mem_cons_of_mem _ hx))
         (fun x hx => same x (List.mem_cons_of_mem _ hx))
 
-/-- A record that sizes the session and ranks above every other that does owns the size. -/
 theorem owner_fold_reaches {c : Peer} (sized : Size.sizes c = true) :
     ∀ (l : List Peer) (acc : Option Peer),
       c ∈ l →
@@ -176,15 +145,11 @@ theorem owner_fold_reaches {c : Peer} (sized : Size.sizes c = true) :
         exact top b List.mem_cons_self hs.1 hid
       · exact below
 
-/-- **A record that sizes the session and ranks above every other record that does owns the
-size**, whatever their order. -/
 theorem Size.owner_top {l : List Peer} {c : Peer} (mem : c ∈ l) (sized : Size.sizes c = true)
     (top : ∀ b ∈ l, Size.sizes b = true → b.id ≠ c.id → b.seq < c.seq)
     (same : ∀ b ∈ l, b.id = c.id → b = c) : Size.owner l = some c :=
   owner_fold_reaches sized l none mem rfl top same
 
-/-- Records that size the session alike, with the same identifiers and ranks while they do, have
-the same size owner, by identifier and rank. -/
 theorem owner_fold_keys (f g : Peer → Peer) :
     ∀ (l : List Peer) (a1 a2 : Option Peer),
       (∀ b ∈ l,
@@ -223,7 +188,6 @@ theorem owner_fold_keys (f g : Peer → Peer) :
         exact keys
       · simp only [Bool.true_and, ↓reduceIte, Option.map_some, hid, hseq]
 
-/-- **Records that size the session alike have the same size owner**, by identifier and rank. -/
 theorem Size.owner_keys (l : List Peer) (f g : Peer → Peer)
     (agree :
       ∀ b ∈ l,
@@ -233,12 +197,6 @@ theorem Size.owner_keys (l : List Peer) (f g : Peer → Peer)
       (Size.owner (l.map g)).map (fun c => (c.id, c.seq)) :=
   owner_fold_keys f g l none none agree rfl
 
-/-! ## The size a resize gives -/
-
-/-- **A resize gives the terminal and the pty the size the size rule gives** (`Size.next`): none
-when the terminal's size already meets the request, exactly or once clamped, and otherwise the
-request clamped; it leaves the records and the next attach's rank alone, and asks no close and
-no exit. -/
 theorem resize_rule (r : State) (cols rows : UInt32) (id : Nat) :
     (resize r cols rows).2.filterMap Effect.ptySize =
         (Size.next (r.vt.colCount, r.vt.rowCount) cols rows).toList ∧
@@ -294,9 +252,6 @@ theorem resize_rule (r : State) (cols rows : UInt32) (id : Nat) :
         simp only [Option.getD_some, Prod.mk.injEq]; exact ⟨hdc, hdr⟩, rfl, rfl, by simp, by simp⟩
     simp only [List.filterMap_cons, quiet, Effect.ptySize, uc, ur, Option.toList_some]
 
-/-- What a resize the size rule decides leaves, from the session at `r`: the pty asked the size
-`next` gives, the terminal at that size, the records and the next attach's rank as they were, and
-no close of the connection `id` and no exit. -/
 def ResizeRule (r : State) (out : State × List (Effect Plan)) (next : Option (Nat × Nat))
     (id : Nat) : Prop :=
   out.2.filterMap Effect.ptySize = next.toList ∧
@@ -304,8 +259,6 @@ def ResizeRule (r : State) (out : State × List (Effect Plan)) (next : Option (N
     out.1.clients = r.clients ∧
     out.1.attachSeq = r.attachSeq ∧ Effect.close id ∉ out.2 ∧ Effect.exit ∉ out.2
 
-/-- A resize on behalf of a record gives the size the rule gives when the record sizes the session
-and owns its size, and no size otherwise. -/
 theorem resizeOwned_rule (r : State) (c : Peer) (id : Nat) :
     ResizeRule r (resizeOwned r c)
       (if c.sizes && (sizeOwner r).any (·.id == c.id) then
@@ -319,8 +272,6 @@ theorem resizeOwned_rule (r : State) (c : Peer) (id : Nat) :
   · simp only [↓reduceIte]
     exact resize_rule r c.cols c.rows id
 
-/-- A control resize gives the size the rule gives when no record sizes the session and the
-request has no zero, and no size otherwise. -/
 theorem controlResize_rule (s : State) (c : Peer) (cols rows : UInt32) (id : Nat) :
     ResizeRule s (controlResize s c cols rows)
       (if (sizeOwner s).isNone && cols != 0 && rows != 0 then
@@ -351,7 +302,6 @@ theorem controlResize_rule (s : State) (c : Peer) (cols rows : UInt32) (id : Nat
       simp only [↓reduceIte, zero, Bool.false_eq_true]
       exact ⟨rfl, rfl, rfl, rfl, by simp, by simp⟩
 
-/-- Effects without a pty resize ask the pty no size. -/
 theorem ptySizes_nil {effs : List (Effect Plan)}
     (h : ∀ cols rows, Effect.resizePty cols rows ∉ effs) : effs.filterMap Effect.ptySize = [] := by
   rw [List.filterMap_eq_nil_iff]
@@ -360,16 +310,11 @@ theorem ptySizes_nil {effs : List (Effect Plan)}
   | resizePty cols rows => exact absurd mem (h cols rows)
   | _ => rfl
 
-/-- Effects without a pty resize after others ask the pty the sizes the others ask. -/
 theorem filterMap_append_quiet {l rest : List (Effect Plan)}
     (h : ∀ cols rows, Effect.resizePty cols rows ∉ rest) :
     (l ++ rest).filterMap Effect.ptySize = l.filterMap Effect.ptySize := by
   rw [List.filterMap_append, ptySizes_nil h, List.append_nil]
 
-/-! ## The records a read holds -/
-
-/-- A record with `a`'s identifier among the records `roster` with `a` in place of each that has it
-is `a`. -/
 theorem placed_mem_id {roster : List Peer} {a c : Peer} (mem : c ∈ Size.placed roster a)
     (hid : c.id = a.id) : c = a := by
   unfold Size.placed at mem
@@ -379,8 +324,6 @@ theorem placed_mem_id {roster : List Peer} {a c : Peer} (mem : c ∈ Size.placed
   · simp only [h, Bool.false_eq_true, ↓reduceIte] at hid ⊢
     exact absurd (beq_iff_eq.mpr hid) h
 
-/-- A record with another identifier among the records `roster` with `a` in place of each that has
-`a`'s is one of `roster`. -/
 theorem placed_mem_other {roster : List Peer} {a c : Peer} (mem : c ∈ Size.placed roster a)
     (hid : c.id ≠ a.id) : c ∈ roster := by
   unfold Size.placed at mem
@@ -391,8 +334,6 @@ theorem placed_mem_other {roster : List Peer} {a c : Peer} (mem : c ∈ Size.pla
   · simp only [h, Bool.false_eq_true, ↓reduceIte]
     exact orig
 
-/-- **A record that sizes the session, in place of its own among records each attached before it,
-owns the size.** -/
 theorem owner_placed_top {roster : List Peer} {c : Peer} (held : ∃ b ∈ roster, b.id = c.id)
     (sized : Size.sizes c = true)
     (top : ∀ b ∈ roster, b.id ≠ c.id → b.attached = true → b.seq < c.seq) :
@@ -408,8 +349,6 @@ theorem owner_placed_top {roster : List Peer} {c : Peer} (held : ∃ b ∈ roste
     unfold Size.placed
     exact List.mem_map.mpr ⟨b, mem, by simp [hb]⟩
 
-/-- Records in place of one identifier that size the session alike, with the same rank while they
-do, leave the same size owner, by identifier and rank. -/
 theorem owner_placed_keys (roster : List Peer) {a a' : Peer} (hid : a.id = a'.id)
     (sizes : Size.sizes a = Size.sizes a') (seq : Size.sizes a = true → a.seq = a'.seq) :
     (Size.owner (Size.placed roster a)).map (fun c => (c.id, c.seq)) =
@@ -426,28 +365,21 @@ theorem owner_placed_keys (roster : List Peer) {a a' : Peer} (hid : a.id = a'.id
       rw [← hid]; exact h
     simp [h, h']
 
-/-- Size owners alike by identifier and rank own the size for the same identifiers. -/
 theorem keys_any {o o' : Option Peer}
     (h : o.map (fun c => (c.id, c.seq)) = o'.map (fun c => (c.id, c.seq))) (x : Nat) :
     o.any (·.id == x) = o'.any (·.id == x) := by cases o <;> cases o' <;> simp_all
 
-/-- Size owners alike by identifier and rank are both none or both some. -/
 theorem keys_isNone {o o' : Option Peer}
     (h : o.map (fun c => (c.id, c.seq)) = o'.map (fun c => (c.id, c.seq))) :
     o.isNone = o'.isNone := by cases o <;> cases o' <;> simp_all
 
-/-! ## The size and the records an event leaves -/
-
-/-- Output keeps the size of a terminal a live session can hold. -/
 theorem feed_dims {v : Vt.Vt} (live : Vt.LiveReachableVt v) (chunk : List UInt8) :
     ((v.feed chunk).colCount, (v.feed chunk).rowCount) = (v.colCount, v.rowCount) :=
   Vt.dims_feed chunk (Vt.good_of_liveReachable live)
 
-/-- States with one terminal have one size. -/
 theorem dims_eq {s t : State} (h : t.vt = s.vt) :
     (t.vt.colCount, t.vt.rowCount) = (s.vt.colCount, s.vt.rowCount) := by rw [h]
 
-/-- A record the session holds, each identifier once, is the one its identifier finds. -/
 theorem client?_of_mem {s : State} (nodup : (s.clients.map (·.id)).Nodup) {p : Peer}
     (mem : p ∈ s.clients) : s.client? p.id = some p := by
   cases hf : s.client? p.id with
@@ -458,18 +390,14 @@ theorem client?_of_mem {s : State} (nodup : (s.clients.map (·.id)).Nodup) {p : 
     simp at held
   | some q => rw [eq_of_id_eq nodup (client?_mem hf) mem (client?_id hf)]
 
-/-- A record keeps its own size and place. -/
 theorem keeps_self (c : Peer) : Size.keeps c c = true := by simp [Size.keeps]
 
-/-- A record the session holds keeps the size and place of the record its identifier finds. -/
 theorem keeps_mem {s : State} (nodup : (s.clients.map (·.id)).Nodup) {q : Peer}
     (mem : q ∈ s.clients) {b : Peer} (hb : s.client? q.id = some b) : Size.keeps b q = true := by
   rw [client?_of_mem nodup mem, Option.some.injEq] at hb
   subst hb
   exact keeps_self _
 
-/-- The records a map leaves of the session's, each with the identifier, size and place of its
-source, keep the size and place of the record their identifier finds. -/
 theorem map_keeps {s : State} (nodup : (s.clients.map (·.id)).Nodup) (g : Peer → Peer)
     (hg : ∀ c, (g c).id = c.id ∧ Size.keeps c (g c) = true) :
     ∀ p ∈ s.clients.map g, ∀ b, s.client? p.id = some b → Size.keeps b p = true := by
@@ -479,8 +407,6 @@ theorem map_keeps {s : State} (nodup : (s.clients.map (·.id)).Nodup) (g : Peer 
   subst hb
   exact (hg _).2
 
-/-- Records that each keep the size and place of the record their identifier finds keep them all,
-as the size rule reads them. -/
 theorem all_keep {s : State} {after : List Peer}
     (h : ∀ p ∈ after, ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
     (after.all fun c' => (s.client? c'.id).all fun c => Size.keeps c c') = true := by
@@ -489,8 +415,6 @@ theorem all_keep {s : State} {after : List Peer}
   | none => rfl
   | some b => exact h p mem b hb
 
-/-- A roster that marks at most whether each connection attached during a string keeps every
-record's size and place. -/
 theorem marks_keeps {s t : State} (nodup : (s.clients.map (·.id)).Nodup)
     (marks :
       ∃ f : Peer → Bool,
@@ -503,8 +427,6 @@ theorem marks_keeps {s t : State} (nodup : (s.clients.map (·.id)).Nodup)
   · rw [e]
     exact map_keeps nodup _ fun c => ⟨rfl, keeps_self c⟩
 
-/-- A roster that marks at most whether each connection attached during a string keeps the
-identifiers in their order. -/
 theorem marks_ids {s t : State}
     (marks :
       ∃ f : Peer → Bool,
@@ -515,16 +437,13 @@ theorem marks_ids {s t : State}
   · rw [e]
     exact List.map_map.trans rfl
 
-/-- Rewriting a record with the one the session holds of it leaves the records as they were. -/
 theorem placed_self {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) : Size.placed s.clients c = s.clients :=
   congrArg StateRec.clients (setClient_found nodup hc)
 
-/-- The last size of an optional size, or `d`, is the size, or `d`. -/
 theorem toList_getLast (o : Option (Nat × Nat)) (d : Nat × Nat) :
     o.toList.getLast?.getD d = o.getD d := by cases o <;> rfl
 
-/-- The sizes the rule gives one message are the size it gives that message, if any. -/
 theorem asks_one (roster : List Peer) (c : Peer) (fresh : Bool) (size : Nat × Nat) (m : Msg) :
     Size.asks roster c fresh size [m] = ((Size.ask roster c fresh size m).bind (·.1)).toList := by
   simp only [Size.asks]
@@ -534,7 +453,6 @@ theorem asks_one (roster : List Peer) (c : Peer) (fresh : Bool) (size : Nat × N
     obtain ⟨next, c', fresh'⟩ := r
     cases next <;> rfl
 
-/-- Rewriting a record keeps the identifiers in their order. -/
 theorem setClient_ids (s : State) (c : Peer) :
     (s.setClient c).clients.map (·.id) = s.clients.map (·.id) := by
   simp only [State.setClient, List.map_map]
@@ -542,11 +460,9 @@ theorem setClient_ids (s : State) (c : Peer) :
   intro c' _
   by_cases e : c'.id = c.id <;> simp [e]
 
-/-- Detaching every connection keeps the identifiers in their order. -/
 theorem detach_ids (s : State) : (detachEvery s).clients.map (·.id) = s.clients.map (·.id) :=
   List.map_map.trans rfl
 
-/-- A message keeps the identifiers in their order. -/
 theorem onMsg_ids (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.clients.map (·.id) = s.clients.map (·.id) := by
   unfold onMsg freshen controlResize resizeOwned resize
@@ -559,14 +475,11 @@ theorem onMsg_ids (s : State) (c : Peer) (m : Msg) :
     | exact (setClient_ids _ _).trans (setClient_ids s _)
     | exact detach_ids s
 
-/-- A tick keeps the records. -/
 theorem step_tick_clients (s : State) (now : Nat) : (step s (.tick now)).1.clients = s.clients := by
   unfold step
   dsimp only
   split <;> rfl
 
-/-- **Every event keeps the records in the order their connections connected**, a new
-connection's last (`Event.joins`). -/
 theorem step_ids (s : State) (ev : Event) :
     ((step s ev).1.clients.map (·.id)).isSublist (s.clients.map (·.id) ++ ev.joins) = true := by
   refine List.isSublist_iff_sublist.mpr ?_
@@ -622,48 +535,33 @@ theorem step_ids (s : State) (ev : Event) :
     exact List.sublist_append_left _ _
   | _ => exact List.sublist_append_left _ _
 
-/-- A connection's leaving, before its size's heir resizes the pty, leaves the terminal as it
-was. -/
 theorem dropConnection_vt (s : State) (id : Nat) : (dropConnection s id).1.vt = s.vt := by
   unfold dropConnection
   dsimp only
   split <;> rfl
 
-/-- Once the session ended, a connection's leaving leaves the terminal as it was. -/
 theorem closeClient_ended_vt (s : State) (id : Nat) (ended : s.ended.isSome = true) :
     (closeClient s id).1.vt = s.vt := by
   show (inherit s (dropConnection s id).1 id).1.vt = s.vt
   rw [inherit_none s _ id (.inr (.inl ended))]
   exact dropConnection_vt s id
 
-/-- Before the session ended, a connection's close is its leaving. -/
 theorem step_closed_unended (s : State) (id : Nat) (unended : s.ended = none) :
     step s (.closed id) = ((closeClient s id).1, (closeClient s id).2) := by
   simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
 
-/-! ## The size rule, message by message -/
-
-/-- What the size rule leaves of a message from the connection whose record is `c`, at the state
-`s`, when the session answers it with `out`: the pty asked the size the rule gives (`Size.ask`),
-the terminal at that size, and the records as the rule leaves them (`Size.records`). -/
 structure Sized (s : State) (c : Peer) (m : Msg) (out : State × List (Effect Plan)) : Prop where
-  /-- The pty is asked the size the rule gives, if any. -/
   sizes :
     out.2.filterMap Effect.ptySize =
       ((Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind (·.1)).toList
-  /-- The terminal has the size the rule gives, or keeps its own. -/
   dims :
     (out.1.vt.colCount, out.1.vt.rowCount) =
       ((Size.ask s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind (·.1)).getD
         (s.vt.colCount, s.vt.rowCount)
-  /-- The records are as the rule leaves them. -/
   records :
     Size.records s.client? s.clients (s.vt.colCount, s.vt.rowCount) out.1.clients (.msg c.id m) =
       true
 
-/-- The records after a message from the connection whose record is `c` are as the size rule leaves
-them when the connection's record has the size of the record the rule gives it and the rank it
-asks, and every other record keeps the size and place of the record its identifier finds. -/
 theorem records_of {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
     {after : List Peer}
     (own :
@@ -696,8 +594,6 @@ theorem records_of {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Ms
     | none => rfl
     | some b => exact others p mem hid b hb
 
-/-- The records after a message the size rule gives no size and no rank are as it leaves them when
-every record keeps the size and place of the record its identifier finds. -/
 theorem records_quiet {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
     {after : List Peer}
     (ask :
@@ -712,9 +608,6 @@ theorem records_quiet {s : State} {c : Peer} (hc : s.client? c.id = some c) {m :
   rcases ask with ask | ask <;> rw [Size.freshens, ask] <;>
     exact ⟨cols.symm, rows.symm, nofun, fun _ => seq.symm⟩
 
-/-- A message the size rule gives no size and no rank, that asks the pty no size, leaves the
-terminal as it was and leaves every record with the size and place of the record its identifier
-finds, leaves what the rule leaves. -/
 theorem sized_unasked {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
     {out : State × List (Effect Plan)}
     (ask :
@@ -727,8 +620,6 @@ theorem sized_unasked {s : State} {c : Peer} (hc : s.client? c.id = some c) {m :
   · rcases ask with ask | ask <;> rw [ask] <;> exact sizes
   · rcases ask with ask | ask <;> rw [ask] <;> exact dims_eq vt
 
-/-- The records with one in place of the connection's, of its size and place, keep the size and
-place of the record their identifier finds. -/
 theorem placed_keeps {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {p : Peer} (hid : p.id = c.id) (keeps : Size.keeps c p = true) :
     ∀ q ∈ Size.placed s.clients p, ∀ b, s.client? q.id = some b → Size.keeps b q = true := by
@@ -740,9 +631,6 @@ theorem placed_keeps {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Pe
     exact keeps
   · exact keeps_mem nodup (placed_mem_other mem fun e => hq (e.trans hid)) hb
 
-/-- A message the size rule gives no size and no rank, that asks the pty no size, leaves the
-terminal as it was and rewrites the connection's record with one of its size and place, leaves what
-the rule leaves. -/
 theorem sized_quiet {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
     (ask :
@@ -753,8 +641,6 @@ theorem sized_quiet {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Pee
     (keeps : Size.keeps c p = true) : Sized s c m out :=
   sized_unasked hc ask sizes vt fun q mem => placed_keeps nodup hc hid keeps q (clients ▸ mem)
 
-/-- A message the size rule gives no size and no rank, that asks the pty no size and leaves the
-terminal and the records as they were, leaves what the rule leaves. -/
 theorem sized_same {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
     (ask :
@@ -764,9 +650,6 @@ theorem sized_same {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer
     (clients : out.1.clients = s.clients) : Sized s c m out :=
   sized_unasked hc ask sizes vt fun _ mem _ hb => keeps_mem nodup (clients ▸ mem) hb
 
-/-- A message that asks the pty the size the rule gives, leaves the terminal at it and rewrites the
-connection's record with one of the size of the record the rule gives it and of the rank it asks,
-leaves what the rule leaves. -/
 theorem sized_placed {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
     {a : Option (Option (Nat × Nat) × Peer × Bool)}
@@ -789,8 +672,6 @@ theorem sized_placed {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Pe
     ⟨cols, rows, fun f b bmem hb => fresh f b (placed_mem_other bmem fun e => hb (e.trans hid)) hb,
       stale⟩
 
-/-- A record in place of its own, ranking above every attached record, owns the session's size
-exactly when it sizes the session. -/
 theorem owned_top {r : State} {roster : List Peer} {p : Peer}
     (clients : r.clients = Size.placed roster p) (held : ∃ b ∈ roster, b.id = p.id)
     (top : ∀ b ∈ roster, b.id ≠ p.id → b.attached = true → b.seq < p.seq) :
@@ -802,8 +683,6 @@ theorem owned_top {r : State} {roster : List Peer} {p : Peer}
   · rw [sizeOwner_eq, clients, owner_placed_top held sized top]
     simp
 
-/-- A resize on behalf of a record in place of its own, ranking above every attached record, gives
-the size the rule gives when the record sizes the session, and leaves the records as they were. -/
 theorem resizeOwned_top {r : State} {roster : List Peer} {p : Peer}
     (clients : r.clients = Size.placed roster p) (held : ∃ b ∈ roster, b.id = p.id)
     (top : ∀ b ∈ roster, b.id ≠ p.id → b.attached = true → b.seq < p.seq) :
@@ -818,8 +697,6 @@ theorem resizeOwned_top {r : State} {roster : List Peer} {p : Peer}
   rw [owned_top clients held top] at sz dims
   exact ⟨sz, dims, cl⟩
 
-/-- Making a connection the one active last gives the terminal and the pty the size the rule gives
-when its record sizes the session. -/
 theorem freshen_sized (s : State) (c : Peer) :
     (freshen s c).2.2.filterMap Effect.ptySize =
         (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows
@@ -838,8 +715,6 @@ theorem freshen_sized (s : State) (c : Peer) :
         c.rows 0
     exact ⟨p, d⟩
 
-/-- A message other than an attach, a resize and word that its person typed asks the pty no
-size. -/
 theorem onMsg_unsized (s : State) (c : Peer) (m : Msg)
     (quiet :
       ∀ mode width height, m ≠ .attach mode width height ∧ m ≠ .resize width height ∧ m ≠ .typed) :
@@ -852,8 +727,6 @@ theorem onMsg_unsized (s : State) (c : Peer) (m : Msg)
   · exact nr h
   · exact nt h
 
-/-- An attach of a connection not yet attached, to a session that has not ended, is its record's
-resize, as the size owner, and effects that resize nothing. -/
 theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (h : c.attached = false) (unended : s.ended = none) :
     (onMsg s c (.attach mode cols rows)).1 =
@@ -892,7 +765,6 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
   unfold focusEffects at mem
   split at mem <;> simp at mem
 
-/-- An attach, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (mode : Mode)
     (cols rows : UInt32) :
@@ -935,7 +807,6 @@ theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
   · rw [onMsg_attach_already s c mode cols rows ha]
     exact sized_same nodup hc (.inl (by simp only [Size.ask, ha, ↓reduceIte])) rfl rfl rfl
 
-/-- Word that its person typed, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_typed_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) :
     Sized s c .typed (onMsg s c .typed) := by
@@ -960,7 +831,6 @@ theorem onMsg_typed_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
         { c with seq := s.nextSeq }) (freshen_clients s c) rfl rfl rfl
         (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
 
-/-- A resize, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_resize_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (cols rows : UInt32) :
     Sized s c (.resize cols rows) (onMsg s c (.resize cols rows)) := by
@@ -1017,7 +887,6 @@ theorem onMsg_resize_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
           cols, rows, seq := s.nextSeq })
         (freshen_clients s _) rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
 
-/-- A kill, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_kill_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) :
     Sized s c .kill (onMsg s c .kill) := by
@@ -1026,8 +895,6 @@ theorem onMsg_kill_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
   | writable => exact sized_same nodup hc (.inr (by simp [Size.ask, hm])) rfl rfl rfl
   | readOnly => exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
 
-/-- A `detachAll` leaves what the size rule leaves: it detaches every record at once and asks the
-pty no size. -/
 theorem onMsg_detachAll_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) : Sized s c .detachAll (onMsg s c .detachAll) := by
   cases hm : c.mode with
@@ -1056,7 +923,6 @@ theorem onMsg_detachAll_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup
     rw [keep]
     exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
 
-/-- A `wait`, before the session ended, leaves what the size rule leaves. -/
 theorem onMsg_wait_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
     (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) :
     Sized s c .wait (onMsg s c .wait) := by
@@ -1067,7 +933,6 @@ theorem onMsg_wait_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
   exact
     sized_quiet nodup hc (.inl rfl) rfl rfl (p := { c with waiting := true }) rfl rfl (keeps_self c)
 
-/-- An `upgrade` leaves what the size rule leaves: it leaves the state as it was. -/
 theorem onMsg_upgrade_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
     (hc : s.client? c.id = some c) (exe : List UInt8) :
     Sized s c (.upgrade exe) (onMsg s c (.upgrade exe)) := by
@@ -1081,8 +946,6 @@ theorem onMsg_upgrade_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) 
       (onMsg_unsized s c (.upgrade exe) fun _ _ _ => ⟨nofun, nofun, nofun⟩)
       (congrArg StateRec.vt st) (congrArg StateRec.clients st)
 
-/-- **Every message, before the session ended, leaves what the size rule leaves** (`Sized`): the
-pty asked the size the rule gives, the terminal at it, and the records as the rule leaves them. -/
 theorem onMsg_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended : s.ended = none)
     {c : Peer} (hc : s.client? c.id = some c) (m : Msg) : Sized s c m (onMsg s c m) := by
   cases m with
@@ -1102,8 +965,6 @@ theorem onMsg_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended
     refine sized_same nodup hc (.inl rfl) (onMsg_unsized s c _ ?_) rfl rfl
     exact fun _ _ _ => ⟨nofun, nofun, nofun⟩
 
-/-- **A message gives the connection the rights `Rights.read` gives it**, from the record the
-session holds of it, whether or not the session ended. -/
 theorem step_msg_rights {s : State} {id : Nat} {c : Peer} (hc : s.client? id = some c) (m : Msg) :
     ((step s (.msg id m)).1.client? id).map Rights.of = some (Rights.read (Rights.of c) [m]) := by
   have own := client?_id hc
@@ -1140,7 +1001,6 @@ theorem step_msg_rights {s : State} {id : Nat} {c : Peer} (hc : s.client? id = s
         | exact absurd rfl detaches
         | simp [Rights.read, Rights.of, attached, moded]
 
-/-- Once the session ended, a message asks the pty no size. -/
 theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome = true)
     (cols rows : UInt32) : Effect.resizePty cols rows ∉ (onMsg s c m).2 := by
   intro mem
@@ -1160,7 +1020,6 @@ theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.is
   · rw [onMsg_typed_idle s c (.inr (.inr ended))] at mem
     cases mem
 
-/-- Once the session ended, a message leaves the terminal as it was. -/
 theorem onMsg_ended_vt (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome = true) :
     (onMsg s c m).1.vt = s.vt := by
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp ended
@@ -1173,7 +1032,6 @@ theorem onMsg_ended_vt (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome 
     repeat' split
   all_goals rfl
 
-/-- **Once the session ended, no event asks the pty a size.** -/
 theorem step_ended_unsized (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     (step s ev).2.filterMap Effect.ptySize = [] := by
   refine ptySizes_nil fun cols rows mem => ?_
@@ -1182,7 +1040,6 @@ theorem step_ended_unsized (s : State) (ended : s.ended.isSome = true) (ev : Eve
     exact onMsg_ended_unsized s c m ended cols rows mem
   · simp [unended] at ended
 
-/-- **Once the session ended, a message leaves the terminal as it was.** -/
 theorem step_msg_ended_vt (s : State) (ended : s.ended.isSome = true) (id : Nat) (m : Msg) :
     (step s (.msg id m)).1.vt = s.vt := by
   cases hc : s.client? id with
@@ -1191,10 +1048,6 @@ theorem step_msg_ended_vt (s : State) (ended : s.ended.isSome = true) (id : Nat)
     rw [step_msg_some hc]
     exact onMsg_ended_vt s c m ended
 
-/-! ## Every event -/
-
-/-- A roster that marks at most whether each connection attached during a string keeps every
-connection's rights. -/
 theorem marks_rights {s t : State}
     (marks :
       ∃ f : Peer → Bool,
@@ -1205,7 +1058,6 @@ theorem marks_rights {s t : State}
   · rw [client?_marks f e]
     cases s.client? id <;> rfl
 
-/-- **Every event leaves a connection the rights `Rights.after` gives it.** -/
 theorem step_rights (s : State) (ev : Event) (id : Nat) :
     ((step s ev).1.client? id).map Rights.of = Rights.after s.client? ev id := by
   cases ev with
@@ -1308,9 +1160,6 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
   | checkpointSaved wallS => rfl
   | checkpointLate => rfl
 
-/-! ## The size rule, event by event -/
-
-/-- A connection the session holds no record of leaves no heir to the size. -/
 theorem heir_none {s : State} {id : Nat} (hc : s.client? id = none) (size : Nat × Nat) :
     Size.heir s.clients id size = [] := by
   unfold Size.heir
@@ -1322,8 +1171,6 @@ theorem heir_none {s : State} {id : Nat} (hc : s.client? id = none) (size : Nat 
       Bool.eq_false_iff.mpr (List.find?_eq_none.mp hc o (Size.owner_mem ho).1)
     simp only [Option.any_some, ne, Bool.false_eq_true, ↓reduceIte]
 
-/-- Before the session ended, a connection's leaving asks the pty the size of its size's heir, if
-any (`Size.heir`), and leaves the terminal at it. -/
 theorem closeClient_heir (s : State) (id : Nat) (unended : s.ended = none) :
     (closeClient s id).2.filterMap Effect.ptySize =
         Size.heir s.clients id (s.vt.colCount, s.vt.rowCount) ∧
@@ -1365,8 +1212,6 @@ theorem closeClient_heir (s : State) (id : Nat) (unended : s.ended = none) :
       rw [vt] at sz dims
       exact ⟨sz, dims.trans (toList_getLast _ _).symm⟩
 
-/-- **Every event asks the pty exactly the sizes the size rule owes it** (`Size.owed`), before the
-session ended. -/
 theorem step_owed (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended : s.ended = none)
     (ev : Event) :
     (step s ev).2.filterMap Effect.ptySize =
@@ -1399,8 +1244,6 @@ theorem step_owed (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended :
         ⟨-, _, src | src, -⟩ <;>
       cases src
 
-/-- **Every event, before the session ended, leaves the terminal the size the size rule gives
-it** (`Size.after`), from a terminal a live session can hold. -/
 theorem step_after (s : State) (nodup : (s.clients.map (·.id)).Nodup) (live : LiveVt s)
     (unended : s.ended = none) (ev : Event) :
     ((step s ev).1.vt.colCount, (step s ev).1.vt.rowCount) =
@@ -1440,8 +1283,6 @@ theorem step_after (s : State) (nodup : (s.clients.map (·.id)).Nodup) (live : L
     split <;> rfl
   | _ => exact dims_eq (s := s) rfl
 
-/-- Once the session ended, no event changes the terminal's size, from a terminal a live session
-can hold. -/
 theorem step_ended_dims (s : State) (live : LiveVt s) (ended : s.ended.isSome = true) (ev : Event) :
     ((step s ev).1.vt.colCount, (step s ev).1.vt.rowCount) = (s.vt.colCount, s.vt.rowCount) := by
   cases ev with
@@ -1468,8 +1309,6 @@ theorem step_ended_dims (s : State) (live : LiveVt s) (ended : s.ended.isSome = 
     split <;> rfl
   | _ => exact dims_eq rfl
 
-/-- **Every event, before the session ended, leaves the records as the size rule leaves them**
-(`Size.records`), from a session that holds each connection once. -/
 theorem step_records (s : State) (held : Held s) (unended : s.ended = none) (ev : Event) :
     Size.records s.client? s.clients (s.vt.colCount, s.vt.rowCount) (step s ev).1.clients ev =
       true := by
@@ -1528,9 +1367,6 @@ theorem step_records (s : State) (held : Held s) (unended : s.ended = none) (ev 
     exact keeps_mem nodup mem hb
   | _ => exact all_keep fun p mem b hb => keeps_mem nodup mem hb
 
-/-- Every state a daemon reaches, from an origin whose terminal a live session can hold, by boots
-and handoffs whose terminals a live session can hold, holds a terminal a live session can
-hold. -/
 theorem reach_live {W : Type} {load : List UInt8 → Option (State × W)}
     (live : ∀ l s w, load l = some (s, w) → Vt.LiveReachableVt s.vt) {o : Origin Vt.Vt}
     (holds : o.holds (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable))
@@ -1550,8 +1386,6 @@ theorem reach_live {W : Type} {load : List UInt8 → Option (State × W)}
     obtain ⟨⟨s', w⟩, l, rfl⟩ := started
     exact live bytes s' w l
 
-/-- A tick at the session's next wake asks a save exactly when the session holds a change no save
-holds and has not ended. -/
 theorem nextTick_saves (s : State) :
     (s.nextTick.any fun w => (step s (.tick w)).2.any Effect.saves) =
       (s.dirty && s.ended.isNone) := by
@@ -1561,8 +1395,6 @@ theorem nextTick_saves (s : State) :
   · rw [nextTick_save s hd]
     cases he : s.ended <;> simp [step, hd, he, Effect.saves]
 
-/-- Effects that write nothing to the pty are what is left of them after the pty writes before
-them. -/
 theorem dropWhile_unwritten {l : List (Effect Plan)} (h : ∀ e ∈ l, e.pty? = none) :
     l.dropWhile (·.pty?.isSome) = l := by
   cases l with
@@ -1571,9 +1403,6 @@ theorem dropWhile_unwritten {l : List (Effect Plan)} (h : ∀ e ∈ l, e.pty? = 
     simp only [List.dropWhile_cons, h e List.mem_cons_self, Option.isSome_none, Bool.false_eq_true,
       ↓reduceIte]
 
-/-- **A writer's `detachAll`, after its pty writes, asks the save a tick at the session's next wake
-would ask, then tells every attached connection that it is detached, closes it, and answers
-`done`** (`DetachAll.effects`). -/
 theorem detachAll_effects (s : State) {c : Peer} (hc : s.client? c.id = some c)
     (writer : c.mode = .writable) :
     (step s (.msg c.id .detachAll)).2.dropWhile (·.pty?.isSome) =
@@ -1614,8 +1443,6 @@ theorem detachAll_effects (s : State) {c : Peer} (hc : s.client? c.id = some c)
   unfold DetachAll.effects State.detachSaves
   rw [Bool.and_comm s.ended.isNone s.dirty, List.append_assoc]
 
-/-- Bytes a connection's framer cannot read leave the terminal as it was unless they resize the
-pty. -/
 theorem step_malformed_terminal (s : State) (id : Nat)
     (still : (step s (.malformed id)).2.any (·.resizes) = false) :
     (step s (.malformed id)).1.terminal = s.terminal := by
@@ -1627,20 +1454,6 @@ theorem step_malformed_terminal (s : State) (id : Nat)
     · exact same
     · simp [unended, resizes] at still
 
-/-! ## The derivations -/
-
-/-- **The session keeps `writers_only`'s authority** (`WritersOnly`), booted or loaded from a
-handoff that holds each connection once (`Held`), has not ended and holds a terminal a live session
-can hold, as `Handoff.load` asks: at every state it reaches, a connection that cannot write asks
-only effects addressed to it and leaves the screen as it was, a message this version does not know
-asks exactly its refusal, every event leaves a connection the rights its messages give it and the
-records in the order their connections connected, and, before the session ended, asks the pty
-exactly the sizes the size rule owes it and leaves the records as the rule leaves them, and from an
-origin whose terminal a live session can hold the terminal at the size the rule gives it; after,
-no event asks a size or changes it; bytes a framer cannot read leave the screen as it was unless
-they resize the pty; and a writer's `detachAll`, after its pty writes, asks the save its tick would
-ask, closes every attached connection and answers `done`, and its `upgrade`, not attached, before
-the session ended, asks that upgrade alone. -/
 theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s)
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none)

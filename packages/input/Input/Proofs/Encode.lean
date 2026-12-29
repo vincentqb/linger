@@ -9,12 +9,6 @@ import all Input.Proofs
 
 public section
 
-/-! The encoder sends what a terminal sends: `Input.encode` is `Input.Event.bytes` for every event
-under every set of modes, its keys through the spec's sequences, its pastes through one pass over
-their text, and its mouse reports through each coding. The decoder reads what it sends of a run
-of events, each but the last one whose bytes settle, as the keys each types, and a bracketed
-paste's body holds no ESC. -/
-
 namespace Input
 
 private theorem withAlt_eq (mods : Mods) (bytes : List UInt8) :
@@ -139,8 +133,6 @@ private theorem mouseBytes_eq (m : Modes) (e : Mouse) : mouseBytes m e = Mouse.b
       | none => rfl
   · rfl
 
-/-- **The encoder sends what a terminal sends**: under every set of modes, `Input.encode` is
-`Input.Event.bytes` for every event. -/
 theorem encode_eq_bytes (m : Modes) (e : Event) : encode m e = Event.bytes m e := by
   cases e with
   | key k mods => exact keyBytes_eq m mods k
@@ -821,15 +813,9 @@ private theorem readBack_append {xs : List UInt8} {ks : List Key} (ys : List UIn
       ((readBack feed flush ys).1, ks ++ (readBack feed flush ys).2) := by
   simp only [readBack, run_append, h, List.append_assoc]
 
-/-- **An event's bytes read back as its keys**: the decoder reads what `Input.Event.bytes` sends of
-any event under any modes, from its first state and then the end of the wait for more, as
-`Input.Event.keys` says, and ends in its first state. -/
 theorem readBack_event (m : Modes) (e : Event) :
     readBack feed flush (Event.bytes m e) = ({}, Event.keys m e) := (good_event m e).1
 
-/-- **What the encoder sends reads back as the keys it types**: the decoder reads the bytes
-`Input.encode` sends of a run of events, each but the last one whose bytes settle, as the keys of
-each in turn, and ends in its first state. -/
 theorem readBack_encode (m : Modes) (es : List Event)
     (settle : ∀ e ∈ es.dropLast, Event.settles m e = true) :
     readBack feed flush (es.flatMap (encode m)) = ({}, es.flatMap (Event.keys m)) := by
@@ -846,8 +832,6 @@ theorem readBack_encode (m : Modes) (es : List Event)
         ih fun x hx => settle x (List.mem_cons_of_mem e hx)]
       simp only [List.flatMap_cons]
 
-/-- **A bracketed paste's text stays between its markers**: while bracketed paste is on, the bytes
-`Input.encode` sends of a paste are `CSI 200 ~`, a body with no ESC, and `CSI 201 ~`. -/
 theorem encode_paste_inside (m : Modes) (text : String) (bracketed : m.bracketedPaste = true) :
     ∃ body : List UInt8,
       encode m (.paste text) = Seq.bytes .pasteStart ++ body ++ Seq.bytes .pasteEnd ∧

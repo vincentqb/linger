@@ -40,46 +40,25 @@ import all Linger.App.Proofs.Wait
 import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env
 import all Os.Proofs.Wait
-import Os.CoreCode.Lack -- shake: keep (no proof reads it, and each pure module is in this closure)
-import Os.CoreCode.Tail -- shake: keep (no proof reads it, and each pure module is in this closure)
+import Os.CoreCode.Lack -- shake: keep
+import Os.CoreCode.Tail -- shake: keep
 import all Theorems.Solution
 public meta import Lean.Elab.Command
 import Lean.Parser.Command
 public meta import Lean.Compiler.CSimpAttr
 import Lean.Compiler.CSimpAttr
 
-/-! # Pure definitions, their `@[csimp]` replacements and the renderer's emitters
-
-`pureDefNames` reads every explicit `def` or `abbrev` in a pure module (`pureModule`: a
-`CoreSpec` or `CoreCode` module) from the sources, and `runtimeEmitters` finds those of the
-renderer and the replay that the program references outside their own module, which
-`Verify/Coverage.lean` classifies, and `ungatedUses` the program's code that runs a gated
-definition (`gated`) other than through its gate, which it refuses. Pure code
-reaches a global `@[csimp]` replacement only through its specification, from definitions
-declared after the theorem, which is tagged in the specification's module; `scripts/verify.sh`
-checks on the generated C that each replacement, a module-local one included, is still called.
-That check reads only this module's import closure, so each pure module must be in it. This
-module is under the sanctioned friend region so it can resolve private definitions without
-granting that access to suites or runtime code. -/
-
 namespace Theorems.Coverage
 
 open Lean Elab Command
 
-/-- The roles a module's name gives it, as linger lays its modules out: the first component of
-its name that is one of these is its role. -/
 public meta def roles : List Lean.Name := [`CoreSpec, `CoreCode, `WorldSpec, `WorldCode]
 
-/-- A module of pure code: one whose role, the first component of its name in `roles`, is
-`CoreSpec` or `CoreCode`, linger's or a package's. -/
 public meta def pureModule (mod : Lean.Name) : Bool :=
   match mod.components.find? roles.contains with
   | some role => role == `CoreSpec || role == `CoreCode
   | none => false
 
-/-- The source files under `Linger/`, `Theorems/` and each package's directory whose module
-`keep` selects, read from the tree so that a module nothing imports still counts. A package's
-modules are named from its own directory. -/
 public meta def sourceModules (keep : Lean.Name → Bool) :
     IO (Array (System.FilePath × Lean.Name)) := do
   let mut found := #[]
@@ -98,7 +77,6 @@ public meta def sourceModules (keep : Lean.Name → Bool) :
           found := found.push (file, mod)
   return found.qsort (·.2.toString < ·.2.toString)
 
-/-- Explicit `def` and `abbrev` names, with nested namespace and section scopes. -/
 public meta def sourceDefNames (stx : Syntax) : Except String (Array Lean.Name) := do
   let visit (node : Syntax) :
     StateT (List Lean.Name × Array Lean.Name) (Except String) (Option Syntax) := do
@@ -135,11 +113,6 @@ public meta def sourceDefNames (stx : Syntax) : Except String (Array Lean.Name) 
   let (_, (_, names)) ← (stx.replaceM visit).run ([.anonymous], #[])
   return names
 
-/-- Logical fully qualified names of explicit pure definitions.
-
-Lean's parser handles layout, escaped identifiers, strings and nested comments,
-and unrecognized syntax is an error; the semantic check below resolves each name
-against the compiled environment. -/
 public meta def pureDefNames (env : Environment) : IO (Array Lean.Name) := do
   let mut names : Array Lean.Name := #[]
   let files := (← sourceModules pureModule).map (·.1)
@@ -155,10 +128,6 @@ public meta def pureDefNames (env : Environment) : IO (Array Lean.Name) := do
         names := names.push name
   return names.qsort (·.toString < ·.toString)
 
-/-- Enumerate selected imported modules, retaining canonical ownership and visibility.
-
-An imported theorem can be refined by another module; look up its current
-constant information and keep only the module that owns its name. -/
 meta def moduleConsts (env : Environment) (keep : Lean.Name → Bool) :
     Array (Lean.Name × ConstantInfo) :=
   Id.run do
@@ -173,13 +142,6 @@ meta def moduleConsts (env : Environment) (keep : Lean.Name → Bool) :
           found := found.push (name, ci)
     return found
 
-/-- Resolved renderer/replay references in the built program's module closure: `main`'s and
-those of every program module, linger's and the terminal package's, whose emitters linger's
-binary runs.
-
-Reading implementation metadata stays in the friend region; callers receive
-names only. Run after building the program. Alternate artifacts let the regression
-check inspect a separately compiled fixture without changing the search path. -/
 public meta def runtimeEmitters (defs : Array Lean.Name)
     (main : Lean.Name := `Linger.App.WorldCode.Main) (arts : NameMap ImportArtifacts := {}) :
     IO (Array String) := do
@@ -207,25 +169,14 @@ public meta def runtimeEmitters (defs : Array Lean.Name)
   return (refs.toList.map (fun n => (n.replacePrefix `Terminal .anonymous).toString)).toArray.qsort
       (· < ·)
 
-/-- The definitions the program runs only through a gate, each named with its gate by their logical
-names. The fit lays a record out at the dimensions it holds, so only `Vt.fitWithin`, which takes the
-door's proof that they are in range (`Vt.dimsOk`), runs it: a damaged record of huge dimensions
-cannot hang the door. -/
 public meta def gated : List (Lean.Name × Lean.Name) :=
   [(`Terminal.Vt.Vt.fit, `Terminal.Vt.Vt.fitWithin)]
 
-/-- A module of the program's code: one whose role, the first component of its name in `roles`,
-is `CoreCode` or `WorldCode`, linger's or a package's. -/
 public meta def codeModule (mod : Lean.Name) : Bool :=
   match mod.components.find? roles.contains with
   | some role => role == `CoreCode || role == `WorldCode
   | none => false
 
-/-- What bypasses a gate (`gated`) in `main`'s module closure: each definition of a `CoreCode` or
-`WorldCode` module that names a gated definition, other than that definition and its gate in the
-gated definition's module, by its logical name, with the definition it names. Theorems are left
-out: they run nothing. An entry whose definition or gate the program lacks is an error. Like
-`runtimeEmitters`, it returns names only. -/
 public meta def ungatedUses (main : Lean.Name := `Linger.App.WorldCode.Main)
     (arts : NameMap ImportArtifacts := {}) : IO (Array (Lean.Name × Lean.Name)) := do
   let env ← importModules #[{ module := main }] {} (arts := arts)
@@ -246,18 +197,10 @@ public meta def ungatedUses (main : Lean.Name := `Linger.App.WorldCode.Main)
         found := found.push (privateToUserName name, target)
   return found.qsort (·.1.toString < ·.1.toString)
 
-/-- The parts of the program's bundles that only statements read: what a state was told of its
-saves, its handoff saved and loaded as a list of bytes, which the program packs and unpacks as an
-array, whether a checkpoint decodes to it, whether an outbox shows a repaint, and the messages a
-framer holds. -/
 public meta def statedOnly : List Lean.Name :=
   [`Linger.Session.impl.saves, `Linger.Session.impl.save, `Linger.Session.impl.load,
     `Linger.Session.store.within, `Linger.Session.outbox.shows, `Linger.Session.framer.pending]
 
-/-- The parts of the program's bundles, the holes of `Challenge.lean`, that `main` does not reach:
-neither through the bundle, by the field's projection, nor by the name of the definition the bundle
-gives the field. What the headlines state of such a part says nothing of what runs, as of a wait
-that the daemon spells as a number of its own. A hole that is no bundle is an error. -/
 public meta def unreachedParts (main : Lean.Name := `Linger.App.WorldCode.Main) :
     IO (Array Lean.Name) := do
   let env ← importModules #[{ module := main }] {}
@@ -266,7 +209,6 @@ public meta def unreachedParts (main : Lean.Name := `Linger.App.WorldCode.Main) 
       if line.startsWith "def " && line.endsWith ":= sorry" then
         (line.splitOn " ")[1]?.map (·.toName)
       else none
-  -- each field's projection with what the bundles give it, and each part by name
   let mut given : NameMap (Array Lean.Name) := {}
   let mut parts : Array (Lean.Name × Lean.Name × Option Lean.Name) := #[]
   for hole in holes do
@@ -298,12 +240,6 @@ public meta def unreachedParts (main : Lean.Name := `Linger.App.WorldCode.Main) 
   return parts.filterMap fun (part, proj, given?) =>
       if reached.contains proj || given?.any runs then none else some part
 
-/-- Read the explicit definitions of the pure sources, require every pure module in the import
-closure and check that pure code reaches each `@[csimp]` replacement only through its
-specification, from definitions declared after the theorem.
-
-Load private metadata inside this friend module, keeping the caller's imports sealed. Return
-the definitions read so that `runtimeEmitters` uses the same inventory. -/
 public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
   let sourceEnv ← getEnv
   let logical ← liftIO (pureDefNames sourceEnv)

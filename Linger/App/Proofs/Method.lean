@@ -6,19 +6,6 @@ import ExactJSON.Lawful
 
 @[expose] public section
 
-/-! # `Method`'s codec is lawful
-
-`derive_json` writes `Method`'s codec, and this module proves it lawful, and writing the object
-`Linger.App.CoreSpec` states of a call (`Method.json`), from `ExactJSON.Derive`'s lemmas, one
-constructor at a time: each constructor's reader reads back what its writer writes (`read_…`),
-reads only what it sees of a value as a call whose object is that part of it (`sees_…`, `reads_…`),
-and sees all of what it writes (`covers_…`).
-`derive_json LawfulValue` states the same proof as one declaration, each constructor's part over
-every constructor's reader, so that its elaboration grows with the square of the constructors and
-leaves the heartbeat budget at `Method`'s twenty; these are its terms, a constructor at a time.
-`serve`'s reader, which reads and sees as the codec does and words its refusals as `Method.params`
-does (`Method.refusal`), is lawful as well (`reader_lawful`). -/
-
 namespace Linger.App.Serve.Method
 
 open ExactJSON ExactJSON.Derive
@@ -56,152 +43,109 @@ theorem tags_increase :
 theorem tags_nodup : (["initialize", "initialized", "session/attach", "session/capture", "session/detach", "session/history", "session/input", "session/keys", "session/kill", "session/rename", "session/resize", "session/resume", "session/screen", "session/send", "session/start", "session/table", "session/wait", "sessions/list", "sessions/subscribe", "sessions/unsubscribe"] : List String).Nodup :=
   nodup_of_increase tags_increase
 
-/-- How `Method`'s codec reads the params of `initialize`, as its derived codec does. -/
 def Read.initialize : Value → Except String Method :=
   decodeFields "initialize" [("capabilities", true), ("clientInfo", false), ("protocolVersion", false)] (Rd.ap (Rd.ap (Rd.ap (Rd.pure Method.initialize) (opt fromValue? "capabilities")) (req fromValue? "clientInfo")) (req fromValue? "protocolVersion"))
 
-/-- The members of `initialize`'s params, each as its type's codec sees it. -/
 def See.initialize : List (String × (Value → Value)) := [("capabilities", FromValue.view (α := NoParams)), ("clientInfo", FromValue.view (α := Info)), ("protocolVersion", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `initialized`, as its derived codec does. -/
 def Read.initialized : Value → Except String Method :=
   decodeFields "initialized" [] (Rd.pure Method.initialized)
 
-/-- The members of `initialized`'s params, each as its type's codec sees it. -/
 def See.initialized : List (String × (Value → Value)) := []
 
-/-- How `Method`'s codec reads the params of `sessions/list`, as its derived codec does. -/
 def Read.sessionsList : Value → Except String Method :=
   decodeFields "sessions/list" [("names", true)] (Rd.ap (Rd.pure Method.«sessions/list») (opt fromValue? "names"))
 
-/-- The members of `sessions/list`'s params, each as its type's codec sees it. -/
 def See.sessionsList : List (String × (Value → Value)) := [("names", FromValue.view (α := List String))]
 
-/-- How `Method`'s codec reads the params of `sessions/subscribe`, as its derived codec does. -/
 def Read.sessionsSubscribe : Value → Except String Method :=
   decodeFields "sessions/subscribe" [] (Rd.pure Method.«sessions/subscribe»)
 
-/-- The members of `sessions/subscribe`'s params, each as its type's codec sees it. -/
 def See.sessionsSubscribe : List (String × (Value → Value)) := []
 
-/-- How `Method`'s codec reads the params of `sessions/unsubscribe`, as its derived codec does. -/
 def Read.sessionsUnsubscribe : Value → Except String Method :=
   decodeFields "sessions/unsubscribe" [("subscription", false)] (Rd.ap (Rd.pure Method.«sessions/unsubscribe») (req fromValue? "subscription"))
 
-/-- The members of `sessions/unsubscribe`'s params, each as its type's codec sees it. -/
 def See.sessionsUnsubscribe : List (String × (Value → Value)) := [("subscription", FromValue.view (α := Id))]
 
-/-- How `Method`'s codec reads the params of `session/screen`, as its derived codec does. -/
 def Read.sessionScreen : Value → Except String Method :=
   decodeFields "session/screen" [("name", false)] (Rd.ap (Rd.pure Method.«session/screen») (req fromValue? "name"))
 
-/-- The members of `session/screen`'s params, each as its type's codec sees it. -/
 def See.sessionScreen : List (String × (Value → Value)) := [("name", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/history`, as its derived codec does. -/
 def Read.sessionHistory : Value → Except String Method :=
   decodeFields "session/history" [("name", false)] (Rd.ap (Rd.pure Method.«session/history») (req fromValue? "name"))
 
-/-- The members of `session/history`'s params, each as its type's codec sees it. -/
 def See.sessionHistory : List (String × (Value → Value)) := [("name", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/attach`, as its derived codec does. -/
 def Read.sessionAttach : Value → Except String Method :=
   decodeFields "session/attach" [("command", true), ("name", false), ("readOnly", true)] (Rd.ap (Rd.ap (Rd.ap (Rd.pure Method.«session/attach») (opt fromValue? "command")) (req fromValue? "name")) (opt fromValue? "readOnly"))
 
-/-- The members of `session/attach`'s params, each as its type's codec sees it. -/
 def See.sessionAttach : List (String × (Value → Value)) := [("command", FromValue.view (α := List String)), ("name", FromValue.view (α := String)), ("readOnly", FromValue.view (α := Bool))]
 
-/-- How `Method`'s codec reads the params of `session/start`, as its derived codec does. -/
 def Read.sessionStart : Value → Except String Method :=
   decodeFields "session/start" [("args", true), ("name", false), ("program", false)] (Rd.ap (Rd.ap (Rd.ap (Rd.pure Method.«session/start») (opt fromValue? "args")) (req fromValue? "name")) (req fromValue? "program"))
 
-/-- The members of `session/start`'s params, each as its type's codec sees it. -/
 def See.sessionStart : List (String × (Value → Value)) := [("args", FromValue.view (α := List String)), ("name", FromValue.view (α := String)), ("program", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/table`, as its derived codec does. -/
 def Read.sessionTable : Value → Except String Method :=
   decodeFields "session/table" [("name", false), ("readOnly", true)] (Rd.ap (Rd.ap (Rd.pure Method.«session/table») (req fromValue? "name")) (opt fromValue? "readOnly"))
 
-/-- The members of `session/table`'s params, each as its type's codec sees it. -/
 def See.sessionTable : List (String × (Value → Value)) := [("name", FromValue.view (α := String)), ("readOnly", FromValue.view (α := Bool))]
 
-/-- How `Method`'s codec reads the params of `session/resume`, as its derived codec does. -/
 def Read.sessionResume : Value → Except String Method :=
   decodeFields "session/resume" [("name", false)] (Rd.ap (Rd.pure Method.«session/resume») (req fromValue? "name"))
 
-/-- The members of `session/resume`'s params, each as its type's codec sees it. -/
 def See.sessionResume : List (String × (Value → Value)) := [("name", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/send`, as its derived codec does. -/
 def Read.sessionSend : Value → Except String Method :=
   decodeFields "session/send" [("data", false), ("name", false)] (Rd.ap (Rd.ap (Rd.pure Method.«session/send») (req fromValue? "data")) (req fromValue? "name"))
 
-/-- The members of `session/send`'s params, each as its type's codec sees it. -/
 def See.sessionSend : List (String × (Value → Value)) := [("data", FromValue.view (α := String)), ("name", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/input`, as its derived codec does. -/
 def Read.sessionInput : Value → Except String Method :=
   decodeFields "session/input" [("data", false), ("subscription", false)] (Rd.ap (Rd.ap (Rd.pure Method.«session/input») (req fromValue? "data")) (req fromValue? "subscription"))
 
-/-- The members of `session/input`'s params, each as its type's codec sees it. -/
 def See.sessionInput : List (String × (Value → Value)) := [("data", FromValue.view (α := String)), ("subscription", FromValue.view (α := Id))]
 
-/-- How `Method`'s codec reads the params of `session/keys`, as its derived codec does. -/
 def Read.sessionKeys : Value → Except String Method :=
   decodeFields "session/keys" [("events", false), ("subscription", false)] (Rd.ap (Rd.ap (Rd.pure Method.«session/keys») (req fromValue? "events")) (req fromValue? "subscription"))
 
-/-- The members of `session/keys`'s params, each as its type's codec sees it. -/
 def See.sessionKeys : List (String × (Value → Value)) := [("events", FromValue.view (α := List Stroke)), ("subscription", FromValue.view (α := Id))]
 
-/-- How `Method`'s codec reads the params of `session/detach`, as its derived codec does. -/
 def Read.sessionDetach : Value → Except String Method :=
   decodeFields "session/detach" [("name", true), ("subscription", true)] (Rd.ap (Rd.ap (Rd.pure Method.«session/detach») (opt fromValue? "name")) (opt fromValue? "subscription"))
 
-/-- The members of `session/detach`'s params, each as its type's codec sees it. -/
 def See.sessionDetach : List (String × (Value → Value)) := [("name", FromValue.view (α := String)), ("subscription", FromValue.view (α := Id))]
 
-/-- How `Method`'s codec reads the params of `session/kill`, as its derived codec does. -/
 def Read.sessionKill : Value → Except String Method :=
   decodeFields "session/kill" [("name", false)] (Rd.ap (Rd.pure Method.«session/kill») (req fromValue? "name"))
 
-/-- The members of `session/kill`'s params, each as its type's codec sees it. -/
 def See.sessionKill : List (String × (Value → Value)) := [("name", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/rename`, as its derived codec does. -/
 def Read.sessionRename : Value → Except String Method :=
   decodeFields "session/rename" [("name", false), ("new", false)] (Rd.ap (Rd.ap (Rd.pure Method.«session/rename») (req fromValue? "name")) (req fromValue? "new"))
 
-/-- The members of `session/rename`'s params, each as its type's codec sees it. -/
 def See.sessionRename : List (String × (Value → Value)) := [("name", FromValue.view (α := String)), ("new", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/capture`, as its derived codec does. -/
 def Read.sessionCapture : Value → Except String Method :=
   decodeFields "session/capture" [("history", true), ("name", false)] (Rd.ap (Rd.ap (Rd.pure Method.«session/capture») (opt fromValue? "history")) (req fromValue? "name"))
 
-/-- The members of `session/capture`'s params, each as its type's codec sees it. -/
 def See.sessionCapture : List (String × (Value → Value)) := [("history", FromValue.view (α := Bool)), ("name", FromValue.view (α := String))]
 
-/-- How `Method`'s codec reads the params of `session/resize`, as its derived codec does. -/
 def Read.sessionResize : Value → Except String Method :=
   decodeFields "session/resize" [("cols", false), ("name", true), ("rows", false), ("subscription", true)] (Rd.ap (Rd.ap (Rd.ap (Rd.ap (Rd.pure Method.«session/resize») (req fromValue? "cols")) (opt fromValue? "name")) (req fromValue? "rows")) (opt fromValue? "subscription"))
 
-/-- The members of `session/resize`'s params, each as its type's codec sees it. -/
 def See.sessionResize : List (String × (Value → Value)) := [("cols", FromValue.view (α := Nat)), ("name", FromValue.view (α := String)), ("rows", FromValue.view (α := Nat)), ("subscription", FromValue.view (α := Id))]
 
-/-- How `Method`'s codec reads the params of `session/wait`, as its derived codec does. -/
 def Read.sessionWait : Value → Except String Method :=
   decodeFields "session/wait" [("name", false)] (Rd.ap (Rd.pure Method.«session/wait») (req fromValue? "name"))
 
-/-- The members of `session/wait`'s params, each as its type's codec sees it. -/
 def See.sessionWait : List (String × (Value → Value)) := [("name", FromValue.view (α := String))]
 
-/-- The readers of `Method`'s constructors by increasing name, as its derived codec holds them. -/
 def alts : List (String × (Value → Except String Method)) :=
   [("initialize", Read.initialize), ("initialized", Read.initialized), ("session/attach", Read.sessionAttach), ("session/capture", Read.sessionCapture), ("session/detach", Read.sessionDetach), ("session/history", Read.sessionHistory), ("session/input", Read.sessionInput), ("session/keys", Read.sessionKeys), ("session/kill", Read.sessionKill), ("session/rename", Read.sessionRename), ("session/resize", Read.sessionResize), ("session/resume", Read.sessionResume), ("session/screen", Read.sessionScreen), ("session/send", Read.sessionSend), ("session/start", Read.sessionStart), ("session/table", Read.sessionTable), ("session/wait", Read.sessionWait), ("sessions/list", Read.sessionsList), ("sessions/subscribe", Read.sessionsSubscribe), ("sessions/unsubscribe", Read.sessionsUnsubscribe)]
 
-/-- What each constructor's reader sees of its params, by increasing name, as `Method`'s derived
-codec holds them. -/
 def views : List (String × (Value → Value)) :=
   [("initialize", Value.keepWith See.initialize), ("initialized", Value.keepWith See.initialized), ("session/attach", Value.keepWith See.sessionAttach), ("session/capture", Value.keepWith See.sessionCapture), ("session/detach", Value.keepWith See.sessionDetach), ("session/history", Value.keepWith See.sessionHistory), ("session/input", Value.keepWith See.sessionInput), ("session/keys", Value.keepWith See.sessionKeys), ("session/kill", Value.keepWith See.sessionKill), ("session/rename", Value.keepWith See.sessionRename), ("session/resize", Value.keepWith See.sessionResize), ("session/resume", Value.keepWith See.sessionResume), ("session/screen", Value.keepWith See.sessionScreen), ("session/send", Value.keepWith See.sessionSend), ("session/start", Value.keepWith See.sessionStart), ("session/table", Value.keepWith See.sessionTable), ("session/wait", Value.keepWith See.sessionWait), ("sessions/list", Value.keepWith See.sessionsList), ("sessions/subscribe", Value.keepWith See.sessionsSubscribe), ("sessions/unsubscribe", Value.keepWith See.sessionsUnsubscribe)]
 
@@ -1031,8 +975,6 @@ theorem view_max (x : Method) : Covers (toValue x) (Value.keepWith views) := by
   | «session/resize» cols name? rows subscription? => exact covers_sessionResize cols name? rows subscription?
   | «session/wait» name => exact covers_sessionWait name
 
-/-- **`Method`'s codec is lawful**: it reads back every call it writes, and reads a value as the
-call the part of it its methods' params see is written as. -/
 instance lawful : LawfulValue Method where
   fromValue_iff x w := by rw [fromValue_eq, view_eq]; exact ⟨sound x w, complete x w⟩
   view_toValue x := by rw [view_eq]; exact sound x _ (fromValue_toValue x)
@@ -1070,9 +1012,6 @@ theorem toValue_method (m : Method) : toValue m = m.json := by
   | «session/resize» cols name? rows subscription? => cases name? <;> cases subscription? <;> rfl
   | «session/wait» name => exact congrArg (ofTag "session/wait") (toValue_named ⟨name⟩)
 
-/-- **How `serve` reads a call is lawful against the object a call is**: `Method.reader` reads a
-value as the call whose object (`Method.json`) is the part of the value its methods' params see,
-and reads back every call's object. -/
 theorem reader_lawful : @LawfulValue Method ⟨Method.json⟩ Method.reader := by
   rw [show Method.json = (toValue : Method → Value) from funext fun m => (toValue_method m).symm]
   have reads : ∀ (a : Method) w,

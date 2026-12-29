@@ -16,23 +16,10 @@ import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Conform.Parse
 
-/-! # What the terminal does with a token the mediator shows as written
-
-From a boundary, a token the model reads (`Stream.Token.reads`) leaves the terminal as the sequences
-it reads as do, each as a program writes it (`reads_feed`, which `Hidden` closes, since DECSCUSR's
-case needs what it proves of a control sequence with an intermediate byte), and REP, however it is
-written, as the model's REP of its count does (`repeats_feed`). Most tokens are the bytes of what
-they read as. The rest differ only in what a dispatch of the terminal does not tell apart: an
-operation leaves what it leaves whatever parser state it runs in (`Parsed`), so NEL reads as CR then
-LF, a control sequence as what the terminal collects of it (`feed_csi`), CHT as its count of tabs,
-at most the screen's width of them (`tabs_min`), a mode set or reset as each private mode it names
-in turn (`modes_run`), and a title's OSC as the title it sets (`title_reads`). -/
-
 namespace Terminal.Vt.Reads
 
 open Terminal.Render
 
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -42,8 +29,6 @@ local macro "u8" : tactic =>
               decide_eq_false_iff_not, Bool.not_eq_true, not_and, not_or] at *) <;>
         omega))
 
-/-- Closes a goal whose hypothesis `h` equates a verdict, none of whose cases reads, with one
-that reads. -/
 local macro "refute " h:ident : tactic =>
   `(tactic|
     repeat'
@@ -51,12 +36,8 @@ local macro "refute " h:ident : tactic =>
         | (cases $h:ident; done)
         | split at $h:ident))
 
-/-! ## Operations blind to the parser state -/
-
-/-- A terminal with its parser at the ground state. -/
 abbrev unparse (v : Vt) : Vt := { v with pstate := .ground }
 
-/-- `f` is blind to the parser state: what it leaves but that state does not depend on it. -/
 abbrev Parsed (f : Vt → Vt) : Prop := ∀ v, unparse (f v) = unparse (f (unparse v))
 
 theorem Parsed.comp {f g : Vt → Vt} (hf : Parsed f) (hg : Parsed g) :
@@ -82,7 +63,6 @@ theorem Parsed.foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ a, Parsed (f �
     show unparse (l.foldl f (f v a)) = unparse (l.foldl f (f (unparse v) a))
     rw [Parsed.foldl hf l (f v a), hf a v, ← Parsed.foldl hf l (f (unparse v) a)]
 
-/-- Setting REP's character keeps an operation blind to the parser state. -/
 theorem Parsed.set_last {f : Vt → Vt} (hf : Parsed f) (l : Option Char) :
     Parsed (fun v => { f v with last := l }) := fun v =>
   congrArg (fun w : Vt => { w with last := l }) (hf v)
@@ -207,8 +187,6 @@ theorem parsed_printAdvance (w : Nat) : Parsed (·.printAdvance w) := by
 
 theorem parsed_unpadAboveCursor : Parsed (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
 
-/-- The cells a mark reads, its column and how their row ends, are read through `markCol`,
-`getCell` and `rowEnd`, unfolded so the two sides' tests match. -/
 theorem parsed_printMark (ch : Char) : Parsed (·.printMark ch) := by
   intro v
   unfold Vt.printMark Vt.markCol Vt.getCell Vt.getRow Vt.rowEnd
@@ -216,16 +194,12 @@ theorem parsed_printMark (ch : Char) : Parsed (·.printMark ch) := by
   repeat' split
   all_goals rfl
 
-/-- The column a mark joins is blind to the parser state. -/
 theorem markCol_unparse (v : Vt) : (unparse v).markCol = v.markCol := rfl
 
-/-- A cell is blind to the parser state. -/
 theorem getCell_unparse (v : Vt) (x y : Nat) : (unparse v).getCell x y = v.getCell x y := rfl
 
-/-- Whether a regional indicator joins a flag is blind to the parser state. -/
 theorem joinsFlag_unparse (v : Vt) (c : Char) : (unparse v).joinsFlag c = v.joinsFlag c := rfl
 
-/-- Whether a mark widens its glyph is blind to the parser state. -/
 theorem widens_unparse (v : Vt) (c : Char) : (unparse v).widens c = v.widens c := rfl
 
 theorem parsed_wrapEarly (p : Pen) : Parsed (·.wrapEarly p) := fun v =>
@@ -383,7 +357,6 @@ theorem parsed_restoreMode (n : Nat) : Parsed (·.restoreMode n) := by
       | rfl
       | exact parsed_setMode _ _ _ v
 
-/-- A dispatch is blind to the parser state. -/
 theorem parsed_csiDispatch (s : CsiState) (final : UInt8) : Parsed (·.csiDispatch s final) := by
   intro v
   unfold Vt.csiDispatch
@@ -427,7 +400,6 @@ theorem parsed_csiDispatch (s : CsiState) (final : UInt8) : Parsed (·.csiDispat
           Parsed.foldl (f := fun w (p : Nat × Bool) => w.saveMode p.1) (fun _ => parsed_saveMode _)
             _ v
 
-/-- A parameter byte leaves the collector's intermediate bytes. -/
 theorem step_inters (c : Stream.Csi.Collect) {b : UInt8} (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) :
     (c.step b).inters = c.inters := by
   unfold Stream.Csi.Collect.step
@@ -450,17 +422,12 @@ theorem fold_inters_body :
     rw [List.foldl_cons, fold_inters_body body _ fun x hx => h x (List.mem_cons_of_mem b hx),
       step_inters c (h b List.mem_cons_self).1 (h b List.mem_cons_self).2]
 
-/-- A dispatch from a terminal at the ground state whose parser state is set to `p` leaves, but
-that state, what one from the terminal itself leaves. -/
 theorem dispatch_ground {v : Vt} (hg : v.pstate = .ground) (p : PState) (s : CsiState) (f : UInt8) :
     { Vt.csiDispatch { v with pstate := p } s f with pstate := .ground } =
       { v.csiDispatch s f with pstate := .ground } :=
   (parsed_csiDispatch s f { v with pstate := p }).trans
     (congrArg (fun w => unparse (Vt.csiDispatch w s f)) (with_ps hg))
 
-/-- `ESC [`, parameter bytes and a final byte, from a boundary: one dispatch, from the terminal
-itself, of what the spec's collector reads in them, ending at the ground state with no character
-for REP. -/
 theorem feed_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) :
     v.feed ([0x1B, 0x5B] ++ body ++ [f]) =
@@ -492,7 +459,6 @@ theorem feed_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
       _
   rw [Mediation.collect_close, dispatch_ground hg]
 
-/-- A byte of an intermediate keeps the collector's intermediate bytes and adds to them. -/
 theorem step_inters_prefix (c : Stream.Csi.Collect) (b : UInt8) :
     ∃ l, (c.step b).inters = c.inters ++ l := by
   unfold Stream.Csi.Collect.step
@@ -524,7 +490,6 @@ theorem fold_inters_prefix :
     obtain ⟨l2, h2⟩ := fold_inters_prefix bs (c.step b)
     exact ⟨l1 ++ l2, by rw [List.foldl_cons, h2, h1, List.append_assoc]⟩
 
-/-- A control sequence written by its bytes with an intermediate byte reads with one. -/
 theorem read_inters_ne {ps is : List UInt8} (hi : is ≠ [])
     (h1 : ∀ b ∈ is.take 1, 0x20 ≤ b ∧ b ≤ 0x2F) : (Stream.Csi.read (ps ++ is)).inters ≠ [] := by
   obtain ⟨b, is', rfl⟩ := List.exists_cons_of_ne_nil hi
@@ -538,10 +503,6 @@ theorem read_inters_ne {ps is : List UInt8} (hi : is ≠ [])
   rw [hl]
   simp
 
-/-! ## REP -/
-
-/-- What REP does with the count `n`: the character the terminal holds, at most a screenful of
-times, and nothing without one. -/
 def repeats (v : Vt) (n : Nat) : Vt :=
   match v.last with
   | some c => v.repeatAtMost (v.cols * v.rows) n (·.print c)
@@ -552,8 +513,6 @@ theorem d_rep (v : Vt) (s : CsiState) (h : (s.ignore || !s.takes 0x62) = false) 
   unfold Vt.csiDispatch
   exact ite_eq_right (Bool.ne_true_of_eq_false h)
 
-/-- REP written with parameters, from a boundary: the character the terminal holds, repeated as
-many times as its first parameter counts. -/
 theorem feed_rep_params {v : Vt} (hb : v.atBoundary = true) (ps : List Nat) (hlen : ps.length ≤ 30)
     (hle : ∀ n ∈ ps, n ≤ 65535) :
     v.feed ([0x1B, 0x5B] ++ Ref.params ps ++ [0x62]) =
@@ -582,8 +541,6 @@ theorem count_le {n : Nat} (h : n ≤ 65535) : Ref.count n ≤ 65535 := by
 theorem count_count (n : Nat) : Ref.count (Ref.count n) = Ref.count n := by
   unfold Ref.count; split <;> simp_all
 
-/-- The REP clients are shown, from a boundary: the terminal reads it as it reads the model's REP
-of its count. -/
 theorem rep_seq {v : Vt} (hb : v.atBoundary = true) {n : Nat} (hn : n ≤ 65535) :
     v.feed (Ref.Seq.rep n).bytes =
       { repeats v (Ref.count n) with pstate := .ground, last := none } :=
@@ -654,7 +611,6 @@ theorem unowned_of {t : Stream.Token} {r : Stream.Verdict} (h : t.verdict = r) (
   · exact absurd h.symm hr
   · exact h
 
-/-- A token that is no raised one, read as REP. -/
 theorem repeats_flat {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (hr : t.verdict = .repeated) (hn : ∀ t' i, t ≠ .raised t' i) :
     (Ref.Seq.rep t.repCount).Ok ∧ v.feed t.bytes = v.feed (Ref.Seq.rep t.repCount).bytes := by
@@ -672,7 +628,6 @@ theorem repeats_flat {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok 
   | char c => exact absurd hu (Mediation.char_ne_rep c)
   | stray b => cases hu
 
-/-- A token read as REP, from a boundary: the model's REP of its count, which reads the same. -/
 theorem repeats_feed {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (hr : t.verdict = .repeated) :
     (Ref.Seq.rep t.repCount).Ok ∧ v.feed t.bytes = v.feed (Ref.Seq.rep t.repCount).bytes := by
@@ -684,13 +639,8 @@ theorem repeats_feed {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok 
     exact ⟨h.1, (Mediation.raised_feed v t i ok).trans h.2⟩
   | _ => exact repeats_flat hb _ ok hr (by simp)
 
-/-! ## Control sequences the model reads -/
-
-/-- A dispatch the terminal takes: a collector it acts on, whose private marker the final byte
-takes. -/
 abbrev Taken (s : CsiState) (f : UInt8) : Prop := (s.ignore || !s.takes f) = false
 
-/-- A parameter as a dispatch reads it: `d` for an omitted or zero one. -/
 def dflt (d n : Nat) : Nat := if n = 0 then d else n
 
 theorem d40 (v : Vt) {s : CsiState} (h : Taken s 0x40) :
@@ -871,8 +821,6 @@ theorem arg_of {s : CsiState} {l : List (Nat × Bool)} (h : s.params.toList = l)
     obtain ⟨n, b⟩ := p
     cases n <;> rfl
 
-/-- What the terminal collects of a control sequence's parameter bytes, closed as its final byte
-closes it. -/
 abbrev col (body : List UInt8) : CsiState :=
   Mediation.toVt (body.foldl Stream.Csi.Collect.step {}).close
 
@@ -894,9 +842,6 @@ theorem value_le (body : List UInt8) (i : Nat) : (Stream.Csi.read body).value i 
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 (List.mem_of_getElem? h)
     exact hc p hp
 
-/-- The model's control sequence with parameters `codes` and the final byte `f`, from a
-boundary: one dispatch, from the terminal itself, of a collector it takes with those
-parameters. -/
 theorem feed_codes {v : Vt} (hb : v.atBoundary = true) (codes : List Nat) {f : UInt8}
     (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) :
     ∃ t : CsiState, t.priv = 0 ∧ t.ignore = false ∧ t.params.toList = codes.map (·, false) ∧
@@ -914,8 +859,6 @@ theorem feed_codes {v : Vt} (hb : v.atBoundary = true) (codes : List Nat) {f : U
     rw [he]
     exact congrArg (fun w : Vt => { w with last := none }) (dispatch_ground hg _ _ _)
 
-/-- A control sequence written by its parameter bytes that the terminal dispatches as it
-dispatches the model's sequence with parameters `codes` and the final byte `g`. -/
 theorem one_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
     {codes : List Nat} {g : UInt8} (hcap : codes.length ≤ 30) (hle : ∀ n ∈ codes, n ≤ 65535)
@@ -926,13 +869,8 @@ theorem one_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
   obtain ⟨t, hp, hi, hl, he⟩ := feed_codes hb codes hcap hle g1 g2
   rw [feed_csi hb hbody h1 h2, he, hd t hp hi hl]
 
-/-! ## A sequence's end -/
-
-/-- A terminal at the ground state without REP's character, as a complete sequence leaves it. -/
 abbrev calm (v : Vt) : Vt := { v with pstate := .ground, last := none }
 
-/-- An operation blind to the parser state and to REP's character leaves, once a sequence ends,
-what it leaves from the terminal before the sequence. -/
 theorem calm_of {f : Vt → Vt} (hp : Parsed f) (hb : Blind f) (x : Vt) :
     calm (f (calm x)) = calm (f x) :=
   (congrArg unparse (hb (unparse x))).symm.trans (congrArg unrep (hp x)).symm
@@ -964,8 +902,6 @@ theorem read_inters_body {body : List UInt8} (hbody : ∀ b ∈ body, 0x30 ≤ b
   show (body.foldl Stream.Csi.Collect.step {}).close.inters = []
   rw [Mediation.close_inters, fold_inters_body body {} hbody]
 
-/-- A control sequence written by its parameter bytes that the terminal dispatches as it
-dispatches one of the model's sequences, `s`. -/
 theorem seq_csi {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
     {s : Ref.Seq} {codes : List Nat} {g : UInt8} (hs : s.bytes = Ref.csi codes g) (hok : s.Ok)
@@ -987,8 +923,6 @@ theorem le_two {a b : Nat} (ha : a ≤ 65535) (hb : b ≤ 65535) : ∀ n ∈ [a,
     rcases hn with rfl | rfl
     · exact ha
     · exact hb
-
-/-! ## HT, to the last column -/
 
 theorem tab_cols (w : Vt) : (Vt.tab w).cols = w.cols := rfl
 
@@ -1060,14 +994,9 @@ theorem feed_tabs {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
         ((rep_tab_ps v (k + 1)).trans hg) ((rep_tab_un v (k + 1)).trans hu)]
     exact (blind_tab _).symm
 
-/-! ## HT on a ruler with a stop every eight columns -/
-
-/-- A stop of that ruler, as arithmetic. -/
 theorem stop_iff {b : Nat} : (b % 8 == 0 && b != 0) = true ↔ (b % 8 = 0 ∧ b ≠ 0) := by
   simp
 
-/-- From the column eight times `k`, or the last, HT moves to the column eight times `k + 1`, or
-the last. -/
 theorem tab_x_eight (w : Vt)
     (ht : ∀ i, i < w.cols → w.tabs.getD i false = (i % 8 == 0 && i != 0)) (k : Nat)
     (hx : w.cursor.x = min (8 * k) (w.cols - 1)) :
@@ -1100,14 +1029,12 @@ theorem tab_x_eight (w : Vt)
   · rw [show w.cursor.x = w.cols - 1 from by omega] at h1
     omega
 
-/-- HT keeps the ruler. -/
 theorem rep_tab_tabs (v : Vt) : ∀ k, (Nat.repeat Vt.tab k v).tabs = v.tabs
   | 0 => rfl
   | k + 1 =>
     (show (Vt.tab (Nat.repeat Vt.tab k v)).tabs = (Nat.repeat Vt.tab k v).tabs from rfl).trans
       (rep_tab_tabs v k)
 
-/-- `k` HTs from column 0 reach the column eight times `k`, or the last. -/
 theorem rep_tab_x_eight (v : Vt)
     (ht : ∀ i, i < v.cols → v.tabs.getD i false = (i % 8 == 0 && i != 0)) (h0 : v.cursor.x = 0) :
     ∀ k, (Nat.repeat Vt.tab k v).cursor.x = min (8 * k) (v.cols - 1)
@@ -1127,8 +1054,6 @@ theorem rep_tab_x_eight (v : Vt)
     rw [hc] at h
     exact h
 
-/-- **CR, then `k` HTs, on a ruler with a stop every eight columns**, from ground with nothing
-half-decoded: the cursor lands on the column eight times `k`, or the last. -/
 theorem cr_tabs_x (v : Vt) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (ht : ∀ i, i < v.cols → v.tabs.getD i false = (i % 8 == 0 && i != 0)) (k : Nat) :
     (v.feed (0x0D :: List.replicate k 0x09)).cursor.x = min (8 * k) (v.cols - 1) := by
@@ -1152,8 +1077,6 @@ theorem hts_bytes : ∀ n, (List.replicate n Ref.Seq.ht).flatMap Ref.Seq.bytes =
   | n + 1 => by
     rw [List.replicate_succ, List.flatMap_cons, hts_bytes n]
     rfl
-
-/-! ## DEC private modes -/
 
 theorem set_feed {w : Vt} (hb : w.atBoundary = true) {n : Nat} (hn : n ≤ 65535) (on : Bool) :
     w.feed ([0x1B, 0x5B, 0x3F] ++ Ref.dec n ++ [if on then 0x68 else 0x6C]) =
@@ -1281,8 +1204,6 @@ theorem ite3_reads {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.Rest
     · exact h
     · cases h
 
-/-- DECSET and DECRST read are read as `Stream.modesVerdict` reads them: `Stream.decModes` restates
-or rewrites each other. -/
 theorem decModes_reads {on : Bool} {ns : List Nat} {final : UInt8} {ss : List Ref.Seq}
     (h : Stream.decModes on ns final = .reads ss) :
     Stream.modesVerdict true on ns final = .reads ss := by
@@ -1290,7 +1211,6 @@ theorem decModes_reads {on : Bool} {ns : List Nat} {final : UInt8} {ss : List Re
   dsimp only at h
   exact ite3_reads h
 
-/-- DECSET and DECRST that the model reads: each mode in turn, as the model sets it. -/
 theorem dec_modes {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) (on : Bool) (hpc : (col body).priv = 0x3F)
     (hic : (col body).ignore = false) (hn : (Stream.Csi.read body).params.any (·.2) = false)
@@ -1345,7 +1265,6 @@ theorem ansiMode_cases (n : Nat) :
   · exact Or.inr rfl
   · exact Or.inl rfl
 
-/-- SM and RM, whose ANSI modes the model never reads. -/
 theorem ansi_never {on : Bool} {ns : List Nat} {f : UInt8} {ss : List Ref.Seq} :
     Stream.modesVerdict false on ns f ≠ .reads ss := by
   intro hr
@@ -1396,8 +1315,6 @@ theorem entries_fields :
   | .departs _ :: _, _, h => by simp [Stream.SgrEntry.attr] at h
   | .underlineRgb _ _ _ :: _, _, h => by simp [Stream.SgrEntry.attr] at h
 
-/-- SGR that the model reads: with no parameter, or written as linger writes what the terminal
-reads of it, and then with each attribute one the model states. -/
 theorem sgr_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
     (hig : (Stream.Csi.read body).ignored = false) {ss : List Ref.Seq}
@@ -1439,8 +1356,6 @@ theorem sgr_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
       · cases hr
     · split at hr <;> cases hr
 
-/-- The control sequences with no private marker and no intermediate byte that the model
-reads. -/
 theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     {body : List UInt8} (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f)
     (h2 : f ≤ 0x7E) (hm : (Stream.Csi.read body).marker = none)
@@ -1672,8 +1587,6 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
               exact List.map_eq_nil_iff.1 (hvs.trans hvs0))) _
     · cases hr
 
-/-- The control sequences with the private marker `?` and no intermediate byte that the model
-reads: DECSET and DECRST, and DECSED and DECSEL, which the terminal reads as ED and EL. -/
 theorem dec_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E)
     (hm : (Stream.Csi.read body).marker = some 0x3F) (hig : (Stream.Csi.read body).ignored = false)
@@ -1707,8 +1620,6 @@ theorem dec_reads {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     · cases hr
   all_goals cases hr
 
-/-- A control sequence the model reads, written by its parameter bytes, reads as it: the
-terminal does to it what it does to the model's sequences. -/
 theorem csi_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     {body : List UInt8} (hbody : ∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h1 : 0x40 ≤ f)
     (h2 : f ≤ 0x7E) {ss : List Ref.Seq} (hr : Stream.csiVerdict body f = .reads ss) :
@@ -1748,8 +1659,6 @@ theorem csi_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
       · rename_i h
         cases h
       · split at hr <;> cases hr
-
-/-! ## Tokens the model reads -/
 
 theorem verdict_of_reads {t : Stream.Token} {ss : List Ref.Seq} (h : t.reads = some ss) :
     t.verdict = .reads ss ∨ t.verdict = .saves ss := by
@@ -1807,15 +1716,12 @@ theorem control_reads {v : Vt} (hb : v.atBoundary = true) {b : UInt8} {ss : List
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   all_goals cases hr'
 
-/-- What a quiet operation leaves from a terminal at the ground state whose parser state is set to
-`p`, but the parser state and REP's character: what it leaves from the terminal itself. -/
 theorem esc_calm {F : Vt → Vt} (hp : Parsed F) {v : Vt} (hg : v.pstate = .ground) (p : PState) :
     calm (F { v with pstate := p }) = calm (F v) := by
   have h := congrArg unrep (hp { v with pstate := p })
   rw [show unparse { v with pstate := p } = v from with_ps hg] at h
   exact h
 
-/-- NEL, from a boundary, reads as CR then LF. -/
 theorem nel_feed {v : Vt} (hb : v.atBoundary = true) :
     v.feed [0x1B, 0x45] = v.feed ([Ref.Seq.cr, Ref.Seq.lf].flatMap Ref.Seq.bytes) := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
@@ -2050,8 +1956,6 @@ theorem osc_reads {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Boo
     | (unfold Stream.itermVerdict at hr'; refute hr')
     | refute hr'
 
-/-- A control sequence the model reads has no intermediate byte, but DECSCUSR (`CSI Ps SP q`),
-which it reads as the cursor's shape its first parameter names. -/
 theorem reads_inters {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
     (hr : Stream.csiVerdict body f = .reads ss) :
     (Stream.Csi.read body).inters = [] ∨

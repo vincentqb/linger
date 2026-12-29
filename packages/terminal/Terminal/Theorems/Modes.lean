@@ -41,12 +41,6 @@ import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.Softens
 
-/-! # Part 5 of `Challenge.lean`: the screen, the pen and the modes, as the reference reads them
-
-The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
-kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
-`lake comparator`. -/
-
 public section
 
 namespace Terminal

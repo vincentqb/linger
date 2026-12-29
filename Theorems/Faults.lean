@@ -69,12 +69,6 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 11 of `Challenge.lean`, graceful under load and faults: the proofs of its headline
-theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -186,7 +180,6 @@ theorem boot_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (post : 
   intro quiet unsaved
   simpa [Session.clock] using Session.boot_due vt fields metaKv post quiet unsaved
 
-/-- A disk that keeps every save whole, which `Disk.Durable` allows: a fault's kill needs one. -/
 private theorem keeps_new :
     Disk.Durable (fun (_ : Option ByteArray) (new : ByteArray) (_ : Bool) => some new) := fun _ _ =>
   ⟨rfl, .inr rfl⟩
@@ -225,7 +218,6 @@ theorem crash_costs_last_save_rejects_fresh :
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl afterCrash :=
   crash_costs_last_save_rejects_fresh_parts
 
-/-- A booted session's first printed byte changes its terminal: the cursor moves. -/
 private theorem printed_moves :
     (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).1.terminal ≠
       (State.boot (Vt.Vt.init 2 1) [] []).terminal := by
@@ -464,10 +456,6 @@ theorem last_write_decides_rejects_exit_over_saves :
   intro h
   exact absurd (h .exit fun k => if k = .checkpoint then .running else .landed) (by decide)
 
-/-- A corollary of `last_write_decides`: a fence decides nothing while a save it flushes
-(`Disk.flushes`) is in flight, so that the name and the image are given up only once the device
-holds each save flushed for them, or its write failed, the flushed saves that follow what an ending
-and a start told among them (`flushes_follow`). -/
 theorem flushed_awaited (f : Session.Disk.Fence) (k : Session.Disk.Kind)
     (w : Session.Disk.Kind → Session.Disk.Stands) (flushed : Session.Disk.flushes f k = true)
     (running : w k = .running) : Session.process.fenceDecides f w = none := by
@@ -526,7 +514,6 @@ theorem failures_survived_rejects_floods_log :
 
 theorem loop_off_disk : Session.Loop.OffDisk Session.process := Session.Loop.off_disk_holds
 
-/-- A process whose loop makes the call `c` itself has no writer for it. -/
 private theorem loop_off_disk_rejects_on_loop (c : Session.Loop.Call) :
     ¬Session.Loop.OffDisk (Process.callsOnLoop c Session.process) := by
   intro h

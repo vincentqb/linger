@@ -39,12 +39,6 @@ import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.SyncReport
 import all Terminal.Proofs.Clips
 
-/-! # Part 6 of `Challenge.lean`: the stream's tokens
-
-The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
-kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
-`lake comparator`. -/
-
 public section
 
 namespace Terminal

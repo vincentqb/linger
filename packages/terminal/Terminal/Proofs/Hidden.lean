@@ -20,27 +20,10 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform.Screen
 import all Terminal.Proofs.Reads
 
-/-! # What the terminal does with a token the mediator does not show as written
-
-From a boundary, a token the mediator withholds or owns (`Stream.Token.verdict`), or VS16 the
-terminal drops (`Stream.dropsVs16`), leaves the terminal as it was, up to the character REP would
-repeat, which a DEL after it clears (`ignores_feed`): what reaches the terminal of it, a control,
-an escape, a string, an OSC or a control sequence, is one the terminal does nothing with
-(`hidden_feed`), and VS16 one the glyph it would join holds eight marks of or cannot grow to two
-columns (`dropped_feed`). A token the mediator rewrites leaves the terminal, up to the same
-character, as the bytes it is rewritten to do (`rewrites_feed`): SUB as CAN then `␦`, a stray
-byte as U+FFFD, a designation of a set the terminal shows as ASCII as one of ASCII, and a control
-sequence as one the terminal reads the same parameters, modes or SGR entries of (`csi_rw`,
-`long_rw`). It closes `Reads` too: a token the model reads, DECSCUSR among them, whose control
-sequence with an intermediate byte the terminal reads as `inter_feed_congr` says, and XTSAVE,
-which it reads as the model's save (`save_feed`), leaves the terminal as the sequences it reads
-as do (`reads_feed`). -/
-
 namespace Terminal.Vt.Hidden
 
 open Terminal.Render
 
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -50,7 +33,6 @@ local macro "u8" : tactic =>
               decide_eq_false_iff_not, Bool.not_eq_true, not_and, not_or] at *) <;>
         omega))
 
-/-- Splits a hypothesis `h` that equates two verdicts, closing each case in which they differ. -/
 local macro "refute " h:ident : tactic =>
   `(tactic|
     repeat'
@@ -285,8 +267,6 @@ theorem retitle_hidden {p : List UInt8} (hl : p.length < Ref.titleCap + 6)
         cases h
   · rfl
 
-/-- An OSC that leaves every title as it is, fed at a boundary, forgets REP's character and changes
-nothing else. -/
 theorem osc_kept {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool}
     (ok : (Stream.Token.osc p st).Ok)
     (h : ∀ title, Stream.Token.retitle title (.osc p st) = title) :
@@ -299,8 +279,6 @@ theorem osc_kept {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool
   rw [e1, e2, hacc, h]
   exact congrArg (fun w : Vt => { w with last := none }) (with_ps hg)
 
-/-- An OSC 52 that sets a clipboard, fed at a boundary, forgets REP's character and changes nothing
-else, and so does the OSC clients are shown of it. -/
 theorem clip_kept {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool}
     (ok : (Stream.Token.osc p st).Ok) (hc : Mediation.clipSets p = true) :
     v.feed (Stream.Token.osc p st).bytes = { v with last := none } ∧
@@ -347,9 +325,6 @@ theorem char_idle {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
     (Mediation.char_at hg hu c ok).2, ite_eq_left hc]
   exact with_u8 hu ha
 
-/-! ## The terminal's dispatch, idle -/
-
-/-- The final bytes the terminal dispatches a control sequence on. -/
 abbrev vtFinals : List UInt8 :=
   [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x50, 0x53,
     0x54, 0x58, 0x5A, 0x60, 0x61, 0x62, 0x64, 0x65, 0x66, 0x67, 0x68, 0x6C, 0x6D, 0x72, 0x73, 0x75]
@@ -431,19 +406,13 @@ theorem dec_withheld {on : Bool} {ns : List Nat} {final : UInt8}
     · split at h <;> cases h
     · cases h
 
-/-! ## DECSET and DECRST of the mouse, the keypad and the encodings -/
-
-/-- The DEC private modes of the mouse's protocols, the keypad and the encodings, which
-`Stream.decModes` rewrites apart from those `Stream.decMode` keeps. -/
 def Mke (n : Nat) : Bool :=
   n == 9 || n == 66 || n == 1000 || n == 1001 || n == 1002 || n == 1003 || n == 1005 || n == 1006 ||
     n == 1015 ||
     n == 1016
 
-/-- A mouse protocol's mode a program sets. -/
 def isM (n : Nat) : Bool := n == 9 || n == 1000 || n == 1002 || n == 1003
 
-/-- The mouse's sequences `Stream.decModes` writes for the modes `ns`, set when `on`. -/
 def mouseOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
   if on then
     match (ns.filter isM).getLast? with
@@ -451,24 +420,19 @@ def mouseOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
     | none => []
   else if ns.any fun n => n == 9 || (1000 ≤ n && n ≤ 1003) then Ref.mouseOff else []
 
-/-- The keypad's sequences. -/
 def keypadOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
   if ns.contains 66 then [.keypad on] else []
 
-/-- The encodings the modes `ns` select. -/
 def encsOf (ns : List Nat) : List Encoding := ns.filterMap Encoding.ofMode
 
-/-- The encoding's sequences. -/
 def encOf (on : Bool) (ns : List Nat) : List Ref.Seq :=
   match (encsOf ns).getLast? with
   | some e => if on then Ref.encodingTo e else []
   | none => []
 
-/-- The modes `Stream.decMode` keeps. -/
 def plainOf (on : Bool) (ns : List Nat) : List Nat :=
   ns.filter fun n => (Stream.decMode on n).isSome
 
-/-- The sequence that sets or resets them, if any. -/
 def headOf (on : Bool) (ns : List Nat) (final : UInt8) : List UInt8 :=
   if plainOf on ns = [] then [] else [0x1B, 0x5B, 0x3F] ++ Ref.params (plainOf on ns) ++ [final]
 
@@ -915,7 +879,6 @@ theorem sub_idle (p : Pen) {n k : Nat} (h : ¬(n = 4 ∧ k ≤ 5)) : Vt.sgrSub p
       ite_eq_right (by omega)]
   · rw [ite_eq_right (by simpa using hn)]
 
-/-- An entry's parameters begin with one no colon introduces. -/
 def Lead (e : Stream.SgrEntry) : Prop := ∃ y ys, e.params = y :: ys ∧ y.2 = false
 
 theorem lead_ref (a : Ref.Sgr) : Lead (.ref a) := by cases a <;> exact ⟨_, _, rfl, rfl⟩
@@ -974,7 +937,6 @@ theorem fields_head {e : Stream.SgrEntry} {y : Nat × Bool} {ys : List (Nat × B
     obtain ⟨rfl, -⟩ := h
     exact ⟨_, rfl⟩
 
-/-- What linger writes for an SGR sequence's entries begins with a value no colon introduces. -/
 theorem fields_lead (ps : List (Nat × Bool)) (space : Bool) :
     ∀ p ∈ ((Stream.sgrEntries ps).flatMap (Stream.SgrEntry.fields space)).head?,
       p.1.isSome ∧ p.2 = false := by
@@ -1033,8 +995,6 @@ theorem code_plain (n : Nat) : ∀ e ∈ Stream.sgrCode n, ∀ r g b, e ≠ .und
   repeat' split at he
   all_goals simp at he
 
-/-- The fields linger writes for entries other than the underline's direct colour, as the
-terminal reads them: the entries' parameters. -/
 theorem map_fields (space : Bool) {es : List Stream.SgrEntry}
     (h : ∀ e ∈ es, ∀ r g b, e ≠ .underlineRgb r g b) :
     (es.flatMap (Stream.SgrEntry.fields space)).map (fun q => (q.1.getD 0, q.2)) =
@@ -1067,8 +1027,6 @@ theorem min_toNat (x : Nat) : min (UInt8.ofNat (min x 255)).toNat 255 = min x 25
   rw [ofNat_min]
   omega
 
-/-- The underline's direct colour, as the terminal reads the fields linger writes for it, with or
-without its empty colour space: it changes nothing, and what follows is read as it was. -/
 theorem go_underline (p : Pen) (space : Bool) (r1 g1 b1 : Nat) (r : List (Nat × Bool)) :
     Vt.applySgr.go p
         (((Stream.sgrEntries r).flatMap (Stream.SgrEntry.fields space)).map fun q =>
@@ -1104,9 +1062,6 @@ theorem go_underline (p : Pen) (space : Bool) (r1 g1 b1 : Nat) (r : List (Nat ×
     rw [go_colon p (by omega) true 0 r1 g1 b1 _]
     rfl
 
-/-- An SGR sequence's parameters, as the terminal reads them, and the fields linger writes for
-their entries, with or without the underline's direct colours' empty colour spaces, as it reads
-them, set the same pen. -/
 theorem go_entries (ps : List (Nat × Bool)) (space : Bool) :
     ∀ p : Pen,
       Vt.applySgr.go p ps =
@@ -1273,8 +1228,6 @@ theorem applySgr_idle (v : Vt) {ps : List (Nat × Bool)} (hne : ps ≠ [])
     | cons _ _ => rfl
   simp only [he, Bool.false_eq_true, ↓reduceIte]
   rw [go_entries _ false, hes, List.flatMap_nil, List.map_nil, go_nil]
-
-/-! ## Withheld sequences with no intermediate byte -/
 
 theorem arg00 {s : CsiState} {qs : List (Nat × Bool)}
     (hq : s.params.toList.map (·.1) = qs.map (·.1)) : s.arg 0 0 = (qs.map (·.1)).getD 0 0 := by
@@ -1450,8 +1403,6 @@ theorem withheld_dispatch (v : Vt) {body : List UInt8} {f : UInt8}
           rw [Reads.col_priv, hmk, Option.getD_some, e0, e3]
           rfl
 
-/-! ## Owned sequences with no intermediate byte -/
-
 theorem requests_final {body : List UInt8} {f : UInt8}
     (h : Stream.csiRequests.contains ([0x1B, 0x5B] ++ body ++ [f]) = true) :
     f ∉ vtFinals ∨ (body = [0x3F] ∧ f = 0x75) := by
@@ -1517,8 +1468,6 @@ theorem csi_hidden {v : Vt} (hb : v.atBoundary = true) {body : List UInt8} {f : 
   rw [show Mediation.toVt (body.foldl Stream.Csi.Collect.step {}).close = Reads.col body from rfl,
     hd]
   exact congrArg (fun w : Vt => { w with last := none }) (with_ps hg)
-
-/-! ## No verdict but a token's owner's is `owned` -/
 
 theorem modes_ne_owned (priv on : Bool) (ns : List Nat) (final : UInt8) :
     Stream.modesVerdict priv on ns final ≠ .owned := by
@@ -1636,8 +1585,6 @@ theorem hidden_cases {t : Stream.Token} (h : t.verdict = .withheld ∨ t.verdict
     · exact .inr h
     · exact absurd h (unowned_ne_owned t)
 
-/-! ## What the terminal reads in parameters as linger writes them -/
-
 theorem step_digit {c : Stream.Csi.Collect} {b : UInt8} (h1 : 0x30 ≤ b) (h2 : b ≤ 0x39)
     (hig : c.ignored = false) (hin : c.inters = []) :
     c.step b =
@@ -1709,8 +1656,6 @@ theorem close_params (c : Stream.Csi.Collect) (is : List UInt8) :
       · simp only [h3, ↓reduceIte]
       · simp only [h3, ↓reduceIte]
 
-/-- The terminal's collector before its first parameter closes: no sub-parameter pending, and
-none first. -/
 def HeadOk (c : Stream.Csi.Collect) : Prop :=
   (c.params = [] → c.curSub = false) ∧ ∀ p ∈ c.params.head?, p.2 = false
 
@@ -1849,9 +1794,6 @@ theorem fold_fields :
           hv']
       simp
 
-/-- What the terminal reads in a private marker, fields as linger writes them, the first with a
-value and no colon, and intermediate bytes, at most 30 fields, each value at most 65535: those
-fields, an empty one as 0. -/
 theorem read_subFields {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F)
     {fs : List (Option Nat × Bool)} (hq : fs.length ≤ 30) (hv : ∀ p ∈ fs, ∀ n ∈ p.1, n ≤ 65535)
     (hh : ∀ p ∈ fs.head?, p.1.isSome ∧ p.2 = false) {is : List UInt8}
@@ -1934,8 +1876,6 @@ theorem long_dispatch (v : Vt) {body : List UInt8} {f : UInt8}
             rw [hg]; simpa using hig)
           hm.symm (read_spell_params body).symm v f]
       exact withheld_dispatch v (by rw [hi, hin]) h
-
-/-! ## Sequences with an intermediate byte -/
 
 theorem interOf_single {is : List UInt8} {i : UInt8} (h : Mediation.interOf is = i) (h0 : i ≠ 0)
     (hf : i ≠ 0xFF) : is = [i] := by
@@ -2150,8 +2090,6 @@ theorem long_inter {body : List UInt8} {f : UInt8}
       rw [hm, hi, hg, values_eq, read_spell_params, ← values_eq] at h1
       exact ⟨fun ⟨a, b, c, _, e⟩ => h1 ⟨a, b, c, rfl, e⟩, fun ⟨a, b, c, _⟩ => h2 ⟨a, b, c, rfl⟩⟩
 
-/-! ## Each token the terminal keeps from its clients -/
-
 theorem csi_tok_hidden {v : Vt} (hb : v.atBoundary = true) {m : Option UInt8} {ps : List Nat}
     {f : UInt8} (ok : (Stream.Token.csi m ps f).Ok)
     (h : (Stream.Token.csi m ps f).owned = true ∨ (Stream.Token.csi m ps f).unowned = .withheld) :
@@ -2276,10 +2214,6 @@ theorem hidden_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     · exact char_idle hv hb ok h
   | .stray _, _, h => by rcases h with h | h <;> cases h
 
-/-! ## VS16 the terminal drops -/
-
-/-- A printable character of no width above ASCII, but a format character, widens the glyph it
-joins (`Vt.widens`) or else joins it. -/
 theorem print_zero_width {u : Vt} {c : Char} (hp : Printable c) (hh : 0x7F ≤ c.toNat)
     (hw : charWidth c = 0) (hf : isFormatter c.toNat = false) :
     u.print c = if u.widens c then u.printWiden c else u.printMark c := by
@@ -2290,7 +2224,6 @@ theorem print_zero_width {u : Vt} {c : Char} (hp : Printable c) (hh : 0x7F ≤ c
       (by
         rw [hf]; exact Bool.false_ne_true)]
 
-/-- The glyph a mark joins (`Vt.markCol`) on a terminal a repaint reproduces is no shadow. -/
 theorem markCol_unshadowed {v : Vt} (hr : Renderable v) :
     (v.getCell v.markCol v.cursor.y).width ≠ 0 := by
   have hp := (rowOk_getRow hr v.cursor.y).pairs
@@ -2306,8 +2239,6 @@ theorem markCol_unshadowed {v : Vt} (hr : Renderable v) :
     intro h0
     exact h ⟨h0, ((hp c0).2 h0).1⟩
 
-/-- A cell of the width and pen of the cell it is written over, which is no shadow, keeps every
-pair of its row. -/
 theorem pairOk_setCell {row : Row} {x : Nat} {c : Cell} (hp : ∀ j, PairOk row j)
     (hn : (row.at x).width ≠ 0) (hw : c.width = (row.at x).width) (hpen : c.pen = (row.at x).pen) :
     ∀ j, PairOk (row.setIfInBounds x c) j := by
@@ -2352,12 +2283,10 @@ theorem pairOk_setCell {row : Row} {x : Nat} {c : Cell} (hp : ∀ j, PairOk row 
     rw [hwk]
     exact (hp j).2 h0
 
-/-- A row whose pairs are whole is its own repair around any column. -/
 theorem mendNear_of_pairOk {row : Row} (h : ∀ j, PairOk row j) (x : Nat) :
     row.mendNear x = row := by
   rw [Row.mendNear, mendAt_of_pairOk h, mendAt_of_pairOk h, mendAt_of_pairOk h, mendAt_of_pairOk h]
 
-/-- The row a cell written and repaired at its column leaves. -/
 theorem row_mend_put (v : Vt) (x y : Nat) (c : Cell) (hy : y < v.grid.size) :
     ((v.putCell x y c).mendRow x y).getRow y = Row.mendNear ((v.getRow y).setIfInBounds x c) x := by
   rw [mendRow_eq, ← getRow_putCell_same _ _ _ _ hy]
@@ -2366,8 +2295,6 @@ theorem row_mend_put (v : Vt) (x y : Nat) (c : Cell) (hy : y < v.grid.size) :
   rw [putCell_eq]
   simpa using hy
 
-/-- A mark the glyph it joins (`Vt.markCol`) has room for, on a terminal a repaint reproduces,
-joins that glyph and changes nothing else of the cursor's row. -/
 theorem row_printMark {v : Vt} (hr : Renderable v) (hy : v.cursor.y < v.grid.size) (m : Char)
     (hcap : (v.getCell v.markCol v.cursor.y).marks.length < 8) :
     (v.printMark m).getRow v.cursor.y =
@@ -2383,10 +2310,6 @@ theorem row_printMark {v : Vt} (hr : Renderable v) (hy : v.cursor.y < v.grid.siz
   apply mendNear_of_pairOk
   exact pairOk_setCell hp (markCol_unshadowed hr) rfl rfl
 
-/-- **VS16 a terminal drops, as `Stream.dropsVs16` judges it, leaves the terminal as it is**, from
-between sequences and characters on a terminal a repaint reproduces: the glyph it would join holds
-eight marks, which a mark the probe adds leaves unchanged, or it is one column wide in the last
-column, VS16 would make it two, and autowrap is off or the screen one column wide. -/
 theorem print_dropped {v : Vt} (hr : Renderable v) (hgd : Good v) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) (ha : v.u8acc = 0)
     (hd : Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true) :
@@ -2467,8 +2390,6 @@ theorem print_dropped {v : Vt} (hr : Renderable v) (hgd : Good v) (hg : v.pstate
     dsimp only
     rw [ite_eq_left (by omega)]
 
-/-- VS16 a terminal drops (`Stream.dropsVs16`), fed between sequences and characters to a live
-terminal, leaves it as it is. -/
 theorem dropped_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     (hd : Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true) :
     v.feed (Stream.Token.char '\uFE0F').bytes = v := by
@@ -2495,8 +2416,6 @@ theorem ignores_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true
   · exact ignores_of hb (hidden_feed hv hb t ok (hidden_cases (.inr h)))
   · obtain rfl := Mediation.widens_char ok hw
     rw [dropped_feed hv hb hd]
-
-/-! ## Rewritten tokens -/
 
 theorem setModes_map (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) :
     v.setModes priv ps on = (ps.map (·.1)).foldl (fun w n => w.setMode priv n on) v := by
@@ -2756,8 +2675,6 @@ theorem arg_three {ps : List UInt8} (h : ((Stream.Csi.read ps).params.map (·.1)
   rw [h]
   rfl
 
-/-- DECSTBM with a bottom of 0 written, from a boundary, leaves the terminal as its top alone, the
-bottom omitted, does. -/
 theorem stbm_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8}
     (hps : ∀ b ∈ ps, 0x30 ≤ b ∧ b ≤ 0x3F) (hm : (Stream.Csi.read ps).marker = none)
     (hig : (Stream.Csi.read ps).ignored = false)
@@ -2889,36 +2806,27 @@ theorem plain_rw {v : Vt} (hb : v.atBoundary = true) {ps : List UInt8} {f : UInt
         plain_feed_congr (a := []) hb (by decide) hps (by decide) (by decide)
           ((Reads.d75 v (Reads.taken_plain rfl rfl _)).trans (Reads.d75 v (ht _)).symm)
 
-/-! ## A DECSET or DECRST the mediator rewrites -/
-
-/-- A screen with the mouse's protocol `m`, the keypad `k` and the mouse's encoding `e`. -/
 def withMke (w : Vt) (m : Nat) (k : Bool) (e : Encoding) : Vt :=
   { w with
     modes :=
       { w.modes with
         mouse := m, appKeypad := k, mouseEncoding := e } }
 
-/-- The mouse's protocol after DECSET (`on`) or DECRST of the mode `n`, from `m`. -/
 def mouseStep (on : Bool) (m n : Nat) : Nat :=
   if isM n then (if on then n else 0) else if n == 1001 then (if on then m else 0) else m
 
-/-- The keypad after DECSET (`on`) or DECRST of the mode `n`, from `k`. -/
 def keypadStep (on k : Bool) (n : Nat) : Bool := if n = 66 then on else k
 
-/-- The mouse's encoding after DECSET (`on`) or DECRST of the mode `n`, from `e`. -/
 def encStep (on : Bool) (e : Encoding) (n : Nat) : Encoding :=
   match Encoding.ofMode n with
   | some x => if on then x else if e = x then .none else e
   | none => e
 
-/-- The mode and the setting of a sequence of the mouse, the keypad or an encoding. -/
 def pairOf : Ref.Seq → Nat × Bool
   | .set m b => (m.number, b)
   | .keypad b => (66, b)
   | _ => (0, false)
 
-/-- The DEC private modes `Vt.setMode` acts on apart from the mouse, the keypad and the
-encodings. -/
 def Acts (n : Nat) : Bool :=
   n == 1 || n == 5 || n == 6 || n == 7 || n == 12 || n == 25 || n == 47 || n == 1004 || n == 1047 ||
     n == 1048 ||
@@ -3722,8 +3630,6 @@ theorem colon_rw {v : Vt} (hb : v.atBoundary = true) {a : List UInt8} {f : UInt8
         hsp.2.1 hsp.1 (by rw [hsp.2.2, hig]) (by rw [hvals]) h1 h2
     simpa only [List.append_assoc] using key
 
-/-- DECSCUSR (`CSI Ps SP q`), from a boundary, leaves the terminal as the sequence of its first
-parameter `n`, as a program writes it, `CSI n SP q`, does. -/
 theorem decscusr_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
     (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
@@ -3760,9 +3666,6 @@ theorem decscusr_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
         [0x1B, 0x5B] ++ Ref.dec n ++ [0x20, 0x71]
     simp only [List.append_assoc, List.cons_append, List.nil_append]
 
-/-- DECSCUSR 7, which the terminal reads as its own shape, steady, from a boundary, leaves the
-terminal as the shape 0 and then the cursor steady (`?12l`), what the mediator rewrites it to,
-do. -/
 theorem shape7_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
     (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
@@ -4080,12 +3983,8 @@ theorem rewrites_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = tru
 
 end Terminal.Vt.Hidden
 
-/-! ## Tokens the model reads, DECSCUSR among them -/
-
 namespace Terminal.Vt.Reads
 
-/-- DECSCUSR (`CSI Ps SP q`) of a shape the model reads, from a boundary, leaves the terminal as
-the shape's sequence, as a program writes it, does. -/
 theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     (hbody : ∀ x ∈ body, 0x20 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read body).marker = none)
     (hin : (Stream.Csi.read body).inters = [0x20]) (hig : (Stream.Csi.read body).ignored = false)
@@ -4093,7 +3992,6 @@ theorem shape_feed {v : Vt} (hb : v.atBoundary = true) {body : List UInt8}
     v.feed ([0x1B, 0x5B] ++ body ++ [0x71]) = v.feed (Ref.Seq.shape ⟨n, h⟩).bytes :=
   Hidden.decscusr_feed hb hbody hm hin hig n hk (by omega)
 
-/-- From ground, calming the terminal changes only the character REP repeats. -/
 theorem calm_ground {w : Vt} (hg : w.pstate = .ground) : calm w = { w with last := none } := by
   cases w
   cases hg
@@ -4131,7 +4029,6 @@ theorem seq_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
     rw [hr'] at this
     cases this
 
-/-- A token the model reads, but whether the terminal owns it, read as it reads it. -/
 theorem reads_flat {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (t : Stream.Token)
     (ok : t.Ok) {ss : List Ref.Seq} (hr : t.unowned = .reads ss) :
     (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
@@ -4147,8 +4044,6 @@ theorem reads_flat {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) 
   | escSeq is f => exact escSeq_reads v hr
   | char c => exact char_reads v hr
   | stray b => cases hr
-
-/-! ### XTSAVE, which the terminal reads as the model's save -/
 
 theorem control_ne_saves (b : UInt8) (ss : List Ref.Seq) : Stream.controlVerdict b ≠ .saves ss := by
   intro h
@@ -4223,8 +4118,6 @@ theorem decModes_ne_saves (on : Bool) (ns : List Nat) (final : UInt8) (ss : List
   exact
     modes_ne_saves _ _ _ _ _ (Hidden.ite3_eq h (fun _ e => nomatch e) (fun _ e => nomatch e)).2.2
 
-/-- A control sequence saved is XTSAVE, with the marker `?` and no intermediate byte, which saves
-the modes the terminal reads in it. -/
 theorem csiVerdict_saves {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
     (h : Stream.csiVerdict body f = .saves ss) :
     f = 0x73 ∧
@@ -4260,7 +4153,6 @@ theorem csiVerdict_saves {body : List UInt8} {f : UInt8} {ss : List Ref.Seq}
         · exact absurd h (inter_ne_saves _ _ _ _ _)
       · split at h <;> cases h
 
-/-- A token XTSAVE is one save. -/
 theorem saves_one :
     ∀ (t : Stream.Token) {ss : List Ref.Seq}, t.unowned = .saves ss → ∃ vs, ss = [.save vs]
   | .text _, _, h => by cases h
@@ -4312,8 +4204,6 @@ theorem save_ok (body : List UInt8) : ∀ s ∈ [Ref.Seq.save (Stream.Csi.read b
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hn
   exact hc p hp
 
-/-- XTSAVE, from a boundary, leaves the terminal as the model's save of the modes it reads in it,
-as a program writes it, does. -/
 theorem save_feed {v : Vt} (hb : v.atBoundary = true) {a : List UInt8}
     (ha : ∀ x ∈ a, 0x30 ≤ x ∧ x ≤ 0x3F) (hm : (Stream.Csi.read a).marker = some 0x3F)
     (hig : (Stream.Csi.read a).ignored = false) :
@@ -4351,8 +4241,6 @@ theorem save_feed {v : Vt} (hb : v.atBoundary = true) {a : List UInt8}
     col_params, col_params, hpar]
   exact saves_fold v _
 
-/-- A token saved, from a boundary: the model's save, as a program writes it, which the terminal
-reads the same. -/
 theorem saves_flat {v : Vt} (hb : v.atBoundary = true) :
     ∀ (t : Stream.Token),
       t.Ok →
@@ -4425,8 +4313,6 @@ theorem saves_flat {v : Vt} (hb : v.atBoundary = true) :
   | .char c, _, ss, h => absurd h (char_ne_saves c ss)
   | .stray _, _, _, h => by cases h
 
-/-- A token the model reads, from a boundary: the sequences it reads as, each as a program writes
-it, which the terminal reads the same, XTSAVE's as the model's save. -/
 theorem reads_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (t : Stream.Token)
     (ss : List Ref.Seq) (ok : t.Ok) (hr : t.reads = some ss) :
     (∀ s ∈ ss, s.Ok) ∧ v.feed t.bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by

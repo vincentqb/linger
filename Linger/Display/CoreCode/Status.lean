@@ -4,32 +4,11 @@ public import Linger.Display.CoreSpec
 
 public section
 
-/-! # Session status — what a listing row reports
-
-**Two columns, two facts.** A row shows whether there is something for you since you last
-looked, its attention: `⚑` a bell or a notification, `∙` new lines or an ending nobody saw, blank
-neither, an ask winning when both hold. Then it shows what the session is, its state: `!` an
-error its program declared, `⣷` working, `⣤` paused, `⣀` running with nothing declared, `~`
-saved, `✓` and `✗` its endings and `?` no answer. Each column reads its own signals alone
-(`status_declared`), so a session that rang while it works shows `⚑ ⣷`.
-Titles and `ls --summary` count attention alone (`summary`).
-
-The attentions, the states, the observation record and the legend live in
-`Linger/Display/CoreSpec.lean`. The classifier is a pure function of an observation record, so the
-statuses partition the observation space by construction rather than by convention —
-`Linger/Display/Proofs/Status.lean` proves the cover, the disjointness, and that every
-status is reachable (a status no observation produces would be a lie in the legend).
--/
-
 namespace Linger.Display.Status
 
-/-- An observation's attention: an ask wins over new lines. -/
 def attentionOf (o : Obs) : Attention :=
   if o.asks then .asked else if o.unseen then .unread else .none
 
-/-- An observation's state: a priority cascade. No answer outranks an ending, which outranks a
-missing daemon, which outranks the progress the program declared, each state its own, which
-outranks a command its shell's marks say runs. -/
 def stateOf (o : Obs) : State :=
   if !o.known then .unknown
   else
@@ -45,21 +24,13 @@ def stateOf (o : Obs) : State :=
         | some .normal | some .indeterminate => .working
         | none => if o.running then .working else .idle
 
-/-- The classifier: each column from its own sources. -/
 def classify (o : Obs) : Status := ⟨attentionOf o, stateOf o⟩
 
-/-- The mark for an attention, blank for none. Both marks are single-column *as the terminal's
-reference measures them* (`Terminal.Vt.Ref.width`), and East Asian Width neutral, none an emoji:
-`∙` is U+2219, as `⚑` is U+2691. -/
 def mark : Attention → Char
   | .asked => '⚑'
   | .unread => '∙'
   | .none => ' '
 
-/-- The glyph for a state. All eight are single-column *as the terminal's reference measures them*
-(`Terminal.Vt.Ref.width`), and East Asian Width neutral or narrow, none an emoji; note that table
-covers East-Asian Wide and Fullwidth but not Ambiguous, so `✓` may render double-width under a
-CJK-ambiguous locale. The cost there is one column of drift in a listing, not corruption. -/
 def icon : State → Char
   | .unknown => '?'
   | .exitedBad => '✗'
@@ -70,8 +41,6 @@ def icon : State → Char
   | .working => '⣷'
   | .idle => '⣀'
 
-/-- A state's machine-readable name, the porcelain's `status`. Stable: recipes parse it,
-so it is a contract and not a label. -/
 def name : State → String
   | .unknown => "unknown"
   | .exitedBad => "exited-bad"
@@ -82,9 +51,6 @@ def name : State → String
   | .working => "working"
   | .idle => "idle"
 
-/-- Back from the porcelain name. Total: an unrecognised name is `unknown`,
-which is the safe direction -- a row we cannot interpret is reported as one we
-cannot interpret. Left inverse of `name` (`ofName_name`). -/
 def ofName : String → State
   | "exited-bad" => .exitedBad
   | "exited-ok" => .exitedOk
@@ -95,20 +61,16 @@ def ofName : String → State
   | "idle" => .idle
   | _ => .unknown
 
-/-- An attention's machine-readable name, the porcelain's `attention`. -/
 def attentionName : Attention → String
   | .asked => "asked"
   | .unread => "unread"
   | .none => "none"
 
-/-- Back from the porcelain's `attention`: any other name is none. Left inverse of
-`attentionName` (`ofAttentionName_attentionName`). -/
 def ofAttentionName : String → Attention
   | "asked" => .asked
   | "unread" => .unread
   | _ => .none
 
-/-- The name `info` gives a declared progress state, `none` for no progress. -/
 def progressName : Option Terminal.Mediation.Progress → String
   | some .normal => "normal"
   | some .error => "error"
@@ -116,7 +78,6 @@ def progressName : Option Terminal.Mediation.Progress → String
   | some .paused => "paused"
   | none => "none"
 
-/-- Back from the name `info` gives a declared progress state: any other name is no progress. -/
 def progressOfName : String → Option Terminal.Mediation.Progress
   | "normal" => some .normal
   | "error" => some .error
@@ -124,24 +85,17 @@ def progressOfName : String → Option Terminal.Mediation.Progress
   | "paused" => some .paused
   | _ => none
 
-/-- The attentions titles and `ls --summary` count, in display order: every attention but none. -/
 def counted : List Attention := [.asked, .unread]
 
-/-- Attention groups in display order, retaining only positive exact counts. -/
 private def attentionCounts (attentions : List Attention) : List (Attention × Nat) :=
   counted.filterMap fun a =>
     let count := attentions.count a
     if count == 0 then none else some (a, count)
 
-/-- Compact plain text for prompts and titles: a decimal count and the canonical mark for each
-attention group, separated by one space with no trailing newline. -/
 def summary (attentions : List Attention) : String :=
   String.intercalate " "
     ((attentionCounts attentions).map fun (a, count) => (toString count).push (mark a))
 
-/-- The legend `linger --help` prints: an `Attention` block, one line per mark, then a `State`
-block, one line per state in the order `State.listed` gives them, each line its glyph and what it
-means (`legendLine`). -/
 def legend : List String :=
   "Attention" :: counted.map (fun a => legendLine (mark a) a.meaning) ++
     "State" :: State.listed.map fun st => legendLine (icon st) st.meaning
@@ -150,9 +104,6 @@ end Linger.Display.Status
 
 namespace Linger.Display
 
-/-- linger's statuses, the bundle `status_declared`, `chooser_shows` and `listing_exact` state:
-each field is the function of its name above, which the pure code calls by that name and the
-`WorldCode` modules through the bundle. -/
 def status : Statuses where
   classify := Status.classify
   mark := Status.mark

@@ -4,10 +4,6 @@ import Terminal.Proofs.Title
 import Terminal.Proofs.Replay
 import Terminal.CoreCode.Ops
 
-/-! Ordinary imports expose reusable operations and their public contracts
-without granting access to sealed VT or replay representation. The toolkit's bundle of
-operations, `Terminal.ops`, is its parts. -/
-
 open Terminal Terminal.Vt
 
 example : Vt → Replay.Plan := Replay.start

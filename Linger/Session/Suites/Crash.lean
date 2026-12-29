@@ -7,32 +7,20 @@ import Linger.App.WorldCode.Api
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Process
-public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
+public import Linger.Session.CoreCode.Machine -- shake: keep
 import Linger.Session.Suites.Upgrade
 import Linger.Session.Suites.Worker
 import Linger.Session.WorldCode.Daemon.Hold
 
 public section
 
-/-! # Linger.Session.Suites.Crash — a session's worker ends at any instant and costs it nothing
-
-Two processes serve a session (`Linger/Session/CoreSpec/Hold.lean`): its holder, which keeps the
-program and its terminal, and its worker, which does all the rest. Each check here ends one of them
-with a signal it cannot hear, at an instant of the check's choosing, and looks at what the session
-then shows: what the program wrote and was typed and sent, whole, in order and once; a sequence it
-was within; its end; the checkpoint a save was within; and what a waiting command is told. -/
-
 namespace Linger.Session.Suites.Crash
 
 open Verify.Harness
 open Os.Shell
 
-/-- SIGABRT, which ends a process as its own abort does. -/
 private def sigabrt : UInt32 := 6
 
-/-- The worker of the holder `holder` (`workerOf`), found among the children Linux names of a
-process where it does, since `ps` reads every process of the host, for seconds on a busy one. A
-child that ends meanwhile may hide another, so its caller looks again. -/
 private def workerNow (holder : UInt32) : IO (Option UInt32) := do
   let named : IO (List UInt32) := do
     let mut children : List UInt32 := []
@@ -44,9 +32,6 @@ private def workerNow (holder : UInt32) : IO (Option UInt32) := do
   children.findM? fun child => do
       return ((← (cmdlineOf child).toBaseIO).toOption.getD []).contains "__work"
 
-/-- End the worker of the holder `holder` with `sig`, SIGKILL unless a check says another, through a
-pin, once it has one, and wait until it is gone: its pid, or none when no worker was there, or the
-one there not gone, within the hang guard. -/
 def killWorker (e : Env) (holder : UInt32) (sig : UInt32 := sigkill) : IO (Option UInt32) := do
   let held ← IO.mkRef (none : Option Pin)
   discard <|
@@ -62,7 +47,6 @@ def killWorker (e : Env) (holder : UInt32) (sig : UInt32 := sigkill) : IO (Optio
   finally
     worker.close
 
-/-- How many children of the process `parent` have ended and are yet to be reaped. -/
 private def unreaped (parent : UInt32) : IO Nat := do
   let out ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "ppid=", "-o", "stat="] }
   return ((lines out.stdout).filter fun line =>
@@ -70,25 +54,17 @@ private def unreaped (parent : UInt32) : IO Nat := do
         | [ppid, stat] => ppid == toString parent && stat.startsWith "Z"
         | _ => false).length
 
-/-- The end record of the session `name` of this directory, decoded, if it decodes. -/
 private def endOf (e : Env) (name : String) : IO (Option Linger.Session.Record) := do
   return ((← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption.map (·.toList)).bind
       Linger.Session.Record.decode
 
-/-- The numbers a text holds one a line, in order. -/
 private def numbers (text : String) : List Nat :=
   (lines text).filterMap (·.trimAscii.toString.toNat?)
 
-/-- How many lines the storm's program writes, twenty at a time. -/
 private def stormLines : Nat := 3000
 
-/-- How many workers the storm kills. -/
 private def stormKills : Nat := 8
 
-/-- A program writes numbered lines while the check kills its session's worker over and over, each
-time once the program wrote a share more of them, and types a numbered word after each kill: the
-history holds every line, whole, in order and once, and the program reads every word, in order and
-once; and the holder, the same process as the program is, has reaped each of those workers. -/
 private def storm (e : Env) : IO Unit := do
   let name := "storm"
   let typed := s!"{e.dir}/storm.typed"
@@ -144,12 +120,9 @@ private def storm (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A send of standard input whose session's worker is killed between two parts of it is done, and
-the program reads all of it, in order. -/
 private def sent (e : Env) : IO Unit := do
   let name := "sent"
   let typed := s!"{e.dir}/{name}.typed"
-  -- more than a connection holds
   let part := String.join ((List.range 100000).map fun i => s!"{i} ")
   let reads (length : Nat) : IO Bool :=
     await s!"the program of {name} to read {length} bytes" do
@@ -164,7 +137,6 @@ private def sent (e : Env) : IO Unit := do
     input.flush
     let halfway ← reads part.length
     let ended ← killWorker e holder
-    -- a send that ended reads no more of it
     try
       input.putStr part
       input.flush
@@ -182,8 +154,6 @@ private def sent (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A worker killed while its program is within a control sequence: the next one, which steps again
-what the session read since it was last packed, shows the sequence's end as the first would have. -/
 private def within (e : Env) : IO Unit := do
   let name := "within"
   let script := "stty -echo; printf 'n1 \\033[3'; read -r line; printf '1mred'; exec sleep 600"
@@ -201,9 +171,6 @@ private def within (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A session started from a binary whose file is then removed: when its worker is killed, its
-holder starts the next one from its own image, which outlives the file on a host with `/proc`, and
-the session's log says why the binary's file gave none. -/
 private def removedBinary (e : Env) : IO Unit := do
   let name := "removed"
   let copy := s!"{e.dir}/removed-linger"
@@ -216,7 +183,6 @@ private def removedBinary (e : Env) : IO Unit := do
     IO.FS.removeFile copy
     let outlives ← System.FilePath.pathExists "/proc/self/exe"
     unless outlives do
-      -- the holder can start no worker without the file: put it back
       discard <| IO.Process.output { cmd := "cp", args := #[e.bin, copy] }
     let killed ← killWorker e holder
     let (secondRc, _, _) ← e.cli #["send", name, "second\n"]
@@ -237,10 +203,6 @@ private def removedBinary (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- An image an upgrade starts that ends after its first round, more than a second after its start,
-each time it is started (`briefWorker`): the holder starts it again, since it said a round, and then
-a worker of its own image, which serves the session on, though the workers before it ended far
-apart. -/
 private def briefImage (e : Env) : IO Unit := do
   let name := "brief"
   let target := s!"{e.dir}/brief-linger"
@@ -272,11 +234,6 @@ private def briefImage (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- Upgrades to a binary that is gone once it answered which handoff formats it reads, so that each
-exec of it fails, while the program floods numbered lines: the worker says so and goes on, the same
-process, from where it was. What its holder told it as it packed the session, which a flood makes
-sure of, is told again, and the history holds each line once, in order, as far back as it goes; and
-the program reads what is typed next. -/
 private def failedExec (e : Env) : IO Unit := do
   let name := "unexecuted"
   let target := s!"{e.dir}/unexecuted-linger"
@@ -321,8 +278,6 @@ private def failedExec (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- The soft and the hard limit of the cores the running process `pid` dumps, as Linux's `/proc`
-says them, each a number of bytes or `unlimited`: none where it says none. -/
 private def coreLimits (pid : UInt32) : IO (Option (String × String)) := do
   let key := "Max core file size"
   let some line :=
@@ -333,10 +288,6 @@ private def coreLimits (pid : UInt32) : IO (Option (String × String)) := do
   | _ =>
     return none
 
-/-- A worker that aborts, as one that crashes does, dumps no core, which would hold its session up
-for as long as the system takes to write one: the next worker takes the session up. The soft limit
-of a core is 0 for the holder and its workers, and the hard one stays; the session's program keeps
-the limits its starter has. -/
 private def aborted (e : Env) : IO Unit := do
   let name := "aborted"
   try
@@ -365,10 +316,6 @@ private def aborted (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A worker whose holder keeps many notes of its rounds packs the session anew, on a thread of its
-own, and goes on meanwhile: it then says what it packed and how many of its rounds came after. Told
-all it said, linger's holder starts the next worker from that base and the notes of those rounds,
-and that worker takes up the very session this one goes on with, packed the same to a byte. -/
 private def packsAnew : IO Unit := do
   let boot := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
   let world : Handoff.World :=
@@ -408,10 +355,6 @@ private def packsAnew : IO Unit := do
       s!"a worker that packed its session anew leaves the next one the very session it goes on with \
         (after {rounds} rounds: anew={anew}, {notes} notes since, the same={same})"
 
-/-- A worker whose holder is gone, its channel closed, hears it in its next round, whether or not it
-has a word to say: its loop then ends the session with it (`Rt.lost`) and spins on the channel no
-more. The round comes once the channel tells that it closed: a program that another check starts at
-that instant holds the holder's end too, until its exec. -/
 private def unheld : IO Unit := do
   let (ours, theirs) ← socketPair
   let rt ←
@@ -427,8 +370,6 @@ private def unheld : IO Unit := do
       close theirs
   expect rt.lost "a worker whose holder is gone hears it in its next round, with no word to say"
 
-/-- Pack a session whose one connection is owed `bytes` bytes, take it up again, and print how many
-bytes it is owed then (`owedWhole`). -/
 def takeOwed (bytes : String) : IO UInt32 := do
   let owed := List.replicate (bytes.toNat?.getD 0) 0x61
   let st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
@@ -440,9 +381,6 @@ def takeOwed (bytes : String) : IO UInt32 := do
     IO.println (toString c.owed.length)
   return 0
 
-/-- What a client is owed when its session's worker is replaced is taken up whole, however much it
-is: a megabyte of it, on a stack of eight, by a process of its own, which a stack that overflows
-ends (`takeOwed`). -/
 private def owedWhole : IO Unit := do
   let taken ←
     IO.Process.output
@@ -453,24 +391,14 @@ private def owedWhole : IO Unit := do
       s!"what a client is owed is taken up whole, however much it is \
         ({taken.exitCode}, {taken.stdout.quote}, {taken.stderr.quote})"
 
-/-- The line a session shows in place of output it lost (`Hold.gapLine`). -/
 def skipped : String :=
   (String.fromUTF8? (ByteArray.mk (Hold.gapLine.filter (0x20 ≤ ·)).toArray)).getD ""
 
-/-- What a worker does with the items that waited as it began, told to it here in its holder's
-place. It steps each in a round of its own, says before that round that it steps that item alone,
-and admits no client until it stepped them all; it then takes the items that came later together.
-Once three workers ended, each as it stepped the first alone, it passes that one over when it is
-output, and shows the line that says so in its place; it passes over no other item, and never the
-program's end. -/
 private def stepsAlone (e : Env) : IO Unit := do
   let path := s!"{e.dir}/alone.sock"
   let listener ← unixListen path
   try
     setNonblock listener
-    -- the words a worker says that takes up a session at whose first item `deaths` workers ended,
-    -- how many clients it serves after each round, where one waits from the first, and what the
-    -- session's screen then shows
     let served (deaths : Nat) (waited later : List Event) : IO (List String × List Nat × String) :=
       do
       let caller ← connectedOr "a client of the worker" (← unixConnect path)
@@ -516,15 +444,11 @@ private def stepsAlone (e : Env) : IO Unit := do
   finally
     close listener
 
-/-- Commands that wait at a worker which answers nobody, here a stopped one, until it is killed: the
-next worker answers them, and does what each asked. -/
 private def waitingCommands (e : Env) : IO Unit := do
   let name := "waiting"
   try
     let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
     let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
-    -- run `args` while the session's worker is stopped, until it says that it waits, and then kill
-    -- the worker: whether it said so, and its exit status
     let across (args : Array String) (says : String) : IO (Bool × Option UInt32 × String) := do
       let some stopped ← e.daemon name | return (false, none, "")
       let command ←
@@ -547,7 +471,6 @@ private def waitingCommands (e : Env) : IO Unit := do
           ({sizeRc}, {sized}; {sizeSaid.quote})"
     let killSays := (Linger.App.client.killSays name .held).getD ""
     let (killWaited, killRc, killSaid) ← across #["kill", name] killSays
-    -- a kill is answered before the session's last writes are over
     discard <| await s!"the holder of {name} to end" (hasEnded holder)
     let record ← endOf e name
     expect
@@ -558,8 +481,6 @@ private def waitingCommands (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A program that ends while its session has no worker to hear it, here since the worker is stopped
-until it is killed: the next worker tells how it ended, to a `wait` that began before as well. -/
 private def unheardEnd (e : Env) : IO Unit := do
   let name := "unheard"
   try
@@ -571,11 +492,9 @@ private def unheardEnd (e : Env) : IO Unit := do
     try
       discard <| worker.signal sigstop
       discard <| program.signal sigkill
-      -- its holder asks how it ended and leaves it unreaped
       let ended ← await "the program to have ended" (hasEnded program.pid)
       let killed ← killWorker e holder
       let (code, said) ← wait.finish s!"the wait for {name} to end"
-      -- its daemon tells who waits how it ended, and then writes that down
       let written ←
         await s!"the end record of {name} to say how it ended" do
             return (← endOf e name) == some (.ended (.signaled 9))
@@ -588,13 +507,10 @@ private def unheardEnd (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A worker killed while it saves the session, here as it waits to open the checkpoint's temporary
-file, a FIFO nothing reads: the next worker saves the session at once, whole. -/
 private def withinSave (e : Env) : IO Unit := do
   let name := "saving"
   let path := s!"{e.dir}/{name}.ckpt"
   let tmp := path ++ ".tmp"
-  -- whether the checkpoint shows `text`
   let saved (text : String) : IO Bool := do
     let .ok bytes ← (IO.FS.readBinFile path).toBaseIO | return false
     return (Linger.Session.Checkpoint.loadBytes bytes).any fun ck =>
@@ -606,7 +522,6 @@ private def withinSave (e : Env) : IO Unit := do
     let made ← plantFifo tmp
     let (sendRc, _, _) ← e.cli #["send", name, "kept\n"]
     let shown ← e.awaitCapture name "kept"
-    -- the last detach asks a save
     let client ← e.spawn #["attach", name]
     discard <| e.awaitClients name 1
     client.detach
@@ -632,10 +547,6 @@ private def withinSave (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A worker killed within its session's last writes, after it told everyone who waited how the
-session ended: the next one asks those writes again, so that the name keeps how the program ended
-and the screen it left, and then is free. A FIFO that nothing reads, where the end record's write
-opens its temporary file, holds the writes up until then; it is gone before the worker is. -/
 private def withinEnding (e : Env) : IO Unit := do
   let name := "ending"
   let tmp := s!"{e.dir}/{name}.end.tmp"
@@ -664,11 +575,6 @@ private def withinEnding (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A session that a stop signal ended while its program runs on, ignoring the hang-up, killed and
-then left by its worker's end: the kill discarded what the ending kept, and the next worker, which
-asks the ending's writes again, discards it as well, so that the name keeps nothing to resume once
-the program has ended. The kill waits for the program with the next worker as well, and the person
-leaves it before the program ends, so that what is left then is what the workers left. -/
 private def discarded (e : Env) : IO Unit := do
   let name := "discarded"
   let path := s!"{e.dir}/{name}.ckpt"
@@ -687,7 +593,6 @@ private def discarded (e : Env) : IO Unit := do
       let dropped ←
         await s!"the kill to discard what {name} left" (return !(← System.FilePath.pathExists path))
       let killed ← killWorker e served.holder.pid
-      -- the next worker answers of the session as it ended
       let answered := has (← e.out #["capture", name]) "up"
       let next ← workerOf served.holder.pid
       let told ← kill.says (killWaits name)
@@ -717,8 +622,6 @@ private def discarded (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A worker gives the terminal its session's size as it starts, whatever size it has: here one the
-program set, which its session does not show. -/
 private def resized (e : Env) : IO Unit := do
   let name := "sized"
   let script :=
@@ -744,10 +647,6 @@ private def resized (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- A holder killed, which leaves its worker with no program to serve: the worker saves the session,
-which its name then keeps to resume, and ends, telling nobody how the session ended, so that `wait`
-says that it knows none, and the program hears that its terminal closed. And a stop signal to the
-holder ends the session saved, as one to its worker does, and `wait` says by which signal. -/
 private def holderEnds (e : Env) : IO Unit := do
   let ended (name : String) (sig : UInt32) :
     IO (Bool × Bool × Bool × Option Linger.Session.Record × Option String × UInt32 × Bool) := do
@@ -792,37 +691,19 @@ private def holderEnds (e : Env) : IO Unit := do
       s!"a stop signal to a session's holder ends the session saved ({gone}, {hungUp}, \
         {repr record}, {state}, wait {waited}, {resumed})"
 
-/-! ## A worker that gets nowhere
-
-A holder waits for its worker no longer than its wait says (`Hold.stallMs`, `no_worker_keeps`): for
-one to say that it is here, for a round that takes what the program wrote, and for the round it asks
-for as a client comes to the keyboard, or as whoever waits for the worker knocks there
-(`Shell.Client.knock`). A stopped worker says nothing, so each check here stops the worker of a
-session it started, or has a worker that says nothing more serve it, looks at what the holder does
-about it, and then at what the session shows once another worker serves it. -/
-
-/-- A file a session's program adds a byte to each time it writes, as a check looks at it: the
-longest it stayed as it was from one look to a later one, which a check that a busy host held up
-between two looks reads shorter than it was, never longer. -/
 private structure Watch where
-  /-- The file. -/
   path : String
-  /-- Its size at the last look that saw it grow, and when that look was. -/
   seen : IO.Ref (Nat × Nat)
-  /-- The longest it stayed as it was, in milliseconds. -/
   still : IO.Ref Nat
 
-/-- How many bytes the file holds now, none while it is not there. -/
 private def Watch.size (w : Watch) : IO Nat := do
   return ((← (System.FilePath.metadata w.path).toBaseIO).toOption.map (·.byteSize.toNat)).getD 0
 
-/-- Begin to watch the file at `path`. -/
 private def Watch.begin (path : String) : IO Watch := do
   let w : Watch := { path, seen := ← IO.mkRef (0, 0), still := ← IO.mkRef 0 }
   w.seen.set (← w.size, ← monotonicMs)
   return w
 
-/-- Look at the file. -/
 private def Watch.look (w : Watch) : IO Unit := do
   let now ← monotonicMs
   let size ← w.size
@@ -832,9 +713,6 @@ private def Watch.look (w : Watch) : IO Unit := do
   else
     w.still.modify (max · (now - since))
 
-/-- Wait for a session's holder to end `worker`, a worker of its that gets nowhere, for as long as
-a holder waits for one (`Hold.stallMs`) and then the hang guard, doing `look` at each look: whether
-it ended, and how many milliseconds after `since`. -/
 private def stalledOut (worker : Pin) (since : Nat) (look : IO Unit := pure ()) : IO (Bool × Nat) :=
   do
   let ended ←
@@ -844,26 +722,13 @@ private def stalledOut (worker : Pin) (since : Nat) (look : IO Unit := pure ()) 
         return !(← worker.alive) || (← hasEnded worker.pid)
   return (ended, (← monotonicMs) - since)
 
-/-- Wait for the holder `holder` of the session `name` to have a worker other than `old`, doing
-`look` at each look. -/
 private def another (name : String) (holder old : UInt32) (look : IO Unit := pure ()) : IO Bool :=
   await s!"{name} to have another worker" do
     look
     return (← workerNow holder).any (· != old)
 
-/-- How long the program of a session whose worker gets nowhere may be seen to write nothing, in
-milliseconds: twice as long as a holder leaves a program's output unread at once (`Hold.heldMs`),
-which is all that a worker may cost a program. -/
 private def pauseMs : Nat := 2 * Hold.heldMs
 
-/-- A worker stopped while its session's program writes ten times a second, each time more than a
-terminal no one reads takes from two such writes, sequences that show nothing and then a line, with
-a client attached when `attached` and with none otherwise: the holder, which awaits a round that
-takes what the program wrote, ends that worker once it waited for it as long as it does
-(`Hold.stallMs`), and the session's log says so. The program wrote on all the while, which it could
-only as fast as the holder read it, and the worker after that one shows what it wrote meanwhile and
-since, to the client that was attached as well, which it serves again. A play in which a busy host
-alone held the program up is played again (`inTime`). -/
 private def stalledWriting (e : Env) (attached : Bool) : IO Unit :=
   inTime fun play tell => do
     let name := s!"{if attached then "stalled-attached" else "stalled-alone"}{play}"
@@ -897,11 +762,9 @@ private def stalledWriting (e : Env) (attached : Bool) : IO Unit :=
           let began ← watch.size
           let (ended, lasted) ← stalledOut worker (← monotonicMs) watch.look
           let wrote ← watch.size
-          -- a worker its holder did not end fails the check, and the rest is of the one after it
           unless ended do
             discard <| killWorker e served.holder.pid
           let next ← another name served.holder.pid worker.pid watch.look
-          -- a line the program wrote while the worker was stopped, and one it writes after it
           let (amid, later) := (began + 3, wrote + 5)
           let shown ←
             await s!"a capture of {name} to show the ticks {amid} and {later}" do
@@ -948,22 +811,14 @@ private def stalledWriting (e : Env) (attached : Bool) : IO Unit :=
     finally
       e.killAll #[name]
 
-/-- Who comes to a session whose worker is stopped and whose program writes nothing
-(`stalledQuiet`). -/
 private inductive Comer where
-  /-- An attach, whose line to the keyboard has the holder ask its worker for a round as it opens. -/
   | attach
-  /-- A read-only attach, which opens no line. -/
   | viewer
-  /-- A capture. -/
   | capture
-  /-- A wait. -/
   | wait
-  /-- A kill. -/
   | kill
   deriving BEq
 
-/-- Who comes, in a session's name. -/
 private def Comer.slug : Comer → String
   | .attach => "attach"
   | .viewer => "viewer"
@@ -971,7 +826,6 @@ private def Comer.slug : Comer → String
   | .wait => "wait"
   | .kill => "kill"
 
-/-- Who comes, in a check's words. -/
 private def Comer.words : Comer → String
   | .attach => "an attach"
   | .viewer => "a read-only attach"
@@ -979,7 +833,6 @@ private def Comer.words : Comer → String
   | .wait => "a wait"
   | .kill => "a kill"
 
-/-- The command of who comes to the session `name`. -/
 private def Comer.args (who : Comer) (name : String) : Array String :=
   match who with
   | .attach => #["attach", name]
@@ -988,28 +841,12 @@ private def Comer.args (who : Comer) (name : String) : Array String :=
   | .wait => #["wait", name]
   | .kill => #["kill", name]
 
-/-- How long after it came the holder of its session asks its worker for a round, in milliseconds:
-none for an attach, whose line opens at once, and as long as anyone else waits before its first
-knock (`Session.process.knocks`). -/
 private def Comer.asksMs : Comer → Nat
   | .attach => 0
   | _ => Session.process.knocks 0
 
-/-- How long after its holder asked a stopped worker for a round whoever came may be answered, in
-milliseconds: as long as a holder waits for a worker (`Hold.stallMs`) and half as long again, for
-the next worker's start and its answer. -/
 private def answerMs : Nat := Hold.stallMs + Hold.stallMs / 2
 
-/-- A worker stopped in a session whose program writes nothing more: the holder awaits nothing of
-it, and so finds nothing, until someone comes (`who`): an attach, whose line to the keyboard has it
-ask that worker for a round as it opens (`Hold.nudge`), or a read-only attach, a capture, a wait or
-a kill, each of which knocks there once it has waited for the worker as long as it does before its
-first knock (`Shell.Client.knock`). The holder ends the worker once it waited for that round as
-long as it does (`Hold.stallMs`), and no sooner, and the worker after that one answers whoever came,
-within `answerMs` of the round asked: it shows an attach the screen, and a capture, tells a wait how
-the program ended, which the check kills then, and ends the session for a kill, as the session's end
-record then says, the one sign of that worker, which ends with its session. A play that a busy host
-alone made late is played again (`inTime`). -/
 private def stalledQuiet (e : Env) (who : Comer) : IO Unit :=
   inTime fun play tell => do
     let name := s!"quiet-{who.slug}{play}"
@@ -1021,7 +858,6 @@ private def stalledQuiet (e : Env) (who : Comer) : IO Unit :=
       let program ← e.program name
       try
         let some worker := served.worker | throw (IO.userError s!"no worker of '{name}'")
-        -- from before the stop: nothing asked of the worker since then is answered
         let since ← monotonicMs
         let held :=
           (← worker.signal sigstop) &&
@@ -1043,10 +879,8 @@ private def stalledQuiet (e : Env) (who : Comer) : IO Unit :=
                     let got ← e.cliTimeout (who.args name) (Hold.stallMs + 2 * hangMs)
                     return (got, (← monotonicMs) - came)
           let (ended, lasted) ← stalledOut worker since
-          -- a worker its holder did not end fails the check, and the rest is of the one after it
           unless ended do
             discard <| killWorker e served.holder.pid
-          -- the worker that takes a kill ends with its session, before a look need have seen it
           let next ←
             if who == .kill then
               pure true
@@ -1064,7 +898,6 @@ private def stalledQuiet (e : Env) (who : Comer) : IO Unit :=
                   (shown && listed && code == 0, answered,
                     s!"shown={shown}, listed={listed}, exit {code}")
             | none, some asked =>
-              -- a wait is told how the program ended, which nothing but the check ends
               if who == .wait then
                 if let some program := program then
                   discard <| program.signal sigkill
@@ -1113,15 +946,6 @@ private def stalledQuiet (e : Env) (who : Comer) : IO Unit :=
     finally
       e.killAll #[name]
 
-/-- A worker that says nothing more once it took the program's end, having told nobody of it
-(`muteWorker`), which an upgrade makes the session's: the holder, which awaits nothing more of it,
-finds nothing until whoever waits for the session's end knocks at the keyboard
-(`Shell.Client.knock`), a wait that was there before the worker or, with `attached`, a client that
-was attached, whose line the holder closed as the program ended. The holder then asks the worker
-for a round and ends it once it waited for that round as long as it does (`Hold.stallMs`), as the
-session's log says, and the worker after it tells how the session ended: the wait exits with the
-program's status, and the attached client says how the session ended and exits as an attach does
-then. -/
 private def mutedEnd (e : Env) (attached : Bool) : IO Unit := do
   let name := if attached then "muted-attached" else "muted-waited"
   let target := s!"{e.dir}/{name}-linger"
@@ -1133,7 +957,6 @@ private def mutedEnd (e : Env) (attached : Bool) : IO Unit := do
   let asking ← IO.mkRef (none : Option UInt32)
   let pinned ← IO.mkRef (none : Option Pin)
   try
-    -- the image's first worker says nothing more once it took the end, and each after it is linger's
     writeProgram target
         ("#!/bin/bash\ncase \" $* \" in\n" ++
           s!"*' __work '*) if [ ! -e {shellQuote ran} ]; then : > {shellQuote ran}; " ++
@@ -1159,7 +982,6 @@ private def mutedEnd (e : Env) (attached : Bool) : IO Unit := do
       else
         pure none
     try
-      -- whoever waits is the worker's before the upgrade: a client it lists, a wait it holds
       let there ←
         if attached then
           e.awaitClients name 1
@@ -1204,21 +1026,11 @@ private def mutedEnd (e : Env) (attached : Bool) : IO Unit := do
   finally
     if let some fd← asking.get then
       close fd
-    -- a worker that says nothing more, which no holder ended, would keep its session's end waiting
     if let some daemon← pinned.get then
       discard <| daemon.signal sigkill
       daemon.close
     e.killAll #[name]
 
-/-- A worker that is well is never ended, whatever comes to the keyboard and however long its
-session is idle: first a line to the keyboard on which nothing is typed, held for longer than the
-holder waits for a worker (`Hold.stallMs`), of which the worker hears only that its holder asks for
-a round as it opens (`Hold.nudge`), which it answers with a round that did nothing, and nothing else
-happens meanwhile; and then clients that attach, type a line that the program writes back, and
-leave, one after another, for as long again. The same worker serves the session at the end, and the
-session's log tells of none that got nowhere. The session is in a state directory of its own
-(`Env.apart`): a listing of another check's asks every daemon of its directory, and the round a
-worker says of that connection would answer its holder as well. -/
 private def healthy (e : Env) : IO Unit := do
   let name := "healthy"
   let e ← e.apart "well"
@@ -1262,34 +1074,14 @@ private def healthy (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- The peak resident set of the process `pid`, in KiB, as Linux's `/proc` tells it (`VmHWM`), which
-`Env.daemonPeakKb` reads of a session's worker: none where it tells none. -/
 private def peakKb (pid : UInt32) : IO (Option Nat) := do
   let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
   return (procField status "VmHWM").bind fun kb => (kb.splitOn " ").head?.bind (·.toNat?)
 
-/-- How many bytes the flood's program writes before its marker: eight times what a holder keeps
-for a late worker (`Hold.lateAhead`), so that a holder that kept them all would grow by more than
-one that sheds the oldest may (`floodKb`). -/
 private def floodBytes : Nat := 8 * Hold.lateAhead
 
-/-- How much the peak resident set of a holder may grow across a flood, in KiB: six times what it
-keeps for a late worker (`Hold.lateAhead`), and less than the flood writes (`floodBytes`). A holder
-grew by four times what it keeps, 16 to 17 MiB, across a flood of eight times as much and across
-one of sixteen (2026-12): what it keeps, the words it tells the next worker of it, and what its
-allocator holds of the reads it shed. -/
 private def floodKb : Nat := 6 * Hold.lateAhead / 1024
 
-/-- A worker stopped while the program writes more than a holder keeps for a late worker
-(`floodBytes`), of sequences that show nothing, and then a marker, the last thing it writes: the
-holder sheds the oldest of what it keeps and never the newest (`newest_kept`), and ends the worker
-once it waited for it as long as it does (`Hold.stallMs`), so that the session then shows the line
-that says output was lost and, after it, the marker, to a client that comes then as well; and the
-holder grew by no more than `floodKb` meanwhile. With `unstartable`, the holder can start no worker
-for a while after that one, its limit of processes lowered (`lowerNproc`), as its log says, and the
-session shows the same once one starts; a host without `prlimit` measures none of it
-(`expectMeasured`). A flood that a busy host lets end only after the holder ended the worker is
-played again (`inTime`). -/
 private def flooded (e : Env) (unstartable : Bool) : IO Unit := do
   let whom :=
     if unstartable then "with no worker able to start for a while after it"
@@ -1337,9 +1129,7 @@ private def flooded (e : Env) (unstartable : Bool) : IO Unit := do
             stalledOut worker since do
                 if (← floodMs.get).isNone && (← System.FilePath.pathExists done) then
                   floodMs.set (some ((← monotonicMs) - since))
-          -- the program wrote all of it, its marker last, while the stopped worker was there still
           let soon := (← floodMs.get).isSome
-          -- a worker its holder did not end fails the check, and the rest is of the one after it
           unless ended do
             discard <| killWorker e served.holder.pid
           let told ← e.awaitLog name (Shell.Daemon.silentLine Hold.stallMs)
@@ -1364,7 +1154,6 @@ private def flooded (e : Env) (unstartable : Bool) : IO Unit := do
             match lostAt, lastAt with
             | some lost, some last => lost < last
             | _, _ => false
-          -- a client that comes then sees the same: the line, and after it the marker
           let marker := "marker-42".toUTF8.toList
           let client ← e.spawn #["attach", name]
           let (seen, code) ←
@@ -1406,24 +1195,11 @@ private def flooded (e : Env) (unstartable : Bool) : IO Unit := do
       finally
         e.killAll #[name]
 
-/-- How long after the start of the worker that follows one stopped through a flood of small writes
-a capture may take, in milliseconds (`floodedSmall`). That worker steps alone each item that waited
-as it began, and a holder keeps no more of them for it than `Hold.lateAhead` holds of the least an
-item weighs (`Hold.leastItem`): a capture was answered 217 ms after such a worker's start, and 9037
-ms after the start of one whose holder counted the items' bytes and so kept them all (2026-12). -/
 private def smallAnswerMs : Nat := 5000
 
-/-- A worker stopped while the program writes a byte at a time, bytes that show nothing, for as long
-as that worker is there, and then a marker: the holder, which reads each byte or few as an item of
-its own, keeps for a late worker what `Hold.lateAhead` holds of them by weight (`Hold.weight`), and
-ends the worker once it waited for it as long as it does (`Hold.stallMs`), as the session's log
-says. The worker after that one answers a capture within `smallAnswerMs` of its start, and the
-session then shows the line that says output was lost and, after it, the marker. A play that a busy
-host alone made late is played again (`inTime`). -/
 private def floodedSmall (e : Env) : IO Unit :=
   inTime fun play tell => do
     let name := s!"flooded-small{play}"
-    -- the program writes while this file is there, so that it ends with the suite's directory
     let go := s!"{e.dir}/{name}.go"
     let script :=
       s!"echo up; {untilExists e.dir go}; while [ -e {go} ]; do printf '\\000'; done; " ++
@@ -1440,7 +1216,6 @@ private def floodedSmall (e : Env) : IO Unit :=
         let since ← monotonicMs
         IO.FS.writeFile go ""
         let (ended, lasted) ← stalledOut worker since
-        -- a worker its holder did not end fails the check, and the rest is of the one after it
         unless ended do
           discard <| killWorker e served.holder.pid
         IO.FS.removeFile go
@@ -1478,9 +1253,6 @@ private def floodedSmall (e : Env) : IO Unit :=
     finally
       e.killAll #[name]
 
-/-- A worker, run with the words `args` as an image at the path `exe`, that says that it is here,
-hears where it starts, says one round in which it did nothing, and ends 1200 ms later
-(`briefImage`). -/
 def briefWorker (exe : String) (args : List String) : IO UInt32 := do
   let some (_, chan, _) := Session.talk.begun (args.dropWhile (· != "__work")) | return 2
   let chan := UInt32.ofNat chan
@@ -1496,15 +1268,9 @@ def briefWorker (exe : String) (args : List String) : IO UInt32 := do
       break
     part := rest
   say (.round {})
-  -- the time from its start is what the holder reads of it, so the check waits it out
   IO.sleep 1200
   return 0
 
-/-- A worker, run with the words `args` as an image at the path `exe`, that serves no client: it
-says that it is here, hears where it starts, says a round of each item its holder tells it, with the
-item's note, and of each round its holder asks (`Hold.nudge`), until it took the program's end, when
-it makes the file at `muted` and says nothing more, as a worker that hangs then (`mutedEnd`). It
-ends once its holder's end of its channel closes. -/
 def muteWorker (muted exe : String) (args : List String) : IO UInt32 := do
   let some (_, chan, _) := Session.talk.begun (args.dropWhile (· != "__work")) | return 2
   let chan := UInt32.ofNat chan
@@ -1535,7 +1301,6 @@ def muteWorker (muted exe : String) (args : List String) : IO UInt32 := do
         pure ()
   return 0
 
-/-- The checks of a session whose worker or holder ends at an instant they choose. -/
 def run : IO UInt32 :=
   Env.suite "crash" fun e => do
     together

@@ -4,39 +4,11 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Grid
 
-/-! # The tab ruler, restored
-
-The tab-ruler ladder, built on the projection-preservation support in
-`Terminal.Proofs.Render.Keeps`: `restore_tabs_any`. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## The tab ruler — `restore_tabs_any`
-
-`tabsAnsi` emits the ruler unconditionally, because a client is not a reset terminal and
-nothing else in a restore stream clears a tab stop; a `tabsAnsi` that skipped the default
-ruler would make `restore_tabs_any` **false**. No theorem covers the window title, the DECSC
-slot, the alternate screen's stash or the wrap-pending flag; fixtures check them.
-
-`tabs` is an `Array Bool` of size `cols`, not a scalar, so it does not fold into
-`stick`; the shape is therefore array equality via size-and-pointwise (`Array.ext`,
-the same route `grid_eq_of_cells` takes) rather than a transform algebra. And it
-needs no transform algebra: the only transform in the stream is inside `tabsAnsi`
-itself, so a *preservation* predicate (`Fixes (·.tabs)`) plus one fold lemma is the
-whole story. -/
-
 theorem psBlind_tabs : PsBlind (fun v : Vt => v.tabs) := fun _ _ _ => rfl
-
-/-! ### The ruler is untouched by everything the tail emits
-
-`Vt.tabs` moves only under `TBC` (a CSI `g`), `HTS` (an **ESC** `H`), `RIS` and
-`Vt.resize`. The tail after `tabsAnsi` emits none of them — note that `0x48` is
-`HTS` only as an *ESC* final; as a CSI final it is `CUP`, which is why `savedAnsi`
-and `cursorAnsi` are safe. That distinction is load-bearing: the existing
-`keeps_escSeq` admits `0x48` (HTS writes no *cell*), and copying its byte list
-verbatim here would give a **false** lemma. -/
 
 theorem tabs_csiDispatch_cup (v : Vt) (s : CsiState) : (v.csiDispatch s 0x48).tabs = v.tabs := by
   rw [frame_csiDispatch_cup]
@@ -60,12 +32,6 @@ theorem tabs_saveCursor (v : Vt) : v.saveCursor.tabs = v.tabs := rfl
 
 theorem tabs_restoreCursor (v : Vt) : v.restoreCursor.tabs = v.tabs := rfl
 
-/-- **A mode set never touches the ruler** — unconditionally, for any mode number.
-`setMode`'s only non-`modes` arms are `enterAlt`/`leaveAlt`/`moveTo`/the DECSC slot,
-and none of them writes `tabs`. This is where the ruler's claim is *simpler* than
-the grid's: `keeps_modeSet` has to exclude `47`/`1047`/`1049` (they swap the grid)
-and therefore needs the digit bridge to identify the emitted number with the parsed
-one, and `restore_modes_any` needs the mouse allowlist. The ruler needs neither. -/
 theorem tabs_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     (v.setMode priv n on).tabs = v.tabs := by
   unfold Vt.setMode
@@ -97,10 +63,6 @@ theorem tabs_csiDispatch_rm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x6C).tab
 theorem tabs_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).tabs = v.tabs := by
   rw [frame_oscFinish]
 
-/-- `ESC x` for the singles the tail emits. **`0x48` is deliberately absent**: as an
-ESC final it is `HTS`, which sets a stop at the cursor — the one escape in this
-family that moves the ruler. `0x63` (`RIS`) is absent for the same reason, and no
-linger stream emits it anyway. -/
 theorem fixes_tabs_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E ∨ b = 0x5C) :
     Fixes (fun v : Vt => v.tabs) (escSeq b) := by
   intro v hg hu
@@ -120,15 +82,12 @@ theorem fixes_tabs_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 
   rw [charset_feed_eq i x hi hlo hhi hg hu]
   split <;> exact ⟨hg, hu, rfl⟩
 
-/-- `SO` and `SI` change only the shift state. -/
 theorem fixes_tabs_shift (on : Bool) :
     Fixes (fun v : Vt => v.tabs) [if on then 0x0E else 0x0F] := by
   intro v hg hu
   rw [shift_feed_eq on hg hu]
   exact ⟨hg, hu, rfl⟩
 
-/-- A mode set (`CSI ? n h/l`) leaves the ruler alone for **any** `n`. Contrast
-`keeps_modeSet`, which needs the digit bridge to know `n ∉ {47, 1047, 1049}`. -/
 theorem fixes_tabs_modeSet (n : Nat) (on : Bool) : Fixes (fun v : Vt => v.tabs) (modeSet n on) := by
   unfold modeSet
   cases on
@@ -141,9 +100,6 @@ theorem fixes_tabs_irm (on : Bool) :
   · exact fixes_csiNum psBlind_tabs 4 0x6C (by decide) (by decide) tabs_csiDispatch_rm
   · exact fixes_csiNum psBlind_tabs 4 0x68 (by decide) (by decide) tabs_csiDispatch_sm
 
-/-- **The mode replay leaves the ruler alone**, with no allowlist and no digit
-bridge — `tabs_setMode` holds for every mode number, so every branch is the same
-one-liner. -/
 theorem fixes_tabs_modesAnsi (v : Vt) : Fixes (fun v : Vt => v.tabs) (modesAnsi v) :=
   (Fixes.streamPred _).modesAnsi v (fun n on _ => fixes_tabs_modeSet n on)
     (fun _ => fixes_tabs_modeSet _ _) (fixes_tabs_modeSet 6 _) (fixes_tabs_escSeq 0x3D (by decide))
@@ -161,18 +117,6 @@ theorem fixes_tabs_cursorAnsi (v : Vt) : Fixes (fun v : Vt => v.tabs) (cursorAns
   (Fixes.streamPred _).cursorAnsi
     (fun _ _ => fixes_csiNum2 psBlind_tabs _ _ 0x48 (by decide) (by decide) tabs_csiDispatch_cup) v
 
-/-! ### The ruler, rebuilt from a cleared one
-
-`tabsAnsi` clears every stop (`TBC 3`) and then sets the ones the session holds, one
-`CHA`+`HTS` pair each. On the array side that is a fold of `setIfInBounds` over the
-filtered index list, and this says the fold reproduces the session's ruler exactly.
-Array equality is size-and-pointwise (`Array.ext`), the route `grid_eq_of_cells`
-takes — the size half is needed internally anyway, since the cleared ruler is an
-`Array.replicate`, so a pointwise-only claim would be weaker for no saving. -/
-
-/-- A stop that reads back `true` is in range: out of range `getD` returns the
-default, which is `false`. This is what lets the monotonicity step below avoid a
-size side condition. -/
 theorem getD_true_lt {a : Array Bool} {j : Nat} (h : a.getD j false = true) : j < a.size := by
   rcases Nat.lt_or_ge j a.size with hlt | hge
   · exact hlt
@@ -185,8 +129,6 @@ theorem size_foldl_setTab :
   | [], _ => rfl
   | i :: is, a => by rw [List.foldl_cons, size_foldl_setTab is, Array.size_setIfInBounds]
 
-/-- Setting stops never clears one: a stop already set survives the rest of the fold.
-Needed because the head write of `foldl_setTab_mem` has to outlive the tail. -/
 theorem foldl_setTab_mono :
     ∀ (l : List Nat) (a : Array Bool) (j : Nat),
       a.getD j false = true → (l.foldl (fun b i => b.setIfInBounds i true) a).getD j false = true
@@ -227,9 +169,6 @@ theorem foldl_setTab_not_mem :
     rw [List.foldl_cons, foldl_setTab_not_mem is _ j (fun hm => h (List.mem_cons.mpr (Or.inr hm)))]
     exact getD_set_ne a i j true false (fun he => h (List.mem_cons.mpr (Or.inl he)))
 
-/-- **The ruler is rebuilt exactly.** Clearing every stop and then setting the ones
-the session holds gives back the session's ruler — provided it is `cols` long, which
-is what makes a stop at an index outside `range cols` impossible. -/
 theorem tabs_rebuilt {t : Array Bool} {cols : Nat} (hsz : t.size = cols) :
     ((List.range cols).filter (fun i => t.getD i false)).foldl
         (fun (a : Array Bool) i => a.setIfInBounds i true) (Array.replicate cols false) =
@@ -258,20 +197,6 @@ theorem tabs_rebuilt {t : Array Bool} {cols : Nat} (hsz : t.size = cols) :
             rw [Array.size_replicate]; exact hjc),
         Array.getElem_replicate]
 
-/-! ### The clear, the stops, and the fold
-
-`tabsAnsi` is `TBC 3` followed by one `CHA`+`HTS` pair per stop. Both halves get a
-**state equation**, because what they do to the ruler is the claim rather than a
-frame around it.
-
-The clear asks only `pstate = .ground` of the receiver — no `u8need = 0`. The
-leading `ESC` of `CSI 3 g` aborts a half-decoded character by itself
-(`un_abortUtf8_esc`), and nothing about the ruler rides on the bytes it discards.
-That is the same argument `SMap` makes for the sticky bundle, and it is what keeps
-the ruler's claim free of the `paint_entry`/`U8Ok` apparatus the grid's needs: the
-paint ends in glyph bytes, so `u8need = 0` right after it is expensive, and here it
-is simply not required. -/
-
 theorem tabs_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).tabs = v.tabs := by
   unfold Vt.abortUtf8
   split
@@ -289,7 +214,6 @@ theorem tabs_cellText (c : Cell) {v : Vt} (hg : v.pstate = .ground) :
   proj_cellText (π := (·.tabs)) (fun w c => congrArg OffScreen.tabs (off_print w c))
     (fun _ _ _ => rfl) (fun _ _ => rfl) c hg
 
-/-- The leading ESC aborts any partial glyph before the pen replay preserves tabs. -/
 theorem tabs_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (penSgr p)).pstate = .ground ∧
       (v.feed (penSgr p)).u8need = 0 ∧ (v.feed (penSgr p)).tabs = v.tabs := by
@@ -303,7 +227,6 @@ theorem tabs_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
       ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)
   exact ⟨h.1, h.2.1, h.2.2.trans (tabs_abortUtf8 _ _)⟩
 
-/-- The leading ESC aborts any partial glyph before a mode set preserves tabs. -/
 theorem tabs_modeSet_of_ground (n : Nat) (on : Bool) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (modeSet n on)).pstate = .ground ∧
       (v.feed (modeSet n on)).u8need = 0 ∧ (v.feed (modeSet n on)).tabs = v.tabs := by
@@ -316,7 +239,6 @@ theorem tabs_modeSet_of_ground (n : Nat) (on : Bool) {v : Vt} (hg : v.pstate = .
     fixes_tabs_modeSet n on (v.abortUtf8 0x1B) ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)
   exact ⟨h.1, h.2.1, h.2.2.trans (tabs_abortUtf8 _ _)⟩
 
-/-- The held cell's repaint between its pen and the pen restored preserves tabs (`heldText`). -/
 theorem fixes_tabs_heldText (cur : Cursor) (cell : Cell) (pen : Pen) :
     Fixes (fun v : Vt => v.tabs) (penSgr cell.pen ++ heldText cur cell ++ penSgr pen) := by
   intro v hg hu
@@ -334,7 +256,6 @@ theorem fixes_tabs_heldText (cur : Cursor) (cell : Cell) (pen : Pen) :
     have hq := tabs_penSgr_of_ground pen h7'.1
     exact ⟨hq.1, hq.2.1, hq.2.2.trans (h7'.2.2.trans (ht.trans (h7.2.2.trans hp.2.2)))⟩
 
-/-- Reprinting the pending glyph preserves tabs without a grid or decoder invariant. -/
 theorem fixes_tabs_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat)
     (pen : Pen) : Fixes (fun v : Vt => v.tabs) (pendingAnsi cols grid cur row pen) := by
   let cells := grid.getD cur.y #[]
@@ -360,7 +281,6 @@ theorem fixes_tabs_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (r
     exact ⟨hh.1, hh.2.1, hh.2.2.trans hc.2.2⟩
   · exact Fixes.nil _
 
-/-- Reprinting the pending glyph on the receiver's row preserves tabs. -/
 theorem fixes_tabs_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     Fixes (fun v : Vt => v.tabs) (pendingColAnsi cols grid cur pen) := by
   let cells := grid.getD cur.y #[]
@@ -386,7 +306,6 @@ theorem fixes_tabs_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
     exact ⟨hh.1, hh.2.1, hh.2.2.trans hc.2.2⟩
   · exact Fixes.nil _
 
-/-- A cursor brought back from its slot preserves tabs. -/
 theorem fixes_tabs_outsideAnsi (v : Vt) : Fixes (fun v : Vt => v.tabs) (outsideAnsi v) :=
   (Fixes.streamPred _).outsideAnsi
     (fun w hg hu => by
@@ -429,8 +348,6 @@ theorem fixes_tabs_cursorPendingAnsi (v : Vt) :
     exact (fixes_tabs_modeSet 7 true).append (fixes_tabs_irm false)
   · exact fixes_tabs_outsideAnsi v
 
-/-- Every stage after the tab ruler, including the active cursor's pending-wrap repair,
-preserves it. -/
 theorem fixes_tabs_pending_tail (v : Vt) :
     Fixes (fun v : Vt => v.tabs)
       (titleAnsi v ++ modesAnsi v ++ charsetAnsi v ++ penSgr v.pen ++ cursorAnsi v ++
@@ -441,8 +358,6 @@ theorem fixes_tabs_pending_tail (v : Vt) :
   refine Fixes.append ?_ (fixes_tabs_charsetAnsi v)
   exact (fixes_tabs_titleAnsi v).append (fixes_tabs_modesAnsi v)
 
-/-- `CSI 3 g` (TBC 3) as a state equation: it clears every stop and REP's character, a
-sequence's, and touches nothing else. -/
 theorem tbc3_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (csiNum 3 0x67) =
       { v with
@@ -458,8 +373,6 @@ theorem tbc3_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
       _
   rw [hg]
 
-/-- **The clear grounds the ruler from any receiver**, whatever its decoder was
-holding. -/
 theorem tbc3_clears {u : Vt} (hg : u.pstate = .ground) :
     (u.feed (csiNum 3 0x67)).tabs = Array.replicate u.cols false ∧
       (u.feed (csiNum 3 0x67)).cols = u.cols ∧
@@ -477,8 +390,6 @@ theorem tbc3_clears {u : Vt} (hg : u.pstate = .ground) :
     ⟨by rw [cols_abortUtf8], cols_abortUtf8 u 0x1B, by
       rw [ps_abortUtf8]; exact hg, un_abortUtf8_esc u⟩
 
-/-- `ESC H` (HTS) as a state equation: it sets a stop at the cursor and clears REP's
-character, a sequence's. -/
 theorem hts_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (escSeq 0x48) =
       { v with
@@ -502,18 +413,6 @@ theorem hts_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
   rw [h]
   exact settle_false (by exact hg) (by exact hu)
 
-/-- **The stops, as one array fold.** Each `CHA` parks the cursor on its column and
-the `HTS` after it sets the stop there, so the whole run *is* `setIfInBounds` folded
-over the stop list.
-
-The cursor is deliberately **not** part of the carried invariant: `CHA` establishes
-it and `HTS` consumes it inside a single iteration, so the loop carries only
-`ground`, a quiesced decoder, `cols` and the ruler. That is what makes this simpler
-than `Matches`, which has to tie the cursor to the grid *across* iterations.
-
-Each stop must be a column, and its `CHA` parameter off the parser's 65535 clamp: the stops
-need no bound on the width beyond that, so the hand-back's every eight columns hold up to
-65536 columns (`leave_tabs`). -/
 theorem hts_run :
     ∀ (ss : List Nat) (u : Vt),
       u.pstate = .ground →
@@ -561,8 +460,6 @@ theorem hts_run :
     show (u.setCol i).cols = u.cols
     rw [frame_setCol]
 
-/-- `restore`, split at the tab ruler: the head that grounds the receiver, the clear,
-the stops, and the tail that leaves the ruler alone. -/
 theorem restore_tabs_split (v : Vt) :
     restore v =
       (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v ++ savedAnsi v ++
@@ -575,18 +472,6 @@ theorem restore_tabs_split (v : Vt) :
   unfold restore restoreBody tabsAnsi
   simp only [List.append_assoc]
 
-/-- **Restore installs the tab ruler.** For any receiver of the session's width, `restore`
-installs the session's tab ruler.
-
-`Good w` is what `dims_feed` needs of the receiver (the paint contains the byte
-`0x63`, so the cheaper `dims_feed_ne_ris` does not apply), and it is also where the
-`CHA` bound comes from: the largest emitted parameter — one more than the last column
-— must stay off the parser's 65535 clamp, and `Good.colsLe` caps `w.cols` at 1000,
-which `hcols` transports to `v.cols`. `hvtabs` is the one hypothesis on the session
-that `Good`/`Renderable` do not already give: a ruler longer than `cols` could hold a
-stop no `range cols` walk would ever emit, so it is asked for rather than assumed. Every
-live terminal has it (`tabsOk_of_liveReachable`), and linger's checkpoint decoder checks it
-(`load_tabsOk`). -/
 theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
     (hvtabs : v.tabs.size = v.cols) : (w.feed (restore v)).tabs = v.tabs := by
   have hub : v.cols < 65535 := by
@@ -617,20 +502,9 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
   rw [htl, hrt, hct, hhc]
   exact tabs_rebuilt hvtabs
 
-/-- Non-vacuity: a real 80×24 session satisfies every hypothesis, so the ruler claim
-is not vacuously true. -/
 example : ((Vt.init 80 24).feed (restore (Vt.init 80 24))).tabs = (Vt.init 80 24).tabs :=
   restore_tabs_any _ _ (good_init 80 24) rfl (size_defaultTabs _)
 
-/-! ## The hand-back's tab stops — `leave_tabs`
-
-The hand-back writes its stops between a head that grounds the receiver and a tail that leaves
-the ruler alone, so its ruler is the one the stops build: the clear, then a stop every eight
-columns. -/
-
-/-- The hand-back's writes before its tab stops: ST, the margins off, the visit to the alternate
-screen, with kitty's keyboard flags popped there, the end of a hyperlink and the four colours'
-resets (`leave_parts`). -/
 def leaveHead : Bytes :=
   escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++ Keys.pop.bytes ++
     modeSet 1049 false ++
@@ -640,7 +514,6 @@ def leaveHead : Bytes :=
     (Write.colourReset 111).bytes ++
     (Write.colourReset 112).bytes
 
-/-- The hand-back's writes after its tab stops (`leave_parts`). -/
 def leaveTail : Bytes :=
   csiNum 4 0x6C ++ modeSet 12 false ++ shapeAnsi 0 ++ shapeAnsi 7 ++ modeSet 25 true ++
     modeSet 2004 false ++
@@ -670,40 +543,33 @@ def leaveTail : Bytes :=
     csiNum 0 0x6D ++
     defaultTitleAnsi
 
-/-- The hand-back, split at its tab stops. -/
 theorem leave_parts (width : Nat) :
     leaveAnsi width = leaveHead ++ (tabStops width).flatMap Write.bytes ++ leaveTail :=
   leave_chunks width
 
-/-- The head grounds any receiver, with nothing half-decoded: it ends in ST. -/
 theorem leaveHead_grounds (w : Vt) :
     (w.feed leaveHead).pstate = .ground ∧ (w.feed leaveHead).u8need = 0 := by
   unfold leaveHead
   rw [feed_append]
   exact colourReset_grounds _ 112
 
-/-- The head keeps the receiver's width: it holds no `RIS`. -/
 theorem leaveHead_cols (w : Vt) : (w.feed leaveHead).cols = w.cols :=
   congrArg (·.1) (dims_feed_ne_ris leaveHead (by decide +kernel))
 
-/-- The tail keeps the receiver's width: it holds no `RIS`. -/
 theorem leaveTail_cols (w : Vt) : (w.feed leaveTail).cols = w.cols :=
   congrArg (·.1) (dims_feed_ne_ris leaveTail (by decide +kernel))
 
-/-- DECSTBM with no parameters leaves the ruler alone. -/
 theorem fixes_tabs_stbm : Fixes (fun v : Vt => v.tabs) (csiPlain 0x72) := by
   rw [show csiPlain 0x72 = csiB ++ [] ++ [0x72] from by simp [csiPlain]]
   exact
     fixes_csi_seq_plain psBlind_tabs [] 0x72 ParamBytes.nil (by decide) (by decide)
       (fun w t hp => by rw [frame_csiDispatch_stbm w t hp])
 
-/-- The empty title leaves the ruler alone. -/
 theorem fixes_tabs_defaultTitleAnsi : Fixes (fun v : Vt => v.tabs) defaultTitleAnsi := by
   intro v hg _
   rw [defaultTitleAnsi_feed hg]
   exact ⟨rfl, un_abortUtf8_esc v, tabs_abortUtf8 v 0x1B⟩
 
-/-- **The tail leaves the ruler alone.** -/
 theorem fixes_tabs_leaveTail : Fixes (fun v : Vt => v.tabs) leaveTail := by
   unfold leaveTail
   refine Fixes.append ?_ fixes_tabs_defaultTitleAnsi
@@ -746,11 +612,6 @@ theorem fixes_tabs_leaveTail : Fixes (fun v : Vt => v.tabs) leaveTail := by
   refine Fixes.append ?_ (fixes_shapeAnsi (fun _ _ _ => rfl) 0)
   exact (fixes_tabs_irm false).append (fixes_tabs_modeSet 12 false)
 
-/-- **The tab stops, written at the receiver's width**, from ground with nothing half-decoded:
-a stop every eight columns and no other, the width kept. Every `CHA` parameter is at most
-65529 on a receiver at most 65536 columns wide, off the parser's 65535 clamp (`hts_run`). A
-width of 0 writes DECST8C alone, which the model reads as nothing, and leaves no column to
-claim. -/
 theorem tabStops_run (u : Vt) (width : Nat) (hg : u.pstate = .ground) (hu : u.u8need = 0)
     (hw : u.cols = width) (hc : width ≤ 65536) :
     (u.feed ((tabStops width).flatMap Write.bytes)).cols = u.cols ∧
@@ -797,10 +658,6 @@ theorem tabStops_run (u : Vt) (width : Nat) (hg : u.pstate = .ground) (hu : u.u8
             rw [Array.size_replicate]; exact hi),
         Array.getElem_replicate]
 
-/-- **The hand-back's tab stops.** On a receiver at most 65536 columns wide, the hand-back written
-at its width leaves a stop every eight columns and no other, the width kept and the parser at a
-boundary. A parameter is capped at 65535, so `CHA` cannot reach a column past 65534: on a wider
-receiver each stop past it is set at 65534 instead. -/
 theorem leave_tabs (w : Vt) (hc : w.cols ≤ 65536) :
     (w.feed (leaveAnsi w.cols)).cols = w.cols ∧
       (w.feed (leaveAnsi w.cols)).pstate = .ground ∧

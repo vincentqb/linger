@@ -66,11 +66,6 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 1 of `Challenge.lean`, transparency: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger

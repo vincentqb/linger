@@ -19,26 +19,8 @@ import all Terminal.CoreCode.Vt
 
 public section
 
-/-! # Each frame shows what the chooser's state says
-
-A frame's lines (`frameLines`) hold, piece by piece, the characters and styles of the lines of the
-spec's `lines`: the header's parts are `headerParts` over linger's statuses, a row's characters
-are its text in the listing's (`Display.Listings.rowText`), its first ones in its badges' styles
-as the frame's paint keeps them, the characters of its name the query matches underlined, as
-`Fuzzy.align` marks them and as `carried` carries a joining character's to its glyph
-(`emphasizeCells`), the row under the cursor in reverse video, the chrome faint, and the window's
-summary counts as `Display.Listings.hidden` does. Each line's row is the spec's `lineRow` of those
-styled characters, and a frame written over a ready terminal leaves each row showing its line's
-row, as the repaint proofs show (`Linger.Selector.Proofs.Repaint`). So each row a frame paints is
-an SGR 0 and the renderer's paint of its line's row from the default pen (`paints_holds`), and at
-every size a frame is those paints after an SGR 0 and the cursor's home, CR LF between them
-(`frames_holds`); and an update writes a CUP to each row that changed and the row
-(`updates_holds`). -/
-
 namespace Linger.Selector.Picker
 
-/-- A frame line as the spec's styled characters: each of its pieces' characters, in order, with
-its piece's SGR parameters. -/
 private def styled (line : List (String × List (List Nat))) : List (Char × List Nat) :=
   line.flatMap fun run => run.1.toList.map fun c => (c, run.2.flatten)
 
@@ -52,7 +34,6 @@ private theorem shownChar_frameChar (c : Char) : frameChar c = shownChar c := by
       · exact absurd ((printable_iff_Printable c).mp taken) h
     simp [h, this]
 
-/-- A frame line's styled cells are the cells of its characters in their styles. -/
 private theorem styledCells_eq (pairs : List (Char × List Nat)) :
     ∀ cells : List Terminal.Vt.Cell,
       styledCells cells (pairs.map fun p => (p.1, penOf p.2)) = textCells cells pairs := by
@@ -72,7 +53,6 @@ private theorem styledCells_eq (pairs : List (Char × List Nat)) :
     · simp only [zero, Bool.false_eq_true, ↓reduceIte]
       exact ih _
 
-/-- A frame line's row is the row of its styled characters. -/
 private theorem styledRow_eq (cols : Nat) (line : List (String × List (List Nat))) :
     styledRow cols line = lineRow cols (styled line) := by
   have pens :
@@ -107,9 +87,6 @@ private theorem emphasize_charStyles (l : List HighlightedChar) :
     (emphasizeCells l).map (fun ch => (ch.char, ch.style)) =
       l.map fun ch => (ch.char, ch.style) := emphasizeCells_projection l
 
-/-- Whether a character after the `i`th of `n` that joins its glyph is matched, of where the text
-may be cut (`cut`) and which characters are matched (`hit`): what `carried` underlines a character
-for beside its own match. -/
 private def runMatched (cut hit : Nat → Bool) (n i : Nat) : Bool :=
   ((List.range' (i + 1) (n - (i + 1))).takeWhile fun j => !cut j).any hit
 
@@ -161,8 +138,6 @@ private theorem head?_any_matched (l : List HighlightedChar) :
     l.head?.any (·.matched) = (l.map fun ch => (ch.char, ch.matched)).head?.any (·.2) := by
   cases l <;> rfl
 
-/-- What `carryBack` emphasizes, character by character: a character where it or a character after
-it that joins its glyph, as `bs` says each begins one or not, is matched. -/
 private theorem carryBack_marks (l : List HighlightedChar) (bs : List Bool) :
     (carryBack l bs).map (fun ch => (ch.char, ch.matched)) =
       l.mapIdx fun i ch =>
@@ -186,7 +161,6 @@ private theorem carryBack_marks (l : List HighlightedChar) (bs : List Bool) :
       simp only [List.head?_cons, Option.any_some, List.map_cons, List.getD_cons_succ,
         List.getD_cons_zero, getD_succ_tail]
 
-/-- `carried` as `runMatched` states it. -/
 private theorem carried_eq (marked : List (Char × Bool)) :
     carried marked =
       marked.mapIdx fun i cm =>
@@ -195,8 +169,6 @@ private theorem carried_eq (marked : List (Char × Bool)) :
             runMatched (Terminal.Vt.Ref.cuts (marked.map (·.1)))
               (fun j => (marked.getD j (' ', false)).2) marked.length i) := rfl
 
-/-- The picker's emphasis is the spec's `carried` of each character's match: a matched character
-that joins a glyph underlines the glyph. -/
 private theorem emphasize_carried (l : List HighlightedChar) :
     (emphasizeCells l).map (fun ch => (ch.char, ch.matched)) =
       carried (l.map fun ch => (ch.char, ch.matched)) := by
@@ -234,9 +206,6 @@ private theorem highlighted_charStyles (snapshot : Snapshot)
       rfl
     _ = p.text.map fun c => (c, p.style) := by rw [List.zipIdx_map_fst]
 
-/-- **The picker marks what the spec says the query matches**: each character of a row's text is
-marked where `itemMarked` says `Fuzzy.align` marks it, a character of a listed target's name from
-the fifth on and none of the creation row. -/
 private theorem highlighted_marked (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
     (query : String) (item : Item) :
     (highlightedPresentation snapshot layout query item).map (fun ch => (ch.char, ch.matched)) =
@@ -269,8 +238,6 @@ private theorem withStyles_nil (text : List Char) : withStyles [] text = inStyle
   | nil => rfl
   | cons c rest ih => simp only [withStyles, ih, inStyle, List.map_cons]
 
-/-- **A row's characters in their badges' styles**: each character of a row's text with its
-piece's style as the frame's paint keeps it is the spec's `withStyles` of the row's badges. -/
 private theorem highlighted_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
     (query : String) (paint : Linger.Display.Listing.Paint) (item : Item) :
     (highlightedPresentation snapshot layout query item).map
@@ -305,10 +272,6 @@ private theorem highlighted_styled (snapshot : Snapshot) (layout : Linger.Displa
       List.append_nil, List.map_map]
     simp [withStyles_nil, inStyle, Function.comp_def, Linger.Display.Listing.Paint.keep_none]
 
-/-- **A window row holds the spec's styled characters**: the cursor's mark, or the blank in its
-place, then the row's text, each character in reverse video under the cursor, the first ones in
-the row's badges' styles as the frame's paint keeps them, and those of its name the query matches
-underlined, a matched character that joins a glyph underlining the glyph. -/
 private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
     (query : String) (paint : Linger.Display.Listing.Paint) (chosen : Bool) (item : Item) :
     styled
@@ -361,9 +324,6 @@ private theorem laidOut_eq (snapshot : Snapshot) :
 private theorem append_congr {α : Type} {a b c d : List α} (h₁ : a = c) (h₂ : b = d) :
     a ++ b = c ++ d := h₁ ▸ h₂ ▸ rfl
 
-/-- **A frame's lines hold the spec's styled lines**: the characters of each line of `frameLines`,
-each with its style, are that line of `lines`, over linger's statuses and listings and
-`Fuzzy.align`. -/
 private theorem frameLines_styled (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -389,7 +349,6 @@ private theorem frameLines_styled (state : State) (snapshot : Snapshot)
   refine congrArg (List.take _) ?_
   refine append_congr rfl (append_congr rfl (append_congr rfl rfl))
 
-/-- Row `y` of a frame's picture is the row of its line `y`, or a blank line's past the last. -/
 private theorem picture_getElem (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -406,12 +365,6 @@ private theorem picture_getElem (state : State) (snapshot : Snapshot)
   · rw [List.getElem_replicate, List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega),
       Option.getD_none]
 
-/-- **Each frame shows what the chooser's state says.** At every state, written over a live
-receiver without insert mode, with autowrap, at a control-sequence boundary, with a whole scroll
-region, in either origin mode, and ASCII character sets, linger's frame leaves each row of the
-terminal showing the row of that line of the spec's `lines` (`lineRow`), each cell in the pen of
-its style, the characters the query matches as `Fuzzy.align` marks them underlined, over linger's
-statuses and listings, or a blank row past the last line. -/
 theorem shows_holds :
     Shows Linger.Selector.impl
       (fun v : Terminal.Vt.Vt =>
@@ -457,11 +410,6 @@ theorem shows_holds :
     List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
   cases (frameLines s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount)[y]? <;> rfl
 
-/-- **Each row a frame paints is the renderer's paint of the row it shows.** At every state, on a
-terminal `cols` wide and `rows` tall, linger's frame paints one row for each of the terminal's, at
-least one, and row `y` is an SGR 0 and then `Terminal.Render.rowAnsi`'s paint, from the default
-pen, of the row of that line of the spec's `lines` (`lineRow`), over linger's statuses and listings
-and `Fuzzy.align`, or of a blank row past the last line. -/
 theorem paints_holds (s : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -500,7 +448,6 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
       List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
     cases (frameLines s snapshot statusOf loaded paint savedTmux remoteAge rows)[y]? <;> rfl
 
-/-- Lists of rows that are the same after the same bytes before each row are the same. -/
 private theorem map_prepend_inj (pre : List UInt8) :
     ∀ xs ys : List (List UInt8), xs.map (pre ++ ·) = ys.map (pre ++ ·) → xs = ys
   | [], [], _ => rfl
@@ -510,11 +457,6 @@ private theorem map_prepend_inj (pre : List UInt8) :
     simp only [List.map_cons, List.cons.injEq] at h
     rw [List.append_cancel_left h.1, map_prepend_inj pre xs ys h.2]
 
-/-- **Each frame is the renderer's paints of the rows it shows, at every size.** At every state, on
-a terminal of any size, linger's frame is an SGR 0, the cursor's home and then, CR LF between
-them, `Terminal.Render.rowAnsi`'s paint, from the default pen, of the row of each line of the
-spec's `lines` (`lineRow`), one for each of the terminal's rows and at least one, over linger's
-statuses and listings and `Fuzzy.align`: the paints of `paints_holds`, each without its SGR 0. -/
 theorem frames_holds (s : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -548,10 +490,6 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
     exact paints_holds s snapshot statusOf loaded paint savedTmux remoteAge cols rows
   rw [map_prepend_inj _ _ _ hmap]
 
-/-- **An update writes each row that changed after a CUP to it.** linger's update from the rows
-`before` to the rows `after` writes, in order, for each row of `after` that is not the same row of
-`before`, the reference's CUP to its first column (`CSI y ; 1 H`) and the row, and nothing for a
-row that stays, as the repaint proofs show (`Linger.Selector.Proofs.Repaint`). -/
 theorem updates_holds (before after : List (List UInt8)) :
     Linger.Selector.impl.update before after =
       ((List.range after.length).map fun y =>

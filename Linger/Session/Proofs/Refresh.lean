@@ -7,21 +7,10 @@ import all Linger.Session.CoreCode.Refresh
 import all Linger.Session.CoreCode.Sockets
 import Linger.Session.Proofs.Process
 
-/-! # A live daemon's files outlast the cleaners of shared directories
-
-linger's session process refreshes the times of its daemon's sockets and locks, the files
-`Refresh.filesOf` lists, in its first poll round and then once `refreshMs`, an hour, has passed
-since the last (`refreshDue`); its poll waits no longer than until any deadline it holds, the next
-refresh's among them (`pollTimeout_within`); and a cleaner `Cleaner.Ages` admits, which takes only
-what has aged six hours, takes nothing refreshed within the hour and the second whole seconds may
-lose (`Refresh.outlasts_holds`). -/
-
 public section
 
 namespace Linger.Session
 
-/-- A daemon's poll waits, and no longer than until any deadline it holds: of deadlines that hold
-`d`, `pollTimeout` waits no less than nothing and no longer than until `d`. -/
 theorem pollTimeout_within (now d : Nat) (deadlines : List Nat) (held : d ∈ deadlines) :
     0 ≤ (pollTimeout now deadlines).toInt ∧
       (pollTimeout now deadlines).toInt ≤ ((d - now : Nat) : Int) := by
@@ -36,11 +25,6 @@ theorem pollTimeout_within (now d : Nat) (deadlines : List Nat) (held : d ∈ de
     simp only [Option.map_some, Option.getD_some, Int32.toInt_ofNat_of_lt small]
     omega
 
-/-- **linger's daemon keeps fresh what it keeps where a cleaner may clean**, as
-`files_outlast_cleaners` states it: it refreshes the times of the files `Refresh.filesOf` lists,
-in its first round and then every hour, its poll never sleeps past the next refresh
-(`pollTimeout_within`), and a cleaner `Cleaner.Ages` admits, which takes only what has aged six
-hours, takes nothing refreshed within the hour. -/
 theorem Refresh.outlasts_holds (removes : Nat → Cleaner.Entry → Bool)
     (ages : Cleaner.Ages removes) : Refresh.Outlasts removes process := by
   refine ⟨fun _ _ _ => rfl, fun _ _ => rfl, fun now _ deadlines held => ?_, ?_⟩

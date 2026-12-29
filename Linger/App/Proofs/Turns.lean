@@ -12,26 +12,10 @@ import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Subscriptions.Tables
 
-/-! # `serve`'s writer takes updates in their turn
-
-Every state linger's connection reaches keeps its turns (`queue_reached`, `Queue`): they are
-distinct, each of a ready connection's open subscription or open watch, and every update that may
-be due has its turn. So at every state it reaches, each update due has its turn, the writer's
-taking the first leaves the others in their order, and every other event keeps some of the turns,
-in their order, and queues behind them only turns it did not hold (`updates_in_turn_holds`). From
-that alone, at any connection that takes updates in their turn, an update that stays due is sent
-within `maxWatches + 1` of the writer's turns (`UpdatesInTurn.wait_bounded`). The kills'
-connections each break one of these: one queues no turn, one takes a watch's, the sessions table's
-or the newest turn first, one gives each turn twice, one gives the sessions table a turn at every
-state a subscription is open, and one a watch it does not hold. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 
-/-! ## Each event keeps the turns -/
-
-/-- Turns kept are kept by a watch's look. -/
 theorem Queue.watched {s : State} (q : Queue s) (id : Id) (screen : Screen) (left : Log Line) :
     Queue (Serve.watched s id screen left).1 := by
   unfold Serve.watched
@@ -41,7 +25,6 @@ theorem Queue.watched {s : State} (q : Queue s) (id : Id) (screen : Screen) (lef
     | exact q
     | (rename_i ph held; exact q.look ⟨_, ph⟩ held (by trivial))
 
-/-- Turns kept are kept by a table's look. -/
 theorem Queue.tabled {s : State} (q : Queue s) (id : Id) (look : Table.Look) :
     Queue (Serve.tabled s id look).1 := by
   unfold Serve.tabled
@@ -51,7 +34,6 @@ theorem Queue.tabled {s : State} (q : Queue s) (id : Id) (look : Table.Look) :
     | exact q
     | (rename_i ph held; exact q.look ⟨_, ph⟩ held (by trivial))
 
-/-- Turns kept are kept by the writer's flush of a watch. -/
 theorem Queue.flushed {s : State} (q : Queue s) (id : Id) : Queue (Serve.flushed s id).1 := by
   unfold Serve.flushed
   split
@@ -84,7 +66,6 @@ theorem Queue.flushed {s : State} (q : Queue s) (id : Id) : Queue (Serve.flushed
             intro o; exact o ⟨rfl, rfl⟩)
   · exact q
 
-/-- Turns kept are kept by a watch's end. -/
 theorem Queue.unwatched {s : State} (q : Queue s) (id : Id) (found : Api.Found)
     (said : Log String) : Queue (Serve.unwatched s id found said).1 := by
   unfold Serve.unwatched
@@ -93,7 +74,6 @@ theorem Queue.unwatched {s : State} (q : Queue s) (id : Id) (found : Api.Found)
     | exact q.dropWatch id
     | exact q
 
-/-- Turns kept are kept by a read of an attach's session. -/
 theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8) :
     Queue (Serve.readAttach s id bytes).1 := by
   unfold Serve.readAttach
@@ -103,7 +83,6 @@ theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8
     | exact q
     | (rename_i ph held; exact q.look ⟨_, ph⟩ held (by trivial))
 
-/-- Turns kept are kept by the parting of an attach or a table from its session. -/
 theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Look) :
     Queue (Serve.parted s id last).1 := by
   unfold Serve.parted
@@ -135,7 +114,6 @@ theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Lo
           intro _; trivial)
   · exact q
 
-/-- Turns kept are kept by a session's answer to a control. -/
 theorem Queue.replied {s : State} (q : Queue s) (id asker : Id)
     (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
     Queue (Serve.replied s id asker answer).1 := by
@@ -147,7 +125,6 @@ theorem Queue.replied {s : State} (q : Queue s) (id asker : Id)
     · exact q
   · exact q
 
-/-- **Turns kept are kept by every event.** -/
 theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s ev).1 := by
   cases ev with
   | received read => exact (received_turned s read).2 q
@@ -188,7 +165,6 @@ theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s 
   | parted id last => exact q.parted id last
   | replied id asker answer => exact q.replied id asker answer
 
-/-- **Every state linger's connection reaches keeps its turns.** -/
 theorem queue_reached : Reached State.init step Queue := by
   intro evs
   suffices kept : ∀ s, Queue s → Queue (evs.foldl (fun s ev => (step s ev).1) s) from
@@ -197,10 +173,6 @@ theorem queue_reached : Reached State.init step Queue := by
   | nil => exact fun _ q => q
   | cons ev rest ih => exact fun s q => ih _ (q.step ev)
 
-/-! ## What the writer finds due -/
-
-/-- When the writer sends records, the connection is ready, its subscription open, and it holds the
-records last told and the latest. -/
 theorem writable_sends {s : State} (sends : (step s .writable).2 ≠ []) :
     ∃ v id was now,
       s.stage = .ready v ∧
@@ -211,8 +183,6 @@ theorem writable_sends {s : State} (sends : (step s .writable).2 ≠ []) :
     exact ⟨v, id, was, now, ph, sub, told, latest⟩
   · exact absurd rfl sends
 
-/-- When the writer's flush of a watch sends something, the connection holds the watch, and the
-watch owes its subscriber an update. -/
 theorem flush_sends {s : State} {id : Id} (sends : (step s (.flush id)).2 ≠ []) :
     ∃ w, s.watching id = some w ∧ w.Owes := by
   simp only [step, Serve.flushed] at sends
@@ -235,9 +205,6 @@ theorem flush_sends {s : State} {id : Id} (sends : (step s (.flush id)).2 ≠ []
         intro same; exact sends (by simp [same, Table.Grid.held_eq])⟩
   · exact absurd rfl sends
 
-/-! ## The writer's turn -/
-
-/-- Turns less the first, when they are distinct, are the others. -/
 theorem drop_first {t : Turn} {rest : List Turn} (nodup : (t :: rest).Nodup) :
     (t :: rest).filter (· != t) = rest := by
   have fresh := (List.nodup_cons.mp nodup).1
@@ -250,15 +217,12 @@ theorem drop_first {t : Turn} {rest : List Turn} (nodup : (t :: rest).Nodup) :
         rw [← same]; exact mem)
   simpa using other
 
-/-- The writer's telling the records takes the sessions table's turn and leaves the others. -/
 theorem writable_queue {s : State} {v : String} {id : Id} {was now : List Record}
     (ph : s.stage = .ready v) (sub : s.open? = some id) (told : s.toldRecords = some was)
     (latest : s.latestRecords = some now) :
     (step s .writable).1.queue = s.queue.filter (· != .table) := by
   simp only [step, State.phase, State.subscription, State.told, State.latest, ph, sub, told, latest]
 
-/-- The writer's flush of an open watch of a ready connection takes the watch's turn and leaves the
-others. -/
 theorem flushed_queue {s : State} {v : String} {id : Id} {w : Watch} (ph : s.stage = .ready v)
     (held : s.watching id = some w) (opened : w.Open) :
     (Serve.flushed s id).1.queue = s.queue.filter (· != .watch id) := by
@@ -270,21 +234,14 @@ theorem flushed_queue {s : State} {v : String} {id : Id} {w : Watch} (ph : s.sta
     | (dsimp only; split <;> rfl)
     | exact False.elim opened
 
-/-! ## What other events add -/
-
-/-- **Turns that grow from `old` to `new`**: some of `old`, in their order, then turns `old` did not
-hold. -/
 def Grows (old new : List Turn) : Prop :=
   ∃ kept added, kept.Sublist old ∧ new = kept ++ added ∧ ∀ t ∈ added, t ∉ old
 
-/-- Turns as they were grow. -/
 theorem Grows.refl (ts : List Turn) : Grows ts ts := ⟨ts, [], List.Sublist.refl _, by simp, by simp⟩
 
-/-- Some of the turns, in their order, grow from them. -/
 theorem Grows.sublist {old new : List Turn} (sub : new.Sublist old) : Grows old new :=
   ⟨new, [], sub, by simp, by simp⟩
 
-/-- Turns with one queued grow from them. -/
 theorem Grows.enqueue (ts : List Turn) (t : Turn) : Grows ts (enqueue ts t) := by
   rcases enqueue_cases ts t with same | ⟨fresh, more⟩
   · rw [same]
@@ -294,7 +251,6 @@ theorem Grows.enqueue (ts : List Turn) (t : Turn) : Grows ts (enqueue ts t) := b
     rw [mem]
     exact fresh
 
-/-- **Every event but the writer's grows the turns.** -/
 theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
     Grows s.queue (step s ev).1.queue := by
   cases ev with
@@ -369,10 +325,6 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
     · split <;> exact Grows.refl _
     · exact Grows.refl _
 
-/-! ## linger's connection takes updates in their turn -/
-
-/-- The turns of a connection that keeps its turns and holds at most `maxWatches` watches are at
-most `maxWatches + 1`: the sessions table's and one for each watch. -/
 theorem turns_length {s : State} (q : Queue s) (keyed : Keyed s) :
     s.queue.length ≤ maxWatches + 1 := by
   have sub : s.queue ⊆ .table :: s.watches.map (fun p => Turn.watch p.1) := by
@@ -391,8 +343,6 @@ theorem turns_length {s : State} (q : Queue s) (keyed : Keyed s) :
   have := keyed.2
   omega
 
-/-- **A connection that keeps its turns and holds at most `maxWatches` watches takes updates in
-their turn**, at its state. -/
 theorem turns_hold (s : State) (q : Queue s) (keyed : Keyed s) :
     (impl.turns s).Nodup ∧
       (impl.turns s).length ≤ maxWatches + 1 ∧
@@ -451,25 +401,18 @@ theorem turns_hold (s : State) (q : Queue s) (keyed : Keyed s) :
       rw [first]
       exact drop_first nodup
 
-/-- **linger's connection takes updates in their turn.** -/
 theorem updates_in_turn_holds : UpdatesInTurn impl := fun evs =>
   turns_hold (reach State.init step evs) (queue_reached evs) (keyed_reached evs)
 
-/-! ## How long an update waits -/
-
-/-- How many of the turns `ts` are ahead of `t`: those before the first that is `t`. -/
 def aheadOf (t : Turn) : List Turn → Nat
   | [] => 0
   | u :: us => if u = t then 0 else aheadOf t us + 1
 
-/-- Behind another turn, one more turn is ahead of `t`. -/
 theorem aheadOf_cons_ne {t u : Turn} {us : List Turn} (ne : u ≠ t) :
     aheadOf t (u :: us) = aheadOf t us + 1 := by simp [aheadOf, ne]
 
-/-- Behind `t` itself, no turn is ahead of it. -/
 theorem aheadOf_cons_self (t : Turn) (us : List Turn) : aheadOf t (t :: us) = 0 := by simp [aheadOf]
 
-/-- Fewer turns are ahead of one the turns hold than they hold. -/
 theorem aheadOf_lt {t : Turn} : ∀ {ts : List Turn}, t ∈ ts → aheadOf t ts < ts.length
   | [], mem => absurd mem List.not_mem_nil
   | u :: us, mem => by
@@ -481,7 +424,6 @@ theorem aheadOf_lt {t : Turn} : ∀ {ts : List Turn}, t ∈ ts → aheadOf t ts 
       rw [aheadOf_cons_ne same, List.length_cons]
       omega
 
-/-- Turns added after `t` put none ahead of it. -/
 theorem aheadOf_append {t : Turn} :
     ∀ {kept : List Turn} (added : List Turn), t ∈ kept → aheadOf t (kept ++ added) = aheadOf t kept
   | [], _, mem => absurd mem List.not_mem_nil
@@ -491,7 +433,6 @@ theorem aheadOf_append {t : Turn} :
     · have rest : t ∈ us := (List.mem_cons.mp mem).resolve_left fun h => same h.symm
       rw [List.cons_append, aheadOf_cons_ne same, aheadOf_cons_ne same, aheadOf_append added rest]
 
-/-- Some of distinct turns, in their order, put no more turns ahead of one they hold. -/
 theorem aheadOf_sublist {t : Turn} {kept ts : List Turn} (sub : kept.Sublist ts) :
     ts.Nodup → t ∈ kept → aheadOf t kept ≤ aheadOf t ts := by
   induction sub with
@@ -515,17 +456,11 @@ theorem aheadOf_sublist {t : Turn} {kept ts : List Turn} (sub : kept.Sublist ts)
       rw [aheadOf_cons_ne same, aheadOf_cons_ne same]
       exact Nat.succ_le_succ (ih nd.2 rest)
 
-/-- The state a run and one more event reach is the one that event leaves. -/
 theorem reach_append_one {σ : Type} (init : σ) (next : σ → Event → σ × List Effect)
     (evs : List Event) (ev : Event) :
     reach init next (evs ++ [ev]) = (next (reach init next evs) ev).1 :=
   reach_append init next evs [ev]
 
-/-- **An update that stays due is sent within `maxWatches + 1` of the writer's turns**, at every
-connection that takes updates in their turn: from any state it reaches, through events before each
-of which the update is due and at each of the writer's the writer takes the first turn, another
-(`Turn.Waits`), the writer takes at most `maxWatches` turns, so that the next it takes is the
-update's, unless its watch ends or the update stops being due. -/
 theorem UpdatesInTurn.wait_bounded {M : Machine} (h : UpdatesInTurn M) (t : Turn)
     (pre evs : List Event) (waits : t.Waits M (reach M.init M.step pre) evs) :
     (evs.filter Event.writer).length ≤ maxWatches := by
@@ -583,22 +518,16 @@ theorem UpdatesInTurn.wait_bounded {M : Machine} (h : UpdatesInTurn M) (t : Turn
       Nat.le_trans (ahead _ pre waits mem)
         (Nat.le_of_lt_succ (Nat.lt_of_lt_of_le (aheadOf_lt mem) (h pre).2.1))
 
-/-! ## The kills -/
-
-/-- `session/screen` of the session `b`, as the request 3. -/
 def screen3Line : Event :=
   .received (.ok (request (.integer 3) "session/screen" (.tableOf [("name", .string "b")])))
 
-/-- `session/screen` of the session `b` reads as its call. -/
 theorem screen3_read :
     Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "b")])]) =
       .ok (.«session/screen» "b") := Method.reader_json (.«session/screen» "b")
 
-/-- The run that opens a screen watch, 2, shows it blank and asks for another, 3. -/
 def asked3Run : List Event :=
   cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}, screen3Line]
 
-/-- **A screen watch 2, shown blank, and another, 3, asked for**: 2's first look queued its turn. -/
 theorem reach_asked3 :
     reach State.init step asked3Run =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -616,11 +545,9 @@ theorem reach_asked3 :
       (by rfl)]
   rfl
 
-/-- The run that opens the sessions table, then asks for a screen watch, 3. -/
 def opened3Run : List Event :=
   cleanHandshake ++ [subscribeLine, .opened (.integer 2) [], screen3Line]
 
-/-- **The sessions table open, having told no records, and a screen watch 3 asked for.** -/
 theorem reach_opened3 :
     reach State.init step opened3Run =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
@@ -637,11 +564,8 @@ theorem reach_opened3 :
       (by rfl)]
   rfl
 
-/-- The run that opens the sessions table, then a screen watch, 3, shown blank. -/
 def subscribed3Run : List Event := opened3Run ++ [.watched (.integer 3) blankScreen {}]
 
-/-- **The sessions table open, having told no records, and a screen watch 3, shown blank**: 3's
-first look queued its turn. -/
 theorem reach_subscribed3 :
     reach State.init step subscribed3Run =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
@@ -652,7 +576,6 @@ theorem reach_subscribed3 :
   rw [subscribed3Run, reach_append, reach_opened3]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- Turns that grow from `[a]` do not put another turn ahead of `a`. -/
 theorem not_grows_ahead {a b : Turn} (ne : b ≠ a) : ¬Grows [a] [b, a] := by
   rintro ⟨kept, added, sub, turns, fresh⟩
   cases kept with
@@ -666,8 +589,6 @@ theorem not_grows_ahead {a b : Turn} (ne : b ≠ a) : ¬Grows [a] [b, a] := by
     rw [List.mem_singleton] at mem
     exact ne (turns.1.trans mem)
 
-/-- A connection that takes updates in their turn puts no turn ahead of one it holds alone, at an
-event other than the writer's. -/
 theorem UpdatesInTurn.not_ahead {M : Machine} (h : UpdatesInTurn M) (evs : List Event) (ev : Event)
     (other : ev.writer = false) {a b : Turn} (ne : b ≠ a)
     (before : M.turns (reach M.init M.step evs) = [a])
@@ -677,11 +598,9 @@ theorem UpdatesInTurn.not_ahead {M : Machine} (h : UpdatesInTurn M) (evs : List 
   rw [after] at turns
   exact not_grows_ahead ne ⟨kept, added, sub, turns, fresh⟩
 
-/-- The run that opens a table, whose first look found `blankGrid`. -/
 def tabledRun : List Event :=
   cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]
 
-/-- **A writer that finds no update due** leaves a table's first frame without its turn. -/
 theorem UpdatesInTurn.rejects_unqueued : ¬UpdatesInTurn (Machine.unqueued impl) := by
   intro h
   have sends : (step (reach State.init step tabledRun) (.flush (.integer 2))).2 ≠ [] := by
@@ -689,8 +608,6 @@ theorem UpdatesInTurn.rejects_unqueued : ¬UpdatesInTurn (Machine.unqueued impl)
     simp [step, flushed, State.phase, State.watching, Table.Grid.held]
   exact List.not_mem_nil ((h tabledRun).2.2.2.1 (.watch (.integer 2)) sends)
 
-/-- **A writer that takes watch 3's update before every other** puts 3's first turn ahead of 2's,
-which came first. -/
 theorem UpdatesInTurn.rejects_favouring : ¬UpdatesInTurn (Machine.favouring (.integer 3) impl) :=
   fun h =>
   h.not_ahead (a := .watch (.integer 2)) (b := .watch (.integer 3)) asked3Run
@@ -708,8 +625,6 @@ theorem UpdatesInTurn.rejects_favouring : ¬UpdatesInTurn (Machine.favouring (.i
       rw [reach_asked3]
       decide)
 
-/-- **A writer that takes the sessions table's update before any watch's** puts the table's turn
-ahead of a watch's that came first. -/
 theorem UpdatesInTurn.rejects_tableFirst : ¬UpdatesInTurn (Machine.tableFirst impl) := fun h =>
   h.not_ahead (a := .watch (.integer 3)) (b := .table) subscribed3Run (.sampled []) rfl (by decide)
     (by
@@ -721,7 +636,6 @@ theorem UpdatesInTurn.rejects_tableFirst : ¬UpdatesInTurn (Machine.tableFirst i
       rw [reach_subscribed3]
       decide)
 
-/-- **A writer that takes the update that came last first** puts 3's first turn ahead of 2's. -/
 theorem UpdatesInTurn.rejects_newestFirst : ¬UpdatesInTurn (Machine.newestFirst impl) := fun h =>
   h.not_ahead (a := .watch (.integer 2)) (b := .watch (.integer 3)) asked3Run
     (.watched (.integer 3) blankScreen {}) rfl (by decide)
@@ -737,7 +651,6 @@ theorem UpdatesInTurn.rejects_newestFirst : ¬UpdatesInTurn (Machine.newestFirst
       rw [reach_asked3]
       decide)
 
-/-- **A connection that gives each update two turns** holds a table's first turn twice. -/
 theorem UpdatesInTurn.rejects_repeated : ¬UpdatesInTurn (Machine.repeated impl) := by
   intro h
   have nodup :
@@ -746,11 +659,8 @@ theorem UpdatesInTurn.rejects_repeated : ¬UpdatesInTurn (Machine.repeated impl)
   rw [tabledRun, reach_tabled] at nodup
   exact absurd nodup (by decide)
 
-/-- The run that opens the sessions table, having told no records. -/
 def openedRun : List Event := cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]
 
-/-- **A writer that takes the sessions table's update at every turn while a subscription is open**
-keeps its turn when it took it, having told the records. -/
 theorem UpdatesInTurn.rejects_alwaysTable : ¬UpdatesInTurn (Machine.alwaysTable impl) := by
   intro h
   have head :
@@ -760,8 +670,6 @@ theorem UpdatesInTurn.rejects_alwaysTable : ¬UpdatesInTurn (Machine.alwaysTable
   rw [openedRun, reach_opened] at head
   exact absurd (head (by decide)) (by decide)
 
-/-- **A writer that takes the update of a watch the connection does not hold** holds its turn at
-the first state. -/
 theorem UpdatesInTurn.rejects_ghost : ¬UpdatesInTurn (Machine.ghost (.integer 0) impl) := by
   intro h
   rcases (h []).2.2.1 (.watch (.integer 0)) (List.mem_singleton_self _) with ⟨same, -⟩ |

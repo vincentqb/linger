@@ -34,12 +34,6 @@ import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 
-/-! # Part 2 of `Challenge.lean`: what output does from a boundary
-
-The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
-kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
-`lake comparator`. -/
-
 public section
 
 namespace Terminal

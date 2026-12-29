@@ -23,22 +23,10 @@ import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Vt.Parser
 import all Terminal.CoreSpec.Wrong
 
-/-! # A padded end ends soft once its glyph goes
-
-Proofs that each sequence of `Ref.Unpad`, fed to a live terminal between control sequences and
-characters, leaves `R`, a row that ends padded, ending soft or padded before a glyph of two columns
-at the head of `S`, the row its line runs on into (`Ref.Unpad.Unpadded`), and that each kind of
-sequence softens `R` on some live terminal (`Ref.Unpad.Softens`). -/
-
 namespace Terminal.Vt.Softens
 
 open Terminal.Vt Terminal.Render
 
-/-! ## How `R` ends -/
-
-/-- `R` runs on into row `s`, `S`: the row above `s` ends soft, or padded before a glyph of two
-columns at the head of `S`; for `s` the main screen's first row, shown, `R` is the history's
-newest. -/
 def SOk (u : Vt) (s : Nat) : Prop :=
   if s = 0 then
     u.altGrid.isNone = true ∧
@@ -47,26 +35,20 @@ def SOk (u : Vt) (s : Nat) : Prop :=
   else
     u.rowEnd (s - 1) = .soft ∨ u.rowEnd (s - 1) = .padded ∧ ((u.getRow s).getD 0 default).width = 2
 
-/-- `R`, the row above row `s`, or the history's newest for `s` the main screen's first row,
-shown, does not end hard. -/
 def SPre (u : Vt) (s : Nat) : Prop :=
   if s = 0 then
     u.altGrid.isNone = true ∧
       (u.historyEnds.getLast? = some .soft ∨ u.historyEnds.getLast? = some .padded)
   else u.rowEnd (s - 1) ≠ .hard
 
-/-- `R` ends soft. -/
 def SSoft (u : Vt) (s : Nat) : Prop :=
   if s = 0 then u.altGrid.isNone = true ∧ u.historyEnds.getLast? = some .soft
   else u.rowEnd (s - 1) = .soft
 
-/-- What a step from `w` to `w'` keeps of `R` and `S`: how `R` ends, `S`'s cells, and for `s` the
-main screen's first row, how the history's rows end and which screen is shown. -/
 def Keeps (s : Nat) (w w' : Vt) : Prop :=
   (s ≠ 0 → w'.rowEnd (s - 1) = w.rowEnd (s - 1)) ∧
     w'.getRow s = w.getRow s ∧ (s = 0 → w'.historyEnds = w.historyEnds ∧ w'.altGrid = w.altGrid)
 
-/-- What a step from `w` to `w'` keeps of `R`: how it ends. -/
 def KeepsEnd (s : Nat) (w w' : Vt) : Prop :=
   (s ≠ 0 → w'.rowEnd (s - 1) = w.rowEnd (s - 1)) ∧
     (s = 0 → w'.historyEnds = w.historyEnds ∧ w'.altGrid = w.altGrid)
@@ -146,21 +128,16 @@ theorem SOk.pre {u : Vt} {s : Nat} (h : SOk u s) : SPre u s := by
 
 theorem SSoft.pre {u : Vt} {s : Nat} (h : SSoft u s) : SPre u s := h.ok.pre
 
-/-- A step that moves only the cursor keeps `R` and `S`. -/
 theorem keeps_cursor {v u : Vt} (c : Cursor) (h : u = { v with cursor := c }) (s : Nat) :
     Keeps s v u := by
   subst h
   exact ⟨fun _ => rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
 
-/-- A step that writes only the grid keeps how `R` ends. -/
 theorem keepsEnd_grid {v u : Vt} (g : Array Row) (h : u = { v with grid := g }) (s : Nat) :
     KeepsEnd s v u := by
   subst h
   exact ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩
 
-/-! ## The history's newest row -/
-
-/-- A history's newest row that ends other than hard is padded exactly when the ring says so. -/
 theorem newestPadded_of_last (r : Ring) {e : End} (h : r.endsList.getLast? = some e)
     (he : e ≠ .hard) : r.newestPadded = (e == .padded) := by
   have h0 : r.data.size ≠ 0 := by
@@ -183,7 +160,6 @@ theorem newestPadded_of_last (r : Ring) {e : End} (h : r.endsList.getLast? = som
     rw [← hE]
     simp [Array.getD]
 
-/-- Softening a ring's newest row when it ends padded leaves it ending soft. -/
 theorem softenNewest_last (r : Ring) (h : r.newestPadded = true) :
     (r.softenNewest true).endsList.getLast? = some .soft := by
   unfold Ring.newestPadded at h
@@ -203,16 +179,12 @@ theorem softenNewest_last (r : Ring) (h : r.newestPadded = true) :
   rw [hs, ring_endsList_setNewest, List.getLast?_eq_getElem?, List.length_set, ring_endsList_length,
     List.getElem?_set_self hlt]
 
-/-! ## Rule A -/
-
-/-- A pad kept before a row says that row begins with a glyph of two columns. -/
 theorem head_of_padsBefore {row next : Row} (h : Ref.padsBefore row next = true) :
     (next.getD 0 default).width = 2 := by
   unfold Ref.padsBefore at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   exact h.2
 
-/-- Rule A at row `y` leaves every row but the one above it ending as it did. -/
 theorem rowEnd_unpadAbove_ne (v : Vt) (y : Nat) (on : Bool) (j : Nat) (hj : j + 1 ≠ y) :
     (v.unpadAbove y on).rowEnd j = v.rowEnd j := by
   show
@@ -238,8 +210,6 @@ theorem rowEnd_unpadAbove_ne (v : Vt) (y : Nat) (on : Bool) (j : Nat) (hj : j + 
               have := h.1; omega))]
   · rfl
 
-/-- Rule A at the main screen's row 0, shown, softens the history's newest row as its condition
-says. -/
 theorem sb_unpadAbove_zero (w : Vt) (ha : w.altGrid.isNone = true) :
     (w.unpadAbove 0).sb =
       w.sb.softenNewest
@@ -252,8 +222,6 @@ theorem sb_unpadAbove_zero (w : Vt) (ha : w.altGrid.isNone = true) :
   rw [ha]
   rfl
 
-/-- **Rule A at `S` leaves `R` running on into it**, when `R` does not end hard: soft, or padded
-before a glyph of two columns. -/
 theorem sOk_unpadAbove (w : Vt) (s : Nat) (h : SPre w s) : SOk (w.unpadAbove s) s := by
   unfold SPre at h
   unfold SOk
@@ -304,16 +272,11 @@ theorem sOk_unpadAbove (w : Vt) (s : Nat) (h : SPre w s) : SOk (w.unpadAbove s) 
       · rw [ite_eq_right (by simp)]
         exact .inr ⟨he, head_of_padsBefore hpb⟩
 
-/-- Rule A at a row, then REP's character set, leaves `R` running on into it. -/
 theorem sOk_unpadAbove_last (T : Vt) (y : Nat) (l : Option Char) (hy : T.cursor.y = y)
     (h : SPre T y) : SOk { T.unpadAbove T.cursor.y with last := l } y := by
   rw [hy]
   exact SOk.of (sOk_unpadAbove T y h) ⟨fun _ => rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
 
-/-! ## A terminal that keeps every pad -/
-
-/-- A pad kept before a grid's row `y`, read as no row where the grid has none, says the row
-begins with a glyph of two columns. -/
 theorem head_of_padsBefore_getD {g : Array Row} {row d : Row} {y : Nat}
     (h : Ref.padsBefore row (g.getD y #[]) = true) : ((g.getD y d).getD 0 default).width = 2 := by
   rw [Array.getD_eq_getD_getElem? (xs := g)] at h ⊢
@@ -323,8 +286,6 @@ theorem head_of_padsBefore_getD {g : Array Row} {row d : Row} {y : Nat}
   · rw [Array.getElem?_eq_none (by omega)] at h
     exact absurd (head_of_padsBefore h) (by decide)
 
-/-- **`R` runs on into `S` on a terminal that keeps every pad** (`PadsOk`), when `R` does not end
-hard. -/
 theorem sOk_of_padsOk {u : Vt} {s : Nat} (hp : PadsOk u) (h : SPre u s) : SOk u s := by
   unfold SPre at h
   unfold SOk
@@ -358,9 +319,6 @@ theorem sOk_of_padsOk {u : Vt} {s : Nat} (hp : PadsOk u) (h : SPre u s) : SOk u 
       rw [Nat.sub_add_cancel (by omega)] at hc
       exact head_of_padsBefore_getD hc
 
-/-! ## A print -/
-
-/-- No early wrap for a character of one column, or of two with room for it. -/
 theorem printWideWrap_id (v : Vt) (w : Nat) (h : w ≠ 2 ∨ v.cursor.x + 1 < v.cols) :
     v.printWideWrap w = v := by
   unfold Vt.printWideWrap
@@ -369,7 +327,6 @@ theorem printWideWrap_id (v : Vt) (w : Nat) (h : w ≠ 2 ∨ v.cursor.x + 1 < v.
   obtain ⟨⟨⟨h1, -⟩, h3⟩, -⟩ := hc
   rcases h with h | h <;> omega
 
-/-- The cursor's advance after a print keeps how every other row ends. -/
 theorem keepsEnd_printAdvance (v : Vt) (w s : Nat) (hs : s ≠ 0 → s - 1 ≠ v.cursor.y) :
     KeepsEnd s v (v.printAdvance w) := by
   refine ⟨fun hs0 => Conform.wide_rowEnd_advance v w (s - 1) (hs hs0), fun _ => ?_⟩
@@ -378,7 +335,6 @@ theorem keepsEnd_printAdvance (v : Vt) (w s : Nat) (hs : s ≠ 0 → s - 1 ≠ v
     ⟨by
       rw [h]; rfl, by rw [h]⟩
 
-/-- A mark at `S` (`Vt.printMark`) keeps how `R` ends. -/
 theorem keepsEnd_printMark (W : Vt) (c : Char) : KeepsEnd W.cursor.y W (W.printMark c) := by
   refine ⟨fun hs => ?_, fun _ => ⟨?_, by rw [frame_printMark]⟩⟩
   · unfold Vt.printMark
@@ -391,7 +347,6 @@ theorem keepsEnd_printMark (W : Vt) (c : Char) : KeepsEnd W.cursor.y W (W.printM
   · show (W.printMark c).sb.endsList = W.sb.endsList
     rw [Pushes.sb_printMark]
 
-/-- A glyph of two columns laid at `S` (`Vt.layWide`) leaves `R` running on into `S`. -/
 theorem sOk_layWide (S : Vt) (g : Cell) (h : SPre S S.cursor.y) : SOk (S.layWide g) S.cursor.y := by
   unfold Vt.layWide
   dsimp only
@@ -402,16 +357,12 @@ theorem sOk_layWide (S : Vt) (g : Cell) (h : SPre S S.cursor.y) : SOk (S.layWide
     · rfl
   · exact sOk_unpadAbove _ _ (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩)
 
-/-- A regional indicator joins a flag (`Vt.joinsFlag`) with no wrap pending only past the first
-column. -/
 theorem x_of_joinsFlag {v : Vt} {c : Char} (hp : v.cursor.pending = false)
     (hj : v.joinsFlag c = true) : v.cursor.x ≠ 0 := by
   unfold Vt.joinsFlag at hj
   simp only [Bool.and_eq_true, hp, Bool.false_or, bne_iff_ne] at hj
   exact hj.1.1.2
 
-/-- **A regional indicator that joins a flag at `S`** leaves `R` running on into `S`, on a terminal
-that keeps every pad. -/
 theorem sOk_join (W : Vt) (c : Char) (hp : W.cursor.pending = false) (hxc : W.cursor.x < W.cols)
     (hj : W.joinsFlag (W.printChar c) = true) (h : SPre W W.cursor.y) (hk : PadsOk (W.print c)) :
     SOk (W.print c) W.cursor.y := by
@@ -447,8 +398,6 @@ theorem sOk_join (W : Vt) (c : Char) (hp : W.cursor.pending = false) (hxc : W.cu
       · exact keepsEnd_printMark W (W.printChar c)
     exact sOk_of_padsOk hk (SPre.of h k)
 
-/-- **A print at `S`**, of a character of one column, or of two with room for it, leaves `R`
-running on into `S`, on a terminal that keeps every pad. -/
 theorem sOk_print (W : Vt) (c : Char) (hc : Render.Printable c)
     (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ W.cursor.x + 1 < W.cols)
     (hp : W.cursor.pending = false) (ha : W.cursor.armed = false) (hxc : W.cursor.x < W.cols)
@@ -489,9 +438,6 @@ theorem sOk_print (W : Vt) (c : Char) (hc : Render.Printable c)
     show W.cursor.y - 1 ≠ W.cursor.y
     omega
 
-/-! ## Erases and edits of `S` -/
-
-/-- An erase of row `y`, rule A after it, leaves `R` running on into `y`. -/
 theorem sOk_eraseRowSpan (v : Vt) (y a b : Nat) (h : SPre v y) : SOk (v.eraseRowSpan y a b) y := by
   rw [eraseRowSpan_eq]
   refine sOk_unpadAbove _ y (SPre.of h ⟨fun hs => ?_, fun _ => ⟨rfl, rfl⟩⟩)
@@ -504,7 +450,6 @@ theorem sOk_eraseRowSpan (v : Vt) (y a b : Nat) (h : SPre v y) : SOk (v.eraseRow
     rfl
   · rfl
 
-/-- An erase of a row other than `S` and `R` keeps them. -/
 theorem keeps_eraseRowSpan (v : Vt) (s z a b : Nat) (h1 : z ≠ s) (h2 : z + 1 ≠ s) :
     Keeps s v (v.eraseRowSpan z a b) := by
   rw [eraseRowSpan_eq]
@@ -524,7 +469,6 @@ theorem keeps_eraseRowSpan (v : Vt) (s z a b : Nat) (h1 : z ≠ s) (h2 : z + 1 �
   · show (Vt.unpadAbove _ z).sb.endsList = v.sb.endsList
     rw [sb_unpadAbove_ne _ z true (by omega)]
 
-/-- ICH at `S` leaves `R` running on into it. -/
 theorem sOk_insertChars (v : Vt) (n : Nat) (h : SPre v v.cursor.y) :
     SOk (v.insertChars n) v.cursor.y := by
   refine sOk_unpadAbove _ v.cursor.y (SPre.of h ⟨fun hs => ?_, fun _ => ⟨rfl, rfl⟩⟩)
@@ -542,7 +486,6 @@ theorem sOk_insertChars (v : Vt) (n : Nat) (h : SPre v v.cursor.y) :
       rfl
     · rfl
 
-/-- DCH at `S` leaves `R` running on into it. -/
 theorem sOk_deleteChars (v : Vt) (n : Nat) (h : SPre v v.cursor.y) :
     SOk (v.deleteChars n) v.cursor.y := by
   refine sOk_unpadAbove _ v.cursor.y (SPre.of h ⟨fun hs => ?_, fun _ => ⟨rfl, rfl⟩⟩)
@@ -550,7 +493,6 @@ theorem sOk_deleteChars (v : Vt) (n : Nat) (h : SPre v v.cursor.y) :
   rw [endOf_setEndAt, ite_eq_right (fun h' => absurd h'.1 (by omega))]
   rfl
 
-/-- ED 0 at `S` leaves `R` running on into it. -/
 theorem sOk_eraseScreen0 (v : Vt) (h : SPre v v.cursor.y) : SOk (v.eraseScreen 0) v.cursor.y := by
   show
     SOk
@@ -563,8 +505,6 @@ theorem sOk_eraseScreen0 (v : Vt) (h : SPre v v.cursor.y) : SOk (v.eraseScreen 0
       (fun acc i hacc => SOk.of hacc (keeps_eraseRowSpan acc _ _ _ _ (by omega) (by omega))) _ _
       (sOk_eraseRowSpan v _ _ _ h)
 
-/-- ED 2 under a history whose newest row is `R` leaves it running on into the main screen's first
-row. -/
 theorem sOk_eraseScreen2 (v : Vt) (h : SPre v 0) (hr : 1 ≤ v.rows) : SOk (v.eraseScreen 2) 0 := by
   show SOk ((List.range v.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v) 0
   obtain ⟨n, hn⟩ : ∃ n, v.rows = n + 1 := ⟨v.rows - 1, by omega⟩
@@ -574,9 +514,6 @@ theorem sOk_eraseScreen2 (v : Vt) (h : SPre v 0) (hr : 1 ≤ v.rows) : SOk (v.er
       (fun acc i hacc => SOk.of hacc (keeps_eraseRowSpan acc 0 _ _ _ (by omega) (by omega))) _ _
       (sOk_eraseRowSpan v 0 0 v.cols h)
 
-/-! ## Scrolls -/
-
-/-- How a row ends after a scroll up, but the row rule A then reads. -/
 theorem rowEnd_scrollUpPush_ne (v : Vt) (top bot : Nat) (a : Bool) (e : End) (y : Nat)
     (hy : y + 1 ≠ top) :
     (v.scrollUpPush top bot a e).rowEnd y =
@@ -590,8 +527,6 @@ theorem rowEnd_scrollUpPush_ne (v : Vt) (top bot : Nat) (a : Bool) (e : End) (y 
   rw [rowEnd_unpadAbove_ne _ _ _ _ hy]
   exact Conform.endOf_endsBy _ _ _
 
-/-- A scroll up of a region whose top is `S`, pushing no row into the history there, leaves `R`
-running on into `S`. -/
 theorem sOk_scrollUpPush (v : Vt) (top bot : Nat) (a : Bool) (e : End) (h : SPre v top)
     (htb : top ≤ bot) (hb : bot < v.rows) (ha : top = 0 → a = false) :
     SOk (v.scrollUpPush top bot a e) top := by
@@ -612,8 +547,6 @@ theorem sOk_scrollUpPush (v : Vt) (top bot : Nat) (a : Bool) (e : End) (h : SPre
         v.sb.endsList
     rw [ite_eq_right (by simp [ha hs])]
 
-/-- A scroll up that keeps history leaves the row it moves up from the region's bottom, there
-ending other than hard, ending soft. -/
 theorem soft_scrollUpPush_bot (v : Vt) (top bot : Nat) (e : End) (h : v.rowEnd bot ≠ .hard)
     (htb : top < bot) (hb : bot < v.rows) :
     (v.scrollUpPush top bot true e).rowEnd (bot - 1) = .soft := by
@@ -625,7 +558,6 @@ theorem soft_scrollUpPush_bot (v : Vt) (top bot : Nat) (e : End) (h : v.rowEnd b
   · rfl
   · rfl
 
-/-- A scroll up moves a row of the region that ends soft up one, still ending soft. -/
 theorem soft_scrollUpPush_up (v : Vt) (top bot : Nat) (a : Bool) (e : End) (r : Nat)
     (h : v.rowEnd (r + 1) = .soft) (htr : top ≤ r) (hrb : r + 1 < bot) (hb : bot < v.rows) :
     (v.scrollUpPush top bot a e).rowEnd r = .soft := by
@@ -633,7 +565,6 @@ theorem soft_scrollUpPush_up (v : Vt) (top bot : Nat) (a : Bool) (e : End) (r : 
     ite_eq_left ⟨htr, by omega⟩, ite_eq_left hrb]
   exact h
 
-/-- A scroll down of a region whose top is `S` leaves `R` ending soft. -/
 theorem sSoft_scrollDownIn (v : Vt) (top bot : Nat) (h : SPre v top) (hb : bot < v.rows) :
     SSoft (v.scrollDownIn top bot) top := by
   unfold SPre at h
@@ -668,14 +599,12 @@ theorem sSoft_scrollDownIn (v : Vt) (top bot : Nat) (h : SPre v top) (hb : bot <
     · rfl
     · rfl
 
-/-- LF at the region's bottom scrolls it up. -/
 theorem lineFeed_bot (v : Vt) (h : v.cursor.y = v.bot) : v.lineFeed = v.clearPending.scrollUp := by
   have hb : (v.clearPending.cursor.y == v.clearPending.bot) = true := beq_iff_eq.mpr h
   unfold Vt.lineFeed
   dsimp only
   rw [ite_eq_left hb]
 
-/-- RI at the region's top scrolls it down. -/
 theorem reverseIndex_top (v : Vt) (h : v.cursor.y = v.top) :
     v.reverseIndex = v.clearPending.scrollDown := by
   have hb : (v.clearPending.cursor.y == v.clearPending.top) = true := beq_iff_eq.mpr h
@@ -683,15 +612,11 @@ theorem reverseIndex_top (v : Vt) (h : v.cursor.y = v.top) :
   dsimp only
   rw [ite_eq_left hb]
 
-/-! ## Repeats -/
-
-/-- A property every step keeps holds after any number of steps. -/
 theorem repeat_inv {f : Vt → Vt} {P : Vt → Prop} (hf : ∀ x, P x → P (f x)) :
     ∀ (k : Nat) (v : Vt), P v → P (Nat.repeat f k v)
   | 0, _, h => h
   | k + 1, v, h => hf _ (repeat_inv hf k v h)
 
-/-- IL at `S`, in the region, leaves `R` ending soft. -/
 theorem sSoft_insertLines (v : Vt) (n : Nat) (h : SPre v v.cursor.y) (hn : 1 ≤ n)
     (hin : v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot) (hb : v.bot < v.rows) :
     SSoft (v.insertLines n) v.cursor.y := by
@@ -718,7 +643,6 @@ theorem sSoft_insertLines (v : Vt) (n : Nat) (h : SPre v v.cursor.y) (hn : 1 ≤
       (by
         rw [hP.2]; exact hb)
 
-/-- DL at `S`, in the region, leaves `R` running on into it. -/
 theorem sOk_deleteLines (v : Vt) (n : Nat) (h : SPre v v.cursor.y) (hn : 1 ≤ n)
     (hin : v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot) (hb : v.bot < v.rows) :
     SOk (v.deleteLines n) v.cursor.y := by
@@ -747,8 +671,6 @@ theorem sOk_deleteLines (v : Vt) (n : Nat) (h : SPre v v.cursor.y) (hn : 1 ≤ n
         rw [hP.2]; exact hb)
       fun _ => rfl
 
-/-- SU, IND, LF or NEL at the region's bottom, its top `S` below the screen's first row, leaves
-`R` running on into `S`, however often it scrolls. -/
 theorem sOk_repeat_scrollUp (v : Vt) (k : Nat) (h : SPre v v.top) (ht : v.top ≠ 0)
     (htb : v.top ≤ v.bot) (hb : v.bot < v.rows) : SOk (Nat.repeat Vt.scrollUp (k + 1) v) v.top := by
   have hstep :
@@ -767,30 +689,24 @@ theorem sOk_repeat_scrollUp (v : Vt) (k : Nat) (h : SPre v v.top) (ht : v.top �
       ⟨h, rfl, rfl, rfl⟩
   exact hstep _ hP.1 hP.2.1 hP.2.2.1 hP.2.2.2
 
-/-- No step repeated leaves the state. -/
 theorem repeat_zero (f : Vt → Vt) (v : Vt) : Nat.repeat f 0 v = v := rfl
 
-/-- One more step repeated applies the step once more. -/
 theorem repeat_succ (f : Vt → Vt) (k : Nat) (v : Vt) :
     Nat.repeat f (k + 1) v = f (Nat.repeat f k v) := rfl
 
-/-- A scroll up of the region pushes into the history what its top row was. -/
 theorem scrollUp_eq (x : Vt) : x.scrollUp = x.scrollUpPush x.top x.bot true (x.rowEnd x.top) := rfl
 
-/-- A scroll up keeps the region and the screen's size. -/
 theorem scrollUp_frame (x : Vt) :
     x.scrollUp.top = x.top ∧ x.scrollUp.bot = x.bot ∧ x.scrollUp.rows = x.rows := by
   rw [scrollUp_eq, frame_scrollUpPush]
   exact ⟨rfl, rfl, rfl⟩
 
-/-- A scroll down keeps the region and the screen's size. -/
 theorem scrollDown_frame (x : Vt) :
     x.scrollDown.top = x.top ∧ x.scrollDown.bot = x.bot ∧ x.scrollDown.rows = x.rows := by
   have h : x.scrollDown = x.scrollDownIn x.top x.bot := rfl
   rw [h, frame_scrollDownIn]
   exact ⟨rfl, rfl, rfl⟩
 
-/-- Scrolls up keep the region and the screen's size. -/
 theorem repeat_scrollUp_frame (v : Vt) (k : Nat) :
     (Nat.repeat Vt.scrollUp k v).top = v.top ∧
       (Nat.repeat Vt.scrollUp k v).bot = v.bot ∧ (Nat.repeat Vt.scrollUp k v).rows = v.rows :=
@@ -800,7 +716,6 @@ theorem repeat_scrollUp_frame (v : Vt) (k : Nat) :
       exact ⟨h1.trans hx.1, h2.trans hx.2.1, h3.trans hx.2.2⟩)
     k v ⟨rfl, rfl, rfl⟩
 
-/-- Scrolls down keep the region and the screen's size. -/
 theorem repeat_scrollDown_frame (v : Vt) (k : Nat) :
     (Nat.repeat Vt.scrollDown k v).top = v.top ∧
       (Nat.repeat Vt.scrollDown k v).bot = v.bot ∧ (Nat.repeat Vt.scrollDown k v).rows = v.rows :=
@@ -810,8 +725,6 @@ theorem repeat_scrollDown_frame (v : Vt) (k : Nat) :
       exact ⟨h1.trans hx.1, h2.trans hx.2.1, h3.trans hx.2.2⟩)
     k v ⟨rfl, rfl, rfl⟩
 
-/-- SU of the region, scrolling `j + 1` times, moves its bottom row, ending other than hard, up
-`j + 1` rows, ending soft. -/
 theorem soft_repeat_scrollUp (v : Vt) (h : v.rowEnd v.bot ≠ .hard) (hb : v.bot < v.rows) (j : Nat)
     (hj : v.top + (j + 1) ≤ v.bot) :
     (Nat.repeat Vt.scrollUp (j + 1) v).rowEnd (v.bot - (j + 1)) = .soft := by
@@ -829,7 +742,6 @@ theorem soft_repeat_scrollUp (v : Vt) (h : v.rowEnd v.bot ≠ .hard) (hb : v.bot
           rw [hr]; exact ih (by omega))
         (by omega) (by omega) (by omega)
 
-/-- SD of a region whose top is `S`, scrolling at least once, leaves `R` ending soft. -/
 theorem sSoft_repeat_scrollDown (v : Vt) (k : Nat) (h : SPre v v.top) (hb : v.bot < v.rows) :
     SSoft (Nat.repeat Vt.scrollDown (k + 1) v) v.top := by
   have hstep :
@@ -847,9 +759,6 @@ theorem sSoft_repeat_scrollDown (v : Vt) (k : Nat) (h : SPre v v.top) (hb : v.bo
       ⟨h, rfl, rfl, rfl⟩
   exact hstep _ hP.1 hP.2.1 hP.2.2.1 hP.2.2.2
 
-/-! ## Steps that keep `R` and `S` -/
-
-/-- Leaving a sequence for ground, REP's character cleared, keeps `R` and `S`. -/
 theorem keeps_ground (s : Nat) (v : Vt) : Keeps s v { v with pstate := .ground, last := none } :=
   ⟨fun _ => rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
 
@@ -865,25 +774,14 @@ theorem SPre.ne {v : Vt} {s : Nat} (h : SPre v s) (hs : s ≠ 0) : v.rowEnd (s -
   unfold SPre at h
   rwa [ite_eq_right hs] at h
 
-/-! ## Where a sequence starts -/
-
-/-- What a live terminal between sequences, origin mode off, gives a sequence of `Ref.Unpad`. -/
 structure Start (v : Vt) : Prop where
-  /-- The parser is in ground. -/
   ground : v.pstate = .ground
-  /-- No UTF-8 sequence is pending. -/
   quiet : v.u8need = 0
-  /-- Origin mode is off. -/
   absolute : v.modes.origin = false
-  /-- The screen has a row. -/
   rowsPos : 1 ≤ v.rows
-  /-- The screen has at most 1000 rows. -/
   rowsLe : v.rows ≤ 1000
-  /-- The region's top is not below its bottom. -/
   topLe : v.top ≤ v.bot
-  /-- The region's bottom is on the screen. -/
   botLt : v.bot < v.rows
-  /-- The screen has a column. -/
   colsPos : 1 ≤ v.cols
 
 theorem start_of {v : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = true)
@@ -892,9 +790,6 @@ theorem start_of {v : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = tru
   obtain ⟨h1, h2⟩ := Conform.boundary between
   exact ⟨h1, h2, ho, hg.rowsPos, hg.rowsLe, hg.topLe, hg.botLt, hg.colsPos⟩
 
-/-! ## The bytes of a sequence, as the terminal reads them -/
-
-/-- CUP, from a quiet ground state, moves the cursor and clears REP's character. -/
 theorem cup_feed (v : Vt) (r c : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hr : r < 65535) (hc : c < 65535) :
     v.feed (Ref.Seq.bytes (.cup (r + 1) (c + 1))) = { v.moveTo c r with last := none } := by
@@ -904,19 +799,16 @@ theorem cup_feed (v : Vt) (r c : Nat) (hg : v.pstate = .ground) (hu : v.u8need =
   rw [hcup, Render.cup_feed_eq (r + 1) (c + 1) (by omega) (by omega) (by omega) (by omega) hg hu,
     Nat.add_sub_cancel, Nat.add_sub_cancel]
 
-/-- CUP to a row's first column. -/
 theorem cup_feed1 (v : Vt) (r : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hr : r < 65535) :
     v.feed (Ref.Seq.bytes (.cup (r + 1) 1)) = { v.moveTo 0 r with last := none } :=
   cup_feed v r 0 hg hu hr (by omega)
 
-/-- CUP with origin mode off reaches the row it names, on the screen. -/
 theorem moveTo_y (v : Vt) (x y : Nat) (ho : v.modes.origin = false) (hy : y < v.rows) :
     (v.moveTo x y).cursor.y = y := by
   simp only [Vt.moveTo, ho, Bool.false_eq_true, ↓reduceIte]
   omega
 
-/-- IRM's set or reset, from a quiet ground state, sets its mode alone. -/
 theorem irm_feed (w : Vt) (on : Bool) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (Ref.csi [4] (if on then 0x68 else 0x6C)) =
       { w with modes := { w.modes with insert := on }, last := none } := by
@@ -933,8 +825,6 @@ theorem irm_reset_feed (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
       { w with modes := { w.modes with insert := false }, last := none } :=
   irm_feed w false hg hu
 
-/-- A CSI with parameters, from a quiet ground state, is one dispatch of its parameters, each
-capped at 65535. -/
 theorem csi_codes_feed_sat {v : Vt} (codes : List Nat) (final : UInt8) (hne : codes ≠ [])
     (hcap : codes.length ≤ 30) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -971,8 +861,6 @@ theorem csi_codes_feed_sat {v : Vt} (codes : List Nat) (final : UInt8) (hne : co
   rw [hpush]
   simp only [List.nil_append]
 
-/-- A CSI of one parameter, from a quiet ground state, whatever the parameter: a dispatch of one
-parameter, which reads as 1 at least where it defaults to 1. -/
 theorem csi1_sat {v : Vt} (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
@@ -1056,7 +944,6 @@ theorem dispatch_ed (X : Vt) (t : CsiState) (hi : t.ignore = false) (hpv : t.pri
   rw [h0]
   exact ite_eq_left hm
 
-/-- IND, from a quiet ground state: a line feed, back in ground. -/
 theorem ind_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
     W.feed (Ref.Seq.bytes .ind) =
       { Vt.lineFeed { W with pstate := .esc } with pstate := .ground, last := none } := by
@@ -1064,7 +951,6 @@ theorem ind_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
     Conform.esc_feed_ground 0x44 hg hu rfl ((un_lineFeed { W with pstate := .esc }).trans hu)]
   rfl
 
-/-- NEL, from a quiet ground state: a carriage return and a line feed, back in ground. -/
 theorem nel_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
     W.feed (Ref.Seq.bytes .nel) =
       { Vt.lineFeed (Vt.carriageReturn { W with pstate := .esc }) with
@@ -1075,7 +961,6 @@ theorem nel_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
         (un_carriageReturn { W with pstate := .esc })).trans hu)]
   rfl
 
-/-- RI, from a quiet ground state: a reverse index, back in ground. -/
 theorem ri_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
     W.feed (Ref.Seq.bytes .ri) =
       { Vt.reverseIndex { W with pstate := .esc } with pstate := .ground, last := none } := by
@@ -1083,13 +968,10 @@ theorem ri_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
     Conform.esc_feed_ground 0x4D hg hu rfl ((un_reverseIndex { W with pstate := .esc }).trans hu)]
   rfl
 
-/-- LF, from a quiet ground state: a line feed. -/
 theorem lf_feed (W : Vt) (hg : W.pstate = .ground) (hu : W.u8need = 0) :
     W.feed (Ref.Seq.bytes .lf) = { W.lineFeed with last := none } := by
   rw [show Ref.Seq.bytes .lf = [0x0A] from rfl, Conform.ctl_feed 0x0A (by decide) (by decide) hg hu]
   rfl
-
-/-! ## What each operation leaves of `R`, the cursor at `S` -/
 
 theorem sOk_eraseLine (X : Vt) (y m : Nat) (hm : m ≤ 2) (hy : X.cursor.y = y) (h : SPre X y) :
     SOk (X.eraseLine m) y := by
@@ -1175,9 +1057,6 @@ theorem lineFeed_cr_below (Y : Vt) (hy : Y.cursor.y = Y.bot) (htb : Y.top < Y.bo
     Y.carriageReturn.lineFeed.rowEnd (Y.bot - 1) = .soft :=
   lineFeed_below Y.carriageReturn hy htb hb h
 
-/-- A print at `S`, the cursor there, of a character of one column, or of two with room for it,
-leaves `R` running on into `S`, on a terminal that keeps every pad, and the parser in ground, with
-no UTF-8 sequence pending. -/
 theorem print_at (W : Vt) (y : Nat) (c : Char) (hg : W.pstate = .ground) (hu : W.u8need = 0)
     (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (ha : W.cursor.armed = false)
     (hxc : W.cursor.x < W.cols) (hc : Render.Printable c)
@@ -1197,7 +1076,6 @@ theorem print_at (W : Vt) (y : Nat) (c : Char) (hg : W.pstate = .ground) (hu : W
       ⟨sOk_print { W with u8acc := 0 } c hc hw hp ha hxc h hk,
         (ps_print { W with u8acc := 0 } c).trans hg, (un_print { W with u8acc := 0 } c).trans hu⟩
 
-/-- CUP to `S`, then a print there. -/
 theorem cup_print (U : Vt) (y x : Nat) (c : Char) (hg : U.pstate = .ground) (hu : U.u8need = 0)
     (ho : U.modes.origin = false) (hy : y < U.rows) (hyl : y < 65535) (hx : x ≤ 1)
     (hc1 : 1 ≤ U.cols) (hc : Render.Printable c)
@@ -1219,8 +1097,6 @@ theorem cup_print (U : Vt) (y x : Nat) (c : Char) (hg : U.pstate = .ground) (hu 
   · refine .inr ⟨hw, ?_⟩
     show min x (U.cols - 1) + 1 < U.cols
     omega
-
-/-! ## A dispatch from where CUP left the cursor -/
 
 theorem cursor_pstate (V : Vt) (p : PState) :
     ({ V with pstate := p } : Vt).cursor.y = V.cursor.y :=
@@ -1253,8 +1129,6 @@ theorem ich_pending (X : Vt) (y n : Nat) (hy : X.cursor.y = y) (h : SPre X y) :
 theorem dch_pending (X : Vt) (y n : Nat) (hy : X.cursor.y = y) (h : SPre X y) :
     SOk (X.deleteChars n).clearPending y :=
   SOk.of (sOk_deleteChars' X y n hy h) (keeps_cursor _ (frame_clearPending (X.deleteChars n)) y)
-
-/-! ## Each sequence, fed between sequences -/
 
 theorem seq_print (v : Vt) (st : Start v) (y x : Nat) (c : Char) (hy : y < v.rows) (hx : x ≤ 1)
     (hc : Render.Printable c) (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ v.cols)
@@ -1534,8 +1408,6 @@ theorem seq_ri (v : Vt) (st : Start v) (h : SPre v v.top) :
       (ri_top { { v.moveTo 0 v.top with last := none } with pstate := .esc }
           (moveTo_y v 0 v.top st.absolute htr) st.botLt h).ok
 
-/-! ## The claim's terms -/
-
 theorem unpadded_of_sOk (k : Ref.Unpad) (v u : Vt) (hr : k.rise = 0)
     (h : SOk u (k.next (stick v))) :
     Ref.Unpad.Unpadded Vt.getRow Vt.rowEnd Vt.historyEnds stick k v u := by
@@ -1578,8 +1450,6 @@ theorem sPre_of_padded (k : Ref.Unpad) (v : Vt)
     rw [h]
     exact fun h' => by cases h'
 
-/-- **Each sequence of `Ref.Unpad` leaves `R` running on into `S`**, fed to a live terminal
-between sequences where `R` ends padded: soft, or padded before a glyph of two columns. -/
 theorem unpadded_feed (v : Vt) (k : Ref.Unpad) (hv : LiveReachableVt v)
     (between : v.atBoundary = true)
     (padded :
@@ -1671,23 +1541,14 @@ theorem unpadded_feed (v : Vt) (k : Ref.Unpad) (hv : LiveReachableVt v)
   | sd n => exact unpadded_of_sOk (.sd n) v _ rfl (seq_sd v st n hpre)
   | ri => exact unpadded_of_sOk .ri v _ rfl (seq_ri v st hpre)
 
-/-! ## Terminals each kind of sequence softens -/
-
-/-- `ab`, then a glyph of two columns, which a screen three columns wide wraps early. -/
 def wideBytes : List UInt8 := [0x61, 0x62, 0xE4, 0xB8, 0xAD]
 
-/-- A screen of three rows whose first row ends padded before the glyph. -/
 def sA : Vt := (Vt.init 3 3).feed wideBytes
 
-/-- A screen of two rows whose history's newest row ends padded before the glyph, now the screen's
-first. -/
 def sB : Vt := (Vt.init 3 2).feed (wideBytes ++ [0x0A])
 
-/-- `sA` with the region rows 2 and 3, its top the glyph's row. -/
 def sC : Vt := (Vt.init 3 3).feed (wideBytes ++ Ref.csi [2, 3] 0x72)
 
-/-- A screen of three rows whose second row ends padded before the glyph, with the region rows 1
-and 2, the glyph's row below it. -/
 def sD : Vt := (Vt.init 3 3).feed (Ref.csi [2, 1] 0x48 ++ wideBytes ++ Ref.csi [1, 2] 0x72)
 
 theorem live_init3 (cols : Nat) (bs : List UInt8) : LiveReachableVt ((Vt.init cols 3).feed bs) :=
@@ -1732,8 +1593,6 @@ theorem like_narrow {c d : Char} (hc : ¬Ref.width c = 2) (hd : (Ref.width d == 
   have h0 : (Ref.width c == 2) = false := by simp [hc]
   exact beq_iff_eq.mpr (h0.trans hd.symm)
 
-/-- **Each kind of sequence of `Ref.Unpad` softens `R` on some live terminal** between sequences
-where `R` ends padded. -/
 theorem softens_some (c : Ref.Unpad) :
     ∃ (w : Vt) (j : Ref.Unpad),
       c.like j = true ∧ LiveReachableVt w ∧ w.atBoundary = true ∧
@@ -1894,8 +1753,6 @@ theorem softens_some (c : Ref.Unpad) :
         witness_row sC _ (live_init3 3 _) (by decide +kernel) (by decide +kernel) trivial
           (by decide +kernel) (by decide +kernel) (by decide +kernel)⟩
 
-/-! ## What the claim's wrong parts miss -/
-
 theorem next_of_like_su {j : Ref.Unpad} (s : Sticky) (h : (Ref.Unpad.su true 1).like j = true) :
     j.next s = s.bot + 1 := by
   cases j with
@@ -1911,7 +1768,6 @@ theorem next_of_like_clear {j : Ref.Unpad} (s : Sticky) (h : Ref.Unpad.clear.lik
   | clear => rfl
   | _ => cases h
 
-/-- The early wrap's row, which a print at the glyph's row softens. -/
 theorem padded_sA (re : Vt → Nat → End) (hs : Vt → List End) (he : re sA 0 = .padded) :
     Ref.Unpad.Padded Vt.colCount Vt.rowCount re hs Vt.getModes stick (.print 1 0 'x') sA := by
   refine ⟨by decide +kernel, ?_, ?_⟩

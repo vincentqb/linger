@@ -14,28 +14,10 @@ import all Terminal.Proofs.Conform.Parse
 
 public section
 
-/-! # The picker repaints only what changed
-
-A frame paints every cell of the screen, row by row, as a repaint paints a grid
-(`Render.gridAnsi_writes_rows`). Each row the picker builds is one a repaint reproduces
-(`RowOk`): it is laid out as the emulator's reference lays glyphs out, and it holds no cell back
-(`Joinless`), so its paint is the repaint's (`Linger.Selector.Proofs.Frame`). An update
-moves the cursor to each row that differs and paints it from the default pen, which writes that
-row and leaves every other row as it was (`rowAnsi_writes_row`). So over a terminal that shows a
-frame, the update shows the next one, and it writes nothing to a row the two share. And a frame is
-those rows' paints: each row ends in a blank cell, which leaves the default pen in effect, so the
-frame's SGR 0 and the cursor's home come before the rows' paints, CR LF between them, and the
-rows an update compares are the same paints, each after an SGR 0 (`frame_rows`). And an update
-writes, for each row that changed, the reference's CUP to its first column and the row
-(`updateFrom_ref`). -/
-
 namespace Linger.Selector.Picker
 
 open Terminal.Vt Terminal.Render
 
-/-- What the receiver must hold for a row's paint to land in place: a quiet decoder, no insert
-mode, autowrap, a scroll region that is the whole screen, so that a row's place is the same with
-origin mode (DECOM) as without, ASCII character sets, and a full grid of full rows. -/
 private structure Canon (cols rows : Nat) (u : Vt) : Prop where
   colsEq : u.cols = cols
   rowsEq : u.rows = rows
@@ -73,7 +55,6 @@ private theorem picture_joinless (state : State) (snapshot : Snapshot)
   obtain ⟨line, -, rfl⟩ := hrow
   exact styledRow_joinless cols line
 
-/-- A row that holds no cell back is painted as its cells are. -/
 private theorem rowPaint_joinless {g : Row} (h : Joinless g) (p : Pen) :
     rowPaint g p = rowAnsi g p := by
   have hw : withHeld g = g := by
@@ -109,7 +90,6 @@ private theorem joinCRLF_eq :
       joinCRLF_eq (b :: rest)]
     simp [crlfB]
 
-/-- The frame is a repaint's paint of its picture. -/
 private theorem frame_eq (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -123,8 +103,6 @@ private theorem frame_eq (state : State) (snapshot : Snapshot)
     joinCRLF_eq]
   simp [csiPlain]
 
-/-- A live receiver at a control-sequence boundary, in the modes the paint needs, with a scroll
-region that is the whole screen. -/
 private theorem canon_of_live {v : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = true)
     (replacing : v.getModes.insert = false) (wraps : v.getModes.wrap = true)
     (top : (stick v).top = 0) (bottom : (stick v).bot = v.rowCount - 1)
@@ -151,9 +129,6 @@ private theorem getRow_eq_of_cells {u w : Vt} {y : Nat} (hs : (w.getRow y).size 
   simp only [Vt.getCell, Array.getD, h1, h2, dite_true] at this
   exact this
 
-/-- **A row's paint at its row.** Moving the cursor to row `y`'s first column, resetting the
-pen and painting a reproducible row writes exactly that row and no other, and leaves the
-receiver as the next paint needs it. -/
 private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g : Row}
     (hg : RowOk cols g) (hjl : Joinless g) (hpos : 0 < cols) {y : Nat} (hy : y < rows)
     (hcap : y + 1 ≤ 65535) :
@@ -255,11 +230,8 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
           (by
             rw [hwg]; exact hlt'))
 
-/-- A row's own paint: the pen reset, then the row from the default pen. -/
 private def seg (g : Row) : List UInt8 := csiNum 0 0x6D ++ (rowAnsi g {}).1
 
-/-- **The update, row by row.** From row `y` on, each row whose paint differs from the row
-`before` holds there is painted, and every other row is left as it was. -/
 private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcap : rows ≤ 65535) :
     ∀ (after : List Row) (y : Nat) (before : List (List UInt8)) (u : Vt),
       Canon cols rows u →
@@ -328,8 +300,6 @@ private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcap : rows
       · simp only [List.length_cons] at hside
         rw [hout y' hy' (by omega), hoff1 y' (by omega) hy']
 
-/-- **The full paint.** Over a receiver as `Canon` asks, at the terminal's size, a frame's
-paint leaves every row showing the frame's row, and the receiver as an update needs it. -/
 private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v) (p : List Row)
     (hlen : p.length = v.rows) (hok : ∀ g ∈ p, RowOk v.cols g) :
     Canon v.cols v.rows (v.feed (gridAnsi p.toArray)) ∧
@@ -384,7 +354,6 @@ private theorem csiNum2_length (a b : Nat) (final : UInt8) :
   simp [csiNum2, csiB, Linger.Display.render_digits]
   omega
 
-/-- **The update's length.** Each row that differs costs its cursor move and its paint. -/
 private theorem updateFrom_length :
     ∀ (after : List (List UInt8)) (y : Nat) (before : List (List UInt8)),
       (updateFrom y before after).length ≤
@@ -433,11 +402,6 @@ private theorem updateFrom_length :
         omega
     omega
 
-/-- **The picker repaints only what changed.** Over a live receiver at a control-sequence
-boundary, without insert mode, with autowrap, a whole scroll region, in either origin mode, and
-ASCII character sets: written over the paint of one frame, the update shows exactly the paint of the
-next; it leaves alone every row the two frames share, whatever that row holds; and it costs, for
-each row that differs, a cursor move and the row's paint. -/
 theorem repaints_changes (sa sb : State) (na nb : Snapshot)
     (fa fb : String → Linger.Display.Status.Status) (la : Bool) (ca : Linger.Display.Listing.Paint)
     (ta lb : Bool) (cb : Linger.Display.Listing.Paint) (tb : Bool) (aa ab : Option Nat) (v : Vt)
@@ -571,15 +535,12 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
     simp only [Nat.zero_add] at this
     exact this
 
-/-- A row that ends in a blank cell leaves the default pen in effect. -/
 private theorem rowAnsi_blank_pen (l : List Cell) (pen : Pen) :
     (rowAnsi (l ++ [({} : Cell)]).toArray pen).2 = {} := by
   unfold rowAnsi
   simp only [List.foldl_toArray, List.foldl_append]
   simp [rowSlot]
 
-/-- Cells one short of the width, then blanks to the width, leave the default pen in effect when
-painted from it: the last column is blank, or there is none. -/
 private theorem blankEnd_pen (cols : Nat) (P : List Cell) (hP : P.length = cols - 1) :
     (rowAnsi (P ++ List.replicate (cols - P.length) ({} : Cell)).toArray {}).2 = {} := by
   cases cols with
@@ -591,22 +552,17 @@ private theorem blankEnd_pen (cols : Nat) (P : List Cell) (hP : P.length = cols 
     rw [show k + 1 - P.length = 1 by omega]
     exact rowAnsi_blank_pen P {}
 
-/-- A row the picker builds, painted from the default pen, leaves the default pen in effect: its
-last column is blank, or it has none. -/
 private theorem styledRow_pen (cols : Nat) (line : List (String × List (List Nat))) :
     (rowAnsi (styledRow cols line) {}).2 = {} := by
   unfold styledRow
   exact blankEnd_pen cols _ (length_placeGlyphs (cols - 1) _)
 
-/-- The renderer's SGR 0 is the reference's. -/
 private theorem reset_eq : csiNum 0 0x6D = Terminal.Vt.Ref.csi [0] 0x6D := by
   show csiB ++ digits 0 ++ [0x6D] = [0x1B, 0x5B] ++ Terminal.Vt.Ref.params [0] ++ [0x6D]
   rw [show Terminal.Vt.Ref.params [0] = Terminal.Vt.Ref.dec 0 from rfl,
     Terminal.Vt.Conform.dec_eq_digits]
   rfl
 
-/-- Threaded from the default pen over rows that each leave it in effect, each row's paint is its
-paint from the default pen. -/
 private theorem threadRows_blank :
     ∀ (rows : List Row),
       (∀ row ∈ rows, (rowAnsi row {}).2 = {}) →
@@ -616,8 +572,6 @@ private theorem threadRows_blank :
     rw [threadRows, h row (by simp), threadRows_blank rest (fun r hr => h r (by simp [hr]))]
     rfl
 
-/-- **A frame is its rows' paints.** A frame is an SGR 0, the cursor's home and the paints of its
-rows, CR LF between them, and the rows an update compares are those paints, each after an SGR 0. -/
 theorem frame_rows (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -642,13 +596,10 @@ theorem frame_rows (state : State) (snapshot : Snapshot)
       obtain ⟨line, -, rfl⟩ := hrow
       exact styledRow_pen cols line
 
-/-- The renderer's CUP is the reference's. -/
 private theorem cup_eq (a b : Nat) : csiNum2 a b 0x48 = Terminal.Vt.Ref.csi [a, b] 0x48 := by
   simp [csiNum2, csiB, Terminal.Vt.Ref.csi, Terminal.Vt.Ref.params,
     Terminal.Vt.Conform.dec_eq_digits]
 
-/-- From row `y`, an update writes, for each row of `after` that is not the same row of `before`,
-the reference's CUP to its first column and the row. -/
 private theorem updateFrom_ref :
     ∀ (after : List (List UInt8)) (y : Nat) (before : List (List UInt8)),
       updateFrom y before after =

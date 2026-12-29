@@ -28,23 +28,10 @@ import all Terminal.Proofs.Vt.Pushes
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
 
-/-! # What the mediator sends of escape and control sequences
-
-What a chunk tells beside the terminal (`Told`): where it leaves the scanner, what clients are
-shown, what the program is written, whether it asks, the notice, the marks, the progress and the
-clipboard writes, read byte by byte and through a chunk's halves. Fed from ground, ESC is held and
-the bytes after it are read from the escape. What a control sequence tells, however long and
-however it is written, and an escape sequence with intermediates; no REP is answered, and what
-clients see of a REP of at most 65535 takes at most 12 bytes for each row it takes.
-`Terminal.Proofs.Sent`, which imports this module, states what the mediator sends of a stream. -/
-
 namespace Terminal.Mediation
 
 open Terminal.Vt Terminal.Render
 
-/-- What a chunk tells beside the terminal: where it leaves the scanner, what clients are shown,
-what the program is written, whether it asks, the notice, the marks and the progress it reports,
-and the clipboard writes it asks for. -/
 structure Told where
   scan : Scan
   visible : Bytes := []
@@ -55,11 +42,9 @@ structure Told where
   progress : Option (Option Progress) := none
   clips : List (Option Clip) := []
 
-/-- What a scanned chunk tells. -/
 def Result.told (r : Result Vt) : Told :=
   ⟨r.scan, r.visible, r.replies, r.asks, r.notice, r.marks, r.progress, r.clips⟩
 
-/-- What a chunk and the chunk after it tell. -/
 def Told.append (x y : Told) : Told :=
   ⟨y.scan, x.visible ++ y.visible, x.replies ++ y.replies, x.asks || y.asks, y.notice.or x.notice,
     x.marks ++ y.marks, y.progress.or x.progress, x.clips ++ y.clips⟩
@@ -76,14 +61,12 @@ theorem Told.append_quiet (x : Told) (s : Scan) :
   cases x
   simp [Told.append]
 
-/-- What a chunk tells, read through its halves. -/
 theorem told_append (v : Vt) (s : Scan) (a b : Bytes) :
     (feed v s (a ++ b)).told =
       (feed v s a).told.append (feed (v.feed a) (feed v s a).scan b).told := by
   rw [feed_append, ← feed_vt v s a]
   rfl
 
-/-- What one byte tells, from the terminal `u` before it. -/
 def byteTold (s : Scan) (u : Vt) (b : UInt8) : Told :=
   ⟨(s.advance u (u.step b) b).scan, (s.advance u (u.step b) b).visible,
     (s.advance u (u.step b) b).replies, (s.hears b).asks, (s.hears b).notice, (s.mark b).toList,
@@ -98,9 +81,6 @@ theorem told_nil (u : Vt) (s : Scan) : (feed u s []).told = { scan := s } := rfl
 theorem told_single (u : Vt) (s : Scan) (b : UInt8) : (feed u s [b]).told = byteTold s u b := by
   rw [told_cons, told_nil, Told.append_quiet]
 
-/-- What a token tells, fed from ground, its clients shown `visible`, from `w`, the terminal once
-the token has been fed: the scanner back in ground, the token's reply, whether it asks, its
-notice, its mark, its progress and its clipboard write. -/
 def tokenTold (t : Stream.Token) (w : Vt) (visible : Bytes) : Told :=
   { scan := .ground, visible, replies := t.reply versionNumber (seen w), asks := t.asks,
     notice := t.notice, marks := t.mark.toList, progress := t.progress, clips := t.clip.toList }
@@ -180,9 +160,6 @@ theorem control_told (v : Vt) (b : UInt8) (ht : (Stream.Token.control b).Ok) :
       release, Bool.false_eq_true, ↓reduceIte, Option.toList]
     constructor
 
-/-! ## Bytes as numbers -/
-
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -196,7 +173,6 @@ local macro "u8" : tactic =>
 theorem told_scan (v : Vt) (s : Scan) (bs : Bytes) : (feed v s bs).told.scan = (feed v s bs).scan :=
   rfl
 
-/-- Fed from ground, ESC is held, and the bytes after it are read from the escape. -/
 theorem told_esc_lead (v : Vt) (bs : Bytes) :
     (feed v .ground (ESC :: bs)).told = (feed (v.step ESC) .esc bs).told := by
   rw [told_cons]
@@ -218,8 +194,6 @@ theorem step_plain (u v : Vt) {s : Scan} (hc : ∀ inner, s ≠ .c1 inner) (hs :
   split
   · next inner => exact absurd rfl (hc inner)
   · rw [hs, ite_eq_right Bool.false_ne_true]
-
-/-! ## Escape sequences -/
 
 theorem byteTold_esc (u : Vt) {b : UInt8} (hb : b < 0x80) (hc : (b == 0x18 || b == 0x1A) = false) :
     byteTold .esc u b =
@@ -284,8 +258,6 @@ theorem esc_told (v : Vt) (f : UInt8) (ht : (Stream.Token.esc f).Ok) :
     unfold release
     rfl
 
-/-! ## What a token shows and answers -/
-
 theorem shown_eq (t : Stream.Token) :
     t.shown = if t.owned then [] else release t.unowned t.bytes := by
   unfold Stream.Token.shown Stream.Token.verdict
@@ -302,7 +274,6 @@ theorem csiReply_unlisted (version : String) (s : Stream.Seen) {seq : Bytes}
   obtain ⟨n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14⟩ := hm
   simp only [Stream.csiReply, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, or_self, ↓reduceIte]
 
-/-- No REP is answered. -/
 theorem csiAnswer_rep (version : String) (s : Stream.Seen) (body : Bytes) :
     Stream.csiAnswer version s body 0x62 = [] := by
   unfold Stream.csiAnswer
@@ -320,9 +291,6 @@ theorem oscReply_unowned {p : Bytes} (h : (Stream.oscQuery p || Stream.oscAsks p
     rintro rfl; exact absurd hq (by decide)
   simp only [Stream.oscReply, e1, e2, e3, ↓reduceIte]
 
-/-! ## Control sequences -/
-
-/-- A byte from `0` to `?`, as CSI parameters and the private marker are. -/
 def Body (bs : Bytes) : Prop := ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F
 
 theorem body_marker_params (m : Option UInt8) (hm : ∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) (ps : List Nat) :
@@ -437,9 +405,6 @@ theorem told_csi (v : Vt) (body : Bytes) (f : UInt8) (hb : ∀ b ∈ body, 0x20 
   rw [hrev, hseq]
   split <;> rfl
 
-/-- What clients are shown of a token, from `u`, the terminal before its last byte: nothing when
-the terminal owns it, and otherwise what its verdict shows of it (`csiRelease`), a restated
-token as `u` reads it. -/
 def shownFrom (u : Vt) (t : Stream.Token) : Bytes :=
   if t.owned then [] else csiRelease u t.unowned t.bytes
 
@@ -451,8 +416,6 @@ theorem csiRelease_of (u : Vt) {w : Stream.Verdict} (h : ∀ r, w ≠ .restates 
     | rfl
     | exact absurd rfl (h _)
 
-/-- A token no verdict restates is shown from any terminal what it shows
-(`Stream.Token.shown`)… -/
 theorem shownFrom_eq (u : Vt) {t : Stream.Token} (h : ∀ r, t.verdict ≠ .restates r) :
     shownFrom u t = t.shown := by
   rw [shown_eq]
@@ -464,7 +427,6 @@ theorem shownFrom_eq (u : Vt) {t : Stream.Token} (h : ∀ r, t.verdict ≠ .rest
     unfold Stream.Token.verdict
     rw [ite_eq_right ho, hr]
 
-/-- …and a restated one as the terminal before its last byte reads it. -/
 theorem shownFrom_restates (u : Vt) {t : Stream.Token} {r : Stream.Restate}
     (h : t.verdict = .restates r) : shownFrom u t = r.bytes u.getModes u.getSlots := by
   unfold Stream.Token.verdict at h
@@ -561,8 +523,6 @@ theorem csi_told (v : Vt) (m : Option UInt8) (ps : List Nat) (f : UInt8)
   rw [hbytes, told_csi v _ f hb hcap h1 h2 hr, ← hbytes]
   exact tokenTold_csi _ _ f _ _ hbytes rfl rfl (fun _ => rfl) rfl rfl rfl rfl rfl
 
-/-! ## Control sequences written by their bytes -/
-
 theorem csiPush_inter (s : CsiState) (sub : Bool) : (csiPush s sub).inter = s.inter := by
   unfold csiPush
   split <;> rfl
@@ -616,10 +576,6 @@ theorem step_csi_body (w : Vt) {s : CsiState} (hw : w.pstate = .csi s) (hu : w.u
     · decide
   exact ⟨_, settle_of_ps _ (by simp), fun _ => hw', fun _ => hw'⟩
 
-/-! ### Longer than the scanner holds -/
-
-/-- A byte from space to `?` past what the scanner holds of a control sequence leaves it following
-a longer one, of which it holds nothing. -/
 theorem byteTold_csi_full (u : Vt) (rev : Bytes) {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x3F)
     (hlt : ¬rev.length < csiCap) : byteTold (.csi rev) u b = { scan := .csiLong } := by
   obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
@@ -639,7 +595,6 @@ theorem byteTold_csi_full (u : Vt) (rev : Bytes) {b : UInt8} (h1 : 0x20 ≤ b) (
   simp only [Scan.stepLow, Scan.hears, Scan.mark, Scan.clip, hc, e1, e2, e3, e4, e5, hlt,
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
-/-- …and a byte from space to `?` keeps it there, telling nothing. -/
 theorem byteTold_csiLong_body (u : Vt) {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x3F) :
     byteTold .csiLong u b = { scan := .csiLong } := by
   obtain ⟨hf, hc, hh⟩ := plain_of_bounds h1 h2
@@ -691,8 +646,6 @@ theorem told_csi_long :
     · rw [byteTold_csi_full u rev hb1 hb2 hlt, Told.quiet_append,
         told_csiLong_body bs (u.step b) hr]
 
-/-- `ESC [` and more bytes from space to `?` than the scanner holds of a control sequence, fed from
-ground, leave it following a longer one, telling nothing. -/
 theorem told_long_prefix (v : Vt) (body : Bytes) (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F)
     (hlong : csiCap < 2 + body.length) :
     (feed v .ground ([ESC, 0x5B] ++ body)).told = { scan := .csiLong } := by
@@ -732,13 +685,11 @@ theorem byteTold_csiLong_final (u : Vt) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f �
   simp only [Scan.stepLow, Scan.hears, Scan.mark, Scan.clip, hc, e1, e5, Bool.false_eq_true,
     ↓reduceIte, Option.toList, csiLongEnd_scan, csiLongEnd_replies]
 
-/-- A verdict that shows no token as written releases the same of any token's bytes. -/
 theorem release_unwritten {w : Stream.Verdict} (h : w.written = false) (a b : Bytes) :
     release w a = release w b := by
   unfold release
   cases w <;> simp_all [Stream.Verdict.written]
 
-/-- …and so does what it shows from any terminal. -/
 theorem csiRelease_unwritten (u : Vt) {w : Stream.Verdict} (h : w.written = false) (a b : Bytes) :
     csiRelease u w a = csiRelease u w b := by
   cases w
@@ -747,9 +698,6 @@ theorem csiRelease_unwritten (u : Vt) {w : Stream.Verdict} (h : w.written = fals
     | rfl
     | exact release_unwritten h a b
 
-/-- A control sequence longer than the scanner holds ends with `f` as what the terminal reads in it
-has it: shown to no client when it is a request the terminal owns, and as its verdict has it
-otherwise (`Stream.longVerdict`). -/
 theorem csiLongEnd_body (v : Vt) (body : Bytes) (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) (f : UInt8)
     (bytes : Bytes) :
     (csiLongEnd (v.feed ([ESC, 0x5B] ++ body)) f).visible =
@@ -773,9 +721,6 @@ theorem csiLongEnd_body (v : Vt) (body : Bytes) (hb : ∀ b ∈ body, 0x20 ≤ b
       · simp [h2]
     · simp [h2]
 
-/-- What a control sequence longer than the scanner holds tells, fed from ground from any
-terminal: clients are shown what the terminal repeats when it acts on it as REP, and otherwise
-what `csiLongEnd_body` gives. -/
 theorem told_long (v : Vt) (body : Bytes) (f : UInt8) (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F)
     (hlong : csiCap < 2 + body.length) (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) (bytes : Bytes) :
     (feed v .ground ([ESC, 0x5B] ++ body ++ [f])).told =
@@ -808,10 +753,6 @@ theorem byteTold_csi_rep (u : Vt) (rev : Bytes) {out : Bytes} (hr : repRelease u
   rw [advance_release _ _ hr]
   rfl
 
-/-! ### Written by their bytes -/
-
-/-- A control sequence's bytes as written: its parameter and intermediate bytes, each from space
-to `?`. -/
 theorem seq_body {ps is : Bytes} {f : UInt8} (ht : (Stream.Token.seq ps is f).Ok) :
     ∀ b ∈ ps ++ is, 0x20 ≤ b ∧ b ≤ 0x3F := by
   obtain ⟨hps, -, his, -, -⟩ := ht
@@ -824,11 +765,9 @@ theorem seq_bytes (ps is : Bytes) (f : UInt8) :
     (Stream.Token.seq ps is f).bytes = [ESC, 0x5B] ++ (ps ++ is) ++ [f] := by
   simp [Stream.Token.bytes, ESC]
 
-/-- REP written by its bytes is no request the terminal owns, -/
 theorem seq_rep_owned (ps is : Bytes) : (Stream.Token.seq ps is 0x62).owned = false :=
   csiOwned_rep (ps ++ is)
 
-/-- …and the terminal writes the program nothing for it. -/
 theorem seq_rep_reply (ps is : Bytes) (w : Vt) :
     (Stream.Token.seq ps is 0x62).reply versionNumber (seen w) = [] := by
   show
@@ -843,8 +782,6 @@ theorem seq_rep_reply (ps is : Bytes) (w : Vt) :
         simp [Stream.Token.bytes]]
     exact rep_unlisted_bytes (ps ++ is)
 
-/-- A control sequence written by its bytes is REP, as its verdict has it, exactly when the
-terminal acts on it as REP. -/
 theorem seq_verdict_rep (ps is : Bytes) (f : UInt8) :
     (Stream.Token.seq ps is f).verdict = .repeated ↔
       f = 0x62 ∧ repShaped (Stream.Csi.read (ps ++ is)) = true := by
@@ -865,9 +802,6 @@ theorem seq_verdict_rep (ps is : Bytes) (f : UInt8) :
     · exact csiVerdict_repeated _ _
     · exact longVerdict_rep _ _
 
-/-- What a control sequence written by its bytes tells, fed from ground from any terminal, however
-long: clients are shown what the terminal repeats when it acts on it as REP, and otherwise what
-the token shows from the terminal before its final byte (`shownFrom`). -/
 theorem seq_told (v : Vt) (ps is : Bytes) (f : UInt8) (ht : (Stream.Token.seq ps is f).Ok) :
     (feed v .ground (Stream.Token.seq ps is f).bytes).told =
       tokenTold (.seq ps is f) (v.feed (Stream.Token.seq ps is f).bytes)
@@ -955,8 +889,6 @@ theorem seq_told (v : Vt) (ps is : Bytes) (f : UInt8) (ht : (Stream.Token.seq ps
     rw [hown, hun]
     simp only [tokenTold, hrep, Stream.Token.asks, Stream.Token.notice, Stream.Token.mark,
       Stream.Token.clip, Stream.Token.progress, Option.isSome_none, Option.toList]
-
-/-! ## Escape sequences with intermediates -/
 
 theorem escStep_inter {i : UInt8} (h1 : 0x20 ≤ i) (h2 : i ≤ 0x2F) :
     escStep i = { scan := .escInter i } := by
@@ -1080,8 +1012,6 @@ theorem escSeq_told (v : Vt) (is : Bytes) (f : UInt8) (ht : (Stream.Token.escSeq
       byteTold_escDrop_final _ h1 h2]
     simp only [Stream.escSeqVerdict, Stream.Verdict.written, Bool.false_eq_true, ↓reduceIte]
 
-/-! ## REP -/
-
 theorem rep_reply (ps : List Nat) (w : Vt) :
     (Stream.Token.csi none ps 0x62).reply versionNumber (seen w) = [] := csiAnswer_rep _ _ _
 
@@ -1119,8 +1049,6 @@ theorem rep_told (v : Vt) (ps : List Nat) (ht : (Stream.Token.csi none ps 0x62).
       byteTold_csi_rep _ _ hr]
     simp only [tokenTold, rep_reply, Stream.Token.asks, Stream.Token.notice, Stream.Token.mark,
       Stream.Token.clip, Stream.Token.progress, Option.isSome_none, Option.toList]
-
-/-! ## REP between sequences -/
 
 theorem arg_first {s : CsiState} {n : Nat} {sub : Bool} {rest : List (Nat × Bool)}
     (h : s.params.toList = (n, sub) :: rest) : s.arg 0 1 = Ref.count n := by
@@ -1166,11 +1094,6 @@ theorem rep_open {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps : Li
       unfold CsiState.takes
       simp [hpriv]
 
-/-- What the clients see of a REP of `n` from `v`, a terminal of the operations `feed`,
-`colCount`, `cursorPos` and `getModes` that holds `last` for REP and has `cells` cells, as
-`Stream.visible` writes it: for each row the terminal's REP takes, at most `cells` prints in all
-(`Stream.repRuns`), its prints as `Stream.repShown` writes them; and nothing when the terminal holds
-none. -/
 def repSeenOf {V : Type} (feed : V → Bytes → V) (colCount : V → Nat) (cursorPos : V → Nat × Nat)
     (getModes : V → Vt.Modes) (v : V) (last : Option Char) (n cells : Nat) : Bytes :=
   match last with
@@ -1179,7 +1102,6 @@ def repSeenOf {V : Type} (feed : V → Bytes → V) (colCount : V → Nat) (curs
       (Stream.repShown c)
   | none => []
 
-/-- What the clients see of a REP of `n` from `v`, this emulator, as `repSeenOf` gives it. -/
 def repSeen (v : Vt) (last : Option Char) (n cells : Nat) : Bytes :=
   repSeenOf Vt.feed Vt.colCount Vt.cursorPos Vt.getModes v last n cells
 
@@ -1192,8 +1114,6 @@ theorem csiNum_rep (n : Nat) : csiNum n 0x62 = Ref.csi [n] 0x62 := by
   rw [Conform.dec_eq_digits]
   rfl
 
-/-- What the mediator writes for a REP from `u`, the terminal before its final byte, is what
-clients see of it from `u` back in ground. -/
 theorem repOut_seen (u : Vt) (n cells : Nat) :
     repOut u (min n cells) = repSeen { u with pstate := .ground } u.last n cells := by
   unfold repOut repSeen repSeenOf
@@ -1206,8 +1126,6 @@ theorem repOut_seen (u : Vt) (n cells : Nat) :
     unfold Stream.repShown
     rw [scrub_bytes, csiNum_rep, csiNum_rep]
 
-/-- The runs `Stream.repRunsFrom` cuts, after the run of `m` prints so far and the runs `acc`,
-take those and all `n` prints left, -/
 theorem repRunsFrom_sum {V : Type} (feed : V → Bytes → V) (colCount : V → Nat)
     (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (b : Bytes) :
     ∀ (n : Nat) (s : V) (m : Nat) (acc : List Nat),
@@ -1232,7 +1150,6 @@ theorem repRunsFrom_sum {V : Type} (feed : V → Bytes → V) (colCount : V → 
     · rw [repRunsFrom_sum feed colCount cursorPos getModes b n (feed s b) (m + 1) acc]
       omega
 
-/-- …and each takes one print or more when those so far do. -/
 theorem repRunsFrom_pos {V : Type} (feed : V → Bytes → V) (colCount : V → Nat)
     (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (b : Bytes) :
     ∀ (n : Nat) (s : V) (m : Nat) (acc : List Nat),
@@ -1265,8 +1182,6 @@ theorem repRunsFrom_pos {V : Type} (feed : V → Bytes → V) (colCount : V → 
         repRunsFrom_pos feed colCount cursorPos getModes b n (feed s b) (m + 1) acc (by omega) hacc
           x hx
 
-/-- The rows a REP of `k` takes from a terminal that holds `c` for REP take its `k` prints in all,
-each one print or more. -/
 theorem repRuns_sum {V : Type} (feed : V → Bytes → V) (colCount : V → Nat)
     (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (v : V) (c : Char) (k : Nat) :
     (Stream.repRuns feed colCount cursorPos getModes v (some c) k).sum = k ∧
@@ -1283,7 +1198,6 @@ theorem repRuns_sum {V : Type} (feed : V → Bytes → V) (colCount : V → Nat)
           (feed v (String.utf8EncodeChar (Render.scrub c))) 1 [] (Nat.le_refl 1)
           (fun x hx => nomatch hx)⟩
 
-/-- A number among others is at most their sum. -/
 theorem mem_le_sum : ∀ {l : List Nat} {x : Nat}, x ∈ l → x ≤ l.sum
   | [], _, h => nomatch h
   | a :: l, x, h => by
@@ -1293,9 +1207,6 @@ theorem mem_le_sum : ∀ {l : List Nat} {x : Nat}, x ∈ l → x ≤ l.sum
     · have := mem_le_sum h
       omega
 
-/-- Each row's piece of what clients see of a REP takes at most 12 bytes when it repeats at most
-65536 times, at most 4 of the character's and 8 of the REP's, and 16 for a regional indicator,
-whose character it writes twice. -/
 theorem pieces_length (c : Char) :
     ∀ (rs : List Nat),
       (∀ m ∈ rs, m ≤ 65536) →
@@ -1336,8 +1247,6 @@ theorem pieces_length (c : Char) :
     rw [List.flatMap_cons, List.length_append, List.length_cons, Nat.mul_add_one, Nat.add_comm]
     exact Nat.add_le_add h1 h4
 
-/-- **What clients see of a REP of at most 65535 takes at most 12 bytes for each row the
-terminal's REP takes**, and 16 when it repeats a regional indicator. -/
 theorem repSeen_length (v : Vt) (last : Option Char) (n cells : Nat) (hn : n ≤ 65535) :
     (repSeen v last n cells).length ≤
       (if last.any Ref.regional then 16 else 12) *
@@ -1371,9 +1280,6 @@ theorem rep_release {v : Vt} (hb : v.atBoundary = true) (ps : List Nat)
   rw [with_ps hg]
   rfl
 
-/-- Fed between sequences and characters, a control sequence written by its bytes, however long,
-is released as the character the terminal repeats when the terminal acts on it as REP, and not
-released otherwise. -/
 theorem seq_rep_release {v : Vt} (hb : v.atBoundary = true) {body : Bytes}
     (hbody : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) {f : UInt8} (h2 : f ≤ 0x7E) :
     repRelease (v.feed ([ESC, 0x5B] ++ body)) f =
@@ -1399,8 +1305,6 @@ theorem seq_rep_release {v : Vt} (hb : v.atBoundary = true) {body : Bytes}
   · have hne : (f == 0x62) = false := by simpa using h62
     simp [hne, h62]
 
-/-- A control sequence written by its numbers is REP, as its verdict has it, exactly when it has
-no private marker and the final byte `b`. -/
 theorem csi_verdict_rep {m : Option UInt8} {ps : List Nat} {f : UInt8}
     (ht : (Stream.Token.csi m ps f).Ok) :
     (Stream.Token.csi m ps f).verdict = .repeated ↔ m = none ∧ f = 0x62 := by

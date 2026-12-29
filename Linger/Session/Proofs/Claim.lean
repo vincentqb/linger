@@ -3,30 +3,20 @@ module
 import Linger.Session.WorldSpec
 import all Linger.Session.CoreCode.Claim
 
-/-! Ownership of socket and checkpoint resources across arbitrary interleavings, in the
-lock-protocol model of `Linger/Session/CoreSpec/Names.lean`, when the operating system grants only
-free locks (`Exclusive`) and each process enters as `enters` decides. -/
-
 namespace Linger.Session.Claim
 
-/-- `put` changes the map at exactly its key. -/
 theorem put_apply {α : Type} (map : Nat → α) (key : Nat) (value : α) (index : Nat) :
     put map key value index = if index = key then value else map index := rfl
 
-/-- At the start no actor has entered a lease. -/
 theorem initial_idle (actor : Nat) : initial.active actor = none := rfl
 
-/-- A process may act as the session's owner exactly when it holds both of its locks. -/
 theorem enters_iff (socket checkpoint : Bool) :
     enters socket checkpoint = true ↔ socket = true ∧ checkpoint = true := by simp [enters]
 
-/-- What linger does about a session's lock is what `moveOf` says: it acts on a lock it took, gives
-one a daemon holds up at once and tries one another process holds again until its deadline. -/
 theorem move_eq_moveOf (holder : Option Holder) (expired : Bool) :
     move holder expired = moveOf holder expired := by
   rcases holder with _ | _ | _ <;> cases expired <;> rfl
 
-/-- Every active process still holds both resources it claimed. -/
 def Protected (s : State) : Prop :=
   ∀ actor lease,
     s.active actor = some lease →
@@ -56,7 +46,6 @@ theorem protected_step {grant : State → Nat → Nat → Bool} (exclusive : Exc
     grind
   | unchanged => exact safe
 
-/-- Every finite interleaving preserves the lifetime lock invariant. -/
 theorem reachable_protected {grant : State → Nat → Nat → Bool} (exclusive : Exclusive grant)
     {s : State} (reached : Reachable grant enters s) : Protected s := by
   induction reached with
@@ -73,8 +62,6 @@ theorem owner_holds_lock {grant : State → Nat → Nat → Bool} (exclusive : E
   · exact socket
   · exact checkpoint
 
-/-- Sharing either lock inode excludes simultaneous ownership, even when the
-other directory differs. This also excludes offline readers during a live lease. -/
 theorem at_most_one_owner {grant : State → Nat → Nat → Bool} (exclusive : Exclusive grant)
     {s : State} (reached : Reachable grant enters s) {a b resource : Nat} {left right : Lease}
     (ha : s.active a = some left) (hb : s.active b = some right) (leftUses : left.Uses resource)
@@ -83,8 +70,6 @@ theorem at_most_one_owner {grant : State → Nat → Nat → Bool} (exclusive : 
     ((owner_holds_lock exclusive reached ha leftUses).symm.trans
       (owner_holds_lock exclusive reached hb rightUses))
 
-/-- A fully free namespace can be acquired and entered when the operating system grants a free
-lock, so the protocol does not obtain exclusivity by refusing every owner. -/
 theorem claim_free {grant : State → Nat → Nat → Bool}
     (grants : ∀ s actor resource, s.locks resource = none → grant s actor resource = true)
     {s : State} (reached : Reachable grant enters s) (actor : Nat) (lease : Lease)
@@ -107,9 +92,6 @@ end Linger.Session.Claim
 
 namespace Linger.Session.Locks
 
-/-- Letting a name's locks go changes no record, keeps the lock file of every name a record
-names, and leaves every lock file naming a session or an ending when only that name's lock file
-named nothing before. -/
 theorem release_named (records : Linger.Session.Records) (name : String)
     (before : ∀ held ∈ records.locks, held = name ∨ records.holds held = true) :
     (release records name).sockets = records.sockets ∧

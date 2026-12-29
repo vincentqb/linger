@@ -7,51 +7,8 @@ import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.Relaid
 
-/-! # VT reachability and stream boundaries
-
-State bounds and frame lemmas support the independent parser and renderable-grid
-invariants. This umbrella combines them into reachability and boundary guarantees;
-`import all Terminal.Proofs.Vt` continues to expose the sealed-field theorem interface.
--/
-
 namespace Terminal.Vt
 
-/-! ### The states a running session can actually hold
-
-`LiveReachableVt` — `Live` (`packages/terminal/Terminal/CoreSpec.lean`) over this emulator's
-operations — is the predicate a replay theorem may assume: the least set containing a fresh
-emulator and closed under the things a live session does to one — feed pty bytes, resize on
-attach, forget partial parser state (what a checkpoint save/load does), **and come off disk
-through the decoder's door**.
-
-The fifth rung is safe to add because `Vt.ofDecoded` decides `Renderable` and the ruler as well as
-`Good`: `ofDecoded_good`/`ofDecoded_renderable`/`ofDecoded_tabsOk` vouch for the three components
-the door decides. It resets the parser, `u8need := 0`, `u8acc := 0` and ground, and `Vt.recall`
-gives back what a handoff holds of a sequence or a character begun, only where a terminal holds such
-a state (`Begun.fits`), which is what `U8Ok` and `CsiOk` say.
-
-The premise is the door's own conclusion (`Vt.Decodable`: `Vt.ofDecoded` of the state's own record
-returns it, with what it holds of a sequence begun given back) and that is load-bearing rather than
-stylistic. A rung premised on `Good v` is too weak: `Good` implies neither the grid's shape nor a
-UTF-8 accumulator within its bounds, so that rung breaks `renderable_of_liveReachable` and
-`u8Ok_of_liveReachable` — the two lemmas the relation exists to supply.
-
-What the rung widens, deliberately: every `*_of_liveReachable` lemma speaks
-of decoded states too, so every `Render.restore_*_reachable` theorem covers a receiver or
-a subject that came off disk, and `Session.LiveVt` is provable for a **resumed** daemon
-(`Session.liveVt_boot_of_load`, via `Checkpoint.load_live`). That last one is why
-the rung exists at all: without it the resumed session's shape invariant travels
-through `renderable_feed`/`renderable_resize` one operation at a time instead of
-through one daemon-level theorem.
-
-What it does **not** widen: nothing here says a ring row is the screen's width.
-`Vt.resize` leaves the scrollback at its old width by design, so
-`Render.restore_sb_exact`'s `hrok` is immovable by any amount of reachability, which is
-also why the decoder deliberately does not hold the ring's rows to the screen's width, only to the
-1000 cells no terminal exceeds. -/
-
-/-- **Every state the decoder's door returns is `Decodable`**: decoding its own record again
-returns it, so the resume rung admits exactly the door's outputs. -/
 theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -80,13 +37,6 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
   rw [none_begun]
   rfl
 
-/-- **The shape hypothesis, discharged.** Every state a live session can hold is
-one the row painter can express — so the replay theorem needs no side condition
-on the grid, and cannot be satisfied vacuously by excluding awkward states.
-
-The `ofDecoded` arm is what widens this from "every state a fresh boot reaches" to
-"every state the daemon can hold, resumed sessions included", and it is the arm a
-`Good`-premised rung could not have closed (the section's note above says why). -/
 theorem renderable_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Renderable v := by
   induction h with
   | init c r => exact renderable_init c r
@@ -97,7 +47,6 @@ theorem renderable_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Renderabl
     have h := ofDecoded_renderable hd.1
     exact ⟨h.main, h.alt, h.kept, h.keptEmpty⟩
 
-/-- …and `Good` likewise, so the two invariants travel together. -/
 theorem good_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Good v := by
   induction h with
   | init c r => exact good_init c r
@@ -106,16 +55,10 @@ theorem good_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Good v := by
   | quiesce _ ih => exact Good.set_ground (Good.set_u8 0 0 (by omega) ih)
   | ofDecoded hd => exact Good.of_quiesce (ofDecoded_good hd.1) hd.2
 
-/-- **The decoder invariant a live state carries.** Whenever no UTF-8 sequence is pending the
-accumulator is zero — `stepGround` zeroes it on the byte that *completes* a sequence, and
-`abortUtf8` zeroes it on the byte that abandons one. This is the precondition the grid claim
-needs on its receiver and could not get from `Good` or `Renderable`: `Good` bounds `u8need`
-but says nothing about `u8acc`. -/
 def U8Ok (v : Vt) : Prop := v.u8need = 0 → v.u8acc = 0
 
 theorem u8Ok_init (cols rows : Nat) : U8Ok (Vt.init cols rows) := fun _ => rfl
 
-/-- An operation that keeps the decoder pair, or clears both, keeps `U8Ok`. -/
 theorem u8Ok_of_pair {v w : Vt} (h : U8Ok v)
     (hp : (w.u8need = v.u8need ∧ w.u8acc = v.u8acc) ∨ (w.u8need = 0 ∧ w.u8acc = 0)) : U8Ok w := by
   rcases hp with ⟨hn, ha⟩ | ⟨-, ha⟩
@@ -156,7 +99,6 @@ theorem u8Ok_stepGround {v : Vt} (b : UInt8) (h : U8Ok v) : U8Ok (v.stepGround b
     exact absurd hz (by simp)
   · exact u8Ok_of_pair h (Or.inl ⟨un_print _ _, ua_print _ _⟩)
 
-/-- REP's character is no part of the decoder. -/
 theorem u8Ok_settle {p : Bool} {w : Vt} (h : U8Ok w) : U8Ok (Vt.settle p w) := h
 
 theorem u8Ok_step {v : Vt} (b : UInt8) (h : U8Ok v) : U8Ok (v.step b) := by
@@ -181,8 +123,6 @@ theorem u8Ok_step {v : Vt} (b : UInt8) (h : U8Ok v) : U8Ok (v.step b) := by
 theorem u8Ok_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ok v → U8Ok (v.feed bs) := fun bs {v} h =>
   invariant_foldl U8Ok Vt.step (fun _ b hw => u8Ok_step b hw) bs v h
 
-/-- What fits (`Begun.fits`) holds no bits of a character when none is begun: `Good` bounds `u8need`
-and says nothing about `u8acc`, so the door's rung takes this from what it checks. -/
 theorem u8Ok_of_fits {v : Vt} (fits : v.begun.fits = true) : U8Ok v := by
   intro none
   simp only [Begun.fits, Bool.and_eq_true] at fits
@@ -201,19 +141,6 @@ theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
     intro _; rfl
   | ofDecoded hd => exact u8Ok_of_fits hd.2
 
-/-- **…and the ruler.** The ruler
-premise of `Render.restore_tabs_any` — `v.tabs.size = v.cols` — is a fact about every
-state a live session can hold, so a caller with reachability discharges it here. Neither `Good` nor
-`Renderable` implies it (the first bounds the dimensions, the second speaks of the
-grid), which is why it has a layer of its own (the ruler section of
-`packages/terminal/Terminal/Proofs/Vt/Parser.lean`) rather than a clause on one of them.
-
-Note the two rungs that could have broken it and do not: `resize` keeps the ruler at the
-same width and reinstalls `defaultTabs` at a new one, and the `feed` rung covers `TBC 3`,
-which replaces the whole array — the invariant is *re-established* there rather than
-preserved, which is the shape `tabsOk_csiDispatch` records. The `ofDecoded` rung is a third
-that could, were the door to accept a ruler of any length; `ofDecoded_tabsOk` is the
-claim that it does not. -/
 theorem tabsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : TabsOk v := by
   induction h with
   | init c r => exact tabsOk_init c r
@@ -224,18 +151,11 @@ theorem tabsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : TabsOk v := b
     have h := ofDecoded_tabsOk hd.1
     exact h
 
-/-! ## Absolute vertical motion
-
-VPA shares CUP's origin and clamp. Screen bounds alone would not catch a cursor
-below `top` under DECOM; the exact result and region bounds below do. -/
-
 theorem csiDispatch_vpa (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x64 =
       if s.ignore || !s.takes 0x64 then v else v.moveTo v.cursor.x (s.arg 0 1 - 1) := by
   rfl
 
-/-- Only the cursor changes: its column is preserved, the row uses the current
-origin, and pending wrap is cleared. No premise constrains the requested row. -/
 theorem csiDispatch_vpa_exact {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignore = false)
     (hp : s.priv = 0) :
     v.csiDispatch s 0x64 =
@@ -254,8 +174,6 @@ theorem csiDispatch_vpa_exact {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignor
         omega)
   simp [Vt.moveTo, hx]
 
-/-- Even a source cursor outside the region is placed inside it by VPA under
-DECOM. Requiring the source cursor to be inside would conceal the original bug. -/
 theorem csiDispatch_vpa_in_region {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignore = false)
     (hp : s.priv = 0) (ho : v.modes.origin = true) :
     v.top ≤ (v.csiDispatch s 0x64).cursor.y ∧ (v.csiDispatch s 0x64).cursor.y ≤ v.bot := by
@@ -264,17 +182,6 @@ theorem csiDispatch_vpa_in_region {v : Vt} (h : Good v) (s : CsiState) (hi : s.i
   have ht := h.topLe
   constructor <;> omega
 
-/-! ## CSI collection — bounds and omitted parameters
-
-`Good.csiLe` bounds the parameter count. Numeric bounds and the empty accumulator
-need their own invariant: without the latter, treating an omitted field as zero
-would only be an assumption about the parser's caller. The private parser stages
-and the reachability proof below establish it for every byte stream, including
-after a decoded checkpoint. The exact collection contracts also distinguish a
-missing parameter from a dropped one; a frame alone would not catch that bug. -/
-
-/-- Closing a field below the cap appends exactly one slot, including when no
-digits preceded the separator, and resets the accumulator for the next field. -/
 theorem csiPush_of_lt (s : CsiState) (sub : Bool) (h : s.params.size < 30) :
     csiPush s sub =
       { s with
@@ -283,7 +190,6 @@ theorem csiPush_of_lt (s : CsiState) (sub : Bool) (h : s.params.size < 30) :
   unfold csiPush
   rw [ite_eq_right (by omega)]
 
-/-- Overflow retains the collected fields but ignores the entire sequence. -/
 theorem csiPush_of_ge (s : CsiState) (sub : Bool) (h : 30 ≤ s.params.size) :
     csiPush s sub =
       { s with
@@ -291,8 +197,6 @@ theorem csiPush_of_ge (s : CsiState) (sub : Bool) (h : 30 ≤ s.params.size) :
   unfold csiPush
   rw [ite_eq_left h]
 
-/-- A trailing separator creates an omitted final field; it cannot silently
-disappear at dispatch. This matters for SGR, whose omitted field is a reset. -/
 theorem csiFinish_omitted (v : Vt) (s : CsiState) (final : UInt8) (hh : s.haveCur = false)
     (hp : 0 < s.params.size) :
     v.csiFinish s final = { v.csiDispatch (csiPush s false) final with pstate := .ground } := by
@@ -303,8 +207,6 @@ theorem csiFinish_omitted (v : Vt) (s : CsiState) (final : UInt8) (hh : s.haveCu
     simp [Array.toList_eq_nil_iff.mp he] at hp
   · rfl
 
-/-- Thirty closed fields leave no room for the final field, whether explicit
-or omitted. Dispatching the overflowing sequence changes only the parser state. -/
 theorem csiFinish_overflow (v : Vt) (s : CsiState) (final : UInt8) (hp : 30 ≤ s.params.size) :
     v.csiFinish s final = { v with pstate := .ground } := by
   unfold Vt.csiFinish
@@ -315,7 +217,6 @@ theorem csiFinish_overflow (v : Vt) (s : CsiState) (final : UInt8) (hp : 30 ≤ 
       simp [Array.toList_eq_nil_iff.mp he] at hp
     · simp [csiPush_of_ge s false hp, Vt.csiDispatch]
 
-/-- Numeric and omitted-value invariants; `Good.csiLe` separately bounds the count. -/
 structure CsiValuesOk (s : CsiState) : Prop where
   curLe : s.cur ≤ 65535
   paramsLe : ∀ p ∈ s.params.toList, p.1 ≤ 65535
@@ -343,24 +244,19 @@ theorem csiValuesOk_push {s : CsiState} (h : CsiValuesOk s) (sub : Bool) :
   · rw [csiPush_of_ge s sub (by omega)]
     exact ⟨by simp, h.paramsLe, fun _ => rfl⟩
 
-/-- A parameter byte after an intermediate byte keeps the values bounded: it sets only `ignore`. -/
 theorem csiValuesOk_late {s : CsiState} (h : CsiValuesOk s) : CsiValuesOk s.late := by
   unfold CsiState.late
   split
   · exact ⟨h.curLe, h.paramsLe, h.emptyCur⟩
   · exact h
 
-/-- Every CSI collector a parser state holds, pending or behind a held C1 byte, has bounded
-values. -/
 def PState.CsiOk : PState → Prop
   | .csi s => CsiValuesOk s
   | .c1 p => p.CsiOk
   | .ground | .esc | .escInter _ | .osc _ _ | .str _ _ => True
 
-/-- The CSI collector a state holds, pending or behind a held C1 byte, has bounded values. -/
 def CsiOk (v : Vt) : Prop := v.pstate.CsiOk
 
-/-- A pending CSI's collector has bounded values. -/
 theorem CsiOk.of_csi {v : Vt} {s : CsiState} (h : CsiOk v) (hs : v.pstate = .csi s) :
     CsiValuesOk s := by
   unfold CsiOk at h
@@ -372,7 +268,6 @@ theorem csiOk_of_pstate_eq {v w : Vt} (hp : v.pstate = w.pstate) (h : CsiOk w) :
   rw [hp]
   exact h
 
-/-- A state with no CSI collector, pending or held. -/
 theorem csiOk_of_plain {v : Vt}
     (hp :
       v.pstate = .ground ∨
@@ -405,10 +300,8 @@ theorem csiOk_stepGround {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.stepGroun
     exact csiOk_of_plain (.inr (.inl rfl))
   · exact csiOk_of_pstate_eq (ps_stepGround v b hb) h
 
-/-- A state in ground holds no CSI collector. -/
 theorem csiOk_ground {w : Vt} (h : w.pstate = .ground) : CsiOk w := csiOk_of_plain (.inl h)
 
-/-- Both branches of a test that reads no collector. -/
 theorem csiOk_ite {c : Prop} [Decidable c] {a b : Vt} (ha : c → CsiOk a) (hb : ¬c → CsiOk b) :
     CsiOk (if c then a else b) := by
   by_cases h : c
@@ -579,7 +472,6 @@ theorem csiOk_step {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.step b) := by
 theorem csiOk_feed : ∀ (bs : List UInt8) {v : Vt}, CsiOk v → CsiOk (v.feed bs) := fun bs {v} h =>
   invariant_foldl CsiOk Vt.step (fun _ b hw => csiOk_step hw b) bs v h
 
-/-- A control sequence's collection that fits (`CsiState.fits`) has bounded values. -/
 theorem csiValuesOk_of_fits {s : CsiState} (h : s.fits = true) : CsiValuesOk s := by
   simp only [CsiState.fits, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq,
     List.all_eq_true] at h
@@ -588,13 +480,11 @@ theorem csiValuesOk_of_fits {s : CsiState} (h : s.fits = true) : CsiValuesOk s :
     ⟨cur, params, fun none => by
       rw [none] at empty; simpa using empty⟩
 
-/-- A parser's state that fits (`PState.fits`) has bounded values. -/
 theorem PState.csiOk_of_fits : ∀ {p : PState}, p.fits = true → p.CsiOk
   | .ground, _ | .esc, _ | .escInter _, _ | .osc _ _, _ | .str _ _, _ => trivial
   | .csi _, h => csiValuesOk_of_fits h
   | .c1 p, h => PState.csiOk_of_fits (p := p) h
 
-/-- A parser's state within the parser's caps whose values are bounded fits (`PState.fits`). -/
 theorem PState.fits_of : ∀ {p : PState}, p.Capped → p.CsiOk → p.fits = true
   | .ground, _, _ | .esc, _, _ | .escInter _, _, _ | .str _ _, _, _ => rfl
   | .csi s, size, ok => by
@@ -611,8 +501,6 @@ theorem PState.fits_of : ∀ {p : PState}, p.Capped → p.CsiOk → p.fits = tru
     exact ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
   | .c1 p, capped, ok => PState.fits_of (p := p) capped ok
 
-/-- Every reachable CSI state has bounded values and a zero accumulator whenever
-the current field is omitted. Arbitrary feeds, resize, quiesce and resume are covered. -/
 theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
   induction h with
   | init c r => exact csiOk_init c r
@@ -628,37 +516,11 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
     simp only [Begun.fits, Bool.and_eq_true] at fits
     exact PState.csiOk_of_fits fits.1.1
 
-/-- Omitted fields in a live parser contribute zero, rather than losing their
-position or reusing the previous field's digits. -/
 theorem csiPush_omitted_of_liveReachable {v : Vt} (h : LiveReachableVt v) {s : CsiState}
     (hp : v.pstate = .csi s) (hh : s.haveCur = false) (hs : s.params.size < 30) (sub : Bool) :
     (csiPush s sub).params = s.params.push (0, s.curSub) := by
   rw [csiPush_of_lt s sub hs]
   simp only [((csiOk_of_liveReachable h).of_csi hp).emptyCur hh, Nat.zero_min]
-
-/-! ## The sticky receiver state, as one bundled projection
-
-This layer supplies `Render.restore`'s receiver-quantified value
-claims: the state the stream **establishes and must then leave alone** outside
-the grid, cursor, pen, modes and parser — the scroll region, the two charset
-designations, the shift state, and which screen is current. Its preservation
-claims use the frames and `off_print` above.
-
-Bundling was the idea the frames note rejected ("fixes only the fields we
-happened to need"), and the objection is answered rather than ignored: this
-bundle is not a chosen subset but a *closed* one. `rows` rides along because
-`DECSTBM`'s transform reads it — it clamps the bottom to it and refuses a region
-that does not fit — so a bundle without `rows` would not be closed under its own
-transforms. Everything else the stream writes already has a layer.
-
-The transforms are named (`stAlt`, `stStbm`, `stCharset`, `stSetMode`) so the
-`Render` ladder composes them the way `MMap` composes `Modes` transforms. -/
-
-/-! `Sticky`, the receiver fields `restore` establishes and then must not disturb, and its
-projection `stick` are in `packages/terminal/Terminal/CoreCode/Vt.lean`. The projections, as rewrite rules. `rfl`
-for a *variable* receiver, which is
-what keeps the field corollaries in `Render` from asking the elaborator to whnf a
-whole restore stream. -/
 
 theorem stick_rows (u : Vt) : (stick u).rows = u.rows := by rfl
 
@@ -674,8 +536,6 @@ theorem stick_so (u : Vt) : (stick u).so = u.shiftOut := by rfl
 
 theorem stick_alt (u : Vt) : (stick u).alt = u.altGrid.isSome := by rfl
 
-/-! ### The framed operations: one `rw` each, every field at once -/
-
 theorem stick_moveTo (v : Vt) (x y : Nat) : stick (v.moveTo x y) = stick v := by
   rw [frame_moveTo]; rfl
 
@@ -688,10 +548,6 @@ theorem stick_backspace (v : Vt) : stick v.backspace = stick v := by
 theorem stick_lineFeed (v : Vt) : stick v.lineFeed = stick v := by
   rw [frame_lineFeed]; rfl
 
-/-- **A line feed below the region bottom just moves the cursor down.** Its only scrolling
-consumer is the `cursor.y == bot` branch, and `y < bot` rules that out — the grid, and every
-row, is left exactly as it was. This is the no-scroll fact the grid walk turns each `CRLF`
-on. -/
 theorem lineFeed_interior (v : Vt) (hy : v.cursor.y < v.bot) (hlt : v.bot < v.rows) :
     v.lineFeed =
       { v with
@@ -705,19 +561,6 @@ theorem lineFeed_interior (v : Vt) (hy : v.cursor.y < v.bot) (hlt : v.bot < v.ro
         simp; omega),
     ite_eq_left (show v.cursor.y + 1 < v.rows from by omega)]
 
-/-! ### The positive scroll specification
-
-The frames above say what `scrollUpIn` leaves **alone**. These say what it **writes** —
-the gap that the note on frames in `packages/terminal/Terminal/Proofs/Vt/State.lean` names in its
-own words ("a frame says what an operation leaves alone, never what the written fields
-*become*"), closed for the one operation the scrollback story rests on.
-
-The fold is tractable for exactly one reason: it reads `v.getRow`, never the accumulator
-it is building (`packages/terminal/Terminal/CoreCode/Vt.lean`, `Vt.scrollUpIn`), so the writes are independent and
-one pointwise characterization covers all of them. `getD_foldl_setRange` is that
-characterization, stated over an arbitrary source function so nothing in it depends on the
-values being rows. Same shape as `foldl_setTab_mem`/`_not_mem` over the tab ruler. -/
-
 theorem size_foldl_setRange {α} [Inhabited α] (f : Nat → α) (top : Nat) :
     ∀ (n : Nat) (a : Array α),
       ((List.range n).foldl (fun b i => b.setIfInBounds (top + i) (f i)) a).size = a.size
@@ -727,8 +570,6 @@ theorem size_foldl_setRange {α} [Inhabited α] (f : Nat → α) (top : Nat) :
     simp only [List.foldl_cons, List.foldl_nil]
     rw [Array.size_setIfInBounds, size_foldl_setRange f top n a]
 
-/-- **The write lands**: index `top + i` holds the `i`-th source value. The later writes
-are at strictly larger indices, so they cannot disturb it. -/
 theorem getD_foldl_setRange {α} [Inhabited α] (f : Nat → α) (top : Nat) (d : α) :
     ∀ (n : Nat) (a : Array α) (i : Nat),
       i < n →
@@ -748,7 +589,6 @@ theorem getD_foldl_setRange {α} [Inhabited α] (f : Nat → α) (top : Nat) (d 
           (by
             rw [size_foldl_setRange]; exact hlt)
 
-/-- …and every index the fold never writes keeps what it had. -/
 theorem getD_foldl_setRange_of_ne {α} [Inhabited α] (f : Nat → α) (top : Nat) (d : α) :
     ∀ (n : Nat) (a : Array α) (j : Nat),
       (∀ i, i < n → j ≠ top + i) →
@@ -760,22 +600,12 @@ theorem getD_foldl_setRange_of_ne {α} [Inhabited α] (f : Nat → α) (top : Na
     rw [getD_set_ne _ (top + n) j (f n) d (h n (by omega))]
     exact getD_foldl_setRange_of_ne f top d n a j fun i hi => h i (by omega)
 
-/-- The grid `scrollUpIn` leaves, as one term. -/
 theorem grid_scrollUpIn (v : Vt) (top bot : Nat) (a : Bool) :
     (v.scrollUpIn top bot a).grid =
       ((List.range (bot - top)).foldl
             (fun g i => g.setIfInBounds (top + i) (v.getRow (top + i + 1))) v.grid).setIfInBounds
         bot (blankRow v.cols v.pen) := rfl
 
-/-- **What a scroll writes.** Row `y'` inside the region becomes the row below it, the
-vacated bottom row is blank **in the pen currently in effect** (stated, not hidden — a
-coloured session scrolls up a coloured blank), and everything outside the region is
-untouched.
-
-`top ≤ bot` is load-bearing for the third conjunct and nothing else: with an inverted
-region `bot - top` is `0`, so the fold is empty and the blank write at `bot` is the only
-one — and it lands *outside* `[top, bot]`, which would make "outside is untouched" false
-at `y' = bot`. `Good.topLe` is where every caller gets it. -/
 theorem scrollUpIn_rows (v : Vt) (top bot : Nat) (a : Bool) (htb : top ≤ bot)
     (hbot : bot < v.grid.size) :
     (∀ y', top ≤ y' → y' < bot → (v.scrollUpIn top bot a).getRow y' = v.getRow (y' + 1)) ∧
@@ -813,9 +643,6 @@ theorem scrollUpIn_rows (v : Vt) (top bot : Nat) (a : Bool) (htb : top ≤ bot)
     unfold Vt.getRow
     rfl
 
-/-- **What a scroll pushes**: the evicted top row, once, ending as it did, when the region's top
-is the screen's, whatever its bottom, and the alt screen is not up. The `getRow 0` is the row
-the guard's `top = 0` makes it. -/
 theorem scrollUpIn_sb_push (v : Vt) (bot : Nat) (halt : v.altGrid = none) :
     (v.scrollUpIn 0 bot true).sb = v.sb.push (v.getRow 0) (v.rowEnd 0) := by
   show
@@ -824,8 +651,6 @@ theorem scrollUpIn_sb_push (v : Vt) (bot : Nat) (halt : v.altGrid = none) :
       _
   rw [ite_eq_left (by simp [halt])]
 
-/-- **What a scroll that keeps history does to it**: it pushes the evicted row, ending as it did,
-when the region's top is the main screen's, and leaves the history alone otherwise. -/
 theorem sb_scrollUpIn_true (v : Vt) (top bot : Nat) :
     (v.scrollUpIn top bot true).sb =
       if (top == 0 && v.altGrid.isNone) = true then v.sb.push (v.getRow top) (v.rowEnd top)
@@ -847,8 +672,6 @@ theorem sb_scrollUpIn_true (v : Vt) (top bot : Nat) :
         _
     rw [Bool.and_true]
 
-/-- **A line feed at the region bottom scrolls**: `lineFeed_interior`'s twin, and the
-bridge `crlf_scroll_step` composes with the two theorems above. -/
 theorem lineFeed_scroll (v : Vt) (hy : v.cursor.y = v.bot) :
     v.lineFeed = v.clearPending.scrollUp := by
   unfold Vt.lineFeed
@@ -857,14 +680,6 @@ theorem lineFeed_scroll (v : Vt) (hy : v.cursor.y = v.bot) :
       (show (v.clearPending.cursor.y == v.clearPending.bot) = true from by
         simp [Vt.clearPending, hy])]
 
-/-! ### The ring, below the cap
-
-The receiver's ring is empty when `restore` starts pushing (`ED 3`) and the pushed run is
-capped by `sbTake`, so the wrap branch is unreachable on the replay path. These are the
-three facts that let a push be read as an append. -/
-
-/-- Below the cap a push into a ring stored oldest first is an append, and the oldest index does
-not move. -/
 theorem ring_push_data {r : Ring} (row : Row) (e : End) (h : r.data.size < sbCap)
     (h0 : r.start = 0) :
     (r.push row e).data = r.data.push row ∧ (r.push row e).start = r.start := by
@@ -872,13 +687,11 @@ theorem ring_push_data {r : Ring} (row : Row) (e : End) (h : r.data.size < sbCap
   rw [ite_eq_left h, ite_eq_left h0]
   exact ⟨rfl, rfl⟩
 
-/-- A ring that never wrapped reads back as its own array, oldest first. -/
 theorem ring_toList_of_start_zero {r : Ring} (h : r.start = 0) : r.toList = r.data.toList := by
   unfold Ring.toList
   rw [h]
   simp
 
-/-- One `take` step, which is how the walk grows the expected history by a row. -/
 theorem take_succ_getD {α} [Inhabited α] (l : List α) (n : Nat) (h : n < l.length) :
     l.take (n + 1) = l.take n ++ [l.getD n default] := by
   rw [List.take_add_one, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h]
@@ -897,8 +710,6 @@ theorem stick_eraseScreen (v : Vt) (m : Nat) : stick (v.eraseScreen m) = stick v
   rw [frame_eraseScreen]
   rfl
 
-/-- With both charsets ASCII, `printChar` is the identity on anything the painter
-emits — `safeChar` and `printableChar` agree on a non-control codepoint. -/
 theorem printChar_id_of_ascii {v : Vt} (hg0 : v.g0Line = false) (hg1 : v.g1Line = false) {c : Char}
     (h : Render.Printable c) : v.printChar c = c := by
   unfold Vt.printChar printableChar Render.scrub
@@ -907,15 +718,6 @@ theorem printChar_id_of_ascii {v : Vt} (hg0 : v.g0Line = false) (hg1 : v.g1Line 
   rw [show (if (false : Bool) = true then Ref.decGraphic c else c) = c from rfl]
   rw [ite_eq_left_iff]
   exact fun hn => absurd h hn
-
-/-! #### Where the cursor goes
-
-`print_narrow_eq` and its siblings say what a print *writes*; the row induction also
-needs where it leaves the cursor, because `harm : cursor.armed = false` is a hypothesis of
-all three and has to be re-established for column `k+1`. The margin case is the interesting one
-and it is why `pending` is in the invariant at all: at the right margin `printAdvance` clamps the
-column, holds there and arms the wrap under autowrap, so the last cell of a row leaves a state no
-absolute cursor move can express. -/
 
 theorem off_putCell (v : Vt) (x y : Nat) (c : Cell) :
     offScreen (v.putCell x y c) = offScreen v := by
@@ -944,9 +746,6 @@ theorem cursor_printAdvance_ge (v : Vt) (n : Nat) (h : v.cols ≤ v.cursor.x + n
   unfold Vt.printAdvance
   rw [ite_eq_left (by omega)]
 
-/-- The three facts `printAdvance` needs about the state a cell write leaves, as one
-lemma: a write touches only the grid, so the cursor is the `clearPending` one and the
-columns and modes are `v`'s. -/
 theorem write_frame (v : Vt) (f : Vt → Vt)
     (hf : ∀ u : Vt, offScreen (f u) = offScreen u ∧ (f u).cursor = u.cursor) :
     (f v.clearPending).cursor =
@@ -1027,9 +826,6 @@ theorem cursor_print_wide_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
         rw [hcur, hcol]; exact hfit2),
     hcur]
 
-/-- The pair that ends exactly at the margin: the shadow occupies the last column, so
-the advance clamps and arms wrap-pending — the state no absolute cursor move can
-express. -/
 theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 2) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hfit : v.cursor.x + 1 < v.cols) (hmar : v.cols ≤ v.cursor.x + 2)
@@ -1055,7 +851,6 @@ theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
         rw [hcur, hcol]; exact hmar),
     hcur, hcol, hmod, Bool.or_false]
 
-/-- A combining mark moves nothing: `print_mark_eq` is a write and a mend. -/
 theorem cursor_print_mark {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = false) (hnw : (v.getCell (v.cursor.x - 1) v.cursor.y).width ≠ 0)
@@ -1063,8 +858,6 @@ theorem cursor_print_mark {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (v.print m).cursor = v.cursor := by
   rw [print_mark_eq hpc hw hwd hpend hnw hcap, cursor_mendRow, cursor_putCell]
 
-/-- …and it does not *disarm* wrap-pending either, which is what lets a run of marks on
-a final-column glyph all land on the same cell. -/
 theorem cursor_print_mark_pending {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = true) (hnw : (v.getCell v.cursor.x v.cursor.y).width ≠ 0)
@@ -1072,8 +865,6 @@ theorem cursor_print_mark_pending {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (v.print m).cursor = v.cursor := by
   rw [print_mark_pending_eq hpc hw hwd hpend hnw hcap, cursor_mendRow, cursor_putCell]
 
-/-- A mark aimed at a wide glyph's shadow moves nothing either: `print_mark_shadow_eq` is a
-write on the glyph and a mend. -/
 theorem cursor_print_mark_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = false) (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0)
@@ -1082,7 +873,6 @@ theorem cursor_print_mark_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (v.print m).cursor = v.cursor := by
   rw [print_mark_shadow_eq hpc hw hwd hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
 
-/-- …nor one on the shadow with wrap pending, which it leaves armed. -/
 theorem cursor_print_mark_pending_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = true) (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0)
@@ -1090,14 +880,6 @@ theorem cursor_print_mark_pending_shadow {v : Vt} {m : Char} (hpc : v.printChar 
     (v.print m).cursor = v.cursor := by
   rw [print_mark_pending_shadow_eq hpc hw hwd hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
 
-/-! ### Sticky projections of a print
-
-The complete print projects `off_print`. -/
-
-/-- Printing a glyph cannot move the region, the charsets, the shift state or the
-screen selection — it *reads* the charsets (`printChar` translates) and reads the
-screen selection (a full-screen scroll goes to scrollback only on main), and
-writes neither. -/
 theorem stick_print (v : Vt) (ch : Char) : stick (v.print ch) = stick v :=
   congrArg (fun s => Sticky.mk s.rows s.top s.bot s.g0 s.g1 s.so s.alt.isSome) (off_print v ch)
 
@@ -1113,9 +895,6 @@ theorem stick_acceptChar (v : Vt) (n : Nat) : stick (v.acceptChar n) = stick v :
   · rfl
   · split <;> exact stick_print _ _
 
-/-- `SO`/`SI` are the two C0 bytes that write a sticky field, so they are the two
-excluded here — the reason `Render.charsetAnsi`'s shift state needs a claim of
-its own and the rest of the stream can be transparent to it. -/
 theorem stick_ctl (v : Vt) (b : UInt8) (h1 : b ≠ 0x0E) (h2 : b ≠ 0x0F) :
     stick (v.ctl b) = stick v := by
   unfold Vt.ctl
@@ -1129,7 +908,6 @@ theorem stick_ctl (v : Vt) (b : UInt8) (h1 : b ≠ 0x0E) (h2 : b ≠ 0x0F) :
     | exact absurd rfl h1
     | exact absurd rfl h2
 
-/-- CAN and SUB, which cancel, write no sticky field. -/
 theorem stick_cancel (v : Vt) {b : UInt8} (h : (b == 0x18 || b == 0x1A) = true) :
     stick (v.cancel b) = stick v := by
   unfold Vt.cancel
@@ -1169,40 +947,23 @@ theorem stick_stepGround (v : Vt) (b : UInt8) (h1 : b ≠ 0x0E) (h2 : b ≠ 0x0F
   · rfl
   · exact stick_print _ _
 
-/-! ### The transforms — the four things in a restore stream that DO write a
-sticky field. Named, so the `Render` ladder composes them the way `MMap`
-composes `Modes` transforms, and so "what can move this field" is a list. -/
-
-/-- `?1049 h`/`l` (also `?47`, `?1047`): the screen switch, which keeps the region, as xterm
-keeps it. Mirrors `toAlt`/`toMain` including their idempotence — which is why `alt` has to
-be *in* the bundle and not just an output of it. -/
 def stAlt (on : Bool) (s : Sticky) : Sticky :=
   match on with
   | true => if s.alt then s else { s with alt := true }
   | false => if s.alt then { s with alt := false } else s
 
-/-- `CSI t ; b r` (DECSTBM), on the arguments after defaults, the bottom's clamp to
-the screen and the 1-based decrement — including the receiver-side refusal of a
-region of fewer than two lines or one that does not fit, which is why `rows` is in
-the bundle. -/
 def stStbm (t bo : Nat) (s : Sticky) : Sticky :=
   if t < bo && bo < s.rows then
     { s with
       top := t, bot := bo }
   else s
 
-/-- `ESC ( x` / `ESC ) x`: a charset designation. -/
 def stCharset (i x : UInt8) (s : Sticky) : Sticky :=
   if i == 0x28 then { s with g0 := x == 0x30 }
   else if i == 0x29 then { s with g1 := x == 0x30 } else s
 
-/-- `SM`/`RM`: of the fourteen modes `setMode` knows, only the three
-screen-switch numbers reach a sticky field. -/
 def stSetMode (n : Nat) (on : Bool) (s : Sticky) : Sticky :=
   if n == 47 || n == 1047 || n == 1049 then stAlt on s else s
-
-/-! The transforms' own arithmetic, so the value chain in `Render` can be a
-sequence of rewrites rather than one giant `rfl`. -/
 
 theorem stAlt_rows (on : Bool) (s : Sticky) : (stAlt on s).rows = s.rows := by
   unfold stAlt; cases on <;> (dsimp only; split <;> rfl)
@@ -1225,8 +986,6 @@ theorem stAlt_alt (on : Bool) (s : Sticky) : (stAlt on s).alt = on := by
     · rename_i h; exact h
     · rfl
 
-/-- `DECSTBM` accepted: the receiver-side guard is exactly "at least two rows and
-it fits". -/
 theorem stStbm_of {t bo : Nat} {s : Sticky} (h1 : t < bo) (h2 : bo < s.rows) :
     stStbm t bo s =
       { s with
@@ -1262,9 +1021,6 @@ theorem stick_leaveAltClear (v : Vt) : stick v.leaveAltClear = stAlt false (stic
   · exact stick_toMain v.cleared
   · exact stick_toMain v
 
-/-- Leaving the alternate screen with the cursor restore (`?1049 l`) restores the character sets
-DECSC saved for the main screen, which no sticky field holds: the region and the screen move as
-`stAlt false` moves them, and the character sets are the saved ones. -/
 theorem stick_leaveAlt_restore (v : Vt) :
     ∃ g0 g1 so : Bool,
       stick v.leaveAlt =
@@ -1312,7 +1068,6 @@ theorem stick_setMode (v : Vt) (n : Nat) (on : Bool) (hr : on = false → n ≠ 
       | exact stick_moveTo _ _ _
       | (exfalso; simp_all)
 
-/-- IRM is the only non-private mode we parse, and it is `modes`-only. -/
 theorem stick_setMode_plain (v : Vt) (n : Nat) (on : Bool) :
     stick (v.setMode false n on) = stick v := by
   unfold Vt.setMode
@@ -1320,14 +1075,6 @@ theorem stick_setMode_plain (v : Vt) (n : Nat) (on : Bool) :
   · exact absurd hpv (by decide)
   · split <;> rfl
 
-/-! ### Conditional sticky preservation through `csiDispatch`
-
-One case-bash over every final byte, so that a new sequence in the emitter cannot
-quietly acquire a sticky effect: the three finals that *can* have one are
-hypotheses, not omissions. -/
-
-/-- `SM` applies all parameters in order, as a state equation including every
-mode's side effects. A first-parameter equation would discard requested modes. -/
 theorem csiDispatch_sm (v : Vt) (s : CsiState) (hi : s.ignore = false) (ht : s.takes 0x68 = true) :
     v.csiDispatch s 0x68 = v.setModes (s.priv == 0x3F) s.params.toList true := by
   unfold Vt.csiDispatch;
@@ -1344,8 +1091,6 @@ theorem csiDispatch_rm (v : Vt) (s : CsiState) (hi : s.ignore = false) (ht : s.t
         rw [hi, ht]; simp)];
   rfl
 
-/-- Single-mode emitters recover their exact old state equation from the full
-parameter list, not just from a fact about its first element. -/
 theorem csiDispatch_sm_one (v : Vt) (s : CsiState) (n : Nat) (sub : Bool) (hi : s.ignore = false)
     (hp : s.params = #[(n, sub)]) (ht : s.takes 0x68 = true) :
     v.csiDispatch s 0x68 = v.setMode (s.priv == 0x3F) n true := by
@@ -1358,7 +1103,6 @@ theorem csiDispatch_rm_one (v : Vt) (s : CsiState) (n : Nat) (sub : Bool) (hi : 
   rw [csiDispatch_rm v s hi ht, hp]
   exact setModes_one v _ n sub false
 
-/-- `DECSTBM`, likewise as a state equation. -/
 theorem csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
     v.csiDispatch s 0x72 =
       (if
@@ -1394,14 +1138,6 @@ theorem stick_csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (
   · exact stick_moveTo _ 0 0
   · rfl
 
-/-! #### The preservers, one per final byte the emitters use
-
-Per-final rather than one bash over all thirty: the tail walk
-(`Render.csi_tail_proj`) takes the dispatch fact as a *hypothesis*, and every
-sequence linger emits has a concrete final byte, so a 30-way case split with a
-variable scrutinee would be work nobody needs. The same shape as
-`modes_csiDispatch_{cup,sgr,stbm}`. -/
-
 theorem stick_csiDispatch_cup (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x48) = stick v := by
   rw [frame_csiDispatch_cup]; rfl
 
@@ -1425,11 +1161,6 @@ theorem stick_csiDispatch_ed (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x
 theorem stick_csiDispatch_tbc (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x67) = stick v := by
   rw [frame_csiDispatch_tbc]; rfl
 
-/-! ### The remaining parser states -/
-
-/-- Four bytes after ESC, read folded, move a sticky field, and no linger stream emits them there:
-`RIS` (`ESC c`) resets everything, DECRC (`ESC 8`) restores the character sets a DECSC saved, and
-SO and SI, which execute with the ESC pending, shift the character sets. -/
 @[reducible]
 def EscKeeps (b : UInt8) : Prop := fold b ≠ 0x0E ∧ fold b ≠ 0x0F ∧ fold b ≠ 0x38 ∧ fold b ≠ 0x63
 
@@ -1456,7 +1187,6 @@ theorem stick_stepEsc (v : Vt) (b : UInt8) (h : EscKeeps b) : stick (v.stepEsc b
           | rfl
           | exact stick_ctl _ _ h0e h0f)
 
-/-- An OSC's ESC and the byte after it, folded, as `Vt.stepEsc` reads it. -/
 theorem stick_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (h : EscKeeps b) :
     stick (v.oscEscape acc b) = stick v := by
   unfold Vt.oscEscape
@@ -1490,13 +1220,6 @@ theorem stick_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
     | exact stick_oscFinish _ _
     | rfl
 
-/-! ### `step`, one lemma per incoming parser state
-
-Each is the `stick` analog of `ground_step` / `org_step_of_*`: `abortUtf8` cannot
-move a sticky field (it drops pending UTF-8 and nothing else), so the incoming
-state selects the arm and the arm's lemma finishes it. -/
-
-/-- REP's character is no sticky field. -/
 theorem stick_settle (p : Bool) (w : Vt) : stick (Vt.settle p w) = stick w := rfl
 
 theorem stick_step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (h1 : b ≠ 0x0E)
@@ -1519,7 +1242,6 @@ theorem stick_step_of_escInter {v : Vt} {i : UInt8} (x : UInt8) (hg : v.pstate =
     (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) : stick (v.step x) = stCharset i x (stick v) := by
   rw [step_of_escInter x hg, stick_settle, stick_stepEscInter _ i x hlo hhi, stick_abortUtf8]
 
-/-- `SO` and `SI` from ground, the two bytes `stick_ctl` excludes. -/
 theorem stick_step_si {v : Vt} (hg : v.pstate = .ground) :
     stick (v.step 0x0F) = { stick v with so := false } := by
   rw [step_of_ground 0x0F hg, stick_settle]
@@ -1544,46 +1266,19 @@ theorem stick_step_so {v : Vt} (hg : v.pstate = .ground) :
       from rfl,
     stick_abortUtf8]
 
-/-! ## The clamp and the two tables, said out loud
-
-Three pure-core values the tree uses everywhere, stated here once so that no proof
-re-derives them inline. The clamp's own range (`clampDim_range`, `clampDim_eq_self_iff`) is
-stated beside `Good` in `packages/terminal/Terminal/Proofs/Vt/State.lean`; each theorem
-below is the postcondition its callers assume. -/
-
-/-- **`Vt.init` applies the clamp, and the grid it builds is the clamped height.** -/
 theorem init_shape (cols rows : Nat) :
     (Vt.init cols rows).cols = clampDim cols ∧
       (Vt.init cols rows).rows = clampDim rows ∧
       (Vt.init cols rows).grid.size = clampDim rows := ⟨rfl, rfl, by simp [Vt.init]⟩
 
-/-- **A 256-colour parameter saturates rather than wraps**, which is why `color256` takes a
-`min`: `UInt8.ofNat 256` is `0`, so without it `SGR 38;5;256` would silently select colour 0
-instead of 255. -/
 theorem color256_saturates : color256 256 = color256 255 := by rfl
 
-/-- **The `ByteArray` convenience is the same machine.** `feedBytes` is the adapter the
-`Tests/` and `Verify/` fixtures call (the daemon feeds `List UInt8` through `Mediation.feed`), and
-this says it adds nothing — so every theorem stated over `feed` covers those fixtures. -/
 theorem feedBytes_eq (v : Vt) (bytes : ByteArray) : v.feedBytes bytes = v.feed bytes.toList := by
   rfl
 
-/-! ## Bytes the parser drops
-
-With no UTF-8 sequence pending, DEL and every C0 control but BEL through SI (0x07 to
-0x0F) and ESC leave the whole state unchanged but for REP's character in ground state, after
-ESC, within an ESC intermediate or CSI sequence, and within a DCS, SOS, PM or APC body unless
-the previous byte was ESC. In ground they clear REP's character, as xterm's do (`Vt.settle`), and
-elsewhere they leave it too. The other string states are excluded because these bytes are data
-there: an OSC payload collects them, and after ESC within a DCS, SOS, PM or APC body they show
-that the ESC did not begin ST, so they clear the pending ESC. The claims are equations because an
-invariant also holds for a model that stores DEL as U+FFFD and advances the cursor. -/
-
-/-- With no UTF-8 sequence pending, the abort that starts every step changes nothing. -/
 theorem abortUtf8_idle {v : Vt} (b : UInt8) (hu : v.u8need = 0) : v.abortUtf8 b = v := by
   unfold Vt.abortUtf8; rw [ite_eq_right (by simp [hu])]
 
-/-- A byte below 0x80 continues no character. -/
 theorem fits_of_lt (v : Vt) {b : UInt8} (h : b < 0x80) : v.fits b = false := by
   have hn : b.toNat < 0x80 := UInt8.lt_iff_toNat_lt.mp h
   have h80 : decide (0x80 ≤ b) = false := by
@@ -1595,8 +1290,6 @@ theorem fits_of_lt (v : Vt) {b : UInt8} (h : b < 0x80) : v.fits b = false := by
   unfold Vt.fits
   simp only [h80, h90, ha0, Bool.false_and, ite_self]
 
-/-- **A byte below 0x80 leaves no character pending, from any state.** It continues none
-(`fits_of_lt`), so it ends whatever the decoder held, and no state's step on it starts one. -/
 theorem uz_step_ascii (v : Vt) {b : UInt8} (hb : b < 0x80) : (v.step b).u8need = 0 := by
   have hab : ((v.resume b).abortUtf8 b).u8need = 0 := by
     unfold Vt.abortUtf8
@@ -1619,9 +1312,6 @@ theorem uz_step_ascii (v : Vt) {b : UInt8} (hb : b < 0x80) : (v.step b).u8need =
       | exact uz_stepOsc _ _ _ hab
       | exact uz_stepStr _ _ _ hab
 
-/-- Only ground holds a partial character: the decoder runs in ground alone, and a step that
-leaves ground leaves it with no character pending, so a pending character is always read in
-ground. `U8Ok`'s companion, which the repaint needs to read a receiver mid-character. -/
 def U8Ground (v : Vt) : Prop := v.u8need = 0 ∨ v.pstate = .ground
 
 theorem u8Ground_step {v : Vt} (b : UInt8) (h : U8Ground v) : U8Ground (v.step b) := by
@@ -1713,14 +1403,12 @@ theorem u8Ground_step {v : Vt} (b : UInt8) (h : U8Ground v) : U8Ground (v.step b
 theorem u8Ground_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ground v → U8Ground (v.feed bs) :=
   fun bs {v} h => invariant_foldl U8Ground Vt.step (fun _ b hw => u8Ground_step b hw) bs v h
 
-/-- What fits (`Begun.fits`) holds a character begun only in ground. -/
 theorem u8Ground_of_fits {v : Vt} (fits : v.begun.fits = true) : U8Ground v := by
   simp only [Begun.fits, Bool.and_eq_true] at fits
   by_cases none : v.u8need = 0
   · exact .inl none
   · exact .inr (by simpa [Vt.begun, none] using fits.2)
 
-/-- **A pending character is read in ground, in every state a live session can hold.** -/
 theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v := by
   induction h with
   | init c r => exact .inl rfl
@@ -1733,7 +1421,6 @@ theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v 
   | quiesce _ _ => exact .inl rfl
   | ofDecoded hd => exact u8Ground_of_fits hd.2
 
-/-- A C0 control or DEL prints nothing, in any state. -/
 theorem prints_ctl (v : Vt) {b : UInt8} (h : b < 0x20 ∨ b = 0x7F) : v.prints b = false := by
   have hn : b.toNat < 0x20 ∨ b.toNat = 0x7F := by
     rcases h with h | rfl
@@ -1754,12 +1441,6 @@ theorem prints_ctl (v : Vt) {b : UInt8} (h : b < 0x20 ∨ b = 0x7F) : v.prints b
   unfold Vt.prints
   simp only [hA, hB, hC, hf, Bool.false_and, Bool.and_false, Bool.or_false]
 
-/-- **DEL is inert but for REP's character.** With no UTF-8 sequence pending, DEL leaves the
-state as `Vt.settle` leaves it, with nothing printed: REP's character cleared in ground state and
-the state unchanged after ESC, within an ESC intermediate or CSI sequence, and within a DCS, SOS,
-PM or APC body. Three states keep it on purpose: an OSC payload collects it with the title text,
-after ESC within a string it keeps the ESC pending, and after a held C1 byte it continues the
-sequence that byte was in. -/
 theorem step_del_inert {v : Vt} (hu : v.u8need = 0) (hosc : ∀ acc e, v.pstate ≠ .osc acc e)
     (hstr : ∀ sos, v.pstate ≠ .str sos true) (hc1 : ∀ p, v.pstate ≠ .c1 p) :
     v.step 0x7F = Vt.settle false v := by
@@ -1783,10 +1464,6 @@ theorem step_del_inert {v : Vt} (hu : v.u8need = 0) (hosc : ∀ acc e, v.pstate 
     · exact absurd hp (hstr sos)
   · exact absurd hp (hc1 p)
 
-/-- **The C0 controls `ctl` ignores are inert but for REP's character**: every byte below 0x20
-except BEL through SI (0x07 to 0x0F), CAN, SUB and ESC. With no UTF-8 sequence pending they leave
-the state as DEL does (`step_del_inert`); an OSC payload collects them, after ESC within a string
-they keep the ESC pending, and after a held C1 byte they drop the sequence that byte was in. -/
 theorem step_c0_inert {v : Vt} {b : UInt8} (hc0 : b < 0x20) (hact : b < 0x07 ∨ 0x0F < b)
     (hesc : b ≠ 0x1B) (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) (hu : v.u8need = 0)
     (hosc : ∀ acc e, v.pstate ≠ .osc acc e) (hstr : ∀ sos, v.pstate ≠ .str sos true)
@@ -1855,22 +1532,6 @@ theorem step_c0_inert {v : Vt} {b : UInt8} (hc0 : b < 0x20) (hact : b < 0x07 ∨
     · exact absurd hp (hstr sos)
   · exact absurd hp (hc1 p)
 
-/-! ## Repeat counts saturate
-
-CHT, CBT, SU and SD take a count from input, and `Vt.repeatAtMost` clamps it by a screen
-measurement. Of the statements below, only SU's need that clamp to hold: without it, SU
-over the whole primary screen pushes one more blank row onto history for each scroll
-past the screen's height, which falsifies the SU half of `csiDispatch_scroll_saturates`
-and `csiDispatch_su_history`. The tab and SD statements hold either way. Tabs move only
-the cursor, which stops at a margin within `cols` moves, and past their caps SD, IL and
-DL leave the same blank rows and push no history. The repeat bounds of CHT, CBT, SD, IL
-and DL therefore rest on `repeatAtMost_eq_repeat`, which pins the helper's clamp, and on
-the loop gate in `scripts/gates.sh`, which rejects a loop that counts a CSI parameter
-directly. -/
-
-/-- **SU and SD saturate at the region's height.** Any two counts of at least
-`v.bot - v.top + 1` dispatch to the same state, so `CSI 65535 S` on a region of `h` rows
-is `CSI h S`. -/
 theorem csiDispatch_scroll_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = false)
     (ht : t.ignore = false) (hsp : s.priv = 0) (htp : t.priv = 0) (hsz : s.params.size ≤ 1)
     (htz : t.params.size ≤ 1) (hsn : v.bot - v.top + 1 ≤ s.arg 0 1)
@@ -1880,8 +1541,6 @@ theorem csiDispatch_scroll_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = 
   simp only [CsiState.gate_unmarked hs hsp, CsiState.gate_unmarked ht htp, Bool.false_eq_true, hsz,
     htz, ↓reduceIte, repeatAtMost_eq_repeat, Nat.min_eq_right hsn, Nat.min_eq_right htn, and_self]
 
-/-- **CHT and CBT saturate at the screen's width.** Any two counts of at least `v.cols`
-dispatch to the same state. -/
 theorem csiDispatch_tab_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = false)
     (ht : t.ignore = false) (hsp : s.priv = 0) (htp : t.priv = 0) (hsn : v.cols ≤ s.arg 0 1)
     (htn : v.cols ≤ t.arg 0 1) :
@@ -1890,9 +1549,6 @@ theorem csiDispatch_tab_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = fal
   simp only [CsiState.gate_unmarked hs hsp, CsiState.gate_unmarked ht htp, Bool.false_eq_true,
     ite_false, repeatAtMost_eq_repeat, Nat.min_eq_right hsn, Nat.min_eq_right htn, and_self]
 
-/-- **One SU adds at most the region's height to history.** Whatever the count, the new
-history is the old ring with at most `v.bot - v.top + 1` rows pushed, one region's rows
-rather than a ring of blanks. -/
 theorem csiDispatch_su_history (v : Vt) (s : CsiState) :
     ∃ rows : List (Row × End),
       rows.length ≤ v.bot - v.top + 1 ∧ (v.csiDispatch s 0x53).sb = v.sb.pushAll rows := by
@@ -1926,15 +1582,6 @@ theorem csiDispatch_su_history (v : Vt) (s : CsiState) :
     rw [← he]
     simp only [repeatAtMost_eq_repeat]
 
-/-! ## Boundaries for injected titles
-
-An ESC intermediate is pending until a final byte, even for sequences the emulator
-does not interpret. DEL cannot publish a boundary in CSI, ESC or an intermediate
-sequence. These claims allow any receiver title, screen, CSI parameters and UTF-8
-state; only the parser state and the byte class select the transition.
--/
-
-/-- The title is not written by a control. -/
 theorem title_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
   unfold Vt.ctl
   split
@@ -1946,15 +1593,12 @@ theorem title_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
     | rw [frame_lineFeed]
     | exact congrArg OffScreen.title (off_print _ _)
 
-/-- …nor by the decoder's abort. -/
 theorem title_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).title = v.title := by
   unfold Vt.abortUtf8
   split
   · exact congrArg OffScreen.title (off_print _ _)
   · rfl
 
-/-- A byte below 0x80 that is neither CAN nor SUB reads as itself inside a sequence: no fold, no
-cancel and no C1 byte. -/
 theorem plain_byte {b : UInt8} (hb : b < 0x80) (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) :
     fold b = b ∧ (b == 0x18 || b == 0x1A) = false ∧ ¬0x80 ≤ b := by
   refine ⟨fold_of_lt ?_, ?_, ?_⟩
@@ -1965,7 +1609,6 @@ theorem plain_byte {b : UInt8} (hb : b < 0x80) (hcan : b ≠ 0x18) (hsub : b ≠
   · simp only [UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at hb ⊢
     omega
 
-/-- Every byte in the full ESC intermediate range opens a pending sequence. -/
 theorem stepEsc_intermediate (v : Vt) (b : UInt8) (hlo : 0x20 ≤ b) (hhi : b ≤ 0x2F) :
     v.stepEsc b = { v with pstate := .escInter b } := by
   obtain ⟨hf, hcancel, hhigh⟩ :=
@@ -1986,15 +1629,11 @@ theorem stepEsc_intermediate (v : Vt) (b : UInt8) (hlo : 0x20 ≤ b) (hhi : b �
     | exact False.elim ((of_decide_eq_false rfl) hlo)
     | simp [hlo, hhi]
 
-/-- The shared parser uses that transition even with a pending UTF-8 decoder. -/
 theorem step_esc_intermediate {v : Vt} (b : UInt8) (hp : v.pstate = .esc) (hlo : 0x20 ≤ b)
     (hhi : b ≤ 0x2F) : v.step b = { (v.abortUtf8 b) with pstate := .escInter b } := by
   rw [step_of_esc b hp, stepEsc_intermediate _ b hlo hhi]
   exact settle_of_ps _ (by simp)
 
-/-- Further intermediates, controls and DEL retain a pending parser and the receiver's title. A
-new ESC has its own restart transition below, CAN and SUB cancel the sequence, and a byte from
-0x80 is folded or meets `Vt.high`. -/
 theorem step_escInter_pending {v : Vt} {i : UInt8} (b : UInt8) (hp : v.pstate = .escInter i)
     (hb : b < 0x80) (hf : ¬(0x30 ≤ b ∧ b ≤ 0x7E)) (he : b ≠ 0x1B) (hcan : b ≠ 0x18)
     (hsub : b ≠ 0x1A) :
@@ -2013,8 +1652,6 @@ theorem step_escInter_pending {v : Vt} {i : UInt8} (b : UInt8) (hp : v.pstate = 
   · exact ⟨⟨i, (ps_ctl _ _).trans ((ps_abortUtf8 _ _).trans hp)⟩, (title_ctl _ _).trans ht⟩
   · exact ⟨⟨_, rfl⟩, ht⟩
 
-/-- Discarding scrollback after each byte cannot introduce a false boundary.
-The observer waits through the whole unfinished sequence, preserving its title. -/
 theorem observe_escInter_pending (bytes : List UInt8) {v : Vt} {i : UInt8}
     (hp : v.pstate = .escInter i)
     (hb : ∀ b ∈ bytes, b < 0x80 ∧ ¬(0x30 ≤ b ∧ b ≤ 0x7E) ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
@@ -2028,8 +1665,6 @@ theorem observe_escInter_pending (bytes : List UInt8) {v : Vt} {i : UInt8}
     have hi := ih (v := { (v.step b) with sb := {} }) hj (fun c hc => hb c (by simp [hc]))
     exact ⟨hi.1, hi.2.1, hi.2.2.trans ht⟩
 
-/-- Starting after ESC, any intermediate followed by any unfinished suffix
-keeps the public title observer away from a write boundary. -/
 theorem observe_esc_intermediates (i : UInt8) (bytes : List UInt8) {v : Vt} (hp : v.pstate = .esc)
     (hlo : 0x20 ≤ i) (hhi : i ≤ 0x2F)
     (hb : ∀ b ∈ bytes, b < 0x80 ∧ ¬(0x30 ≤ b ∧ b ≤ 0x7E) ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
@@ -2046,8 +1681,6 @@ theorem observe_esc_intermediates (i : UInt8) (bytes : List UInt8) {v : Vt} (hp 
       rfl hb
   exact ⟨h.2.1, h.2.2.trans (title_abortUtf8 v i)⟩
 
-/-- A final completes both the control sequence and any stray partial UTF-8
-decoder, so waiting for an intermediate sequence does not block forever. -/
 theorem step_escInter_final_boundary {v : Vt} {i : UInt8} (b : UInt8) (hp : v.pstate = .escInter i)
     (hlo : 0x30 ≤ b) (hhi : b ≤ 0x7E) :
     (v.step b).atBoundary = true ∧ (v.step b).windowTitle = v.windowTitle := by
@@ -2074,8 +1707,6 @@ theorem step_escInter_final_boundary {v : Vt} {i : UInt8} (b : UInt8) (hp : v.ps
     | simpa [Vt.atBoundary, Vt.settle] using hu
     | exact ht
 
-/-- ESC abandons an intermediate sequence by starting a new ESC sequence,
-never by briefly reporting a boundary where an OSC title could be injected. -/
 theorem step_escInter_restart {v : Vt} {i : UInt8} (hp : v.pstate = .escInter i) :
     (v.step 0x1B).pstate = .esc ∧
       (v.step 0x1B).atBoundary = false ∧ (v.step 0x1B).windowTitle = v.windowTitle := by
@@ -2083,10 +1714,6 @@ theorem step_escInter_restart {v : Vt} {i : UInt8} (hp : v.pstate = .escInter i)
   refine ⟨rfl, rfl, ?_⟩
   exact title_abortUtf8 v 0x1B
 
-/-- DEL leaves the entire parser state intact, including every CSI parameter
-and the selected charset bank; in ground state it stores nothing and moves no
-cursor. Its only possible effects are UTF-8 neutralization and, in ground, clearing REP's
-character. -/
 theorem step_del_preserves_parser {v : Vt}
     (hp :
       v.pstate = .ground ∨
@@ -2118,8 +1745,6 @@ theorem step_del_preserves_parser {v : Vt}
       abortUtf8_idle 0x7F hu]
   rw [hstep, hw]
 
-/-- The public observer cannot permit title output after DEL in an incomplete
-CSI, ESC or intermediate sequence; the application title remains unchanged. -/
 theorem observe_del_boundary {v : Vt}
     (hp : v.pstate = .esc ∨ (∃ i, v.pstate = .escInter i) ∨ (∃ s, v.pstate = .csi s)) :
     (v.observe [0x7F]).pstate = v.pstate ∧
@@ -2132,12 +1757,9 @@ theorem observe_del_boundary {v : Vt}
 theorem atBoundary_iff (v : Vt) : v.atBoundary = true ↔ v.pstate = .ground ∧ v.u8need = 0 := by
   simp [Vt.atBoundary]
 
-/-- Observing a concatenation is observing each part in turn. -/
 public theorem observe_append (v : Vt) (a b : List UInt8) :
     v.observe (a ++ b) = (v.observe a).observe b := by simp [Vt.observe, List.foldl_append]
 
-/-- Every observer byte is the existing parser step, changing only discarded
-history. In particular its title, parser state and partial UTF-8 agree exactly. -/
 theorem observe_singleton (v : Vt) (b : UInt8) : v.observe [b] = { (v.step b) with sb := {} } := rfl
 
 theorem observe_no_history (v : Vt) (bytes : List UInt8) (h : v.sb = {}) :
@@ -2147,8 +1769,6 @@ theorem observe_good (v : Vt) (bytes : List UInt8) (h : Good v) : Good (v.observ
   invariant_foldl Good (fun w b => { (w.step b) with sb := {} })
     (fun _ b hw => { Good.step b hw with sbLe := by simp [Ring.size, sbCap] }) bytes v h
 
-/-- Discarding history preserves every invariant required of a public VT
-transformer; screen shape and parser state still come from the usual step. -/
 theorem observe_invariants (v : Vt) (bytes : List UInt8) (hr : Renderable v) (hu : U8Ok v)
     (ht : TabsOk v) (hc : CsiOk v) :
     Renderable (v.observe bytes) ∧
@@ -2170,15 +1790,6 @@ theorem observe_dims (v : Vt) (bytes : List UInt8) (h : Good v) :
       bytes v ⟨h, rfl⟩
   exact Prod.mk.inj hi.2
 
-/-! ## What a terminal shows
-
-The observations the headline theorems read: on a fresh terminal, after a resize and after
-forgetting partial parser state, in general; and after a few short inputs to a fresh terminal,
-which a terminal that ignored its input would fail. -/
-
-/-- A fresh terminal has the clamped size, blank rows, the cursor at the top left, default
-modes and pen, no history, the whole screen as its scroll region, ASCII character sets with G0
-selected, the main screen current, an empty title, and its parser at a boundary. -/
 theorem init_observed (cols rows : Nat) :
     (Vt.init cols rows).colCount = clampDim cols ∧
       (Vt.init cols rows).rowCount = clampDim rows ∧
@@ -2195,9 +1806,6 @@ theorem init_observed (cols rows : Nat) :
   refine ⟨rfl, rfl, fun y hy => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   simp [Vt.getRow, Vt.init, blankRow, Cell.erased, Array.getD, hy]
 
-/-- A resize sets the clamped size and keeps every mode but a synchronized update, the pen, the
-title and the parser state. What it does to the screen, the cursor and the history is
-`resized_resize`'s, and to a synchronized update `resize_sync`'s. -/
 theorem resize_observed (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows ∧
@@ -2209,8 +1817,6 @@ theorem resize_observed (v : Vt) (cols rows : Nat) :
   rw [hw]
   exact ⟨rfl, rfl, by split <;> rfl, rfl, rfl, rfl⟩
 
-/-- **A resize that changes the size closes a synchronized update**, as the client's terminal,
-resized with the session, closes its own. -/
 theorem resize_sync (v : Vt) (cols rows : Nat)
     (resized : clampDim cols ≠ v.colCount ∨ clampDim rows ≠ v.rowCount) :
     (v.resize cols rows).getModes.synchronized = false := by
@@ -2222,8 +1828,6 @@ theorem resize_sync (v : Vt) (cols rows : Nat)
       false
   rw [ite_eq_right (fun h => resized.elim (fun h1 => h1 h.1) (fun h2 => h2 h.2))]
 
-/-- Forgetting partial parser state puts the parser at a boundary and keeps everything the
-terminal shows. -/
 theorem quiesce_observed (v : Vt) :
     v.quiesce.atBoundary = true ∧
       v.quiesce.colCount = v.colCount ∧
@@ -2236,18 +1840,12 @@ theorem quiesce_observed (v : Vt) :
       stick v.quiesce = stick v ∧ v.quiesce.windowTitle = v.windowTitle :=
   ⟨rfl, rfl, rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- Printing `A` on a fresh two-column, one-row terminal puts it under the cursor and moves the
-cursor right; a line feed on that bottom row then moves the row into the history. -/
 theorem print_observed :
     ((Vt.init 2 1).feed [0x41]).getRow 0 = #[{ base := 'A' }, {}] ∧
       ((Vt.init 2 1).feed [0x41]).cursorPos = (1, 0) ∧
       ((Vt.init 2 1).feed [0x41, 0x0A]).scrollback = [#[{ base := 'A' }, {}]] := by
   refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
-/-- On a fresh terminal, SGR 1 makes the pen bold, DECSET 6 turns on origin mode, DECSTBM sets
-the scroll region, `ESC ( 0` and `ESC ) 0` give G0 and G1 the DEC line-drawing set and SO
-shifts to G1, DECSET 1049 switches to the alternate screen, and a lone ESC leaves the parser
-inside a control sequence. -/
 theorem controls_observed :
     ((Vt.init 2 1).feed [0x1B, 0x5B, 0x31, 0x6D]).getPen = { bold := true } ∧
       ((Vt.init 2 1).feed [0x1B, 0x5B, 0x3F, 0x36, 0x68]).getModes = { origin := true } ∧

@@ -6,25 +6,11 @@ import Linger.Session.Proofs.Process
 import all Linger.Session.CoreCode.Disk
 import all Linger.Session.CoreCode.Lines
 
-/-! # A log tells each line it drops
-
-What the lines a daemon holds for its log would write out (`drained`), after what its log's writer
-already wrote, tells what a log that kept each line that fit and noted each line it dropped tells
-(`told`), however the loop's offers and the writer's takes interleave (`inv_fold`); as many takes
-as the lines held, and one more, write all of them out (`takes_drain`), so that the log then tells
-exactly that (`lines_told_holds`). The bytes held stay within `logCap`, and no note says that no
-line was dropped, at every step too. A daemon's loop hands each of its calls to the writer of what
-it waits on, and waits for it only as `awaitsOf` says (`off_disk_holds`). -/
-
 namespace Linger.Session.Loop
 
-/-- The entries the lines `queue` write out, in order: each after a note of the lines dropped just
-before it. -/
 def held {L : Type} (queue : List (Nat × L)) : List (Entry L) :=
   queue.flatMap fun e => note e.1 ++ [Entry.line e.2]
 
-/-- The entries the lines `q` write out once taken: those of the lines it holds, then a note of
-the lines dropped since the last. -/
 def drained {L : Type} (q : Lines L) : List (Entry L) := held q.queue ++ note q.dropped
 
 theorem held_nil {L : Type} : held ([] : List (Nat × L)) = [] := rfl
@@ -79,12 +65,6 @@ theorem told_dropped {L : Type} (lines : List L) (kept : List Bool) (l : L)
 theorem offered_cons {L : Type} (op : LineOp L) (ops : List (LineOp L)) :
     offered (op :: ops) = offered [op] ++ offered ops := by cases op <;> simp [offered]
 
-/-- The lines a daemon holds for its log and what its log's writer wrote, `s`, keep in step with a
-queue of at most `logCap` bytes that keeps each line that fits when offered (`keptStep`, `k`), of
-the lines offered so far, `lines`: the queue's sizes are those of the lines held, each line
-offered has its verdict, what was written and what is held tell what the verdicts do, no more
-lines are held than were offered, the bytes held stay within `logCap`, and no note written says
-none dropped. -/
 structure Inv {L : Type} (size : L → Nat) (s : Lines L × List (Entry L)) (k : List Nat × List Bool)
     (lines : List L) : Prop where
   sizes : k.1 = s.1.queue.map fun e => size e.2

@@ -7,11 +7,6 @@ import Linger.Session.Proofs.Sockets
 public import Linger.Os.CoreCode.Env
 public import Linger.Os.CoreSpec.Wrong
 
-/-! # Part 3 of `Challenge.lean`, access: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger

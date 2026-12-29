@@ -5,42 +5,10 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Modes
 import Terminal.Proofs.Vt.History
 
-/-! # The sticky bundle, and the cursor
-
-`SMap` and `Vt.stick`: the scroll region, both charset designations, the shift
-state and which screen is current — the restored fields whose proof cannot step
-over the repaint, which `restore` installs (`restore_sticky_any`) and the hand-back resets
-(`leave_canonical_all`) — plus the receiver-quantified cursor claim. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## The sticky fields, restored: region, charsets, screen
-
-The last group of restored fields, and the one whose emitters are *not* all in the
-tail: the scroll region is set before the title, and the screen switch is set in
-the middle of the repaint. So unlike the modes and the pen, these claims cannot
-step over `gridAnsi` — they have to prove the repaint does not disturb them.
-
-That is what `Vt.stick` buys. It is one bundled projection (the sticky receiver state
-of `packages/terminal/Terminal/Proofs/Vt.lean`) rather than four `org_`-style families,
-so `print` and `csiDispatch` —
-the two operations frames could not cover — are paid for once. Here it gets the
-stream layer: `SMap`, the `Quiet` shape with `Modes.origin` replaced by the
-bundle, and no `u8need` side condition anywhere (an `ESC` drops a half-decoded
-character, and nothing sticky rides on it).
-
-The four transforms are exactly the four things in a restore stream that write a
-sticky field: `?1049 h/l`, `CSI t;b r`, `ESC ( x` / `ESC ) x`, and `SO`/`SI`.
-Everything else — the whole repaint included — is `SMap id`, but the saves that carry a
-parked cursor's character sets (`charsetsAround`), which designate them with the last two and
-leave ASCII behind them (`stAscii`), and `?1049 l`, which restores the stash's character sets
-(`sput_leave1049`). -/
-
-/-- From a ground parser, `bs` returns to ground and moves the sticky fields by
-`f`. No `u8need` hypothesis: the CSI/ESC chunks clear it themselves at their
-leading `ESC`, and a text run cannot touch a sticky field whatever is pending. -/
 def SMap (f : Sticky → Sticky) (bs : Bytes) : Prop :=
   ∀ v : Vt, v.pstate = .ground → (v.feed bs).pstate = .ground ∧ stick (v.feed bs) = f (stick v)
 
@@ -69,9 +37,6 @@ theorem SMap.ite {c : Prop} [Decidable c] {f g : Sticky → Sticky} {a b : Bytes
   · rw [ite_eq_left h, ite_eq_left h]; exact ha h
   · rw [ite_eq_right h, ite_eq_right h]; exact hb h
 
-/-- **A text run cannot move a sticky field.** True here and false for `Keeps` —
-printable bytes are exactly what writes cells — and the two excluded bytes are
-`SO`/`SI`, which is why the shift state needs an emitter of its own. -/
 theorem smap_ground_run :
     ∀ (bs : Bytes) (v : Vt),
       v.pstate = .ground →
@@ -87,7 +52,6 @@ theorem smap_ground_run :
 theorem SMap.text {bs : Bytes} (h : ∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x0E ∧ b ≠ 0x0F) : SMap id bs :=
   fun v hg => smap_ground_run bs v hg h
 
-/-- Scrubbed glyph bytes are ≥ 0x20, so they are none of the three. -/
 theorem smap_utf8s (cs : List Char) : SMap id (utf8s cs) :=
   SMap.text
     (fun b hb => by
@@ -108,8 +72,6 @@ theorem smap_cellText (c : Cell) : SMap id (cellText c) := by
 
 theorem smap_crlf : SMap id [0x0D, 0x0A] := SMap.text (by decide)
 
-/-! ### The CSI and ESC walks at the sticky projection -/
-
 theorem stick_csi_open {v : Vt} (hg : v.pstate = .ground) :
     (v.feed [0x1B, 0x5B]).pstate = .csi {} ∧
       (v.feed [0x1B, 0x5B]).u8need = 0 ∧ stick (v.feed [0x1B, 0x5B]) = stick v := by
@@ -120,7 +82,6 @@ theorem stick_csi_open {v : Vt} (hg : v.pstate = .ground) :
     (stick_step_of_esc 0x5B he (by decide)).trans
       (stick_step_of_ground 0x1B hg (by decide) (by decide))
 
-/-- A marker-free `CSI … <final>` whose dispatch is transparent to the bundle. -/
 theorem smap_id_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hst : ∀ (w : Vt) (t : CsiState), stick (w.csiDispatch t final) = stick w) :
@@ -181,7 +142,6 @@ theorem smap_id_ed (n : Nat) : SMap id (csiNum n 0x4A) := by
     smap_id_csi_seq _ 0x4A (paramBytes_digits n) (by decide) (by decide)
       (fun w t => stick_csiDispatch_ed w t)
 
-/-- The clean slate moves the cursor and erases cells, and sticks nothing. -/
 theorem smap_id_cleanAnsi : SMap id cleanAnsi := by
   unfold cleanAnsi csiPlain
   exact ((smap_id_cup 9999 9999).append (smap_id_ed 1)).append smap_id_home
@@ -203,18 +163,6 @@ theorem smap_id_ech (n : Nat) : SMap id (csiNum n 0x58) :=
   smap_id_csi_seq _ 0x58 (paramBytes_digits n) (by decide) (by decide)
     (fun w t => stick_csiDispatch_ech w t)
 
-/-! ### The one-parameter CSI walk, for the sequences whose dispatch is NOT
-transparent
-
-`csi_tail_proj` discharges a sequence whose final byte cannot move the projection
-whatever the collector holds. The mode sets are the other kind: `SM`/`RM` dispatch
-to `setMode`, whose effect depends on the *parameter*. So this walk delivers the
-closed collector's contents — marker as emitted, `ignore` clear, single parameter
-`n` — and is written once for both markers, where `irm_feed_eq` and `modeSet_feed_eq`
-each do it by hand. -/
-
-/-- `arg` from the collector's parameter array, in the two shapes the walks
-deliver: one parameter pushed onto nothing, and one pushed onto one. -/
 theorem arg_of_one_of {t : CsiState} {n : Nat} {sub : Bool} (d : Nat)
     (h : t.params = (#[] : Array (Nat × Bool)).push (n, sub)) :
     t.arg 0 d = if n = 0 then d else n := by
@@ -264,7 +212,6 @@ theorem stick_csi_arg_tail (n : Nat) (final : UInt8) (f : Sticky → Sticky) (hn
     show min n 65535 = n from by omega]
   exact ⟨hst _ _ rfl hs0ign rfl, rfl⟩
 
-/-- The walk, both markers. `priv` picks `CSI ? <n> <final>` or `CSI <n> <final>`. -/
 theorem smap_csi_one_arg (n : Nat) (final : UInt8) (priv : Bool) (f : Sticky → Sticky) (hn : 0 < n)
     (hlt : n < 65535) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hst :
@@ -303,10 +250,6 @@ theorem smap_csi_one_arg (n : Nat) (final : UInt8) (priv : Bool) (f : Sticky →
         hc hcu
     exact ⟨hp, by rw [ht, hcs]⟩
 
-/-- **`?n h`/`l`: the screen-switch modes are the only ones that move a sticky
-field**, and `stSetMode` says which. The cursor restores, `?1048 l` and `?1049 l`, restore the
-character sets the saved cursor holds, which no sticky field does, and are left out (`hr`);
-`smap_leave1049` states the second. -/
 theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535)
     (hr : on = false → n ≠ 1048 ∧ n ≠ 1049 := by decide) :
     SMap (stSetMode n on) (modeSet n on) := by
@@ -333,8 +276,6 @@ theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535)
   rw [ite_eq_left rfl] at h
   exact h
 
-/-- `?1049 l` after the parameter's collector opened: the screen moves as `stAlt false` moves it,
-keeping the region, and the character sets are the stash's, which no sticky field holds. -/
 theorem stick_leave1049_tail {w : Vt} (hm : w.pstate = .csi ({ priv := 0x3F } : CsiState))
     (hwu : w.u8need = 0) :
     ∃ g0 g1 so : Bool,
@@ -355,9 +296,6 @@ theorem stick_leave1049_tail {w : Vt} (hm : w.pstate = .csi ({ priv := 0x3F } : 
               cur := 1049, haveCur := true } }
   exact ⟨g0, g1, so, h, rfl⟩
 
-/-- **`?1049 l` leaves the alternate screen and restores the stash's character sets**: from
-ground, the region and the screen move as `stAlt false` moves them, and the character sets are
-the stash's, which no sticky field holds. -/
 theorem smap_leave1049 {v : Vt} (hg : v.pstate = .ground) :
     ∃ g0 g1 so : Bool,
       (v.feed (modeSet 1049 false)).pstate = .ground ∧
@@ -371,8 +309,6 @@ theorem smap_leave1049 {v : Vt} (hg : v.pstate = .ground) :
   obtain ⟨g0, g1, so, h, hp⟩ := stick_leave1049_tail hc hcu
   exact ⟨g0, g1, so, hp, by rw [h, hcs]⟩
 
-/-- IRM is a *non*-private `CSI 4 h/l`, so its `setMode` cannot reach a screen
-switch at all. -/
 theorem smap_id_irm (on : Bool) : SMap id (csiNum 4 (if on then 0x68 else 0x6C)) := by
   have h :=
     smap_csi_one_arg 4 (if on then 0x68 else 0x6C) false id (by decide) (by decide)
@@ -394,14 +330,8 @@ theorem smap_id_irm (on : Bool) : SMap id (csiNum 4 (if on then 0x68 else 0x6C))
   rw [ite_eq_right (by decide)] at h
   exact h
 
-/-- The reset form, stated literally: both the prologue and the hand-back emit
-`CSI 4 l`, and a chain of `sput_step`s has to match the emitter's bytes
-syntactically. -/
 theorem smap_id_irm_reset : SMap id (csiNum 4 0x6C) := smap_id_irm false
 
-/-- `ESC <final>` for the two-byte sequences the emitters use — DECSC, HTS, the
-keypad pair, and `ST`. None writes a sticky field; `RIS` (`ESC c`), which would,
-is not among them. -/
 theorem smap_id_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b = 0x5C) :
     SMap id (escSeq b) := by
   intro v hg
@@ -413,8 +343,6 @@ theorem smap_id_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ 
     (stick_step_of_esc b he (by rcases hb with h | h | h | h | h <;> rw [h] <;> decide)).trans
       (stick_step_of_ground 0x1B hg (by decide) (by decide))
 
-/-- A marked write with `<`, `=` or `>`, the keyboard quiet among them, writes no sticky field: its
-leading `ESC` ends a character half decoded, printing U+FFFD, and the rest does what DEL does. -/
 theorem smap_id_marked {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8}
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) : SMap id (Write.marked k ps final).bytes := by
   intro v hg
@@ -426,16 +354,12 @@ theorem smap_id_marked {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : L
   rw [hlead, Vt.Marked.feed_marked hg' (un_abortUtf8_esc v) hk1 hk2 ps h1 h2]
   exact ⟨hg', stick_abortUtf8 v 0x1B⟩
 
-/-- xterm's modifyOtherKeys reset writes no sticky field (`smap_id_marked`). -/
 theorem smap_id_reset : SMap id Keys.reset.bytes :=
   smap_id_marked (k := 0x3E) (final := 0x6D) (by decide) (by decide) [4] (by decide) (by decide)
 
-/-- The pop of kitty's keyboard flags writes no sticky field (`smap_id_marked`). -/
 theorem smap_id_pop : SMap id Keys.pop.bytes :=
   smap_id_marked (k := 0x3C) (final := 0x75) (by decide) (by decide) [99] (by decide) (by decide)
 
-/-- A run of non-ESC, non-BEL bytes fed from an OSC state stays there and cannot
-move a sticky field — the shape `fixes_osc` walks for any projection. -/
 theorem stick_osc_run :
     ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
       v.pstate = .osc acc false →
@@ -448,8 +372,6 @@ theorem stick_osc_run :
     exact
       (stick_osc_run xs hs (fun b hb => h b (by simp [hb]))).trans (stick_step_of_osc x hg nofun)
 
-/-- The OSC title: everything from `ESC ]` to the `BEL` runs in a string state,
-where no byte reaches a sticky field. -/
 theorem smap_id_titleAnsi (v : Vt) : SMap id (titleAnsi v) := by
   intro g hg
   refine ⟨ends_titleAnsi v g hg, ?_⟩
@@ -475,11 +397,6 @@ theorem smap_id_titleAnsi (v : Vt) : SMap id (titleAnsi v) := by
     stick_step_of_ground 0x1B hg (by decide) (by decide)]
   rfl
 
-/-! ### `CSI a ; b r` — the scroll-region setter, the only two-parameter walk -/
-
-/-- `CSI a ;` — the collector after `;` closes the first parameter. The second
-stage is `stick_csi_arg_tail` again, with a one-element collector, rather than a
-second copy of the digit walk. -/
 theorem stick_csi_semi_open (a : Nat) (halt : a < 65535) {g : Vt}
     (hg : g.pstate = .csi ({} : CsiState)) (hgu : g.u8need = 0) :
     ∃ sB : CsiState,
@@ -560,8 +477,6 @@ theorem smap_stbm (a b : Nat) (ha : 0 < a) (hb : 0 < b) (halt : a < 65535) (hblt
       hpB huB
   exact ⟨hp, by rw [ht, hsB, hcs]⟩
 
-/-! ### The charset designations and the shift state -/
-
 theorem smap_charset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) :
     SMap (stCharset i x) (escCharset i x) := by
   intro v hg
@@ -589,14 +504,6 @@ theorem smap_so : SMap (fun s => { s with so := true }) [0x0E] := by
   rw [show v.feed [(0x0E : UInt8)] = v.step 0x0E from rfl]
   exact ⟨ground_step 0x0E hg (by decide), stick_step_so hg⟩
 
-/-! ### The repaint preserves every sticky field
-
-The rung the modes and pen claims did not need: the region, the charsets, the
-shift state and the screen selection all have their emitters *around* the paint,
-so these claims have to walk through `gridAnsi` rather than step over it. Printing
-reads the charsets (translation) and the screen selection (scrollback eligibility)
-and writes neither, which is `stick_print`. -/
-
 theorem smap_id_rowAnsi (row : Row) (p : Pen) : SMap id (rowAnsi row p).1 :=
   SMap.streamPred.rowAnsi smap_id_penSgr smap_utf8_safe smap_utf8s row p
 
@@ -613,28 +520,20 @@ theorem smap_id_historyPaint (ls : List (Row × End)) :
     SMap id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   SMap.streamPred.historyPaint (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowPaint ls
 
-/-! ### The remaining constructs -/
-
 theorem smap_id_cursorAnsi (v : Vt) : SMap id (cursorAnsi v) :=
   SMap.streamPred.cursorAnsi smap_id_cup v
 
 theorem smap_id_tabsAnsi (v : Vt) : SMap id (tabsAnsi v) :=
   SMap.streamPred.tabsAnsi (smap_id_tbc 3) smap_id_cha (smap_id_escSeq 0x48 (by decide)) v
 
-/-- A mode number other than the three screen switches leaves the sticky bundle alone. -/
 theorem stSetMode_of_not_screen {n : Nat} (on : Bool) (s : Sticky)
     (h : (n == 47 || n == 1047 || n == 1049) = false := by decide) : stSetMode n on s = s := by
   simp [stSetMode, h]
 
-/-- One of the three screen-switch mode numbers applies the screen switch. -/
 theorem stSetMode_of_screen {n : Nat} (on : Bool) (s : Sticky)
     (h : (n == 47 || n == 1047 || n == 1049) = true := by decide) :
     stSetMode n on s = stAlt on s := by simp [stSetMode, h]
 
-/-- **A private mode emit that is not a screen switch moves no sticky field.** `stSetMode`'s only
-non-identity case is 47/1047/1049, and `?1048 l` restores the saved cursor's character sets, so
-naming the four exclusions is the whole content. `smap_id_modesAnsi` and the scrollback stage's
-`?6l`/`?7h` use it. -/
 theorem smap_id_modeSet_safe (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) (h47 : n ≠ 47)
     (h1047 : n ≠ 1047) (h1048 : n ≠ 1048) (h1049 : n ≠ 1049) : SMap id (modeSet n on) :=
   (smap_modeSet n on hn hlt (fun _ => ⟨h1048, h1049⟩)).congr fun s =>
@@ -661,15 +560,12 @@ theorem smap_id_originOffAnsi (sv : Saved) : SMap id (originOffAnsi sv) :=
       (by decide))
     sv
 
-/-- A save that carries a parked cursor's character sets (`charsetsAround`) leaves both sets
-ASCII and G0 shifted in when it designated the cursor's, and the sets as they were otherwise. -/
 def stAscii (c : Bool) (s : Sticky) : Sticky :=
   if c then
     { s with
       g0 := false, g1 := false, so := false }
   else s
 
-/-- `stAscii` leaves the sets a receiver that already holds ASCII, G0 shifted in, holds. -/
 theorem stAscii_of {c : Bool} {s : Sticky} (h0 : s.g0 = false) (h1 : s.g1 = false)
     (hso : s.so = false) : stAscii c s = s := by
   unfold stAscii
@@ -680,10 +576,6 @@ theorem stAscii_of {c : Bool} {s : Sticky} (h0 : s.g0 = false) (h1 : s.g1 = fals
     rfl
   · rfl
 
-/-- **The character sets around a save** (`charsetsAround`): the parked cursor's sets are
-designated and shifted before the save, and ASCII with G0 shifted in after it, when they are
-not ASCII. `hf` asks the save's own transform to leave the character sets alone, as `ESC 7` and
-`?1049 h` do. -/
 theorem smap_charsetsAround (s : Saved) {save : Bytes} {f : Sticky → Sticky} (h : SMap f save)
     (hf :
       ∀ (t : Sticky) (a b c : Bool),
@@ -742,8 +634,6 @@ theorem smap_charsetsAround (s : Saved) {save : Bytes} {f : Sticky → Sticky} (
 theorem smap_id_heldEraseAnsi (row : Row) (y : Nat) : SMap id (heldEraseAnsi row y) :=
   SMap.streamPred.heldEraseAnsi smap_id_cup (smap_id_ech 2) row y
 
-/-- **A cursor slot moves no sticky field but the character sets**, which its save leaves ASCII
-with G0 shifted in when it designated the slot's (`stAscii`). -/
 theorem smap_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
     {f : Sticky → Sticky} (h : SMap f save)
     (hf :
@@ -770,8 +660,6 @@ theorem smap_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
             (smap_id_originOffAnsi _)).congr
         (fun _ => rfl)
 
-/-- **The DECSC slot moves no sticky field but the character sets**, which its save leaves
-ASCII with G0 shifted in when it designated the saved cursor's (`stAscii`). -/
 theorem smap_savedAnsi (v : Vt) :
     SMap (stAscii (v.saved.g0Line || v.saved.g1Line || v.saved.shiftOut)) (savedAnsi v) := by
   unfold savedAnsi
@@ -779,19 +667,14 @@ theorem smap_savedAnsi (v : Vt) :
     (smap_slotAnsi _ _ v.saved (smap_id_escSeq 0x37 (by decide)) (fun _ _ _ _ => rfl)).congr
       (fun _ => rfl)
 
-/-- Feeding `ESC` in ground is the same as discarding a half-decoded character first: `step`
-aborts before it dispatches, and a second abort at `0x1B` is the identity. -/
 theorem step_esc_of_abort (u : Vt) (hg : u.pstate = .ground) :
     u.step 0x1B = (u.abortUtf8 0x1B).step 0x1B := step_esc_eq hg
 
-/-- …so a stream that opens with `ESC` may as well be fed to the aborted state. -/
 theorem feed_esc_of_abort (u : Vt) (rest : Bytes) (hg : u.pstate = .ground) :
     u.feed (0x1B :: rest) = (u.abortUtf8 0x1B).feed (0x1B :: rest) := by
   simp only [feed_cons]
   rw [step_esc_of_abort u hg]
 
-/-- DECSCUSR sets the cursor's shape and no sticky field, whatever the decoder holds: its leading
-`ESC` aborts a partial character first. -/
 theorem smap_id_shapeAnsi (k : Fin 7) : SMap id (shapeAnsi k.val) := by
   intro v hg
   have hs : shapeAnsi k.val = 0x1B :: (shapeAnsi k.val).tail := by simp [shapeAnsi, csiB]
@@ -799,12 +682,8 @@ theorem smap_id_shapeAnsi (k : Fin 7) : SMap id (shapeAnsi k.val) := by
     shape_feed_eq k ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
   exact ⟨(ps_abortUtf8 _ _).trans hg, stick_abortUtf8 v 0x1B⟩
 
-/-- …the hand-back's `CSI 0 SP q` among them. -/
 theorem smap_id_shapeAnsi_zero : SMap id (shapeAnsi 0) := smap_id_shapeAnsi 0
 
-/-- Every mode `modesAnsi` replays is one `setMode` cannot turn into a screen
-switch — including the mouse field, whose *guard* is what rules 47/1047/1049 out
-(the same allowlist that `restore_modes_any` needs) — and the cursor's shape is none. -/
 theorem smap_id_modesAnsi (v : Vt) : SMap id (modesAnsi v) :=
   SMap.streamPred.modesAnsi v
     (fun n on h =>
@@ -817,12 +696,6 @@ theorem smap_id_modesAnsi (v : Vt) : SMap id (modesAnsi v) :=
     (smap_id_escSeq 0x3D (by decide)) (smap_id_escSeq 0x3E (by decide)) smap_id_irm
     (smap_id_shapeAnsi _)
 
-/-- **`charsetAnsi` sets both designations absolutely and the shift state
-set-only.** The `so` component of the transform reads `s.so`, and that is not an
-artefact of the proof: the emitter sends `SO` when the session has G1 shifted in
-and *nothing* when it does not, so the claim rests on the prologue's `SI` having
-already cleared it — a long-range dependency the theorem now makes visible
-instead of leaving to inspection. -/
 theorem smap_charsetAnsi (v : Vt) :
     SMap
       (fun s =>
@@ -864,21 +737,17 @@ theorem smap_charsetAnsi (v : Vt) :
   unfold charsetAnsi
   exact ((h0.comp h1).comp h2).congr (fun s => rfl)
 
-/-- CUU moves no sticky field. -/
 theorem smap_id_cuu (n : Nat) : SMap id (csiNum n 0x41) :=
   smap_id_csi_seq _ 0x41 (paramBytes_digits n) (by decide) (by decide) fun w t => by
     rw [frame_csiDispatch_cuu]; rfl
 
-/-- CUD moves no sticky field. -/
 theorem smap_id_cud (n : Nat) : SMap id (csiNum n 0x42) :=
   smap_id_csi_seq _ 0x42 (paramBytes_digits n) (by decide) (by decide) fun w t => by
     rw [frame_csiDispatch_cud]; rfl
 
-/-- CUU or CUD to a row moves no sticky field. -/
 theorem smap_id_rowMoveAnsi (a b : Nat) : SMap id (rowMoveAnsi a b) :=
   SMap.streamPred.rowMoveAnsi smap_id_cuu smap_id_cud a b
 
-/-- The re-arm of a pending wrap at the margin, by column, moves no sticky field. -/
 theorem smap_id_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     SMap id (pendingColAnsi cols grid cur pen) :=
   SMap.streamPred.pendingColAnsi smap_id_cha smap_id_penSgr smap_cellText
@@ -887,8 +756,6 @@ theorem smap_id_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (p
         (by decide))
     cols grid cur pen
 
-/-- The move after the DECRC of the anchoring slot leaves the session's character sets and shift
-state, whatever the slot held: both of its branches shift in before `charsetAnsi`. -/
 theorem smap_outsideMove (v : Vt) :
     SMap
       (fun s =>
@@ -916,8 +783,6 @@ theorem smap_outsideMove (v : Vt) :
   · exact
       ((hrest.comp smap_si).comp (smap_charsetAnsi v)).congr fun s => by cases v.shiftOut <;> simp
 
-/-- What the DECRC of the anchoring slot leaves of the sticky fields: the slot's character sets and
-shift state. -/
 theorem stick_anchored (v w : Vt) :
     stick (anchored v w) =
       { stick w with
@@ -956,14 +821,9 @@ theorem stick_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8n
       rfl
     · exact hs
 
-/-- The flush run moves no sticky field: no ESC, no SO, no SI. -/
 theorem smap_id_crlfRun (n : Nat) : SMap id ((List.replicate n crlfB).flatten) :=
   SMap.text (crlfRun_no_esc n)
 
-/-- **The push itself is sticky-transparent** — `ED 3` does not move the region, an
-`ED` of any mode is `smap_id_ed`, the paint is generic in the array, and the flush
-is text. Named separately from the stage because `scrollback_entry` needs the
-parser state at exactly this point: it is where the mode tail's `MMap` picks up. -/
 theorem smap_id_sbPush (v : Vt) :
     SMap id
       (if (sbRows v).isEmpty then []
@@ -977,11 +837,6 @@ theorem smap_id_sbPush (v : Vt) :
             (smap_id_crlfRun (v.rows - 1)))).congr
     (fun s => by split <;> rfl)
 
-/-- **The history stage is sticky-transparent.** Nothing in it emits `?1049h`,
-`DECSTBM` or a charset designation — which is what keeps `paint_entry`'s region,
-charset, shift-state and which-screen conjuncts alive across it, and `SMap`
-carries no `u8need` side condition, so those six conjuncts cost one line each in
-`scrollback_entry`. -/
 theorem smap_id_scrollbackAnsi (v : Vt) : SMap id (scrollbackAnsi v) := by
   unfold scrollbackAnsi
   exact
@@ -992,9 +847,6 @@ theorem smap_id_scrollbackAnsi (v : Vt) : SMap id (scrollbackAnsi v) := by
       (smap_id_modeSet_safe 7 true (by decide) (by decide) (by decide) (by decide) (by decide)
         (by decide))
 
-/-- **The kept alternate screen moves the screen there and back**, and no other sticky field but
-the character sets, which the kept slot's save leaves ASCII with G0 shifted in when it designated
-the slot's (`stAscii`). -/
 theorem smap_keptAnsi (v : Vt) :
     SMap
       (fun s =>
@@ -1014,19 +866,10 @@ theorem smap_keptAnsi (v : Vt) :
           (h47 false)).congr
       (fun _ => rfl)
 
-/-- The sticky transform of `screensAnsi`: on the main screen the kept alternate screen's round
-trip, and on the alternate screen the switch, whose save leaves the character sets ASCII when it
-designated the stash's. -/
 def stScreens : Option (Array Row × Saved) → Saved → Sticky → Sticky
   | none, k => fun s => stAlt false (stAscii (k.g0Line || k.g1Line || k.shiftOut) (stAlt true s))
   | some (_, ms), _ => fun s => stAscii (ms.g0Line || ms.g1Line || ms.shiftOut) (stAlt true s)
 
-/-- The screens, in the middle of the repaint: `screensAnsi` sends `?1049h` only when the
-session *is* on the alt screen, and the prologue's `?1049l` is what makes that switch land
-(`enterAlt` is a no-op when already there); on the main screen it shows the alternate screen with
-`?47h` for its paint and leaves it with `?47l` (`smap_keptAnsi`). The history stage sits ahead of
-both branches and is transparent, and so is the pop of the keyboard flags after the switch
-(`smap_id_marked`). -/
 theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid v.altSaved) (screensAnsi v) := by
   have h1049 : SMap (stAlt true) (csiPriv 1049 0x68 ++ Keys.pop.bytes) := by
     have h := smap_modeSet 1049 true (by decide) (by decide)
@@ -1057,8 +900,6 @@ theorem smap_screensAnsi (v : Vt) : SMap (stScreens v.altGrid v.altSaved) (scree
             (smap_id_gridAnsi v.grid)).congr
         (fun s => rfl))
 
-/-- From the prologue's sticky state, `screensAnsi` switches to the alternate screen when the
-session is on it, and leaves the region whole and the character sets ASCII. -/
 theorem stScreens_canonical (a : Option (Array Row × Saved)) (k : Saved) (r : Nat) :
     stScreens a k ⟨r, 0, r - 1, false, false, false, false⟩ =
       ⟨r, 0, r - 1, false, false, false, a.isSome⟩ := by
@@ -1068,9 +909,6 @@ theorem stScreens_canonical (a : Option (Array Row × Saved)) (k : Saved) (r : N
   · dsimp only [stScreens, stAscii]
     split <;> rfl
 
-/-- The scroll region. The `[]` branch is the interesting one: it emits nothing,
-so the claim there rests on the prologue's `CSI 1 ; rows r` — the second
-long-range dependency this section makes visible. -/
 theorem smap_regionAnsi (v : Vt) (h1 : v.top + 1 < 65535) (h2 : v.bot + 1 < 65535) :
     SMap
       (if v.top == 0 && v.bot == v.rows - 1 then id
@@ -1082,12 +920,6 @@ theorem smap_regionAnsi (v : Vt) (h1 : v.top + 1 < 65535) (h2 : v.bot + 1 < 6553
       (fun _ =>
         (smap_stbm (v.top + 1) (v.bot + 1) (by omega) (by omega) h1 h2).congr (fun s => by simp))
 
-/-! ### The claim -/
-
-/-- One rung of the value chain, for a fixed receiver: `a` has left the sticky
-state at `x`, `b` maps it by `f`, so `a ++ b` leaves it at `f x`. Values rather
-than composed transforms, because a twenty-deep nest of record updates is exactly
-what `mmap_modesAnsi` had to stop `rfl` from evaluating. -/
 theorem sput_step {w : Vt} {a b : Bytes} {x : Sticky} {f : Sticky → Sticky}
     (ha : (w.feed a).pstate = .ground ∧ stick (w.feed a) = x) (hb : SMap f b) :
     (w.feed (a ++ b)).pstate = .ground ∧ stick (w.feed (a ++ b)) = f x := by
@@ -1096,15 +928,10 @@ theorem sput_step {w : Vt} {a b : Bytes} {x : Sticky} {f : Sticky → Sticky}
   obtain ⟨h3, h4⟩ := hb _ h1
   exact ⟨h3, by rw [h4, h2]⟩
 
-/-- …and the normalization that keeps the chain's values small: without it the
-twenty applications nest, and every record update duplicates its argument once per
-field. -/
 theorem sput_congr {w : Vt} {a : Bytes} {x y : Sticky}
     (h : (w.feed a).pstate = .ground ∧ stick (w.feed a) = x) (hxy : x = y) :
     (w.feed a).pstate = .ground ∧ stick (w.feed a) = y := ⟨h.1, h.2.trans hxy⟩
 
-/-- …and the one step whose result is no function of the sticky fields before it: `?1049 l`
-restores the stash's character sets (`smap_leave1049`). -/
 theorem sput_leave1049 {w : Vt} {a : Bytes} {x : Sticky}
     (ha : (w.feed a).pstate = .ground ∧ stick (w.feed a) = x) :
     ∃ g0 g1 so : Bool,
@@ -1116,16 +943,9 @@ theorem sput_leave1049 {w : Vt} {a : Bytes} {x : Sticky}
   rw [feed_append]
   exact ⟨g0, g1, so, hp, by rw [hs, ha.2]⟩
 
-/-- The lead-in cannot change the receiver's **height**, which is all the
-prologue's `DECSTBM` needs of it. It *can* change a charset designation — a
-receiver caught mid-`ESC (` reads our `ESC` as the designator byte — which is
-harmless, since the prologue re-designates both charsets absolutely, and is why
-the chain below starts from an unknown sticky value rather than from `stick w`. -/
 theorem rows_st_lead (w : Vt) : (w.feed (escSeq 0x5C)).rows = w.rows :=
   congrArg (·.2) (dims_feed_ne_ris (escSeq 0x5C) (by decide))
 
-/-- The end of a hyperlink writes no sticky field: from ground its `ESC` abandons a partial
-character, and the rest forgets only REP's character. -/
 theorem smap_id_unlink : SMap id Write.unlink.bytes := by
   intro v hg
   rw [show Write.unlink.bytes = (0x1B : UInt8) :: [0x5D, 0x38, 0x3B, 0x3B, 0x1B, 0x5C] from rfl,
@@ -1134,8 +954,6 @@ theorem smap_id_unlink : SMap id Write.unlink.bytes := by
     unlink_feed_eq ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
   exact ⟨(ps_abortUtf8 _ _).trans hg, stick_abortUtf8 v 0x1B⟩
 
-/-- A stream that opens with `ESC` and keeps the sticky fields from a quiet ground parser keeps
-them from any ground parser: its `ESC` abandons a partial character first, which writes none. -/
 theorem smap_id_of_fixes {bs rest : Bytes} (hbs : bs = 0x1B :: rest) (h : Fixes stick bs) :
     SMap id bs := by
   intro v hg
@@ -1144,23 +962,19 @@ theorem smap_id_of_fixes {bs rest : Bytes} (hbs : bs = 0x1B :: rest) (h : Fixes 
   rw [feed_esc_of_abort v rest hg]
   exact ⟨h1, h3.trans (stick_abortUtf8 v 0x1B)⟩
 
-/-- DECST8C writes no sticky field. -/
 theorem smap_id_decst8c : SMap id (csiPriv 5 0x57) :=
   smap_id_of_fixes (rest := (csiPriv 5 0x57).tail) (by simp [csiPriv, csiB])
     (fixes_decst8c psBlind_stick)
 
-/-- The reset of a colour writes no sticky field. -/
 theorem smap_id_colourReset {c : Nat} (hc : c = 104 ∨ c = 110 ∨ c = 111 ∨ c = 112) :
     SMap id (Write.colourReset c).bytes :=
   smap_id_of_fixes (rest := 0x5D :: (Vt.Ref.dec c ++ [0x1B, 0x5C])) rfl
     (fixes_colourReset psBlind_stick hc)
 
-/-- `CSI 7 SP q` writes no sticky field. -/
 theorem smap_id_shape7 : SMap id (shapeAnsi 7) :=
   smap_id_of_fixes (rest := (shapeAnsi 7).tail) (by simp [shapeAnsi, csiB])
     (fixes_shape7 fun _ _ _ => rfl)
 
-/-- The tab stops write no sticky field, whatever the width. -/
 theorem smap_id_tabStops (width : Nat) : SMap id ((tabStops width).flatMap Write.bytes) := by
   rw [tabStops_bytes]
   exact
@@ -1171,24 +985,6 @@ theorem smap_id_tabStops (width : Nat) : SMap id ((tabStops width).flatMap Write
             SMap.append (smap_id_cha (i + 1)) (smap_id_escSeq 0x48 (by decide))))
       smap_id_decst8c
 
-/-- **The sticky fields, restored.** For any receiver of the session's height,
-`restore` installs the session's scroll region, both charset designations, the
-shift state and which screen is current — the last group of restored fields, and
-the only one whose proof cannot step over the repaint (the region is set before
-the title, and the screen switch in the middle of the paint).
-
-Two hypotheses, on the session's region:
-
-* `hlt : v.top < v.bot` together with `hbot : v.bot < v.rows` is the region
-  `DECSTBM` will **accept**. The excluded case is a one-row region: `CSI t ; t r` is
-  refused here and on every real terminal, so there is nothing to install and
-  nothing to claim.
-* `hfits : v.rows < 65535` keeps `DECSTBM`'s parameters off the parser's clamp.
-
-`Good v` gives `hbot` and `hfits` (`botLt`, `rowsLe`), and `hlt` for a session two rows
-or more tall (`region`), but they are taken directly: `Good` also asserts things about
-the cursor, the saved slot, the scrollback and the CSI accumulator that this proof never
-reads, and a hypothesis a proof does not use makes the theorem weaker than it is. -/
 theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top < v.bot)
     (hbot : v.bot < v.rows) (hfits : v.rows < 65535) :
     stick (w.feed (restoreBody v ++ cursorAnsi v)) = stick v := by
@@ -1340,37 +1136,16 @@ theorem restore_sticky_any (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top < v
         rw [feed_append]; exact u8_zero_after_cursorAnsi v _)
       (restore_sticky_placed v w hrows hlt hbot hfits)
 
-/-! ### The decoder, `u8need`, for any receiver
-
-`restore_grounds` gave the parser state for any receiver; this gives the decoder.
-It needs no ladder at all, and the reason is worth stating: `restore` **ends** with
-`cursorAnsi`, which is one `CSI … H`, and `u8_zero_after_csi` zeroes `u8need`
-whatever the incoming state was — a CSI's final byte cannot leave a character
-half-decoded. So the whole stream in front of it is irrelevant to this half. -/
-
 theorem restore_u8_zero (v w : Vt) : (w.feed (restore v)).u8need = 0 := by
   unfold restore
   rw [feed_append]
   apply u8_zero_after_cursorPendingAnsi
   rw [feed_append]; exact u8_zero_after_cursorAnsi v _
 
-/-- **The restore stream's parser half, receiver-quantified.** Any receiver in any
-parser state, mid-escape or mid-OSC or holding a half-decoded character, is left
-`ground` with nothing pending. -/
 theorem restore_quiesced_any (v w : Vt) :
     (w.feed (restore v)).pstate = .ground ∧ (w.feed (restore v)).u8need = 0 :=
   ⟨restore_grounds v w, restore_u8_zero v w⟩
 
-/-- **`restore_grid_of_paint`'s parser hypothesis, for any receiver.** The
-clear-and-paint prefix leaves the parser in `ground`: the prologue grounds `w`
-whatever state it was in (`prologue_grounds`) and the three constructs after it are
-each `Ends`.
-
-Its `u8need` hypothesis is *not* free the same way, and the asymmetry is worth naming: the
-whole stream ends in a `CSI … H`, whose final byte cannot leave a character
-half-decoded (`restore_u8_zero`), but this **prefix** ends in glyph bytes. So that
-hypothesis belongs with the cell induction, where the UTF-8 completeness of what
-`rowAnsi` emits is in scope anyway. -/
 theorem paint_grounds (v w : Vt) :
     (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).pstate = .ground := by
   rw [show
@@ -1383,17 +1158,6 @@ theorem paint_grounds (v w : Vt) :
         (ends_screensAnsi v))
       _ (prologue_grounds v w)
 
-/-! ### The hand-back, the same fields — `leave_canonical`'s other half
-
-The hand-back also resets the scroll region, both charsets, the shift state, the
-alt-screen flag and the pen, not just the modes. With `SMap` in hand they cost one
-more chain. -/
-
-/-- `CSI r` — `DECSTBM` with **no** parameters, which is how the hand-back names
-"the whole screen" without knowing the receiver's height: both arguments fall
-back to their defaults, `1` and the receiver's own `rows`. Not an instance of
-`smap_csi_one_arg` (there is no parameter to walk) and not of `csi_tail_proj` (the
-dispatch is the point), so the walk is short and direct. -/
 theorem smap_stbm_plain : SMap (fun s => stStbm 0 (s.rows - 1) s) (csiPlain 0x72) := by
   intro v hg
   rw [show csiPlain 0x72 = [0x1B, 0x5B] ++ [(0x72 : UInt8)] from by simp [csiPlain, csiB]]
@@ -1422,22 +1186,12 @@ theorem smap_id_defaultTitleAnsi : SMap id defaultTitleAnsi := by
   change stick (v.abortUtf8 0x1B) = stick v
   exact stick_abortUtf8 v 0x1B
 
-/-- From ground, `penSgr p` installs `p` whatever the decoder holds: its leading `ESC`
-aborts a partial UTF-8 sequence first. -/
 theorem pen_penSgr_of_ground {v : Vt} (p : Pen) (hg : v.pstate = .ground) :
     (v.feed (penSgr p)).pen = p := by
   rw [show v.feed (penSgr p) = (v.abortUtf8 0x1B).feed (penSgr p) from
       feed_esc_of_abort v (penSgr p).tail hg,
     penSgr_feed p ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)]
 
-/-- **The hand-back, in full.** For any receiver at least two rows tall, the
-hand-back leaves the parser `ground`, the modes at the default record, the scroll
-region whole, both charsets ASCII with G0 shifted in, the main screen current, and
-the pen reset and window title empty. Two rows is the one exclusion, and it is
-the same one the restore makes (`restore_sticky_any`): `DECSTBM` refuses a one-row
-region here and on every real terminal, so there is nothing to establish. The title and
-parser-boundary claims also hold without that height premise (`leave_boundary_title`). Every
-width alike: the tab stops write no sticky field (`smap_id_tabStops`). -/
 theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     (w.feed (leaveAnsi width)).pstate = .ground ∧
       (w.feed (leaveAnsi width)).modes = ({} : Modes) ∧
@@ -1586,19 +1340,6 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     rw [feed_append, defaultTitleAnsi_pen l29.1, feed_append, ← hps]
     exact pen_penSgr_of_ground _ l28.1
 
-/-! ## The two byte→cursor bridges the paint needs
-
-`cup_feed_eq` says a two-argument `CUP` is `moveTo`. The repaint uses two *other*
-addressing forms, and its proofs need a bridge for each to say where the cursor goes:
-
-* `gridAnsi` homes with a bare `CSI H` — both arguments defaulted — which is what
-  establishes column 0, row 0 for the first cell (`home_feed_eq`, in `Grid.lean`);
-* `tabsAnsi` moves to each tab stop with `CHA` (`CSI n G`) before it sets one there.
-
-Both are the same walk as `cup_feed_eq`, one parameter shorter. -/
-
-/-- CUP as a complete state equation, including its clearing of deferred wrap.
-The receiver's origin mode and region are retained in `moveTo`. -/
 theorem cup_feed_eq (row col : Nat) (hr : 0 < row) (hc : 0 < col) (hrcap : row ≤ 65535)
     (hccap : col ≤ 65535) {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (csiNum2 row col 0x48) = { v.moveTo (col - 1) (row - 1) with last := none } := by
@@ -1635,10 +1376,6 @@ theorem cup_feed_eq (row col : Nat) (hr : 0 < row) (hc : 0 < col) (hrcap : row �
   unfold Vt.moveTo
   rw [← hg]
 
-/-- **`CHA` as a state equation**: feeding it *is* `setCol (n-1)`. `csiFinish` returns to
-ground and `setCol` keeps the ground `pstate` the receiver already has, so every
-non-cursor field frames through `setCol` at once, rather than one preservation lemma per
-field. -/
 theorem cha_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0) (hn : 0 < n)
     (hlt : n < 65535) : v.feed (csiNum n 0x47) = { v.setCol (n - 1) with last := none } := by
   rw [show csiNum n 0x47 = [0x1B, 0x5B] ++ (digits n ++ [(0x47 : UInt8)]) from by
@@ -1657,30 +1394,11 @@ theorem cha_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need 
   unfold Vt.setCol
   rw [hg]
 
-/-! ## The cursor, for any receiver
-
-The claim is about the stream's **final** `CUP`, which addresses absolutely, so it needs
-facts about the state `restoreBody` leaves rather than a fresh receiver: the parser is
-ground (the prologue's lead-in) with nothing half-decoded (the body ends in an SGR),
-DECOM is off (`modesAnsi` sets it to the session's value, which the hypothesis says is
-off), and the dimensions are unchanged.
-
-`Good w` on the receiver is doing one job: `dims_feed` needs it, because `RIS`
-(`ESC c`) rebuilds the state through `Vt.init`, which re-clamps. No linger stream
-emits `RIS` — but the painted text certainly contains the byte `0x63`, so
-`dims_feed_ne_ris` is too crude here and the invariant is the honest route. Every
-client's emulator satisfies it (`good_of_liveReachable`). -/
-
-/-- `restoreBody` ends in an SGR, so no receiver is left mid-character. -/
 theorem restoreBody_u8need (v w : Vt) : (w.feed (restoreBody v)).u8need = 0 := by
   unfold restoreBody
   rw [feed_append]
   exact u8_zero_after_penSgr _ _
 
-/-- **DECOM is off when the final `CUP` is read**, for any receiver: the lead-in grounds
-it, `4l ?6l` after `?1049l` clears DECOM whatever the receiver held, and every later chunk keeps
-it off (`Quiet`) once the session's own DECOM is off. The replayed mouse mode needs no
-premise: `modesAnsi`'s guard already keeps it away from mode 6. -/
 theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
     (w.feed (restoreBody v)).modes.origin = false := by
   have hq :
@@ -1750,8 +1468,6 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
     feed_append _ (csiNum 4 0x6C ++ modeSet 6 false)]
   exact (hq _ g3 (by rw [m3])).2
 
-/-- **The cursor, receiver-quantified.** The final `CUP` lands where the session
-had it in *any* client's emulator of the session's size, not only a fresh one. -/
 theorem restore_cursor_placed_any (v w : Vt) (hgood : Good v) (hgw : Good w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (ho : v.modes.origin = false) :
     ((w.feed (restoreBody v ++ cursorAnsi v)).cursor.x = v.cursor.x) ∧

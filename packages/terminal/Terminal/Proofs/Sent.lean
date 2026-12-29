@@ -29,40 +29,10 @@ import all Terminal.Proofs.Sent.Sequences
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
 
-/-! # What the mediator sends of a stream
-
-A whole token (`Stream.Token`), fed from ground, leaves the scanner in ground and tells what
-`tokenTold` says (`token_sent`): the reply the terminal writes for it, read from the terminal once
-it has been fed (`Stream.Token.reply`), whether it asks for someone, its notice, its mark and its
-progress, and its clients see what `Stream.Token.shown` says when it is `Stream.Token.Standalone`
-or is fed between sequences and is neither REP, restated nor VS16, VS16 as written unless the
-terminal drops it (`Stream.dropsVs16`), when it is fed between sequences, what the terminal reads
-a restated token as from the modes it holds and what XTSAVE saved in it (`Stream.Restate.bytes`),
-which `ESC [` and the bytes after it keep (`prefix_keeps`), when it is fed between sequences
-and is one, and the character the terminal repeats when it is fed between sequences and is REP,
-however it is written. Fed between sequences, it leaves the terminal between sequences, titled
-as `Stream.Token.retitle` says (`token_vt`). A stream of whole tokens, fed from any terminal,
-tells each token's in order (`stream_heard`), and its clients see what `Stream.visible` says
-when it is fed between sequences (`stream_visible_at`) or each of its tokens is standalone
-(`stream_visible_free`): each REP the terminal acts on, in each row it takes, as
-`Stream.repShown` writes the row's prints of the character it repeats, each token restated as
-the terminal reads it, and VS16 as written unless the terminal drops it. `stream_sent`,
-`heard_sent`, `progress_sent` and `title_sent` state the stream's headlines. Fed between
-sequences, a token's clients are shown it as written exactly when it passes or is VS16 the
-terminal does not drop (`passes_of_visible`, `visible_of_passes`): a rewritten token is shown as
-other bytes (`rewrites_of`), a restated one too (`restates_of`), and a REP as bytes the character
-it repeats begins, or none (`rep_seen_ne`). Output that asks to erase no history, fed between
-control sequences and characters, tells that it added rows to the history exactly when the
-history grew, as long as the history stays below its cap (`feed_lines`), and, at the cap too,
-exactly when it pushed rows onto the history, the rows it pushes onto the history of every
-terminal alike (`feed_pushes`). What the old `Stream.Token.Ok` admitted is
-`Terminal.Proofs.Widened`. -/
-
 namespace Terminal.Mediation
 
 open Terminal.Vt Terminal.Render
 
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -72,8 +42,6 @@ local macro "u8" : tactic =>
               beq_eq_false_iff_ne, decide_eq_false_iff_not, Bool.not_eq_true, not_and,
               not_or] at *) <;>
         omega))
-
-/-! ## Operating system commands -/
 
 theorem byteTold_osc_push (u : Vt) (rev : Bytes) {b : UInt8} (hbel : b ≠ BEL) (hesc : b ≠ ESC)
     (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) (hlt : rev.length < oscCap) :
@@ -156,8 +124,6 @@ theorem told_osc_open (v : Vt) (bs : Bytes) :
   rw [told_esc_lead, told_cons]
   exact Told.quiet_append _ _
 
-/-- Clients are shown an OSC's end, its payload `p` ended by `t`, as its token's verdict has it:
-a clipboard's set without its format effectors. -/
 theorem osc_release (p t : Bytes) (st : Bool)
     (hseq : [ESC, 0x5D] ++ p ++ t = (Stream.Token.osc p st).bytes) :
     release (Stream.oscVerdict p) ([ESC, 0x5D] ++ Mediation.shownPayload p ++ t) =
@@ -251,8 +217,6 @@ theorem osc_told (v : Vt) (p : Bytes) (st : Bool) (ht : (Stream.Token.osc p st).
           omega),
       Told.quiet_append, told_single, byteTold_osc_st, hpay']
     exact oscEnd_told p _ _ true _ (by simp [osc_bytes]) hk (by simp [Stream.Token.clip])
-
-/-! ## Strings -/
 
 theorem byteTold_plain {s : Scan} (u : Vt) {b : UInt8} (h : ∀ rev, s ≠ .csi rev)
     (hc : ∀ inner, s ≠ .c1 inner) (hs : s.folds = false) (hb : (b == 0x18 || b == 0x1A) = false) :
@@ -368,8 +332,6 @@ theorem told_strDrop_end (u : Vt) (sos : Bool) (body : Bytes) (h : StrBody body)
   rw [told_cons, byteTold_strDrop_esc, Told.quiet_append]
   dsimp only
   rw [told_single, byteTold_strDrop_st]
-
-/-! ### A DCS's head -/
 
 theorem takeWhile_stop {p : UInt8 → Bool} {b : UInt8} (hb : p b = false) (r : Bytes) :
     ∀ xs : Bytes, (xs ++ b :: r).takeWhile p = xs.takeWhile p
@@ -525,8 +487,6 @@ theorem str_quiet_one (x : UInt8) :
     unfold Stream.Token.reply
     split <;> simp_all
 
-/-! ### A DCS, byte by byte -/
-
 theorem dcsHeadEnd_replies (rev : Bytes) (f : UInt8) : (dcsHeadEnd rev f).replies = [] := by
   dsimp only [dcsHeadEnd]
   split
@@ -661,8 +621,6 @@ theorem dcsHeadEnd_other (h : Bytes) (b : UInt8) (hreq : ¬(b = 0x71 ∧ (h = [0
   split
   · simp
   · rfl
-
-/-! ### A string token -/
 
 theorem str_quiet_all {D : Bytes} (hD : ∀ x ∈ D, 0x20 ≤ x ∧ x ≤ 0x3F) :
     (Stream.Token.str 0x50 D).owned = false ∧
@@ -973,9 +931,6 @@ theorem str_told (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
         rw [told_strDrop_end _ false d'' hd2]
         simp [Stream.Token.unowned, Stream.strVerdict, release, Stream.Verdict.written, hg]
 
-/-! ## What a token shows its clients -/
-
-/-- A token is REP, as its verdict has it, only as one the terminal does not own. -/
 theorem verdict_ne {t : Stream.Token} (h : t.unowned ≠ .repeated) : t.verdict ≠ .repeated := by
   unfold Stream.Token.verdict
   split
@@ -1015,7 +970,6 @@ theorem str_ne_rep (i : UInt8) (d : Bytes) : Stream.strVerdict i d ≠ .repeated
   repeat' split at h
   all_goals cases h
 
-/-- A token is restated, as its verdict has it, only as one the terminal does not own. -/
 theorem verdict_ne_restates {t : Stream.Token} {r : Stream.Restate} (h : t.unowned ≠ .restates r) :
     t.verdict ≠ .restates r := by
   unfold Stream.Token.verdict
@@ -1023,7 +977,6 @@ theorem verdict_ne_restates {t : Stream.Token} {r : Stream.Restate} (h : t.unown
   · exact fun h' => Stream.Verdict.noConfusion h'
   · exact h
 
-/-- A token restated, as its verdict has it, is restated as one the terminal does not own. -/
 theorem unowned_restates {t : Stream.Token} {r : Stream.Restate} (h : t.verdict = .restates r) :
     t.unowned = .restates r := by
   unfold Stream.Token.verdict at h
@@ -1060,8 +1013,6 @@ theorem osc_ne_restates (p : Bytes) (r : Stream.Restate) : Stream.oscVerdict p �
   repeat' split at h
   all_goals cases h
 
-/-- An OSC's verdict, but whether the terminal owns it, restates no modes, a clipboard's set
-rewritten without its format effectors among them… -/
 theorem osc_unowned_ne_restates (p : Bytes) (st : Bool) (r : Stream.Restate) :
     (Stream.Token.osc p st).unowned ≠ .restates r := by
   simp only [Stream.Token.unowned]
@@ -1069,7 +1020,6 @@ theorem osc_unowned_ne_restates (p : Bytes) (st : Bool) (r : Stream.Restate) :
   · exact osc_ne_restates p r
   · exact fun h => nomatch h
 
-/-- …and repeats no character. -/
 theorem osc_unowned_ne_rep (p : Bytes) (st : Bool) :
     (Stream.Token.osc p st).unowned ≠ .repeated := by
   simp only [Stream.Token.unowned]
@@ -1077,7 +1027,6 @@ theorem osc_unowned_ne_rep (p : Bytes) (st : Bool) :
   · exact osc_ne_rep p
   · exact fun h => nomatch h
 
-/-- An OSC's verdict, but whether the terminal owns it, that rewrites nothing is its payload's. -/
 theorem osc_unowned_of {p : Bytes} {st : Bool} {r : Stream.Verdict}
     (h : (Stream.Token.osc p st).unowned = r) (hr : ∀ bs, r ≠ .rewrites bs) :
     Stream.oscVerdict p = r := by
@@ -1086,14 +1035,12 @@ theorem osc_unowned_of {p : Bytes} {st : Bool} {r : Stream.Verdict}
   · exact h
   · exact absurd h.symm (hr _)
 
-/-- A payload clients are shown rewritten sets a clipboard… -/
 theorem shown_ne {p : Bytes} (h : Mediation.shownPayload p ≠ p) : Mediation.clipSets p = true := by
   unfold Mediation.shownPayload at h
   cases hc : Mediation.clipSets p
   · simp [hc] at h
   · rfl
 
-/-- …one that begins with `52;`… -/
 theorem clipSets_head {p : Bytes} (h : Mediation.clipSets p = true) :
     ∃ rest, p = 0x35 :: 0x32 :: 0x3B :: rest := by
   unfold Mediation.clipSets at h
@@ -1101,7 +1048,6 @@ theorem clipSets_head {p : Bytes} (h : Mediation.clipSets p = true) :
   · exact ⟨_, rfl⟩
   · cases h
 
-/-- …as the payload clients are shown of it does… -/
 theorem shown_head {p : Bytes} (h : Mediation.clipSets p = true) :
     ∃ rest, Mediation.shownPayload p = 0x35 :: 0x32 :: 0x3B :: rest := by
   obtain ⟨rest, rfl⟩ := clipSets_head h
@@ -1109,11 +1055,9 @@ theorem shown_head {p : Bytes} (h : Mediation.clipSets p = true) :
     ⟨rest.filter (!Mediation.formatEffector ·), by
       simp [Mediation.shownPayload, h, Mediation.formatEffector]⟩
 
-/-- …and an OSC whose payload begins so names no title. -/
 theorem retitle_clip (rest : Bytes) (title : String) (st : Bool) :
     Stream.Token.retitle title (.osc (0x35 :: 0x32 :: 0x3B :: rest) st) = title := rfl
 
-/-- The payload clients are shown of an OSC a program writes is one it may write. -/
 theorem shown_ok {p : Bytes} {st : Bool} (ok : (Stream.Token.osc p st).Ok) :
     (Stream.Token.osc (Mediation.shownPayload p) st).Ok := by
   unfold Mediation.shownPayload
@@ -1163,7 +1107,6 @@ theorem str_ne_widens (i : UInt8) (d : Bytes) : Stream.strVerdict i d ≠ .widen
   repeat' split at h
   all_goals cases h
 
-/-- A character's verdict widens a glyph exactly for VS16. -/
 theorem char_widens (c : Char) : Stream.charVerdict c = .widens ↔ c = '\uFE0F' := by
   constructor
   · intro h
@@ -1177,7 +1120,6 @@ theorem char_widens (c : Char) : Stream.charVerdict c = .widens ↔ c = '\uFE0F'
     unfold Stream.charVerdict
     rw [ite_eq_right (by decide), ite_eq_right (by decide +kernel), ite_eq_left rfl]
 
-/-- A token as a program writes one whose verdict widens a glyph is the character VS16. -/
 theorem widens_char {t : Stream.Token} (ht : t.Ok) (h : t.verdict = .widens) :
     t = .char '\uFE0F' := by
   have hu : t.unowned = .widens := by
@@ -1226,8 +1168,6 @@ theorem widens_char {t : Stream.Token} (ht : t.Ok) (h : t.verdict = .widens) :
     case escSeq is f => exact absurd hw (escSeq_ne_widens is f)
     all_goals exact (hr : False).elim
 
-/-- What `vs16Dropped` judges of a terminal holding all of a character but its last byte, from one
-between sequences and characters: whether that one drops a VS16 (`Stream.dropsVs16`). -/
 theorem vs16Dropped_of {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) (k : Nat) :
     vs16Dropped
         { X with
@@ -1257,7 +1197,6 @@ theorem vs16Dropped_of {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) (k
   rw [e]
   rfl
 
-/-- A byte string of other than three bytes is not VS16's. -/
 theorem beq_vs16_of_length {l : Bytes} (h : l.length ≠ 3) : (l == Ref.utf8 [0xFE0F]) = false := by
   apply Bool.eq_false_iff.mpr
   intro hl
@@ -1265,8 +1204,6 @@ theorem beq_vs16_of_length {l : Bytes} (h : l.length ≠ 3) : (l == Ref.utf8 [0x
   rw [show Ref.utf8 [0xFE0F] = [0xEF, 0xB8, 0x8F] by decide] at e
   exact h e
 
-/-- The three bytes of a character from U+0800 to U+FFFF, last first, reversed, are VS16's exactly
-when it is VS16. -/
 theorem rev3_vs16 {n : Nat} (h1 : 0x800 ≤ n) (h2 : n < 0x10000) :
     ([UInt8.ofNat (0x80 + n % 64), UInt8.ofNat (0x80 + n / 64 % 64),
             UInt8.ofNat (0xE0 + n / 4096)].reverse ==
@@ -1294,28 +1231,18 @@ theorem rev3_vs16 {n : Nat} (h1 : 0x800 ≤ n) (h2 : n < 0x10000) :
     simp only [UInt8.reduceToNat] at ea eb ec
     omega
 
-/-- A token as a program writes one, other than a character, widens no glyph. -/
 theorem ne_widens_of_ne_char {t : Stream.Token} (ht : t.Ok) (h : ∀ c, t ≠ .char c) :
     t.verdict ≠ .widens := fun hw => h _ (widens_char ht hw)
 
-/-- VS16 widens a glyph. -/
 theorem vs16_verdict : (Stream.Token.char '\uFE0F').verdict = .widens := (char_widens _).mpr rfl
 
-/-- A character is VS16 exactly when its code point is U+FE0F. -/
 theorem eq_vs16 {c : Char} : c = '\uFE0F' ↔ c.toNat = 0xFE0F := Char.toNat_inj.symm
 
-/-- What a character's last byte releases, as `byteTold` decides it: nothing for VS16 when the
-terminal drops it, else the bytes held. -/
 theorem ite_vs16 (p : Prop) [Decidable p] (d : Bool) (a b : Bytes) (h : a = b) :
     (if (true && !(decide p && d)) = true then a else []) = if p ∧ d = true then [] else b := by
   subst h
   by_cases hp : p <;> cases d <;> simp [hp]
 
-/-- What a token tells, fed from ground from `v`, its clients shown `vis`: what the token shows
-(`Stream.Token.shown`) when it is neither REP (`Stream.Verdict.repeated`) nor restated
-(`Stream.Verdict.restates`), and, from a terminal between sequences and characters, what the
-terminal reads it as from the modes it holds and what XTSAVE saved in it (`Stream.Restate.bytes`)
-when it is restated, and what the terminal repeats when it is REP. -/
 def Tells (v : Vt) (t : Stream.Token) (vis : Bytes) : Prop :=
   (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis ∧
     (t.verdict ≠ .repeated → (∀ r, t.verdict ≠ .restates r) → vis = t.shown) ∧
@@ -1323,16 +1250,12 @@ def Tells (v : Vt) (t : Stream.Token) (vis : Bytes) : Prop :=
     (v.atBoundary = true →
       t.verdict = .repeated → vis = repSeen v v.last t.repCount (v.colCount * v.rowCount))
 
-/-- A control sequence's bytes between `ESC [` and its final byte, written by its numbers: each
-from space to `?`. -/
 theorem csi_body {m : Option UInt8} {ps : List Nat} {f : UInt8}
     (ht : (Stream.Token.csi m ps f).Ok) : ∀ b ∈ m.toList ++ Ref.params ps, 0x20 ≤ b ∧ b ≤ 0x3F := by
   obtain ⟨hm, -, -, -, -⟩ := ht
   have hbody := body_marker_params m hm ps
   exact fun b hb => ⟨UInt8.le_trans (by decide) (hbody b hb).1, (hbody b hb).2⟩
 
-/-- `ESC [` and bytes from space to `?`, fed between sequences and characters, keep the
-terminal's modes and what XTSAVE saved in it. -/
 theorem prefix_keeps {v : Vt} (hb : v.atBoundary = true) {body : Bytes}
     (hbody : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) :
     (v.feed ([ESC, 0x5B] ++ body)).getModes = v.getModes ∧
@@ -1399,15 +1322,9 @@ theorem escSeq_tells (v : Vt) (is : Bytes) (f : UInt8) (ht : (Stream.Token.escSe
     absurd h (verdict_ne_restates (escSeq_ne_restates is f r)), fun _ h =>
     absurd h (verdict_ne (escSeq_ne_rep is f))⟩
 
-/-! ## Tokens written with a byte raised -/
-
-/-- A scanner state within an escape or a control sequence: after ESC, after an intermediate byte,
-past a second one, or within a control sequence, one it holds or one longer than it holds. -/
 def InSeq (s : Scan) : Prop :=
   s = .esc ∨ (∃ x, s = .escInter x) ∨ s = .escDrop ∨ (∃ rev, s = .csi rev) ∨ s = .csiLong
 
-/-- Where a byte from space to `~`, raised by 0x80, is read as the byte itself: the scanner within
-a sequence, and a terminal that holds no C1 byte and steps the raised byte as the byte. -/
 def Raises (s : Scan) (u : Vt) : Prop :=
   InSeq s ∧ (∀ p, u.pstate ≠ .c1 p) ∧ ∀ b, 0x20 ≤ b → b ≤ 0x7E → u.step (b + 0x80) = u.step b
 
@@ -1476,9 +1393,6 @@ theorem raises_esc (v : Vt) : Raises (feed v .ground [ESC]).scan (v.feed [ESC]) 
   rw [hs]
   exact raises_folding (Conform.folding_esc v) (.inl rfl)
 
-/-- A token's bytes with the byte at `i` raised tell what its bytes tell, and leave the terminal
-where they leave it, when the bytes before it leave the scanner and the terminal reading the
-raised byte as the byte itself. -/
 theorem told_raise (v : Vt) (l : Bytes) (i : Nat) (hi : i < l.length) (h1 : 0x20 ≤ l[i])
     (h2 : l[i] ≤ 0x7E) (hR : Raises (feed v .ground (l.take i)).scan (v.feed (l.take i))) :
     (feed v .ground (l.modify i (· + 0x80))).told = (feed v .ground l).told ∧
@@ -1539,8 +1453,6 @@ theorem getElem_mem_tail {l : Bytes} {i : Nat} (h1 : 1 ≤ i) (h2 : i < l.length
     rw [List.getElem_cons_succ]
     exact List.getElem_mem _
 
-/-- A raised token tells what the token tells, its clients shown the same, given what the token
-tells and where its bytes before each raised byte leave the scanner and the terminal. -/
 theorem raised_of (v : Vt) (t : Stream.Token) (i : Nat) (hr : t.Raisable) (h1 : 1 ≤ i)
     (h2 : i < t.bytes.length)
     (hR :
@@ -1559,7 +1471,6 @@ theorem raised_of (v : Vt) (t : Stream.Token) (i : Nat) (hr : t.Raisable) (h1 : 
     tokenTold_raised t i hr]
   exact ⟨htold, rfl⟩
 
-/-- A raised token is REP, as its verdict has it, exactly when the token is. -/
 theorem raised_verdict (t : Stream.Token) (i : Nat) :
     (Stream.Token.raised t i).verdict = .repeated ↔ t.verdict = .repeated := by
   have ho : (Stream.Token.raised t i).owned = t.owned := rfl
@@ -1572,7 +1483,6 @@ theorem raised_verdict (t : Stream.Token) (i : Nat) :
     cases t.unowned <;> simp [Stream.Verdict.written]
   · simp
 
-/-- A raised token is restated, as its verdict has it, exactly when the token is. -/
 theorem raised_restates (t : Stream.Token) (i : Nat) (r : Stream.Restate) :
     (Stream.Token.raised t i).verdict = .restates r ↔ t.verdict = .restates r := by
   have ho : (Stream.Token.raised t i).owned = t.owned := rfl
@@ -1584,8 +1494,6 @@ theorem raised_restates (t : Stream.Token) (i : Nat) (r : Stream.Restate) :
     unfold Stream.Verdict.lowered
     cases t.unowned <;> simp [Stream.Verdict.written]
   · simp
-
-/-! ### Where a sequence's bytes leave the scanner and the terminal -/
 
 theorem feed_csi_frame :
     ∀ (bs : Bytes) (w : Vt) (s : CsiState),
@@ -1730,8 +1638,6 @@ theorem raises_escSeq (v : Vt) {i₁ : UInt8} (rest : Bytes) (f : UInt8) (h1 : 0
     obtain ⟨x, hx, hz⟩ := feed_escInter_run (rest.take k) _ i₁ e1 e2 hr'
     exact raises_escInter hx hz (escSeq_prefix_scan v h1 h2 _ hr')
 
-/-- A raised token tells what the token tells, its clients shown the same, and reaches the terminal
-as the token itself. -/
 theorem raised_both (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.raised t i).Ok) :
     (∃ vis, Tells v (.raised t i) vis) ∧
       v.feed (Stream.Token.raised t i).bytes = v.feed t.bytes := by
@@ -1800,14 +1706,9 @@ theorem raised_both (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.ra
   exact
     hT2 (fun h => hn ((raised_verdict t i).mpr h)) fun r h => hn' r ((raised_restates t i r).mpr h)
 
-/-- **A raised token reaches the terminal as the token itself**, fed from any terminal. -/
 theorem raised_feed (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.raised t i).Ok) :
     v.feed (Stream.Token.raised t i).bytes = v.feed t.bytes := (raised_both v t i ht).2
 
-/-! ## A character from U+0080, and a byte that begins none -/
-
-/-- What one byte from C2 to F4, which begins a character, tells in ground: nothing yet, the
-scanner holding it. -/
 theorem byteTold_ground_lead (u : Vt) {b : UInt8} (h1 : 0xC2 ≤ b) (h2 : b < 0xF5) :
     byteTold .ground u b = { scan := .lead [b] } := by
   have hc := not_cancel_of_ge (UInt8.le_trans (by decide) h1)
@@ -1819,8 +1720,6 @@ theorem byteTold_ground_lead (u : Vt) {b : UInt8} (h1 : 0xC2 ≤ b) (h2 : b < 0x
   simp only [Scan.stepLow, groundStep, Scan.hears, Scan.mark, Scan.clip, hc, hbel, he, hlo, hr,
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
-/-- What one byte from 0x80 that begins no character tells in ground: the U+FFFD the terminal
-draws for it. -/
 theorem byteTold_ground_stray (u : Vt) {b : UInt8} (hb : 0x80 ≤ b ∧ b ≤ 0xC1 ∨ 0xF5 ≤ b) :
     byteTold .ground u b = { scan := .ground, visible := [0xEF, 0xBF, 0xBD] } := by
   have h80 : 0x80 ≤ b := by
@@ -1836,7 +1735,6 @@ theorem byteTold_ground_stray (u : Vt) {b : UInt8} (hb : 0x80 ≤ b ∧ b ≤ 0x
   simp only [Scan.stepLow, groundStep, Scan.hears, Scan.mark, Scan.clip, hc, hbel, he, hlo, hr,
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
-/-- A byte that continues the character the scanner holds, with more to come. -/
 theorem byteTold_lead_hold (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
     (hcut : (u.u8need == 0 || !u.fits b) = false) (h1 : (u.u8need == 1) = false)
     (hr : rev.length < 3) : byteTold (.lead rev) u b = { scan := .lead (b :: rev) } := by
@@ -1846,8 +1744,6 @@ theorem byteTold_lead_hold (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
   simp only [Scan.stepLow, hcut, h1, hr, Scan.hears, Scan.mark, Scan.clip, hc, hbel,
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
-/-- The byte that ends the character the scanner holds: its bytes, unless the terminal ignores it
-as a C1 control or drops it as VS16. -/
 theorem byteTold_lead_last (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
     (hcut : (u.u8need == 0 || !u.fits b) = false) (h1 : u.u8need = 1) :
     byteTold (.lead rev) u b =
@@ -1863,8 +1759,6 @@ theorem byteTold_lead_last (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
   simp only [Scan.stepLow, hcut, h1', Scan.hears, Scan.mark, Scan.clip, hc, hbel,
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
-/-- The byte that ends a character the scanner holds of other than three bytes: its bytes, unless
-the terminal ignores it as a C1 control. -/
 theorem byteTold_lead_last_other (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
     (hcut : (u.u8need == 0 || !u.fits b) = false) (h1 : u.u8need = 1) (hl : (b :: rev).length ≠ 3) :
     byteTold (.lead rev) u b =
@@ -1872,8 +1766,6 @@ theorem byteTold_lead_last_other (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 
   rw [byteTold_lead_last u rev h80 hcut h1, beq_vs16_of_length (by rwa [List.length_reverse]),
     Bool.false_and, Bool.not_false, Bool.and_true]
 
-/-- A continuation byte that cuts the character the scanner holds: the U+FFFD the terminal draws
-for the bytes cut, then the one it draws for the byte. -/
 theorem byteTold_lead_cut (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b) (hlt : b < 0xC0)
     (hcut : (u.u8need == 0 || !u.fits b) = true) :
     byteTold (.lead rev) u b =
@@ -1887,7 +1779,6 @@ theorem byteTold_lead_cut (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b) 
   simp only [Scan.stepLow, hcut, groundStep, he, hlo, hr, Scan.hears, Scan.mark, Scan.clip, hc,
     hbel, Bool.false_eq_true, ↓reduceIte, Option.toList]
 
-/-- A run of continuation bytes in ground tells nothing but what clients are shown. -/
 theorem told_ground_conts :
     ∀ (bs : Bytes) (u : Vt),
       (∀ b ∈ bs, 0x80 ≤ b ∧ b < 0xC0) →
@@ -1901,9 +1792,6 @@ theorem told_ground_conts :
     rw [hv]
     exact ⟨_, rfl⟩
 
-/-! ### The terminal's decoder -/
-
-/-- A byte from C0 never continues a character. -/
 theorem fits_high (w : Vt) {b : UInt8} (h : 0xC0 ≤ b) : w.fits b = false := by
   unfold Vt.fits
   split
@@ -1916,7 +1804,6 @@ theorem fits_high (w : Vt) {b : UInt8} (h : 0xC0 ≤ b) : w.fits b = false := by
         · u8
         · u8
 
-/-- A byte from C0 ends any character the terminal holds. -/
 theorem uz_abort_high (w : Vt) {b : UInt8} (h : 0xC0 ≤ b) : (w.abortUtf8 b).u8need = 0 := by
   unfold Vt.abortUtf8
   rw [fits_high w h]
@@ -1926,7 +1813,6 @@ theorem uz_abort_high (w : Vt) {b : UInt8} (h : 0xC0 ≤ b) : (w.abortUtf8 b).u8
     simp only [Bool.not_false, Bool.and_true, decide_eq_true_eq] at hn
     omega
 
-/-- A byte from 0x80 leaves no C1 byte held. -/
 theorem resume_high (v : Vt) {b : UInt8} (h : 0x80 ≤ b) (p : PState) :
     (v.resume b).pstate ≠ .c1 p := by
   unfold Vt.resume
@@ -1935,8 +1821,6 @@ theorem resume_high (v : Vt) {b : UInt8} (h : 0x80 ≤ b) (p : PState) :
     simp [e]
   · next hne => exact fun e => hne p e
 
-/-- Where a step meets neither a held C1 byte nor a pending character, it is the step from the
-terminal `resume` and `abortUtf8` leave. -/
 theorem step_abort_eq (v : Vt) (b : UInt8) (hc : ∀ p, ((v.resume b).abortUtf8 b).pstate ≠ .c1 p)
     (hz : ((v.resume b).abortUtf8 b).u8need = 0) :
     v.step b = ((v.resume b).abortUtf8 b).step b := by
@@ -1945,8 +1829,6 @@ theorem step_abort_eq (v : Vt) (b : UInt8) (hc : ∀ p, ((v.resume b).abortUtf8 
   rw [resume_of_ps b hc, abortUtf8_of_uz b hz]
   rfl
 
-/-- A byte from C0, from any terminal: it then holds no character, or it steps as it does from a
-terminal in ground that holds none. -/
 theorem lead_any (v : Vt) {b : UInt8} (h : 0xC0 ≤ b) :
     (v.step b).u8need = 0 ∨ ∃ X : Vt, X.pstate = .ground ∧ X.u8need = 0 ∧ v.step b = X.step b := by
   have hz := uz_abort_high (v.resume b) h
@@ -1960,9 +1842,6 @@ theorem lead_any (v : Vt) {b : UInt8} (h : 0xC0 ≤ b) :
     rw [he]
     exact uz_step_off hg hc hz
 
-/-! ### A character's bytes -/
-
-/-- The bytes of a character from U+0080, by their count. -/
 theorem char_bytes (c : Char) (hc : 0x80 ≤ c.toNat) :
     String.utf8EncodeChar c =
       if c.toNat < 0x800 then [UInt8.ofNat (0xC0 + c.toNat / 64), UInt8.ofNat (0x80 + c.toNat % 64)]
@@ -1992,7 +1871,6 @@ theorem lead_range {k : Nat} (h1 : 0xC2 ≤ k) (h2 : k < 0xF5) :
   simp only [UInt8.reduceToNat]
   omega
 
-/-- A character from U+0080 is a byte that begins it and the continuation bytes after it. -/
 theorem char_split (c : Char) (hc : 0x80 ≤ c.toNat) :
     ∃ b0 b1 rest,
       String.utf8EncodeChar c = b0 :: b1 :: rest ∧
@@ -2026,9 +1904,6 @@ theorem char_split (c : Char) (hc : 0x80 ≤ c.toNat) :
       · exact cont_range (by omega)
       · exact cont_range (by omega)
 
-/-! ### A character, between characters and sequences -/
-
-/-- A byte the terminal fits to the character it holds does not cut it. -/
 theorem cut_false {u : Vt} {b : UInt8} (hn : u.u8need ≠ 0) (hf : u.fits b = true) :
     (u.u8need == 0 || !u.fits b) = false := by simp [hn, hf]
 
@@ -2302,9 +2177,6 @@ theorem char4_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat
     rw [show n / 64 * 64 + n % 64 = n by omega] at h
     exact h
 
-/-- **A character from U+0080, fed between sequences and characters**: clients are shown its
-bytes, but for a C1 control's and for VS16's when the terminal drops it, and the terminal prints
-it, a C1 control ignored. -/
 theorem char_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) (c : Char)
     (hc : 0x80 ≤ c.toNat) :
     (feed X .ground (String.utf8EncodeChar c)).told =
@@ -2355,8 +2227,6 @@ theorem char_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) (c : Char
       refine ⟨?_, rfl⟩
       rw [ite_eq_right fun h => h.elim hn fun h' => hne h'.1]
 
-/-- What clients are shown of a character as written: nothing for a C1 control and VS16, which
-`Stream.visible` shows as the terminal draws it, else its bytes. -/
 theorem char_shown (c : Char) :
     (Stream.Token.char c).shown =
       if c.toNat < 0xA0 ∨ c = '\uFE0F' then [] else String.utf8EncodeChar c := by
@@ -2386,7 +2256,6 @@ theorem tokenTold_char (c : Char) (w : Vt) (vis : Bytes) :
 theorem tokenTold_stray (b : UInt8) (w : Vt) (vis : Bytes) :
     tokenTold (.stray b) w vis = { scan := .ground, visible := vis } := rfl
 
-/-- A character from U+0080, fed between sequences and characters, as clients are shown it. -/
 theorem char_told {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.Token.char c).Ok) :
     (feed v .ground (Stream.Token.char c).bytes).told =
       tokenTold (.char c) (v.feed (Stream.Token.char c).bytes)
@@ -2401,8 +2270,6 @@ theorem char_told {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.T
   rw [tokenTold_char]
   exact (char_at hg hu c ht).1
 
-/-- A character from U+0080, fed from any terminal: the scanner ends in ground, having told
-nothing but what clients are shown. -/
 theorem char_quiet (v : Vt) (c : Char) (ht : (Stream.Token.char c).Ok) :
     ∃ vis,
       (feed v .ground (Stream.Token.char c).bytes).told =
@@ -2427,17 +2294,12 @@ theorem char_quiet (v : Vt) (c : Char) (ht : (Stream.Token.char c).Ok) :
     dsimp only at hX
     exact ⟨_, hX⟩
 
-/-- A byte that begins no character, fed from any terminal, as clients are shown it: U+FFFD. -/
 theorem stray_told (v : Vt) (b : UInt8) (ht : (Stream.Token.stray b).Ok) :
     (feed v .ground (Stream.Token.stray b).bytes).told =
       tokenTold (.stray b) (v.feed (Stream.Token.stray b).bytes) (Stream.Token.stray b).shown := by
   rw [tokenTold_stray, show (Stream.Token.stray b).bytes = [b] from rfl, told_single,
     byteTold_ground_stray v ht, stray_shown]
 
-/-! ### What the terminal makes of them -/
-
-/-- **A character from U+0080, fed between sequences and characters, keeps the title and leaves the
-terminal between them.** -/
 theorem char_vt {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.Token.char c).Ok) :
     (v.feed (Stream.Token.char c).bytes).title = v.title ∧
       (v.feed (Stream.Token.char c).bytes).atBoundary = true := by
@@ -2452,8 +2314,6 @@ theorem char_vt {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.Tok
       ⟨Conform.tt_print _ c,
         Conform.atBoundary_of ((ps_print _ c).trans hg) ((un_print _ c).trans rfl)⟩
 
-/-- The terminal prints U+FFFD for a byte that begins no character, fed between sequences and
-characters. -/
 theorem stray_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (b : UInt8)
     (ht : (Stream.Token.stray b).Ok) : v.feed [b] = v.print '�' := by
   simp only [Stream.Token.Ok] at ht
@@ -2476,8 +2336,6 @@ theorem stray_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (b : U
     have h4 : ¬b < 0xF5 := by u8
     simp only [h1, h2, h3, h4, ↓reduceIte]
 
-/-- **A byte that begins no character, fed between sequences and characters, keeps the title and
-leaves the terminal between them.** -/
 theorem stray_vt {v : Vt} (hb : v.atBoundary = true) (b : UInt8) (ht : (Stream.Token.stray b).Ok) :
     (v.feed (Stream.Token.stray b).bytes).title = v.title ∧
       (v.feed (Stream.Token.stray b).bytes).atBoundary = true := by
@@ -2487,9 +2345,6 @@ theorem stray_vt {v : Vt} (hb : v.atBoundary = true) (b : UInt8) (ht : (Stream.T
     ⟨Conform.tt_print _ _,
       Conform.atBoundary_of ((ps_print _ _).trans hg) ((un_print _ _).trans hu)⟩
 
-/-! ## What a token tells, and where it leaves the terminal -/
-
-/-- A token that may be written raised keeps the title. -/
 theorem raisable_retitle {t : Stream.Token} (h : t.Raisable) (title : String) :
     Stream.Token.retitle title t = title := by
   cases t <;>
@@ -2497,14 +2352,6 @@ theorem raisable_retitle {t : Stream.Token} (h : t.Raisable) (title : String) :
     | rfl
     | exact False.elim h
 
-/-- **What any token tells, fed from ground from any terminal**: the scanner back in ground, the
-token's reply, whether it asks, its notice, its mark and its progress, and what clients are shown:
-what the token shows (`Token.shown`) when it stands alone (`Token.Standalone`), and, fed between
-sequences and characters, when it is neither REP (`Verdict.repeated`), restated
-(`Verdict.restates`) nor VS16 (`Verdict.widens`), VS16 as written unless the terminal drops it
-(`Stream.dropsVs16`), what the terminal reads it as from the modes it holds and what XTSAVE saved
-in it (`Restate.bytes`) when it is restated, and the character the terminal repeats when it is
-REP. -/
 theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
     ∃ vis,
       (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis ∧
@@ -2611,8 +2458,6 @@ theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
         absurd h' (verdict_ne_restates (by simp [Stream.Token.unowned])), fun _ h' =>
         absurd h' (verdict_ne (by simp [Stream.Token.unowned]))⟩
 
-/-- Bytes from space to `?` within a control sequence keep it one, with no character pending, and
-keep the title. -/
 theorem feed_csi_keeps :
     ∀ (bs : Bytes) (w : Vt) (s : CsiState),
       w.pstate = .csi s →
@@ -2630,8 +2475,6 @@ theorem feed_csi_keeps :
     rw [e1]
     exact feed_csi_keeps bs _ s1 rfl hu fun c hc => hb c (List.mem_cons_of_mem b hc)
 
-/-- A final byte ends a control sequence with an intermediate byte as `Vt.csiInterEnd` does,
-leaving REP nothing to repeat. -/
 theorem csi_inter_step_eq {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hu : v.u8need = 0) (hi : s.inter ≠ 0) (h1 : 0x40 ≤ b) (h2 : b ≤ 0x7E) :
     v.step b = { v.csiInterEnd s b with last := none } := by
@@ -2646,21 +2489,17 @@ theorem csi_inter_step_eq {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .
   rw [ite_eq_left (by simp [hi])]
   exact settle_false (ps_csiInterEnd _ _ _) ((un_csiInterEnd _ _ _).trans hu)
 
-/-- A control sequence's end keeps the title. -/
 theorem csiFinish_title (w : Vt) (s : CsiState) (f : UInt8) :
     (w.csiFinish s f).title = w.title := by
   unfold Vt.csiFinish
   exact Conform.tt_csiDispatch _ _ _
 
-/-- …and so does the end of one with an intermediate byte. -/
 theorem csiInterEnd_title (w : Vt) (s : CsiState) (f : UInt8) :
     (w.csiInterEnd s f).title = w.title := by
   unfold Vt.csiInterEnd Vt.softReset
   dsimp only
   split <;> rfl
 
-/-- A control sequence written by its bytes, fed between sequences and characters, keeps the
-title and leaves the terminal between sequences, with nothing for REP to repeat. -/
 theorem seq_vt {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps is : Bytes) (f : UInt8)
     (ht : (Stream.Token.seq ps is f).Ok) :
     (v.feed (Stream.Token.seq ps is f).bytes).title = v.title ∧
@@ -2687,8 +2526,6 @@ theorem seq_vt {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps is : B
       ⟨(csiInterEnd_title _ s' f).trans e3, ps_csiInterEnd _ s' f, (un_csiInterEnd _ s' f).trans e2,
         rfl⟩
 
-/-- Intermediate bytes after an ESC keep the terminal collecting them, with no character pending,
-and keep the title. -/
 theorem escInter_run_title :
     ∀ (js : Bytes) (w : Vt) (x : UInt8),
       w.pstate = .escInter x →
@@ -2706,8 +2543,6 @@ theorem escInter_run_title :
       escInter_run_title js (w.step j) 0 e1 e2 fun b hb => hj b (List.mem_cons_of_mem _ hb)
     exact ⟨y, f1, f2, f3.trans e3⟩
 
-/-- A final byte after an ESC's intermediate bytes ends the sequence: the terminal back in ground,
-with no character pending, nothing for REP to repeat, and the title kept. -/
 theorem escInter_final {w : Vt} {y : UInt8} (hw : w.pstate = .escInter y) (hz : w.u8need = 0)
     {f : UInt8} (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E) :
     (w.step f).title = w.title ∧
@@ -2719,8 +2554,6 @@ theorem escInter_final {w : Vt} {y : UInt8} (hw : w.pstate = .escInter y) (hz : 
     · exact ⟨rfl, rfl, hz, by simp [hz]⟩
     · exact ⟨rfl, rfl, hz, by simp [hz]⟩
 
-/-- An escape sequence with intermediate bytes, fed between sequences and characters, keeps the
-title and leaves the terminal between sequences, with nothing for REP to repeat. -/
 theorem escSeq_vt {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (is : Bytes) (f : UInt8)
     (ht : (Stream.Token.escSeq is f).Ok) :
     (v.feed (Stream.Token.escSeq is f).bytes).title = v.title ∧
@@ -2741,8 +2574,6 @@ theorem escSeq_vt {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (is : B
   obtain ⟨k1, k2, k3, k4⟩ := escInter_final e1 e2 hf1 hf2
   exact ⟨k1.trans e3, k2, k3, k4⟩
 
-/-- **Where a token leaves the terminal, fed between sequences and characters**: the title as the
-token sets it (`Token.retitle`), and the terminal again between sequences and characters. -/
 theorem token_vt {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht : t.Ok) :
     (v.feed t.bytes).title = Stream.Token.retitle v.title t ∧
       (v.feed t.bytes).atBoundary = true := by
@@ -2819,8 +2650,6 @@ theorem token_vt {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht : t.
   | char c => exact char_vt hb c ht
   | stray b => exact stray_vt hb b ht
 
-/-- What clients are shown of a stream whose first token is neither REP, restated nor VS16, fed
-from any state of any terminal: what that token shows, then the rest, after it. -/
 theorem visible_cons_other {V : Type} (feed : V → Bytes → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes)
     (getSlots : V → Vt.Slots) (repeats : V → Option Char) (v : V) {t : Stream.Token}
@@ -2839,8 +2668,6 @@ theorem visible_cons_other {V : Type} (feed : V → Bytes → V) (colCount rowCo
     | exact absurd hv h''
     | rfl
 
-/-- What clients are shown of a stream whose first token is REP, fed from any state of any
-terminal: the character the terminal repeats, then the rest, after it. -/
 theorem visible_cons_rep {V : Type} (feed : V → Bytes → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes)
     (getSlots : V → Vt.Slots) (repeats : V → Option Char) (v : V) {t : Stream.Token}
@@ -2855,9 +2682,6 @@ theorem visible_cons_rep {V : Type} (feed : V → Bytes → V) (colCount rowCoun
   rw [h]
   cases repeats v <;> rfl
 
-/-- What clients are shown of a stream whose first token is restated, fed from any state of any
-terminal: what the terminal reads that token as from the modes it holds and what XTSAVE saved in
-it as the token comes, then the rest, after it. -/
 theorem visible_cons_restates {V : Type} (feed : V → Bytes → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes)
     (getSlots : V → Vt.Slots) (repeats : V → Option Char) (v : V) {t : Stream.Token}
@@ -2870,8 +2694,6 @@ theorem visible_cons_restates {V : Type} (feed : V → Bytes → V) (colCount ro
   congr 1
   simp only [h]
 
-/-- What clients are shown of a stream whose first token is VS16, fed from any state of any
-terminal: nothing when the terminal drops it, else its bytes, then the rest, after it. -/
 theorem visible_cons_widens {V : Type} (feed : V → Bytes → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes)
     (getSlots : V → Vt.Slots) (repeats : V → Option Char) (v : V) {t : Stream.Token}
@@ -2884,8 +2706,6 @@ theorem visible_cons_widens {V : Type} (feed : V → Bytes → V) (colCount rowC
   congr 1
   simp only [h]
 
-/-- What clients are shown of a stream whose first token is neither REP, restated nor VS16: what
-that token shows, then the rest, after it. -/
 theorem visible_other (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
     (h : t.verdict ≠ .repeated) (h' : ∀ r, t.verdict ≠ .restates r) (h'' : t.verdict ≠ .widens) :
     Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
@@ -2895,8 +2715,6 @@ theorem visible_other (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
           Vt.getSlots Vt.repeats (v.feed t.bytes) ts :=
   visible_cons_other _ _ _ _ _ _ _ _ v ts h h' h''
 
-/-- What clients are shown of a stream whose first token is REP: the character the terminal
-repeats, then the rest, after it. -/
 theorem visible_rep (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
     (h : t.verdict = .repeated) :
     Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
@@ -2905,8 +2723,6 @@ theorem visible_rep (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
         Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
           Vt.getSlots Vt.repeats (v.feed t.bytes) ts := visible_cons_rep _ _ _ _ _ _ _ _ v ts h
 
-/-- What clients are shown of a stream whose first token is restated: what the terminal reads it
-as from the modes it holds and what XTSAVE saved in it, then the rest, after it. -/
 theorem visible_restates (v : Vt) {t : Stream.Token} (ts : List Stream.Token) {r : Stream.Restate}
     (h : t.verdict = .restates r) :
     Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
@@ -2915,8 +2731,6 @@ theorem visible_restates (v : Vt) {t : Stream.Token} (ts : List Stream.Token) {r
         Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
           Vt.getSlots Vt.repeats (v.feed t.bytes) ts := visible_cons_restates _ _ _ _ _ _ _ _ v ts h
 
-/-- What clients are shown of a stream whose first token is VS16: nothing when the terminal drops
-it, else its bytes, then the rest, after it. -/
 theorem visible_widens (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
     (h : t.verdict = .widens) :
     Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
@@ -2925,8 +2739,6 @@ theorem visible_widens (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
         else t.bytes) ++
         Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
           Vt.getSlots Vt.repeats (v.feed t.bytes) ts := visible_cons_widens _ _ _ _ _ _ _ _ v ts h
-
-/-! ## A stream of whole tokens -/
 
 theorem notice_foldl (ts : List Stream.Token) (acc : Option Bytes) :
     ts.foldl (fun n t => t.notice.or n) acc =
@@ -2948,8 +2760,6 @@ theorem progress_foldl (ts : List Stream.Token) (acc : Option (Option Progress))
     rw [List.foldl_cons, List.foldl_cons, ih, ih (t.progress.or none), Option.or_assoc]
     simp
 
-/-- The progress a program has declared after a stream, from `p`: the last report's state, as
-`Token.reprogress` folds it. -/
 theorem reprogress_foldl (ts : List Stream.Token) (p : Option Progress) :
     ((ts.foldl (fun q t => t.progress.or q) none).getD p) = ts.foldl Stream.Token.reprogress p := by
   induction ts generalizing p with
@@ -2959,9 +2769,6 @@ theorem reprogress_foldl (ts : List Stream.Token) (p : Option Progress) :
     cases h : (ts.foldl (fun q t => t.progress.or q) none) <;> cases ht : t.progress <;>
       simp [Stream.Token.reprogress, ht]
 
-/-- **What a stream of whole tokens tells but what clients are shown, fed from ground from any
-terminal**: the scanner back in ground, each token's reply from the terminal it leaves, their
-marks, whether any asks, the last notice and the last progress report. -/
 theorem stream_heard (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).told.scan = .ground ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).told.replies =
@@ -2996,10 +2803,6 @@ theorem stream_heard (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     · rw [i6, List.foldl_cons, progress_foldl ts (t.progress.or none)]
       simp
 
-/-- **What clients are shown of a stream of whole tokens, fed from ground between sequences and
-characters**: what each token shows, REP the character the terminal repeats, a token restated
-what the terminal reads it as from the modes it holds and what XTSAVE saved in it, and VS16 as
-written unless the terminal drops it. -/
 theorem stream_visible_at {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.Token)
     (ok : ∀ t ∈ ts, t.Ok) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).told.visible =
@@ -3032,8 +2835,6 @@ theorem stream_visible_at {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.
           simp only [Told.append, tokenTold]
           rw [ih hb' okr]
 
-/-- **What clients are shown of a stream of whole tokens that stand alone, fed from ground from
-any terminal**: what each token shows. -/
 theorem stream_visible_free (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (alone : ∀ t ∈ ts, t.Standalone) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).told.visible =
@@ -3054,9 +2855,6 @@ theorem stream_visible_free (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts
     rw [ih (v.feed t.bytes) (fun t' h => ok t' (List.mem_cons_of_mem _ h)) fun t' h =>
         alone t' (List.mem_cons_of_mem _ h)]
 
-/-- **What a stream of whole tokens is shown and answered, fed from ground**: from any terminal,
-the replies and marks of its tokens; and what clients are shown, `Stream.visible`, between
-sequences and characters, or from any terminal when every token stands alone. -/
 theorem stream_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
         (feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
@@ -3072,16 +2870,12 @@ theorem stream_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) 
   · exact stream_visible_at hb ts ok
   · exact stream_visible_free v ts ok alone
 
-/-- **Whether a stream of whole tokens asks, and the last notice it posts, fed from ground from
-any terminal**, beside the terminal it leaves. -/
 theorem heard_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).vt = v.feed (ts.flatMap Stream.Token.bytes) ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).asks = ts.any Stream.Token.asks ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).notice = Stream.notice ts :=
   ⟨feed_vt _ _ _, (stream_heard v ts ok).2.2.2.1, (stream_heard v ts ok).2.2.2.2.1⟩
 
-/-- **The progress a program has declared after a stream of whole tokens, fed from ground from any
-terminal**: the last report's state, from `p`. -/
 theorem progress_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (p : Option Progress) :
     ((feed v .ground (ts.flatMap Stream.Token.bytes)).progress).getD p =
@@ -3090,8 +2884,6 @@ theorem progress_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok
   show ((feed v .ground (ts.flatMap Stream.Token.bytes)).told.progress).getD p = _
   rw [h, reprogress_foldl]
 
-/-- **The title a stream of whole tokens leaves, fed between sequences and characters**: as its
-tokens set it in turn, and the terminal again between sequences and characters. -/
 theorem title_sent {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.Token)
     (ok : ∀ t ∈ ts, t.Ok) :
     (v.feed (ts.flatMap Stream.Token.bytes)).windowTitle =
@@ -3107,9 +2899,6 @@ theorem title_sent {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.Token)
     rw [h3, List.foldl_cons]
     exact congrArg (fun x => ts.foldl Stream.Token.retitle x) h1
 
-/-! ## Raised bytes -/
-
-/-- Bytes none of which is raised: each below 0x80. -/
 abbrev Low (bs : Bytes) : Prop := ∀ x ∈ bs, x < 0x80
 
 theorem low_append {a b : Bytes} : Low (a ++ b) ↔ Low a ∧ Low b := by
@@ -3139,11 +2928,9 @@ theorem params_low (ks : List Nat) : Low (Ref.params ks) := fun x hx => by
   · exact UInt8.lt_of_le_of_lt h (by decide)
   · decide
 
-/-- What a control sequence holds, whatever bytes it is read from (`Kept`). -/
 def ReadKept (c : Stream.Csi) : Prop :=
   (∀ m ∈ c.marker, 0x3C ≤ m ∧ m ≤ 0x3F) ∧ ∀ i ∈ c.inters, 0x20 ≤ i ∧ i ≤ 0x2F
 
-/-- A collector that holds no sub-parameter, closed or being read. -/
 def Unsub (c : Stream.Csi.Collect) : Prop := (∀ p ∈ c.params, p.2 = false) ∧ c.curSub = false
 
 theorem unsub_push {c : Stream.Csi.Collect} (h : Unsub c) : Unsub (c.push false) := by
@@ -3193,8 +2980,6 @@ theorem unsub_fold :
 theorem unsub_read {body : Bytes} (h : ∀ x ∈ body, x ≠ 0x3A) :
     ∀ p ∈ (Stream.Csi.read body).params, p.2 = false :=
   (unsub_close (unsub_fold body ⟨fun _ h => by simp at h, rfl⟩ h)).1
-
-/-! ## A control sequence's rewrites -/
 
 theorem field_low : ∀ o : Option Nat, Low (o.elim [] Ref.dec)
   | none => low_nil
@@ -3282,8 +3067,6 @@ theorem modes_dec {body : Bytes} {ns : List Nat} {on : Bool} {final : UInt8} {b 
 
 theorem ne_low_of {P Q R : Prop} (h : P ∧ Q) : (R → P) ∧ Q := ⟨fun _ => h.1, h.2⟩
 
-/-- Bytes none raised, then sequences that `Stream.decModes` adds, some: bytes none raised, and
-no control sequence's with no ESC between its `ESC [` and its final byte, which is no ESC. -/
 theorem adds_rewrites {head : Bytes} {M K E : List Ref.Seq} {body : Bytes} {final : UInt8}
     (hh : Low head) (hfe : final ≠ 0x1B) (hM : Several M) (hK : Lone K) (hE : Several E)
     (hne : ¬M ++ K ++ E = []) :
@@ -3295,8 +3078,6 @@ theorem adds_rewrites {head : Bytes} {M K E : List Ref.Seq} {body : Bytes} {fina
     ⟨fun hesc => adds_ne hs (hk.resolve_left hne) hesc hfe,
       low_append.mpr ⟨hh, fun x hx => (sets_byte hs x hx).1⟩⟩
 
-/-- A DEC private mode set or reset rewritten (`Stream.decModes`) is shown to clients as bytes none
-raised, other than its own when no ESC is among them. -/
 theorem decModes_rewrites {body : Bytes} {ns : List Nat} {on : Bool} {final : UInt8} {b : Bytes}
     (hl : ns.length ≤ seps body + 1) (hf : final < 0x80) (hfe : final ≠ 0x1B)
     (h : Stream.decModes on ns final = .rewrites b) :
@@ -3455,8 +3236,6 @@ theorem colon_rewrites {body : Bytes} {f : UInt8} (hf : f < 0x80) {c : Stream.Cs
       subst hx
       exact hf
 
-/-- A control sequence rewritten is shown to clients as bytes none raised, other than its own
-when no ESC is among them. -/
 theorem csi_rewrites (body : Bytes) (f : UInt8) (hf : f < 0x80) (b : Bytes)
     (h : Stream.csiVerdict body f = .rewrites b) :
     ((∀ x ∈ body, x ≠ 0x1B) → b ≠ [0x1B, 0x5B] ++ body ++ [f]) ∧ Low b := by
@@ -3508,7 +3287,6 @@ theorem csi_rewrites (body : Bytes) (f : UInt8) (hf : f < 0x80) (b : Bytes)
       exact absurd this (by decide)
   · cases h
 
-/-- What the terminal reads in a control sequence is spelled in bytes none raised. -/
 theorem spelling_low (body : Bytes) : Low (Stream.Csi.read body).spelling := by
   have hk : ReadKept (Stream.Csi.read body) := kept_read body
   unfold Stream.Csi.spelling
@@ -3516,8 +3294,6 @@ theorem spelling_low (body : Bytes) : Low (Stream.Csi.read body).spelling := by
   · exact UInt8.lt_of_le_of_lt (hk.1 x (by simpa using hx)).2 (by decide)
   · exact UInt8.lt_of_le_of_lt (hk.2 x hx).2 (by decide)
 
-/-- A control sequence longer than the scanner holds, rewritten, is shown to clients as bytes
-none raised. -/
 theorem long_low {c : Stream.Csi} (hk : Low c.spelling) {f : UInt8} (hf : f < 0x80) {b : Bytes}
     (h : Stream.longVerdict c f = .rewrites b) : Low b := by
   unfold Stream.longVerdict at h
@@ -3548,7 +3324,6 @@ theorem inter_unwritten (vs : List Nat) (m : Option UInt8) (i : UInt8) :
     exact absurd h (by decide)
   · rfl
 
-/-- REP is never shown as written. -/
 theorem rep_unwritten (body : Bytes) : (Stream.csiVerdict body 0x62).written = false := by
   unfold Stream.csiVerdict
   dsimp only
@@ -3563,8 +3338,6 @@ theorem rep_unwritten (body : Bytes) : (Stream.csiVerdict body 0x62).written = f
   · rfl
   · exact inter_unwritten _ _ _
   · rfl
-
-/-! ## What clients are shown of a token as written -/
 
 theorem raisable_tail : ∀ (t : Stream.Token), t.Ok → t.Raisable → ∀ b ∈ t.bytes.tail, b < 0x80
   | .csi m ps f, ⟨hm, _, _, hf1, hf2⟩, _ => by
@@ -3605,8 +3378,6 @@ theorem str_rewrites {i : UInt8} {d b : Bytes} (h : Stream.strVerdict i d = .rew
   repeat' split at h
   all_goals cases h
 
-/-- A token rewritten is shown to clients as bytes other than its own, none raised when the
-token may be written with a byte raised. -/
 theorem rewrites_of :
     ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewrites b → b ≠ t.bytes ∧ (t.Raisable → Low b)
   | .text _, _, _, h => by cases h
@@ -3714,8 +3485,6 @@ theorem rewrites_of :
     subst h
     exact ⟨by simp [Stream.Token.bytes], fun hr => (hr : False).elim⟩
 
-/-- A head of what `Stream.decModes` restates: none, or a DECSET or DECRST, ending with `final`,
-of some modes of `ns`, fewer than `ns`, as written. -/
 def Head (ns : List Nat) (final : UInt8) (H : Bytes) : Prop :=
   H = [] ∨
     ∃ plain : List Nat,
@@ -3723,10 +3492,6 @@ def Head (ns : List Nat) (final : UInt8) (H : Bytes) : Prop :=
         plain.length < ns.length ∧
         (∀ n ∈ plain, n ∈ ns) ∧ H = [0x1B, 0x5B, 0x3F] ++ Ref.params plain ++ [final]
 
-/-- What clients are shown of an encodings' reset restated, a head of `Stream.decModes` then the
-sequences it adds before the encodings', from any modes and whatever XTSAVE saved: bytes none
-raised, and no control sequence's that ends with `final`, with no ESC between its `ESC [` and its
-final byte, and that is no DECSET or DECRST of fewer modes of `ns`. -/
 theorem resets_of {ns : List Nat} {final : UInt8} {H : Bytes} {M K : List Ref.Seq}
     (hf : final < 0x80) (hfe : final ≠ 0x1B) (hH : Head ns final H) (hM : Several M) (hK : Lone K)
     (es : List Encoding) (m : Vt.Modes) (sl : Vt.Slots) :
@@ -3771,10 +3536,6 @@ theorem resets_of {ns : List Nat} {final : UInt8} {H : Bytes} {M K : List Ref.Se
       exact hplain plain hne hlt hmem (List.append_cancel_left h2).symm
   · exact adds_ne hL hk hesc hfe
 
-/-- A DEC private mode set or reset restated (`Stream.decModes`) is shown to clients, from any
-modes and whatever XTSAVE saved, as bytes none raised, and as no control sequence's that ends
-with `final`, with no ESC between its `ESC [` and its final byte, and that is no DECSET or DECRST
-of fewer modes of `ns`. -/
 theorem decModes_restates {on : Bool} {ns : List Nat} {final : UInt8} {r : Stream.Restate}
     (hf : final < 0x80) (hfe : final ≠ 0x1B) (h : Stream.decModes on ns final = .restates r)
     (m : Vt.Modes) (sl : Vt.Slots) :
@@ -3809,8 +3570,6 @@ theorem decModes_restates {on : Bool} {ns : List Nat} {final : UInt8} {r : Strea
     · exact Or.inr ⟨_, rfl⟩
     · exact Or.inl rfl
 
-/-- XTRESTORE restated is shown to clients, from any modes and whatever XTSAVE saved, as bytes
-none raised and none `r`, so as no bytes that `r` ends. -/
 theorem restore_ne (ns : List Nat) (m : Vt.Modes) (sl : Vt.Slots) {bs : Bytes} :
     (Stream.Restate.restore ns).bytes m sl ≠ bs ++ [0x72] ∧
       Low ((Stream.Restate.restore ns).bytes m sl) := by
@@ -3821,9 +3580,6 @@ theorem restore_ne (ns : List Nat) (m : Vt.Modes) (sl : Vt.Slots) {bs : Bytes} :
     exact List.mem_append_right _ List.mem_cons_self
   exact (hb _ h).2 rfl
 
-/-- A control sequence restated, with no ESC between its `ESC [` and its final byte, which is no
-ESC, is shown to clients, from any modes and whatever XTSAVE saved, as bytes other than its own,
-none raised. -/
 theorem csi_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B) (hf : f < 0x80)
     (hfe : f ≠ 0x1B) {r : Stream.Restate} (h : Stream.csiVerdict body f = .restates r)
     (m : Vt.Modes) (sl : Vt.Slots) :
@@ -3833,7 +3589,6 @@ theorem csi_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠
   · obtain ⟨hlow, hne⟩ := decModes_restates hf hfe h m sl
     exact ⟨hne body hesc fun plain hp hlt _ => plain_short body plain hp hlt, hlow⟩
 
-/-- …and so is one longer than the scanner holds. -/
 theorem long_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B) (hf : f < 0x80)
     (hfe : f ≠ 0x1B) (hlong : 182 < body.length) {r : Stream.Restate}
     (h : Stream.longVerdict (Stream.Csi.read body) f = .restates r) (m : Vt.Modes) (sl : Vt.Slots) :
@@ -3852,8 +3607,6 @@ theorem long_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x �
     simp only [List.length_append, List.length_singleton] at this
     omega
 
-/-- A token restated is shown to clients, from any modes and whatever XTSAVE saved, as bytes
-other than its own, none raised. -/
 theorem restates_of :
     ∀ (t : Stream.Token),
       t.Ok →
@@ -3936,7 +3689,6 @@ theorem bytes_ne_nil : ∀ (t : Stream.Token), t.Ok → t.bytes ≠ []
   | .text _, _ | .control _, _ | .stray _, _ | .csi .., _ | .osc .., _ | .str .., _ | .esc _, _ |
     .seq .., _ | .escSeq .., _ => by simp [Stream.Token.bytes]
 
-/-- A token clients are shown as written passes. -/
 theorem passes_of_shown {t : Stream.Token} (ht : t.Ok) (h : t.shown = t.bytes) :
     t.passes = true := by
   unfold Stream.Token.passes
@@ -3954,7 +3706,6 @@ theorem passes_of_shown {t : Stream.Token} (ht : t.Ok) (h : t.shown = t.bytes) :
     | (intro _; rfl)
     | (intro h; exact absurd h.symm (bytes_ne_nil t ht))
 
-/-- A token that passes is shown to clients as written. -/
 theorem shown_of_passes {t : Stream.Token} (h : t.passes = true) : t.shown = t.bytes := by
   unfold Stream.Token.passes at h
   unfold Stream.Token.shown
@@ -3965,8 +3716,6 @@ theorem shown_of_passes {t : Stream.Token} (h : t.passes = true) : t.shown = t.b
     | (intro _; rfl)
     | (intro h; cases h)
 
-/-- What clients see of a REP is never bytes that ESC begins, a token's as written among them:
-the character first, which no ESC begins, or nothing. -/
 theorem rep_seen_ne (v : Vt) (last : Option Char) (n cells : Nat) {bs : Bytes}
     (h : bs.head? = some 0x1B) : repSeen v last n cells ≠ bs := by
   unfold repSeen repSeenOf
@@ -3999,7 +3748,6 @@ theorem rep_seen_ne (v : Vt) (last : Option Char) (n cells : Nat) {bs : Bytes}
           exact List.mem_cons_self
         exact utf8s_no_esc _ _ hm he.1
 
-/-- A token its verdict reads as REP begins with ESC. -/
 theorem rep_head : ∀ (t : Stream.Token), t.Ok → t.verdict = .repeated → t.bytes.head? = some 0x1B
   | .text _, _, h => absurd h (verdict_ne (by simp [Stream.Token.unowned]))
   | .control b, _, h => absurd h (verdict_ne (control_ne_rep b))
@@ -4024,8 +3772,6 @@ theorem rep_head : ∀ (t : Stream.Token), t.Ok → t.verdict = .repeated → t.
   | .csi .., _, _ | .osc .., _, _ | .str .., _, _ | .esc _, _, _ | .seq .., _, _ | .escSeq .., _,
     _ => rfl
 
-/-- **A token passes, or is VS16 the terminal does not drop, when clients are shown it as
-written**, fed between sequences. -/
 theorem passes_of_visible (v : Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (shown : (feed v .ground t.bytes).visible = t.bytes) :
     t.passes = true ∨
@@ -4052,7 +3798,6 @@ theorem passes_of_visible (v : Vt) (between : v.atBoundary = true) (t : Stream.T
       · rw [e2 between hr (fun r h => hq ⟨r, h⟩) hw] at h2
         exact .inl (passes_of_shown ok (h2.symm.trans shown))
 
-/-- **A token that passes is shown to clients as written**, fed between sequences. -/
 theorem visible_of_passes (v : Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (listed : t.passes = true) : (feed v .ground t.bytes).visible = t.bytes := by
   have hr : t.verdict ≠ .repeated := by
@@ -4075,10 +3820,6 @@ theorem visible_of_passes (v : Vt) (between : v.atBoundary = true) (t : Stream.T
   rw [e2 between hr hq hw] at h2
   exact h2.trans (shown_of_passes listed)
 
-/-! ## Lines that enter the history -/
-
-/-- One step's `addedLines`, while the ring stays below its cap: whether the step pushed a
-row. -/
 theorem addedLines_of_grows {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (hg : Grows v w)
     (hw : w.sb.data.size < sbCap) :
     addedLines v w = decide (v.sb.data.size < w.sb.data.size) ∧
@@ -4097,9 +3838,6 @@ theorem addedLines_of_grows {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (hg : Gro
     have hlt : v.sb.data.size < w.sb.data.size := by omega
     simp [addedLines, hlt, Nat.le_of_lt hlt]
 
-/-- **Output tells that it added rows to the history exactly when the history grew**: output in
-which the erase scan finds no erase request, fed to a terminal the emulator can reach, which
-leaves the history below its cap, whatever the scanner's state. -/
 theorem feed_lines {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v) (s : Scan)
     (bytes : Bytes) (hb : scan.finds bytes = false) (hfit : (v.feed bytes).sb.data.size < sbCap) :
     (feed v s bytes).lines = decide (v.sb.data.size < (v.feed bytes).sb.data.size) := by
@@ -4130,9 +3868,6 @@ theorem feed_lines {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
       simp [h1, h2] <;>
       omega
 
-/-- **One step's `addedLines` is whether it pushed rows**, at the cap too: the ring then holds
-more rows or, full, has moved its oldest one, as long as the step pushes fewer rows than the ring
-holds. -/
 theorem addedLines_pushAll {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (rows : List (Row × End))
     (hw : w.sb.Like (v.sb.pushAll rows)) (hl : rows.length < sbCap) :
     addedLines v w = decide (rows ≠ []) := by
@@ -4160,10 +3895,6 @@ theorem addedLines_pushAll {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (rows : Li
       simp [e1, hne]
       omega
 
-/-- **Output tells that it added rows to the history exactly when it pushed rows onto it**, at
-the cap too: output in which the erase scan finds no erase request, fed to a terminal the
-emulator can reach, pushes rows, and the same rows onto the history of every terminal alike, and
-tells whether there were any, whatever the scanner's state. -/
 theorem feed_pushes {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v) (s : Scan)
     (bytes : Bytes) (hb : scan.finds bytes = false) (r : Ring) (t : String) (bl : Bool)
     (m c : Nat × Nat × Nat) :

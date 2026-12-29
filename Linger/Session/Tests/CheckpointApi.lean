@@ -2,10 +2,6 @@ module
 
 import Linger.Session.CoreCode.Checkpoint
 
-/-! Ordinary imports write and read checkpoints through `saveBytes` and `loadBytes` and see
-`Ckpt` and `magic`. The list codec and the readers stay private to the codec and its
-`import all` friends, which is what keeps every runtime decode on the byte-array path. -/
-
 open Linger.Session.Checkpoint
 
 example (c : Ckpt Terminal.Vt.Vt) : Option (Ckpt Terminal.Vt.Vt) := loadBytes (saveBytes c)

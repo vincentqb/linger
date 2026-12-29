@@ -1,33 +1,22 @@
 module
 
--- The codec fixtures compare decoded screens field by field and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Linger.Session.CoreCode.Checkpoint
 import Terminal.CoreCode.Render
 meta import Terminal.CoreCode.Render
 meta import Linger.Session.CoreCode.Checkpoint
 
-/-! # Checkpoint codec tests
-
-These pin RLE compression and the corrupt-record refusals; round trips are `load_save_live`.
--/
-
 namespace Linger.Session.Checkpoint.Tests
 
 open Terminal
 open Terminal.Vt
 
-/-- A run of N identical cells serializes to a small constant, not O(N):
-a blank 80-cell row is one run. This is why an empty screen takes
-under 2 KiB, where one stored cell by cell takes 22.7. -/
 example :
     (let blank : Row := blankRow 80 {}
      (wRow blank).length < 20) =
       true := by
   native_decide
 
-/-- The row budget covers the sum of runs, before they are expanded.
-Both the single-run and multi-run cases exceed four cells by only one. -/
 example :
     (let single := wRow (blankRow 5 {})
      let mixed := wList (wPair wNat wCell) [(3, Cell.erased {}), (2, { base := 'x' })]
@@ -35,13 +24,10 @@ example :
       true := by
   native_decide
 
-/-- A count over the known limit is refused before reading the elements.
-The five-byte payload is intentionally small. -/
 example :
     ((rList rBool (wList wBool [true, false, true, false, true]) (some 4)).isNone) = true := by
   native_decide
 
-/-- Limits are inclusive, and successful bounded reads preserve the suffix. -/
 example :
     (let xs := [true, false, true, false]
      let rest : List UInt8 := [0xAA, 0xBB]
@@ -49,8 +35,6 @@ example :
       true := by
   native_decide
 
-/-- Zero-length and adjacent equal runs are valid noncanonical encodings.
-The limit counts expanded cells, not the number of encoded groups. -/
 example :
     (let a : Cell := { base := 'a' }
      let b : Cell := { base := 'b' }
@@ -61,8 +45,6 @@ example :
       true := by
   native_decide
 
-/-- Bounded ring reads enforce the number of rows while retaining their
-different historical widths and the exact ring position. -/
 example :
     (let ring : Ring := { data := #[blankRow 5 {}, blankRow 3 {}], start := 1 }
      let rest : List UInt8 := [0xAA]
@@ -75,8 +57,6 @@ example :
       true := by
   native_decide
 
-/-- Alternate screens use both dimensions, accepting equality and rejecting
-one extra row or cell before returning an alternate screen. -/
 example :
     (let rest : List UInt8 := [0xAA]
      let good : Option (Array Row × Saved) := some (#[blankRow 2 {}, blankRow 2 {}], {})
@@ -89,8 +69,6 @@ example :
       true := by
   native_decide
 
-/-- A complete checkpoint may hold history wider than its screen, up to the widest screen a
-terminal takes, and it loads exactly; a wider row is damage (below). -/
 example :
     (let v := { Vt.init 4 2 with sb := { data := #[blankRow 1000 {}], start := 0 } }
      match load (save { vt := v, cwd := "", fields := [] }) with
@@ -99,8 +77,6 @@ example :
       true := by
   native_decide
 
-/-- History content and order survive the codec. Comparing only row widths
-would accept reversed, blanked, or otherwise corrupted rows. -/
 example :
     (let v := (Vt.init 10 2).feedBytes "1\r\n2\r\n3\r\n4\r\n5".toUTF8
      match load (save { vt := v, cwd := "", fields := [] }) with
@@ -111,9 +87,6 @@ example :
       true := by
   native_decide
 
-/-- Poll boundaries can bisect either an escape sequence or a UTF-8 character.
-Saving either state retains the visible cells and cursor, but the decoder starts
-with a completely empty parser. The source checks make both cases non-vacuous. -/
 example :
     ([[0x78, 0x1B, 0x5B, 0x33, 0x31], [0x78, 0xE2, 0x82]] : List (List UInt8)).all
         (fun bytes =>
@@ -130,25 +103,14 @@ example :
       true := by
   native_decide
 
-/-- The top-level format is one complete record: even one extra byte, a format
-tag, or a second complete checkpoint must be refused. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      [[0], [0xFF], magic, save c].all (fun rest => (load (save c ++ rest)).isNone)) =
       true := by
   native_decide
 
-/-! ### The format tag
-
-`save` writes `"LNGR"` v13, and `load` reads it and nothing else. The theorems are about the
-*constants*, so these pin the bytes — which is what catches someone editing four hex literals to the
-wrong value, a change no round-trip theorem can see. -/
-
-/-- The bytes themselves, spelled out. -/
 example : (magic == [0x4C, 0x4E, 0x47, 0x52, 13]) = true := by native_decide
 
-/-- Any other tag is refused: the one before it and the first, which older lingers wrote, the one
-after it, and rubbish. A checkpoint is a cache, not a contract. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      let body := (save c).drop 5
@@ -157,25 +119,12 @@ example :
        && (load ([0x00, 0x00, 0x00, 0x00, 0] ++ body)).isNone) = true := by
   native_decide
 
-/-! ### A record of other widths
-
-A record holds each cell at the width the build that wrote it gave its character. A build that
-took a character at one column where these widths take two loads its rows laid out at these
-(`Vt.fit`), as `fit_relays` states of every state: each line that holds a row these widths do not
-lay out so prints anew at the terminal's width, never into fewer rows, and the cursor goes where
-its cell goes. A cell the emulator can no longer hold prints as a blank of its pen, and a REP
-character it would not repeat (`Vt.repeatable`) loads as none, as a fresh terminal holds. -/
-
-/-- A REP character that takes no cell at these widths, U+200E, loads as none. -/
 example :
     (let v := { Vt.init 4 1 with last := some '\u200E' }
      (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.last) == some none) =
       true := by
   native_decide
 
-/-- The record of a 4×3 screen of `wxyz`, `ab` U+FA6E U+FA6F and `cdef`, a line each, then DECSTBM
-2;3 and DECOM (`CSI ? 6 h`), which put the cursor on the region's first row, as a build that took
-U+FA6E and U+FA6F at one column held it. -/
 def narrow : Ckpt Vt.Vt :=
   let row := fun (text : String) => (text.toList.map fun c => ({ base := c } : Cell)).toArray
   { vt :=
@@ -184,11 +133,6 @@ def narrow : Ckpt Vt.Vt :=
         modes := { origin := true }, cursor := { y := 1 } }
     cwd := "", fields := [] }
 
-/-- It loads: its second line prints anew into two rows at these widths, which takes `wxyz` up into
-the history, and its cursor, whose cell goes up with the line onto the screen's first row, above
-the region, goes onto the region's first row, the nearest, with the region as the program set it.
-A repaint shows the history as it loads (`Render.sbRows`). A door that blanked each cell of another
-width would load the two as blanks. -/
 example :
     (let cells := fun (r : Row) => r.toList.map fun x => (x.base, x.width)
      let sp := (' ', 1)
@@ -205,9 +149,6 @@ example :
       true := by
   native_decide
 
-/-- What the door loads of it is what these widths lay its rows out as at two columns at least
-(`Ref.relay`): the screen shows the newest of the rows its screen prints into, line by line, each
-with how it ends (`Ref.mainShown`), and the history keeps the rest (`Ref.mainKept`). -/
 example :
     (let S := narrow.vt.grid.toList.map (·, End.hard)
      match load (save narrow) with
@@ -219,72 +160,40 @@ example :
       true := by
   native_decide
 
-/-! ### The corrupt record
-
-`rVt` hands its twenty-four decoded values to
-`Vt.ofDecoded`, which returns `none` unless they describe a `Good` screen, so a hostile
-file cannot put `cols := 0` — or a cursor off the screen, or an inverted scroll region —
-into the emulator. `Linger/Session/Proofs/Checkpoint.lean`'s `load_good` states it for *any* byte
-string and `load_save_none_of_cols_zero` for the canonical junk value; these pin the two
-things the theorems do not show.
-
-The first two are the honest shape of the attack: a **real** checkpoint with **one byte
-flipped**, not a forged `Vt` serialised. The terminal starts at index 9, after the `"LNGR"`
-tag, the byte of an undated record and the history's three counts, with LEB128 `cols` then `rows`,
-both single-byte at these dimensions —
-which the fixtures assert rather than assume, so a format change fails here loudly
-instead of silently patching some other field. -/
-
-/-- The control. Without it, every refusal below is equally consistent with `load`
-having become unconditionally `none`. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      (load (save c)).isSome) =
       true := by
   native_decide
 
-/-- One byte flipped so the record claims **zero columns** — a screen no
-`init`/`resize`/`feed` path can produce, and the state a decoder that did not validate
-`Good` would build without complaint. Refused. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
-     bytes[9]? == some 4                       -- the byte being patched IS `cols`
+     bytes[9]? == some 4
        && (load (bytes.set 9 0)).isNone) =
       true := by
   native_decide
 
-/-- The same at **zero rows**. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
-     bytes[10]? == some 2                      -- and this one IS `rows`
+     bytes[10]? == some 2
        && (load (bytes.set 10 0)).isNone) =
       true := by
   native_decide
 
-/-- Past the **ceiling**, not the floor: `clampDim` bounds a live session to 1000
-columns, so 1001 is a state the emulator cannot reach and the shim's `(unsigned short)`
-cast is the reason it matters. Forged here rather than byte-patched because 1001 is two
-LEB128 bytes. -/
 example :
     (let v := { Vt.init 4 2 with cols := 1001 }
      (load (save { vt := v, cwd := "", fields := [] })).isNone) =
       true := by
   native_decide
 
-/-- Not only the dimensions: a cursor **outside** the screen is refused too, which is
-`Good.curX`/`curY` and the clause a naive "clamp the dimensions" fix would have missed
-entirely. -/
 example :
     (let v := { Vt.init 4 2 with cursor := { x := 9, y := 0 } }
      (load (save { vt := v, cwd := "", fields := [] })).isNone) =
       true := by
   native_decide
 
-/-- The same of the slot DECSC saved for the kept alternate screen, whose cursor a later `?47h`
-shows: outside the screen, it is refused, and so is any slot kept while the alternate screen is
-shown, where the stash holds the main screen's and `saved` the shown one's. -/
 example :
     ([{ Vt.init 4 2 with altSaved := { cur := { x := 9, y := 0 } } },
             { Vt.init 4 2 with
@@ -294,7 +203,6 @@ example :
       true := by
   native_decide
 
-/-- And an **inverted scroll region** (`Good.topLe`), the third independent clause. -/
 example :
     (let v :=
         { Vt.init 4 2 with
@@ -303,43 +211,15 @@ example :
       true := by
   native_decide
 
-/-! ### The corrupt record, part two: the shape of the screen
-
-`Vt.decodedOk` decides `Good`'s content and is **never passed the grid**, so with it alone
-none of the clauses below would be checked, and a `Good ∧ ¬Renderable` state would be one
-flipped byte of a real checkpoint away, refuting `resume_grid`'s conclusion at it.
-`Vt.decodedRenderable` is the second stage of the door;
-`Linger/Session/Proofs/Checkpoint.lean`'s `load_renderable`/`load_tabsOk` state its guarantee for *any*
-byte string, `packages/terminal/Terminal/Proofs/Vt/Renderable.lean`'s
-`ofDecoded_rows_mismatch` states that a grid of another length loads laid out at the record's row
-count, and these pin what the theorems do not: the byte offsets, and that the sub-clauses the fit
-leaves to check, a row's width, the tab ruler and a screen kept beside the alternate one shown,
-are independently reachable. The door lays the record out before it checks it (`Vt.fit`), so a
-cell the reader admits but no emulator holds loads as the one it would hold, a grid of another
-length as one of the record's row count, and a line of other widths as these widths print it,
-instead of being refused.
-
-The control above still applies to all of them — a real checkpoint loads, so `isNone`
-passing is not `load` having become unconditionally `none`. -/
-
-/-- **The one-byte attack.** The `rows` byte of a real 4×2 checkpoint, 2 → 3. Every clause
-`decodedOk` checks still holds (`bot = 1 < 3`, cursor at the origin), and the grid's own length is
-a separate `rNat` further along the record. The door lays the grid out at the record's row count
-(`Vt.fit`), so the record loads as a screen of three rows, the third blank, whose replay is the
-screen it loads as, where a door that checked only `decodedOk` would return two rows under a count
-of three, whose replay is not the screen it came from. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
-     bytes[10]? == some 2                      -- the byte being patched IS `rows`
+     bytes[10]? == some 2
        && (load (bytes.set 10 3)).map (fun c => (c.vt.rows, c.vt.grid, c.vt.altKept)) ==
          some (3, Array.replicate 3 (blankRow 4 {}), Array.replicate 3 (blankRow 4 {}))) =
       true := by
   native_decide
 
-/-- …and the same in the other direction, where the row count is *lower* than the grid's
-length: the decoder reads at most `rows` rows of a grid (`rList`), so a record with rows to spare
-is refused before the door, which would lay out only the first `rows` of them. -/
 example :
     (let v :=
         { Vt.init 4 3 with
@@ -348,8 +228,6 @@ example :
       true := by
   native_decide
 
-/-- A row of the **wrong width** — the second sub-clause, and the one `rows` and `cols`
-cannot catch between them, since `wRow` writes each row's length itself. -/
 example :
     (let short : Row := blankRow 3 {}
      let v := { Vt.init 4 2 with grid := #[short, blankRow 4 {}] }
@@ -357,10 +235,6 @@ example :
       true := by
   native_decide
 
-/-- A **cell** no emulator holds: base `'\x0A'`, a control. `rCell` reads `base` as any valid
-`Char`, so the door fits the grid before it checks it (`Vt.fit`): the cell loads as a blank of its
-pen, which a replay paints as it is, where the raw cell would be written as U+FFFD
-(`Render.safeChar`) and the replayed screen would differ from the loaded one. -/
 example :
     (let bad : Row := (blankRow 4 {}).set! 0 { base := '\x0A', marks := [], width := 1, pen := {} }
      let v := { Vt.init 4 2 with grid := #[bad, blankRow 4 {}] }
@@ -369,11 +243,6 @@ example :
       true := by
   native_decide
 
-/-- A **half wide pair**: a width-2 base whose right neighbour is an ordinary blank. Half a
-glyph is not expressible by `Render.rowAnsi` — the base re-wraps on replay and everything
-after it lands a column off — which is why the live emulator repairs pairs after every write.
-The door lays the row out anew (`Vt.fit`): its glyphs, a blank and `中`, print into a row of these
-widths, `中` with its shadow. -/
 example :
     (let bad : Row := (blankRow 4 {}).set! 1 { base := '中', marks := [], width := 2, pen := {} }
      let v := { Vt.init 4 2 with grid := #[bad, blankRow 4 {}] }
@@ -383,10 +252,6 @@ example :
       true := by
   native_decide
 
-/-- The **stashed alt screen**, whose grid only `decodedRenderable` checks — `decodedOk`
-looks at the stashed cursor and stops there. A session in the alt screen carries the main
-screen in `altGrid`, and `Render.screens_paint_alt` paints it, so a stash of one row on a
-two-row terminal loads laid out at two rows, as the grid shown does. -/
 example :
     (let v :=
         { Vt.init 4 2 with
@@ -396,19 +261,12 @@ example :
       true := by
   native_decide
 
-/-- The **tab ruler**, the fourth sub-clause: `wVt` writes `tabs` as its own list, so a file
-can name a ruler of any length. `Render.restore_tabs_any` needs it to be the width of the
-screen (`Resume.resume_tabs_of_load` is what that buys), and `Renderable` does not carry it. -/
 example :
     (let v := { Vt.init 4 2 with tabs := #[false, false] }
      (load (save { vt := v, cwd := "", fields := [] })).isNone) =
       true := by
   native_decide
 
-/-- The **kept alternate screen**, the fifth and sixth sub-clauses: while the main screen is shown,
-the alternate one a terminal keeps is a screen of its size, and while the alternate screen is
-shown none is kept, the shown one being it. A kept screen of one row on a two-row terminal loads
-laid out at two rows (`Vt.fit`); one kept beside the alternate screen shown is refused. -/
 example :
     (let loaded := fun (v : Vt) => load (save { vt := v, cwd := "", fields := [] })
      (loaded { Vt.init 4 2 with altKept := #[blankRow 4 {}] }).map (·.vt.altKept) ==
@@ -418,8 +276,6 @@ example :
       true := by
   native_decide
 
-/-- Their neighbours load, so that the refusal above is its sub-clause's: a kept screen of two
-rows, one of them written, and the alternate screen shown with none kept. -/
 example :
     ([{ Vt.init 4 2 with altKept := #[(blankRow 4 {}).set! 0 { base := 'k' }, blankRow 4 {}] },
             { Vt.init 4 2 with
@@ -428,14 +284,6 @@ example :
       true := by
   native_decide
 
-/-- **The ring's rows are not held to the screen's width**, and this fixture is that decision made
-visible rather than a hole left implied. `Vt.resize` reinstalls the grid and the ruler at the
-new width and leaves the scrollback rows at their old one, so a live session that has been
-resized holds ring rows wider than `cols` — a legitimate checkpoint the door must accept.
-The consequence is that `Render.restore_sb_exact`'s `hrok` stays unreachable from disk.
-
-Fed 5 lines into a 10×2 screen and then resized to 6 wide: the ring rows are 10 wide, the
-screen is 6, and the checkpoint loads. -/
 example :
     (let v := ((Vt.init 10 2).feedBytes "1\r\n2\r\n3\r\n4\r\n5".toUTF8).resize 6 2
      match load (save { vt := v, cwd := "", fields := [] }) with
@@ -444,11 +292,6 @@ example :
       true := by
   native_decide
 
-/-- …but no ring row is wider than any terminal: the history keeps a row at the width it was
-pushed, and no terminal is wider than `clampDim`'s 1000 columns, so a record holding a history row
-of 1001 cells is damage, which the decoder refuses before it expands the row's runs (`rRingB`), as
-it must a row whose runs claim more cells than memory holds. Its neighbour, a history row of 1000
-cells, loads. -/
 example :
     (let withRow := fun (n : Nat) =>
         ({ vt := { Vt.init 4 2 with sb := { data := #[Array.replicate n {}], start := 0 } },
@@ -458,46 +301,26 @@ example :
       true := by
   native_decide
 
-/-! ### Cells no linger writes
-
-The reader holds each cell it reads to the cell rule (`cellWithin`), which every cell of a terminal
-a session holds keeps (`within_of_liveReachable`): at most eight marks, none of them a control, and
-a width of 0, 1 or 2. It refuses a record holding any other cell, on a screen or in the history, as
-it reaches that cell, before it holds the record's terminal, and the store keeps no terminal that
-holds one (`within`). A cell the rule admits that no emulator holds, of a control as its base or
-half of a wide pair, loads as the door lays its row out (`Vt.fit`). -/
-
-/-- The record of a 4×2 screen whose history holds one row, `row`. -/
 def withHistory (row : Row) : Ckpt Vt.Vt :=
   { vt := { Vt.init 4 2 with sb := { data := #[row], start := 0 } }, cwd := "", fields := [] }
 
-/-- The record whose history row holds `c` at its second column, among blanks. -/
 def withHistoryCell (c : Cell) : Ckpt Vt.Vt := withHistory ((blankRow 4 {}).set! 1 c)
 
-/-- Whether the reader refuses a record, from a list of bytes and from an array, and the store
-keeps none of its terminal. -/
 def refused (c : Ckpt Vt.Vt) : Bool :=
   (load (save c)).isNone && (loadBytes (saveBytes c)).isNone && !within c.vt
 
-/-- The history a record loads with, from a list of bytes and from an array. -/
 def loadedHistory (c : Ckpt Vt.Vt) : Option (List Row) × Option (List Row) :=
   ((load (save c)).map (·.vt.sb.toList), (loadBytes (saveBytes c)).map (·.vt.sb.toList))
 
-/-- A history cell with a **C0 control among its marks** is refused. -/
 example : refused (withHistoryCell { base := 'e', marks := ['\x01'] }) = true := by native_decide
 
-/-- A history cell with a **C1 control among its marks** is refused. -/
 example : refused (withHistoryCell { base := 'e', marks := ['\u0085'] }) = true := by native_decide
 
-/-- A history cell of **nine marks** is refused, before the reader reads a mark (`rList`). -/
 example : refused (withHistoryCell { base := 'e', marks := List.replicate 9 '\u0301' }) = true := by
   native_decide
 
-/-- A history cell **three columns wide** is refused. -/
 example : refused (withHistoryCell { base := 'e', width := 3 }) = true := by native_decide
 
-/-- A screen cell three columns wide is refused as a history one is, though the door would lay it
-out as a blank: the store keeps no terminal that holds one, and keeps its fit. -/
 example :
     (let v : Vt := { Vt.init 1 1 with grid := #[#[{ width := 3 }]] }
      refused { vt := v, cwd := "", fields := [] } && within v.fit &&
@@ -505,8 +328,6 @@ example :
       true := by
   native_decide
 
-/-- Their neighbours load, so that each refusal is its clause's: eight marks, a printable mark, and
-a glyph two columns wide with its shadow. -/
 example :
     ([withHistoryCell { base := 'e', marks := List.replicate 8 '\u0301' },
             withHistoryCell { base := 'e', marks := ['\u0301'] },
@@ -516,8 +337,6 @@ example :
       true := by
   native_decide
 
-/-- A history cell whose **base is a C0 control or DEL**, which the rule admits, loads as the door
-lays its row out: a blank of its pen. -/
 example :
     (let bold : Pen := { bold := true }
      let blank := (blankRow 4 {}).set! 1 { pen := bold }
@@ -527,8 +346,6 @@ example :
       true := by
   native_decide
 
-/-- A history row holding **half of a wide pair**, `中` with no shadow, loads as the door lays its
-line out at these widths: `a`, `中` with its shadow and `b`, then `c` on a row of its own. -/
 example :
     (let row : Row :=
         #[{ base := 'a' }, { base := '中', width := 2 }, { base := 'b' }, { base := 'c' }]
@@ -539,9 +356,6 @@ example :
       true := by
   native_decide
 
-/-- A history row holding a **C1 control as a base**, wider than the screen, as a resized session
-keeps a row, loads at its own width with every other cell at its column: the control a blank of
-its pen, and `中` with its shadow at the third and fourth columns. -/
 example :
     (let row : Row :=
         #[{ base := 'a' }, { base := '\u0085' }, { base := '中', width := 2 }, { width := 0 },
@@ -551,19 +365,6 @@ example :
       true := by
   native_decide
 
-/-! ### The corrupt record, part three: what only the emulator establishes
-
-`Vt.decodedOk` also checks what no bound implies but every live session satisfies and a repaint
-needs: a wrap is pending only at the right margin, for the cursor, the saved cursor, the stashed
-one and the one DECSC saved for the kept alternate screen, and the region spans two rows unless
-the screen has one. Each refused fixture breaks one of them; its accepted neighbour keeps it.
-Under origin mode the cursor stands in the scroll region or where a slot keeps it outside, which
-the door establishes rather than checks (`Vt.confine`).
--/
-
-/-- Under origin mode, a cursor above the region that no slot keeps there loads on the region's
-top row, and one that the DECSC slot keeps there, saved with origin mode above the region, loads
-where it stands. -/
 example :
     (let above := fun (s : Saved) =>
         let v : Vt :=
@@ -574,8 +375,6 @@ example :
       true := by
   native_decide
 
-/-- Refused: a wrap pending at column 1 in each of the four cursors, and a region of one row on a
-three-row screen. -/
 example :
     ([{ Vt.init 4 3 with cursor := { x := 1, pending := true } },
             { Vt.init 4 3 with saved := { cur := { x := 1, pending := true } } },
@@ -590,8 +389,6 @@ example :
       true := by
   native_decide
 
-/-- Accepted: the cursor inside the region under origin mode, each wrap pending at the last
-column, and a region of two rows. -/
 example :
     ([{ Vt.init 4 3 with
               modes := { origin := true }, top := 1, bot := 2, cursor := { y := 1 } },
@@ -608,9 +405,6 @@ example :
       true := by
   native_decide
 
-/-- A record tracking mouse protocol 5, which no sequence sets, is refused, as is one that holds 5
-in the slot of X10's mode or of 1000 to 1003; one tracking or holding none, 9, 1000, 1002 or 1003
-loads. -/
 example :
     ([{ Vt.init 4 2 with modes := { mouse := 5 } }, { Vt.init 4 2 with slots := { x10 := 5 } },
               { Vt.init 4 2 with slots := { mouse := 5 } }].all
@@ -622,8 +416,6 @@ example :
       true := by
   native_decide
 
-/-- A record whose title no run sets is refused: one that holds BEL, ESC, CAN or SUB, which end or
-cancel an OSC, or more than 2042 bytes. A title of 2042 bytes loads as it is. -/
 example :
     (let title := fun (t : String) =>
         (load (save { vt := { Vt.init 4 2 with title := t }, cwd := "", fields := [] })).map
@@ -634,17 +426,6 @@ example :
       true := by
   native_decide
 
-/-! ### The cursors of a record of other widths
-
-The fit puts each cursor where its cell goes (`Ref.fitPlace`), but leaves one where it stands past
-the last column, waiting to wrap away from it, or outside the scroll region under origin mode. The
-door then refuses the first two, as it refuses them on a line the fit keeps, and puts the third on
-the region's nearest row unless a slot keeps it there (`Vt.confine`). -/
-
-/-- A cursor **past the last column** on a line other widths laid out is refused as it is on a line
-the fit keeps: the fit leaves it where it stands (`Ref.fitPlace`), where no print leaves a cursor,
-and the door refuses it (`Good.curX`). Its neighbour, the cursor on the row's first column, loads,
-so the refusal is the cursor's. -/
 example :
     (let odd : Row := (blankRow 4 {}).set! 0 { base := '\uFA6E' }
      let at_ := fun (c : Cursor) =>
@@ -655,11 +436,6 @@ example :
       true := by
   native_decide
 
-/-- A wrap **waiting away from the last column** is refused on a line other widths laid out as on
-one the fit keeps (above): for the cursor and for each slot DECSC fills, the saved cursor, the
-stashed one and the one saved for the kept alternate screen, the fit leaves such a cursor where it
-stands, waiting (`Ref.fitPlace`), and the door refuses it. Their neighbours, each waiting at the
-last column, load. -/
 example :
     (let odd : Row := (blankRow 4 {}).set! 0 { base := '\uFA6E' }
      let rows3 : Array Row := #[odd, blankRow 4 {}, blankRow 4 {}]
@@ -678,19 +454,6 @@ example :
       true := by
   native_decide
 
-/-! ### The LNGR layout
-
-The round-trip theorems hold of any field order, so a writer and reader reordered together
-pass them while a checkpoint already on disk decodes to a different state. These pin one
-record's bytes. Its three cells give the seven pen flags distinct patterns, so any reordering
-of the pen flags changes a byte. Every other field is pinned only at the value it holds here:
-swapping two fields that hold the same value, such as two false modes, still passes.
-
-The history's three counts stand in front of the terminal, and in front of those when its daemon
-asked for the record. -/
-
-/-- A record with indexed and RGB colours, nondefault modes, a blinking bar cursor, both cursors,
-a title, a line drawing set, a cwd and a label. -/
 def golden : Ckpt Vt.Vt :=
   { vt :=
       (Vt.init 3 2).feedBytes
@@ -699,12 +462,6 @@ def golden : Ckpt Vt.Vt :=
             "\x1b[2;1H\x1b7\x1b[1;2H\x1b]2;t\x07\x1b(0").toUTF8
     cwd := "/c", fields := [("k", "v")] }
 
-/-- Its bytes in format version 13: the byte 0 of a record no daemon dated, the history's counts,
-none, then, after the mouse protocol, 1002, the byte of SGR's encoding with bit 1 set and the byte
-after it, of the encoding and the cursor's blinking, and the shape 5 after the modes; its alternate
-screen is the blank one a terminal starts with, so the bell's byte leaves bit 3 clear and no kept
-screen follows, and every row ends hard, so it leaves bit 4 clear and no ends follow. Change them
-only together with the version byte in `magic`. -/
 def goldenBytes : List UInt8 :=
   [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1,
     1, 66, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1,
@@ -712,27 +469,20 @@ def goldenBytes : List UInt8 :=
     10, 1, 5, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0,
     2, 47, 99, 1, 1, 107, 1, 118]
 
-/-- The writer produces exactly those bytes, of a cursor that blinks. -/
 example : (golden.vt.modes.cursorBlink && (saveBytes golden).toList == goldenBytes) = true := by
   native_decide
 
-/-- The reader decodes those bytes to the record, with its parser quiesced. -/
 example : ((loadBytes ⟨goldenBytes.toArray⟩).map saveBytes == some (saveBytes golden)) = true := by
   native_decide
 
-/-- A record whose cursor holds at the last column without waiting to wrap, as a print with autowrap
-off leaves it, and whose cursor DECSC saved holds there waiting to wrap. -/
 def goldenWaits : Ckpt Vt.Vt :=
   { vt := (Vt.init 2 1).feedBytes "ab\x1b7\x1b[?7l\rab".toUTF8, cwd := "", fields := [] }
 
-/-- Its bytes in format version 13: undated, the history's counts, none, then the cursor's byte 2, a
-hold without a wait, at position 41, and the saved cursor's byte 1, a hold that waits. -/
 def goldenWaitsBytes : List UInt8 :=
   [76, 78, 71, 82, 13, 0, 0, 0, 0, 2, 1, 1, 2, 1, 97, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 98, 0, 1,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 98, 0, 0]
 
-/-- The writer produces exactly those bytes, and the reader decodes them to the record. -/
 example :
     (goldenWaits.vt.cursor.pending && !goldenWaits.vt.cursor.armed &&
         goldenWaits.vt.saved.cur.pending &&
@@ -742,24 +492,16 @@ example :
       true := by
   native_decide
 
-/-- A cursor's byte is one of 0 to 3; the reader refuses a record with any other. -/
 example :
     ([0, 1, 2, 3].all (fun b => (rWait [b]).isSome) && rWait [4] == none && rWait [255] == none &&
         (load (goldenWaitsBytes.set 41 4)).isNone) =
       true := by
   native_decide
 
-/-- A record whose program wrote on the alternate screen in bold, saved the cursor there with
-DECSC and showed the main screen again: the alternate screen kept while the main one shows, with
-its DECSC slot. -/
 def goldenKept : Ckpt Vt.Vt :=
   { vt := (Vt.init 3 2).feedBytes "\x1b[?47h\x1b[1mAB\x1b[2;2H\x1b7\x1b[?47l".toUTF8
     cwd := "/k", fields := [] }
 
-/-- Its bytes in format version 13: undated, the history's counts, none, then the bell's byte with
-bit 3 set, then the kept screen's rows, `AB` in bold over a blank, and what DECSC saved for it, the
-cursor at column 1 of row 1 and the bold pen. Change them only together with the version byte in
-`magic`. -/
 def goldenKeptBytes : List UInt8 :=
   [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
@@ -768,8 +510,6 @@ def goldenKeptBytes : List UInt8 :=
     0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
     0, 2, 47, 107, 0]
 
-/-- The writer produces exactly those bytes of a record that keeps an alternate screen, and the
-reader decodes them to the record, its kept screen and that screen's DECSC slot among them. -/
 example :
     ((keptOf goldenKept.vt).isSome && (saveBytes goldenKept).toList == goldenKeptBytes &&
         ((loadBytes ⟨goldenKeptBytes.toArray⟩).map fun c =>
@@ -778,16 +518,9 @@ example :
       true := by
   native_decide
 
-/-- A record whose rows end each of the three ways: `abcd` wraps soft on a screen of 3 columns and 3
-rows, `12` then a wide glyph, which the last column cannot hold, pads, and the wrap pushes the soft
-row into the history. -/
 def goldenEnds : Ckpt Vt.Vt :=
   { vt := (Vt.init 3 3).feedBytes "abcd\r\n12中".toUTF8, cwd := "/e", fields := [] }
 
-/-- Its bytes in format version 13: undated, the history's counts, the one row the wrap pushed, then
-the bell's byte with bit 4 set, beside bit 1 for the glyph REP repeats, then how the rows end, a
-byte each: the screen's, hard, padded and hard, none of a stashed or a kept screen, and the
-history's, soft. Change them only together with the version byte in `magic`. -/
 def goldenEndsBytes : List UInt8 :=
   [76, 78, 71, 82, 13, 0, 1, 0, 0, 3, 3, 3, 2, 1, 100, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 32, 0, 1,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 49, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 50, 0, 1, 0, 0, 0, 0,
@@ -798,8 +531,6 @@ def goldenEndsBytes : List UInt8 :=
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 173, 156, 1, 3,
     0, 2, 0, 0, 0, 1, 1, 2, 47, 101, 0]
 
-/-- The writer produces exactly those bytes of a record whose rows end each of the three ways, and
-the reader decodes them to the record, how each row ends among it. -/
 example :
     (endsOf goldenEnds.vt == some (#[End.hard, End.padded, End.hard], #[], #[], #[End.soft]) &&
         (saveBytes goldenEnds).toList == goldenEndsBytes &&
@@ -808,8 +539,6 @@ example :
       true := by
   native_decide
 
-/-- How the rows end is taken as written: a list of ends shorter or longer than the screen loads as
-it is, and a byte past 2, which names no end, is refused. -/
 example :
     (let before := goldenEndsBytes.take 214
      let after := goldenEndsBytes.drop 218
@@ -822,13 +551,10 @@ example :
       true := by
   native_decide
 
-/-- The stashed main screen's DECSC slot, which DECSET 1049 saved, and the alternate screen's own,
-which DECSC saved there, both under origin mode, which is off again on the alternate screen. -/
 def originGolden : Ckpt Vt.Vt :=
   { vt := (Vt.init 3 2).feedBytes "\x1b[?6h\x1b[?1049h\x1b7\x1b[?6l".toUTF8, cwd := "",
     fields := [] }
 
-/-- Its bytes. -/
 def originBytes : List UInt8 :=
   [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
@@ -836,7 +562,6 @@ def originBytes : List UInt8 :=
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 1, 0, 0, 0, 0, 0, 0, 0]
 
-/-- The writer produces those bytes, which carry both origin modes on, and the reader keeps them. -/
 example :
     (let saved (c : Ckpt Vt.Vt) := (c.vt.saved.origin, c.vt.altGrid.map (·.2.origin))
      saved originGolden == (true, some true) && !originGolden.vt.modes.origin &&
@@ -845,22 +570,16 @@ example :
       true := by
   native_decide
 
-/-- Concealed and doubly underlined text, drawn in two cells and kept
-by the pen, a DECSC slot saved with G0 line drawing and Shift Out, both undone since, and `x`,
-the character REP repeats. -/
 def tailGolden : Ckpt Vt.Vt :=
   { vt := (Vt.init 3 2).feedBytes "\x1b[8;21mA\x1b(0\x0e\x1b7\x0f\x1b(Bx".toUTF8, cwd := "",
     fields := [] }
 
-/-- Its bytes: a flag's byte with bit 1 set, and after it what it says follows, `2, 3` after each
-pen's struck-through text, `2, 5` after the slot's origin mode and `2, 120` after the bell. -/
 def tailBytes : List UInt8 :=
   [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 120, 0,
     1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
     1, 3, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 5, 0, 0, 0, 0, 2, 120, 0, 0]
 
-/-- The writer produces those bytes and the reader keeps what they hold. -/
 example :
     (let held (c : Ckpt Vt.Vt) :=
        (c.vt.pen.conceal, c.vt.pen.doubleUnderline, c.vt.saved.g0Line, c.vt.saved.g1Line,
@@ -872,25 +591,12 @@ example :
       true := by
   native_decide
 
-/-! ### The byte-array reader
-
-`loadBytes_eq` proves that `loadBytes` returns what `load` returns on the array's bytes. These
-run the byte-array reader on one record with a two-byte width, two- and three-byte codepoints,
-a combining mark, indexed and RGB colours, bold and underline, a stashed main screen, a title
-and labels. No theorem states that a torn write is refused, so every truncation of the record
-is checked. -/
-
-/-- A 130-column screen with a wide glyph, a combining mark, an indexed foreground and an RGB
-background in bold and underline, stashed by switching to the alternate screen, under a
-non-ASCII title. -/
 def rich : Ckpt Vt.Vt :=
   { vt :=
       (Vt.init 130 3).feedBytes
         "\x1b]2;tïtle\x07\x1b[38;5;200;48;2;1;2;3;1;4m中éx\x1b[0m\r\nok\x1b[?1049hALT".toUTF8
     cwd := "/tmp/ü", fields := [("k", "v"), ("ключ", "значение")] }
 
-/-- The control: the emulator produced each screen part named above, and the byte-array writer
-and reader round-trip the record. `save` writes every decoded field. -/
 example :
     (let stash := (rich.vt.altGrid.map (·.1)).getD #[]
      let has (p : Cell → Bool) : Bool := stash.any (·.any p)
@@ -904,7 +610,6 @@ example :
       true := by
   native_decide
 
-/-- Every truncation, a trailing byte and a second record are refused. -/
 example :
     (let bytes := saveBytes rich
      (List.range bytes.size).all (fun k => (loadBytes (bytes.extract 0 k)).isNone) &&

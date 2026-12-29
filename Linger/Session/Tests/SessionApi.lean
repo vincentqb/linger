@@ -3,20 +3,13 @@ module
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Buf
 
-/-! Ordinary imports boot and step a session and read its public views, without the
-record rewriters that could plant a client the daemon never admitted. Keep this
-separate from the friend-import fixtures in `Linger.Session.Tests.Session`. -/
-
 open Linger Linger.Session Terminal
 open Terminal.Replay (Plan)
 
 example (vt : Vt.Vt) : List (Effect Plan) := (run (State.boot vt [] []) [.connected 0, .tick 0]).2
 
--- The roster and the scanner are public-read, for the session bounds; writing either needs the
--- private constructor.
 example (s : State) : List Peer × Mediation.Scan := (s.clients, s.scan)
 
--- The observations the headline theorems name.
 example (s : State) : Vt.Vt × List Peer × List (String × String) × Mediation.Scan :=
   (s.terminal, s.peers, s.fieldList, s.scanner)
 

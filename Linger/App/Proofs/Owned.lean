@@ -6,21 +6,10 @@ import all Linger.Session.Proofs.Session
 public import Linger.App.CoreSpec.Commands
 import Std.Data.DTreeMap.Internal.Operations
 
-/-! # A listing's program fields are readings of what the program owns
-
-Of the fields `info` reports, those the field table gives the program are the title, the
-notification's text, the last command's ending and the foreground, each read from what the session
-keeps of its program (`Session.Owned`) alone; the boot metadata of a session holds none of them,
-and the record's fields, a description and an import's provenance, are linger's: past the metadata,
-`info` reports under the record's own keys those fields alone, and under the keys of the program's
-texts those texts as what the program owns gives them (`Session.Owned.texts`). -/
-
 namespace Linger.App.Fields
 
 open Linger.Session
 
-/-- The program's fields a listing reports of a session whose program owns `o`, in the order
-`info` reports them. -/
 def programFields (o : Owned) : List (String × String) :=
   titleFields o.title ++ noticeFields o.notice ++ finishedFields o.commands.finished ++
     (match o.observed with
@@ -35,7 +24,6 @@ def programFields (o : Owned) : List (String × String) :=
     | none => []) ++
     notifiedFields o.ready o.status
 
-/-- A record's own field is no program's. -/
 theorem owns_recordField (key : String) (h : recordField key = true) :
     owns table .program key = false := by
   cases hk : owns table .program key
@@ -44,7 +32,6 @@ theorem owns_recordField (key : String) (h : recordField key = true) :
     rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       simp [recordField] at h
 
-/-- How a session ended is no program's field. -/
 theorem endingFields_programs (e : Ending) :
     (endingFields e).filter (fun kv => owns table .program kv.1) = [] := by
   cases e with
@@ -52,7 +39,6 @@ theorem endingFields_programs (e : Ending) :
   | saved n => simp [endingFields, owns, table]
   | dismissed => rfl
 
-/-- The present `info` reports gives the program the foreground alone. -/
 theorem presentFields_programs (observed : Option Observation) (lastOutMs : Option Nat) :
     (presentFields observed lastOutMs).filter (fun kv => owns table .program kv.1) =
       match observed with
@@ -71,8 +57,6 @@ theorem presentFields_programs (observed : Option Observation) (lastOutMs : Opti
     cases lastOutMs <;> cases hl : o.login <;> cases hf : o.foreground <;> cases he : o.echo <;>
       simp [presentFields, hl, hf, he, owns, table]
 
-/-- The program's fields `info` reports, of a session whose boot metadata holds none, are readings
-of what its program owns. -/
 theorem infoFields_programs (s : State) (kept : ∀ kv ∈ s.metaKv, owns table .program kv.1 = false) :
     (infoFields s).filter (fun kv => owns table .program kv.1) = programFields s.owned := by
   have hmeta : s.metaKv.filter (fun kv => owns table .program kv.1) = [] :=
@@ -120,7 +104,6 @@ theorem infoFields_programs (s : State) (kept : ∀ kv ∈ s.metaKv, owns table 
       endingFields_programs]
     simp [owns, table]
 
-/-- A session the daemon booted keeps its boot metadata through every trace. -/
 theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaKv = s.metaKv := by
   induction evs generalizing s with
   | nil => rfl
@@ -128,8 +111,6 @@ theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaK
     simp only [trace]
     rw [ih, step_metaKv]
 
-/-- The entries `info` reports under the record's own keys are the boot metadata's and then the
-record's fields: what linger tells and what the program owns holds none. -/
 theorem infoFields_records (s : State) :
     (infoFields s).filter (recordField ·.1) =
       s.metaKv.filter (recordField ·.1) ++ s.fields.filter (recordField ·.1) := by
@@ -183,8 +164,6 @@ theorem infoFields_records (s : State) :
       hfields, hending, htold]
     simp [recordField]
 
-/-- **The record's own entries are its own fields**: after the boot metadata, the entries `info`
-reports under the record's own keys are the session's fields of its record. -/
 theorem infoFields_own (s : State) :
     ∃ rest,
       infoFields s = s.metaKv ++ rest ∧
@@ -195,15 +174,12 @@ theorem infoFields_own (s : State) :
   rw [info, List.filter_append] at records
   exact List.append_cancel_left records
 
-/-- No key of the program's texts is one of the record's own fields. -/
 theorem recordField_textKey {key : String} (text : Owned.textKeys.contains key = true) :
     recordField key = false := by
   simp only [Owned.textKeys, List.contains_cons, List.contains_nil, Bool.or_false, Bool.or_eq_true,
     beq_iff_eq] at text
   rcases text with same | same | same | same <;> subst same <;> simp [recordField]
 
-/-- The entries `info` reports under the keys of the program's texts are the boot metadata's and
-then those texts as what the program owns gives them (`Owned.texts`). -/
 theorem infoFields_texts_filter (s : State) :
     (infoFields s).filter (fun kv => Owned.textKeys.contains kv.1) =
       s.metaKv.filter (fun kv => Owned.textKeys.contains kv.1) ++ (State.owned s).texts := by
@@ -272,9 +248,6 @@ theorem infoFields_texts_filter (s : State) :
       List.nil_append, List.append_nil]
     rfl
 
-/-- **The record's texts are its program's**: after the boot metadata, the entries `info` reports
-under the keys of the program's texts are those texts as what its program owns gives them
-(`Owned.texts`), as they read. -/
 theorem infoFields_texts (s : State) :
     ∃ rest,
       infoFields s = s.metaKv ++ rest ∧

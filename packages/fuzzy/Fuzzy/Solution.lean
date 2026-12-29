@@ -4,9 +4,6 @@ public import Fuzzy.CoreCode
 public import Fuzzy.CoreSpec.Wrong
 import all Fuzzy.Proofs
 
-/-! The fuzzy matcher's headline theorems, proved of the matcher: `lake comparator` checks that
-these are exactly the statements of `Challenge.lean`. -/
-
 public section
 
 namespace Fuzzy
@@ -47,7 +44,6 @@ theorem align_exact_rejects_overmarks :
                     if p.2 then some p.1.toLower else none) =
                   query.toList.map Char.toLower := by
   intro h
-  -- an empty query against an empty target, whose alignment it marks past the target's end
   obtain ⟨a, found⟩ :=
     Option.isSome_iff_exists.mp ((Fuzzy.align_isSome_iff_sublist "" "").mpr (by simp))
   have := ((h "" "").2 { a with marks := a.marks ++ [false] } (by simp [Fuzzy.overmarks, found])).1
@@ -64,7 +60,6 @@ theorem align_exact_rejects_unmarked :
                     if p.2 then some p.1.toLower else none) =
                   query.toList.map Char.toLower := by
   intro h
-  -- a query of one character against itself, whose alignment then marks nothing
   obtain ⟨a, found⟩ :=
     Option.isSome_iff_exists.mp ((Fuzzy.align_isSome_iff_sublist "a" "a").mpr (List.Sublist.refl _))
   have :=

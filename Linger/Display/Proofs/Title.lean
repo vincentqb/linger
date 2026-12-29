@@ -35,7 +35,6 @@ theorem compose_parts (session application summary : String) (capacity : Nat) :
     clipped
   cases hc : clipped.isEmpty <;> cases hs : summary.isEmpty <;> simp [hc, hs, String.append_assoc]
 
-/-- Empty or fully clipped application titles leave no dangling separator. -/
 theorem compose_context (session application : String) (capacity : Nat) :
     let clipped :=
       String.ofList
@@ -54,8 +53,6 @@ theorem compose_context (session application : String) (capacity : Nat) :
     clipped
   cases clipped.isEmpty <;> simp [String.append_assoc]
 
-/-- Attention receives its space before the application title is clipped,
-then appends to the context. No attention means no reserved separator. -/
 theorem compose_attention_last (session application summary : String) (capacity : Nat) :
     let suffix := if summary.isEmpty then "" else " · " ++ summary
     compose session application summary capacity =
@@ -66,8 +63,6 @@ theorem compose_attention_last (session application summary : String) (capacity 
     String.append_empty]
   rw [Nat.sub_right_comm capacity _ (Name.shown session).length]
 
-/-- If the session and attention fit, application text cannot overflow the
-encoder's budget. This also covers budgets that leave no room for a separator. -/
 theorem compose_bound (session application summary : String) (capacity : Nat)
     (h :
       (Name.shown session).length + (if summary.isEmpty then "" else " · " ++ summary).length ≤
@@ -94,8 +89,6 @@ theorem compose_bound (session application summary : String) (capacity : Nat)
     change (Name.shown session).length + (3 + clipped.length) + suffix.length ≤ capacity
     omega
 
-/-- The actual OSC payload retains the attention suffix, including when the
-application is arbitrarily long. Controls still pass through the safe encoder. -/
 theorem compose_payload_attention_last (session application summary : String)
     (hs : summary.isEmpty = false)
     (h : (Name.shown session).length + (" · " ++ summary).length ≤ Terminal.Title.maxChars) :
@@ -110,7 +103,6 @@ theorem compose_payload_attention_last (session application summary : String)
   apply Terminal.Title.payload_append
   simpa only [String.length_append] using hb
 
-/-- A name as a title shows it holds no bidirectional control: it shows each as `_`. -/
 theorem shown_bidi (session : String) :
     ∀ c ∈ (Name.shown session).toList, Name.bidiControl c = false := by
   intro c hc
@@ -128,7 +120,6 @@ theorem shown_bidi (session : String) :
       simp [ht, hat] at h
   · decide
 
-/-- A character as linger draws it is no bidirectional control. -/
 theorem drawnChar_bidi (c : Char) : Name.bidiControl (Linger.Display.drawnChar c) = false := by
   unfold Linger.Display.drawnChar
   split
@@ -142,8 +133,6 @@ theorem mem_ite_toList {p : Prop} [Decidable p] {a b : String} {c : Char}
   · exact .inl h
   · exact .inr h
 
-/-- **A title linger composes holds no bidirectional control when its summary holds none**: the
-name shows each as `_`, and the application's title each as U+FFFD. -/
 theorem compose_bidi (session application summary : String) (capacity : Nat)
     (free : ∀ c ∈ summary.toList, Name.bidiControl c = false) :
     ∀ c ∈ (compose session application summary capacity).toList, Name.bidiControl c = false := by
@@ -167,9 +156,6 @@ theorem compose_bidi (session application summary : String) (capacity : Nat)
       · exact hsep c hc
       · exact free c hc
 
-/-- **A title is the one the specification states** (`composed`): the session's name as a title
-shows it, then as much of the application's title as leaves room for the summary, each
-bidirectional control as U+FFFD, then the summary. -/
 theorem compose_eq (session application summary : String) (capacity : Nat) :
     compose session application summary capacity =
       composed session application summary capacity := by

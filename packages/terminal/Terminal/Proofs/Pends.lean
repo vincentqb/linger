@@ -10,20 +10,10 @@ import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform.Screen
 
-/-! # The print probe reads the wait
-
-Whether the cursor waits to wrap (`Vt.cursorWaits`) is what a print tells of it (`Ref.pends`): on
-a live state between sequences, on a terminal two columns wide or more, a character printed under
-autowrap with insert mode off lands on the cursor's cell exactly when the cursor does not wait at
-the last column (`cursorWaits_pends`). -/
-
 namespace Terminal.Vt.Pends
 
 open Terminal.Render
 
-/-! ## The probe's bytes -/
-
-/-- The probe of `Ref.pends`: DECAWM on, IRM off, then `ch`. -/
 def probeI (ch : Char) : List UInt8 :=
   Vt.Ref.Seq.bytes (.set .wrap true) ++ [0x1B, 0x5B, 0x34, 0x6C] ++ Vt.Ref.Seq.bytes (.print ch)
 
@@ -41,7 +31,6 @@ theorem boundary {v : Vt} (hb : v.atBoundary = true) : v.pstate = .ground ∧ v.
   unfold Vt.atBoundary at hb
   simpa using hb
 
-/-- The state the probe's character is printed on. -/
 def probed (v : Vt) : Vt :=
   {
     { v with
@@ -70,7 +59,6 @@ theorem probeI_feed (v : Vt) (hb : v.atBoundary = true) (ch : Char) (hch : ch = 
     | exact hg
     | exact hu
 
-/-- `Ref.pends Vt.feed Vt.colCount Vt.cursorPos Vt.getRow`, written out. -/
 def pendsT (v : Vt) : Bool :=
   let x := v.cursor.x
   let y := v.cursor.y
@@ -79,8 +67,6 @@ def pendsT (v : Vt) : Bool :=
     v.feed
       (Vt.Ref.Seq.bytes (.set .wrap true) ++ Vt.Ref.csi [4] 0x6C ++ Vt.Ref.Seq.bytes (.print c))
   x + 1 == v.cols && ((w.getRow y).getD x default).base != c
-
-/-! ### A row's repair keeps a base or blanks it -/
 
 theorem mendAt_base (row : Row) (z x : Nat) :
     ((row.mendAt z).at x).base = (row.at x).base ∨ ((row.mendAt z).at x).base = ' ' := by
@@ -124,8 +110,6 @@ theorem mendNear_base (row : Row) (z x : Nat) :
     mendAt_keeps _ _ _ _
       (mendAt_keeps _ _ _ _ (mendAt_keeps _ _ _ _ (mendAt_keeps _ _ _ _ (Or.inl rfl))))
 
-/-! ### A narrow print, reduced to its write -/
-
 theorem printChar_AB (u : Vt) (ch : Char) (hch : ch = 'A' ∨ ch = 'B') : u.printChar ch = ch := by
   unfold Vt.printChar
   rcases hch with rfl | rfl <;> split <;> decide +kernel
@@ -143,8 +127,6 @@ theorem getRow_printAdvance (P : Vt) (w j : Nat) : (P.printAdvance w).getRow j =
   dsimp only
   split <;> rfl
 
-/-- A narrow print with insert mode off writes one cell at the cursor its wrap leaves, and
-repairs the row. -/
 theorem print_getRow {u : Vt} {ch : Char} (hpc : u.printChar ch = ch) (hw : charWidth ch = 1)
     (hins : u.modes.insert = false) (j : Nat) :
     (u.print ch).getRow j =
@@ -177,7 +159,6 @@ theorem print_getRow {u : Vt} {ch : Char} (hpc : u.printChar ch = ch) (hw : char
         rw [Conform.printWrap_modes]; exact hins),
     h4, getRow_withLast, getRow_unpadAbove, getRow_printAdvance]
 
-/-- The write and its repair leave each other column of every row its base, or a blank. -/
 theorem write_base (s : Vt) (cell : Cell) (y x : Nat) (hx : x ≠ s.cursor.x) :
     ((((s.putCell s.cursor.x s.cursor.y cell).mendRow s.cursor.x s.cursor.y).getRow y).getD x
             default).base =
@@ -202,8 +183,6 @@ theorem write_base (s : Vt) (cell : Cell) (y x : Nat) (hx : x ≠ s.cursor.x) :
     · simp only [getD_setIfInBounds', Array.size_setIfInBounds, hs, and_false, ite_false, true_or]
   · simp only [getD_setIfInBounds', Array.size_setIfInBounds, hy, false_and, ite_false, true_or]
 
-/-- A line feed leaves the cursor's row its base at each column, or a blank: a scroll blanks the
-region's last row. -/
 theorem lineFeed_base (s : Vt) (x : Nat) (hbot : s.bot < s.grid.size) (hx : x < s.cols) :
     ((s.lineFeed.getRow s.cursor.y).getD x default).base =
         ((s.getRow s.cursor.y).getD x default).base ∨
@@ -232,7 +211,6 @@ theorem lineFeed_base (s : Vt) (x : Nat) (hbot : s.bot < s.grid.size) (hx : x < 
 theorem getRow_setEnd (w : Vt) (y : Nat) (e : End) (j : Nat) :
     (w.setEnd y e).getRow j = w.getRow j := rfl
 
-/-- A CR and LF leave the cursor at the start of a row with nothing pending (`crlf_cursor`). -/
 theorem crlf_cursor' (u : Vt) :
     u.carriageReturn.lineFeed.cursor.x = 0 ∧ u.carriageReturn.lineFeed.cursor.pending = false := by
   unfold Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
@@ -240,7 +218,6 @@ theorem crlf_cursor' (u : Vt) :
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
-/-- A wrap leaves the cursor at the start of a row with nothing pending (`wrapEnding_cursor`). -/
 theorem wrapEnding_cursor' (u : Vt) (e : End) :
     (u.wrapEnding e).cursor.x = 0 ∧ (u.wrapEnding e).cursor.pending = false := by
   unfold Vt.wrapEnding
@@ -252,8 +229,6 @@ theorem wrapEnding_cursor' (u : Vt) (e : End) :
     · exact crlf_cursor' u
     · exact crlf_cursor' u
 
-/-- A wrap leaves the cursor's row its base at each column, or a blank: a scroll blanks the
-region's last row, and how a row ends is not its cells. -/
 theorem wrapEnding_base (s : Vt) (e : End) (x : Nat) (hbot : s.bot < s.grid.size)
     (hx : x < s.cols) :
     (((s.wrapEnding e).getRow s.cursor.y).getD x default).base =
@@ -280,8 +255,6 @@ theorem wrapEnding_base (s : Vt) (e : End) (x : Nat) (hbot : s.bot < s.grid.size
       exact hl
     · exact hl
 
-/-- A base that a write keeps or blanks, from one a line feed kept or blanked, is not a character
-that is neither the first nor a blank. -/
 theorem ne_of_keeps {a b o c : Char} (h1 : a = b ∨ a = ' ') (h2 : b = o ∨ b = ' ') (ho : o ≠ c)
     (hs : c ≠ ' ') : a ≠ c := by
   rcases h1 with rfl | rfl
@@ -290,10 +263,6 @@ theorem ne_of_keeps {a b o c : Char} (h1 : a = b ∨ a = ' ') (h2 : b = o ∨ b 
     · exact fun h => hs h.symm
   · exact fun h => hs h.symm
 
-/-! ### The probe on a live state -/
-
-/-- **On a state whose grid and rows are whole, two columns wide or more, between sequences, the
-probe reads the wait**: `Good` and `Renderable`, which every live state has. -/
 theorem pendsT_good (v : Vt) (hb : v.atBoundary = true) (hg : Good v) (hr : Renderable v)
     (hc : 2 ≤ v.cols) : pendsT v = v.cursor.armed := by
   have hgrid : v.grid.size = v.rows := hr.main.1
@@ -369,14 +338,10 @@ theorem pendsT_good (v : Vt) (hb : v.atBoundary = true) (hg : Good v) (hr : Rend
     rw [hx1', Bool.true_and]
     exact bne_iff_ne.mpr hres
 
-/-- **On a live state, between sequences, on a terminal two columns wide or more, the probe reads
-the wait.** -/
 theorem pendsT_live (v : Vt) (hv : LiveReachableVt v) (hb : v.atBoundary = true) (hc : 2 ≤ v.cols) :
     pendsT v = v.cursor.armed :=
   pendsT_good v hb (good_of_liveReachable hv) (renderable_of_liveReachable hv) hc
 
-/-- **On a live state, between sequences, on a terminal two columns wide or more, the cursor waits
-to wrap exactly when the print probe says it waits** (`Ref.pends`). -/
 theorem cursorWaits_pends (v : Vt) (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     (hc : 2 ≤ v.colCount) :
     v.cursorWaits = Ref.pends Vt.feed Vt.colCount Vt.cursorPos Vt.getRow v :=

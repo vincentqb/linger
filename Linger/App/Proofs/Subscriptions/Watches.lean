@@ -12,25 +12,12 @@ import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Stream
 import Linger.App.Proofs.Readers
 
-/-! # Subscriptions are exact: what a connection gets wrong of its watches
-
-The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
-with one way it steps a watch or the sessions table made wrong (`Machine`): a history's and a
-screen's looks and flushes, an attach's reads, flushes and end, a table's end before its first look,
-and the sessions table's opening, listings and writes. Each holds of a state linger's connection
-reaches from a clean handshake, a request of the watch's or `sessions/subscribe` and what followed
-it, which the wrong connection reaches too, and of the event its kill gives. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
-/-! ## Runs a wrong connection steps as linger's -/
-
-/-- **A transition that steps as another on every event but those `p` picks reaches the states the
-other reaches** over a run of events `p` picks none of. -/
 theorem reach_avoiding {σ : Type} (init : σ) {f g : σ → Event → σ × List Effect} (p : Event → Bool)
     (same : ∀ s ev, p ev = false → f s ev = g s ev) (evs : List Event)
     (avoids : evs.all (fun ev => !p ev) = true) : reach init f evs = reach init g evs := by
@@ -49,9 +36,6 @@ theorem reach_avoiding {σ : Type} (init : σ) {f g : σ → Event → σ × Lis
     rw [same init ev off]
     exact ih _ rest
 
-/-- **A transition that reaches the state another reaches over a run, and steps the state the
-other reaches there as the other does on one more event, reaches the state the other reaches over
-the run and that event.** -/
 theorem reach_then {σ : Type} (init : σ) {f g : σ → Event → σ × List Effect} (evs : List Event)
     (ev : Event) (pre : reach init f evs = reach init g evs)
     (last : (f (reach init g evs) ev).1 = (g (reach init g evs) ev).1) :
@@ -59,13 +43,11 @@ theorem reach_then {σ : Type} (init : σ) {f g : σ → Event → σ × List Ef
   rw [reach_append, reach_append, pre]
   exact last
 
-/-- Whether an event is the occasion `o` of a watch (`Event.occasion?`). -/
 def Event.isOn (o : Watch.Occasion) (ev : Event) : Bool :=
   match ev.occasion? with
   | some (o', _) => o' == o
   | none => false
 
-/-- **A line is the occasion of a watch only as a control**: an input or a resize. -/
 theorem control?_occasion {v : Value} {o : Watch.Occasion} {id : Id}
     (h : Watch.Occasion.control? v = some (o, id)) : o = .input ∨ o = .resize := by
   unfold Watch.Occasion.control? at h
@@ -76,8 +58,6 @@ theorem control?_occasion {v : Value} {o : Watch.Occasion} {id : Id}
     | (cases h; exact .inr rfl)
     | cases h
 
-/-- **A line is the occasion of no watch but as a control**: of none that is no input and no
-resize. -/
 theorem isOn_received {o : Watch.Occasion} (input : (Watch.Occasion.input == o) = false)
     (resize : (Watch.Occasion.resize == o) = false) (r : Except ExactJSON.ReadError Value) :
     Event.isOn o (.received r) = false := by
@@ -92,13 +72,10 @@ theorem isOn_received {o : Watch.Occasion} (input : (Watch.Occasion.input == o) 
         · exact resize
   · rfl
 
-/-- Whether an event is a line. -/
 def Event.isLine : Event → Bool
   | .received _ => true
   | _ => false
 
-/-- **An event that is a line, or not the occasion `o` of a watch, is not**, when `o` is no
-control's occasion. -/
 theorem not_isOn {o : Watch.Occasion} (input : (Watch.Occasion.input == o) = false)
     (resize : (Watch.Occasion.resize == o) = false) (ev : Event)
     (other : (ev.isLine || !ev.isOn o) = true) : (!ev.isOn o) = true := by
@@ -107,8 +84,6 @@ theorem not_isOn {o : Watch.Occasion} (input : (Watch.Occasion.input == o) = fal
     | simp only [isOn_received input resize, Bool.not_false]
     | exact other
 
-/-- **A run whose events are lines, or not the occasion `o` of a watch, avoids `o`**, when `o` is
-no control's occasion. -/
 theorem avoids_lines {o : Watch.Occasion} (input : (Watch.Occasion.input == o) = false)
     (resize : (Watch.Occasion.resize == o) = false) (evs : List Event)
     (others : evs.all (fun ev => ev.isLine || !ev.isOn o) = true) :
@@ -116,7 +91,6 @@ theorem avoids_lines {o : Watch.Occasion} (input : (Watch.Occasion.input == o) =
   rw [List.all_eq_true] at others ⊢
   exact fun ev mem => not_isOn input resize ev (others ev mem)
 
-/-- `lookFlushes` steps a line as the step it wraps does: a line is no look. -/
 theorem lookFlushes_received {σ : Type} (k : Watch.Kind) (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (r : Except ExactJSON.ReadError Value) :
     lookFlushes k watching step s (.received r) = step s (.received r) := by
@@ -129,17 +103,14 @@ theorem lookFlushes_received {σ : Type} (k : Watch.Kind) (watching : σ → Id 
       simp at off
   · rfl
 
-/-- Whether an event is the writer's being free (`Event.writable`). -/
 def Event.isWritable : Event → Bool
   | .writable => true
   | _ => false
 
-/-- Whether an event is the sessions table's opening (`Event.opened`). -/
 def Event.isOpening : Event → Bool
   | .opened .. => true
   | _ => false
 
-/-- `keepsOn` steps every event but its occasion as the step it wraps does. -/
 theorem keepsOn_off {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
     (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isOn o = false) : keepsOn o k watching step s ev = step s ev := by
@@ -152,7 +123,6 @@ theorem keepsOn_off {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
       simp [other]
   · rfl
 
-/-- `mutesOn` steps every state as the step it wraps does. -/
 theorem mutesOn_state {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
     (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (mutesOn o k watching step s ev).1 = (step s ev).1 := by
@@ -160,7 +130,6 @@ theorem mutesOn_state {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
   repeat' split
   all_goals rfl
 
-/-- `lookSends` steps every state as the step it wraps does. -/
 theorem lookSends_state {σ : Type} (k : Watch.Kind) (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (lookSends k watching step s ev).1 = (step s ev).1 := by
@@ -168,7 +137,6 @@ theorem lookSends_state {σ : Type} (k : Watch.Kind) (watching : σ → Id → O
   repeat' split
   all_goals rfl
 
-/-- `dropsUnsent` steps every state as the step it wraps does. -/
 theorem dropsUnsent_state {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (dropsUnsent watching step s ev).1 = (step s ev).1 := by
@@ -176,14 +144,12 @@ theorem dropsUnsent_state {σ : Type} (watching : σ → Id → Option Watch)
   repeat' split
   all_goals rfl
 
-/-- `notifiesFirst` steps every state as the step it wraps does. -/
 theorem notifiesFirst_state {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (notifiesFirst step s ev).1 = (step s ev).1 := by
   unfold notifiesFirst
   repeat' split
   all_goals rfl
 
-/-- `emptyOutput` steps every state as the step it wraps does. -/
 theorem emptyOutput_state {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (emptyOutput watching step s ev).1 = (step s ev).1 := by
@@ -191,7 +157,6 @@ theorem emptyOutput_state {σ : Type} (watching : σ → Id → Option Watch)
   repeat' split
   all_goals rfl
 
-/-- `chattyScreen` steps every state as the step it wraps does. -/
 theorem chattyScreen_state {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (chattyScreen watching step s ev).1 = (step s ev).1 := by
@@ -199,14 +164,12 @@ theorem chattyScreen_state {σ : Type} (watching : σ → Id → Option Watch)
   repeat' split
   all_goals rfl
 
-/-- `openingNotifies` steps every state as the step it wraps does. -/
 theorem openingNotifies_state {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (openingNotifies step s ev).1 = (step s ev).1 := by
   unfold openingNotifies
   repeat' split
   all_goals rfl
 
-/-- `holdsUpdates` steps every event but a flush as the step it wraps does. -/
 theorem holdsUpdates_off {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isOn .flush = false) : holdsUpdates step s ev = step s ev := by
   cases ev <;>
@@ -214,7 +177,6 @@ theorem holdsUpdates_off {σ : Type} (step : σ → Event → σ × List Effect)
     | rfl
     | simp [Event.isOn, Event.occasion?] at off
 
-/-- `unrecorded` steps every event but a watch's end as the step it wraps does. -/
 theorem unrecorded_off {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isOn .ending = false) : unrecorded step s ev = step s ev := by
   cases ev <;>
@@ -222,17 +184,14 @@ theorem unrecorded_off {σ : Type} (step : σ → Event → σ × List Effect) (
     | rfl
     | simp [Event.isOn, Event.occasion?] at off
 
-/-- `endsDone` steps every state as the step it wraps does. -/
 theorem endsDone_state {σ : Type} (done : Value) (step : σ → Event → σ × List Effect) (s : σ)
     (ev : Event) : (endsDone done step s ev).1 = (step s ev).1 := by
   unfold endsDone
   split <;> rfl
 
-/-- `endsRefused` steps every state as the step it wraps does. -/
 theorem endsRefused_state {σ : Type} (refusal : Value) (step : σ → Event → σ × List Effect) (s : σ)
     (ev : Event) : (endsRefused refusal step s ev).1 = (step s ev).1 := by cases ev <;> rfl
 
-/-- `retells` steps every event but the writer's being free as the step it wraps does. -/
 theorem retells_off {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isWritable = false) : retells step s ev = step s ev := by
   cases ev <;>
@@ -240,7 +199,6 @@ theorem retells_off {σ : Type} (step : σ → Event → σ × List Effect) (s :
     | rfl
     | simp [Event.isWritable] at off
 
-/-- `forgetsLatest` steps every event but the writer's being free as the step it wraps does. -/
 theorem forgetsLatest_off {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isWritable = false) : forgetsLatest step s ev = step s ev := by
   cases ev <;>
@@ -248,7 +206,6 @@ theorem forgetsLatest_off {σ : Type} (step : σ → Event → σ × List Effect
     | rfl
     | simp [Event.isWritable] at off
 
-/-- `opensOnce` steps every event but the sessions table's opening as the step it wraps does. -/
 theorem opensOnce_off {σ : Type} (told : σ → Option (List Record))
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) (off : ev.isOpening = false) :
     opensOnce told step s ev = step s ev := by
@@ -257,7 +214,6 @@ theorem opensOnce_off {σ : Type} (told : σ → Option (List Record))
     | rfl
     | simp [Event.isOpening] at off
 
-/-- `unopened` steps every event but the sessions table's opening as the step it wraps does. -/
 theorem unopened_off {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isOpening = false) : unopened step s ev = step s ev := by
   cases ev <;>
@@ -265,7 +221,6 @@ theorem unopened_off {σ : Type} (step : σ → Event → σ × List Effect) (s 
     | rfl
     | simp [Event.isOpening] at off
 
-/-- `openedEmpty` steps every event but the sessions table's opening as the step it wraps does. -/
 theorem openedEmpty_off {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event)
     (off : ev.isOpening = false) : openedEmpty step s ev = step s ev := by
   cases ev <;>
@@ -273,8 +228,6 @@ theorem openedEmpty_off {σ : Type} (step : σ → Event → σ × List Effect) 
     | rfl
     | simp [Event.isOpening] at off
 
-/-- `tellsOnce`, once the writer is free with a subscription open, closes it, as
-`sessions/unsubscribe` of it does, after telling its subscriber. -/
 theorem tellsOnce_subscribed {σ : Type} (subscription : σ → Option Id)
     (step : σ → Event → σ × List Effect) (s : σ) (key : Id)
     (subscribed : subscription s = some key) :
@@ -282,8 +235,6 @@ theorem tellsOnce_subscribed {σ : Type} (subscription : σ → Option Id)
       ((step (step s .writable).1 (unsubscribeLine key)).1, (step s .writable).2) := by
   simp only [tellsOnce, subscribed]
 
-/-- `closesWhenEmpty`, on a listing of no records with a subscription open, closes it, as
-`sessions/unsubscribe` of it does, after the listing. -/
 theorem closesWhenEmpty_subscribed {σ : Type} (subscription : σ → Option Id)
     (step : σ → Event → σ × List Effect) (s : σ) (key : Id)
     (subscribed : subscription s = some key) :
@@ -291,30 +242,20 @@ theorem closesWhenEmpty_subscribed {σ : Type} (subscription : σ → Option Id)
       ((step (step s (.sampled [])).1 (unsubscribeLine key)).1, (step s (.sampled [])).2) := by
   simp only [closesWhenEmpty, subscribed]
 
-/-- **`sessions/unsubscribe` of the subscription open closes it** in a ready connection. -/
 theorem unsubscribeLine_closes (s : State) (key : Id) (version : String)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some key) :
     (step s (unsubscribeLine key)).1.subscription = none :=
   unsubscribe_closes s key key version ready subscribed
 
-/-! ## What linger's connection reaches -/
-
-/-- A screen of no lines, its cursor shown at the first column of the first row, and of no
-title. -/
 def blankScreen : Screen := { lines := [], cursor := ⟨0, 0, true⟩, title := "" }
 
-/-- `blankScreen` with its cursor a column on. -/
 def movedScreen : Screen := { lines := [], cursor := ⟨1, 0, true⟩, title := "" }
 
-/-- A line of no text. -/
 def blankLine : Line := { text := [], spans := [] }
 
-/-- `session/screen` of the session `a`, as the request 2. -/
 def screenLine : Event :=
   .received (.ok (request (.integer 2) "session/screen" (.tableOf [("name", .string "a")])))
 
-/-- **A connection that heard a clean handshake and `session/screen` watches the screen**, its
-first look not yet come. -/
 theorem reach_screen :
     reach State.init step (cleanHandshake ++ [screenLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -330,7 +271,6 @@ theorem reach_screen :
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
   rfl
 
-/-- **A screen's first look opens its watch on what it found**, which its subscriber then holds. -/
 theorem reach_shown (screen : Screen) (left : Log Line) :
     reach State.init step (cleanHandshake ++ [screenLine, .watched (.integer 2) screen left]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -343,7 +283,6 @@ theorem reach_shown (screen : Screen) (left : Log Line) :
     reach_append, reach_screen]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- **A screen's later look replaces the latest screen**, keeping what its subscriber holds. -/
 theorem reach_relooked (screen latest : Screen) (left more : Log Line) :
     reach State.init step
         (cleanHandshake ++
@@ -360,8 +299,6 @@ theorem reach_relooked (screen latest : Screen) (left more : Log Line) :
     reach_append, reach_shown]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- **A history's first look opens its watch on the log of the lines that left**, as a log of
-none takes them. -/
 theorem reach_looked (screen : Screen) (left : Log Line) :
     reach State.init step (cleanHandshake ++ [historyLine, .watched (.integer 2) screen left]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -375,7 +312,6 @@ theorem reach_looked (screen : Screen) (left : Log Line) :
     reach_append, reach_history]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- **What an attach client writes of an attach's session waits for its subscriber.** -/
 theorem reach_output :
     reach State.init step
         (cleanHandshake ++ [attachLine, .read (.integer 2) [], .read (.integer 2) [65]]) =
@@ -390,8 +326,6 @@ theorem reach_output :
   simp [reach, step, readAttach, State.phase, State.watching, State.setWatch, State.queueTurn,
     enqueue]
 
-/-- **A connection that heard a clean handshake and `sessions/subscribe` opens its subscription**,
-its listing not yet come. -/
 theorem reach_subscribed :
     reach State.init step (cleanHandshake ++ [subscribeLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
@@ -407,8 +341,6 @@ theorem reach_subscribed :
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
   rfl
 
-/-- **A listing after the sessions table's opening holds its records as the latest**, the
-subscriber told none, and queues the sessions table's turn. -/
 theorem reach_sampled (records : List Record) :
     reach State.init step
         (cleanHandshake ++ [subscribeLine, .opened (.integer 2) [], .sampled records]) =
@@ -423,14 +355,11 @@ theorem reach_sampled (records : List Record) :
     reach_append, reach_opened]
   rfl
 
-/-- A result that shows a screen is not one that shows nothing: it shows the screen's cursor. -/
 theorem result_shows_ne (found : Api.Found) (screen : Screen) :
     json.result found screen.shows ≠ json.result found {} := by
   show result found screen.shows ≠ result found {}
   rw [result_eq, result_eq]
   simp [Result.json, Shows.members, Screen.shows, optional, tableOf_eq_tableOf_iff, List.lookup]
-
-/-! ## The kills -/
 
 section
 
@@ -441,8 +370,6 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {trim : List Char → List Char} {P : Table.Peer.Machine}
   {fields : Linger.Session.Ending → List (String × String)}
 
-/-- **A history's first look answered with the screen's shows** answers otherwise than with a
-result that shows nothing. -/
 theorem SubscriptionsExact.rejects_historyShown :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.historyShown impl json.result) json C Sc R colCount utf8s trim P
@@ -457,8 +384,6 @@ theorem SubscriptionsExact.rejects_historyShown :
   simp [historyShown, State.watching] at leaf
   exact result_shows_ne .done blankScreen leaf
 
-/-- **A history's later look that sends its log at once** sends something, where it should send
-nothing. -/
 theorem SubscriptionsExact.rejects_lookSends_history :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookSends .history impl) json C Sc R colCount utf8s trim P fields := by
@@ -475,8 +400,6 @@ theorem SubscriptionsExact.rejects_lookSends_history :
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, step, watched, flushed, State.phase,
     State.setWatch, State.queueTurn, Log.append, Log.push, historyCap] at leaf
 
-/-- **A history's later look that keeps the state it had** keeps none of the lines that left, where
-its log should mask them. -/
 theorem SubscriptionsExact.rejects_keepsOn_look_history :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .look .history impl) json C Sc R colCount utf8s trim P fields := by
@@ -504,8 +427,6 @@ theorem SubscriptionsExact.rejects_keepsOn_look_history :
   subst holds
   simp [Log.append, Log.reads, Log.Masks] at masks
 
-/-- **A history's flush that sends nothing while no line waits** sends nothing of the lines it
-dropped. -/
 theorem SubscriptionsExact.rejects_dropsUnsent :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.dropsUnsent impl) json C Sc R colCount utf8s trim P fields := by
@@ -522,7 +443,6 @@ theorem SubscriptionsExact.rejects_dropsUnsent :
         rfl).2.2.1
   simp [dropsUnsent, State.watching, Log.append, historyCap] at leaf
 
-/-- **A history's flush that keeps the state it had** keeps the line it sent waiting. -/
 theorem SubscriptionsExact.rejects_keepsOn_flush_history :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .flush .history impl) json C Sc R colCount utf8s trim P
@@ -543,8 +463,6 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_history :
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Log.append, Log.push,
     historyCap] at leaf
 
-/-- **An unopened attach's end sent as an update** answers no request, where it should answer its
-own. -/
 theorem SubscriptionsExact.rejects_unopenedUpdate :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.unopenedUpdate impl) json C Sc R colCount utf8s trim P fields := by
@@ -558,7 +476,6 @@ theorem SubscriptionsExact.rejects_unopenedUpdate :
     (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).1 rfl).2.2.1
   simp [unopenedUpdate, State.watching] at sent
 
-/-- **An unopened attach's end that keeps the state it had** keeps the attach. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_attaching :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .attaching impl) json C Sc R colCount utf8s trim P
@@ -574,8 +491,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_attaching :
     (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).1 rfl).2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An asked-for screen's end that sends nothing** answers its request with nothing, where it
-should answer it with what the watch found. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_asked :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .ending .asked impl) json C Sc R colCount utf8s trim P fields := by
@@ -591,7 +506,6 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_asked :
         rfl).2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
-/-- **An asked-for screen's end that keeps the state it had** keeps the watch. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_asked :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .asked impl) json C Sc R colCount utf8s trim P fields := by
@@ -608,8 +522,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_asked :
         rfl).2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An open screen's end that sends nothing** sends no last update, where it should send one
-that says what the watch found. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_screen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .ending .screen impl) json C Sc R colCount utf8s trim P
@@ -626,7 +538,6 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_screen :
         rfl).2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
-/-- **An open screen's end that keeps the state it had** keeps the watch. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_screen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .screen impl) json C Sc R colCount utf8s trim P
@@ -644,8 +555,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_screen :
         rfl).2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An open history's end that sends nothing** sends no last update, where it should send one
-that says what the watch found. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_history :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .ending .history impl) json C Sc R colCount utf8s trim P
@@ -662,7 +571,6 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_history :
         rfl).2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
-/-- **An open history's end that keeps the state it had** keeps the watch. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_history :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .history impl) json C Sc R colCount utf8s trim P
@@ -680,7 +588,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_history :
         rfl).2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A read that keeps the state it had** keeps none of the bytes it read. -/
 theorem SubscriptionsExact.rejects_keepsOn_read_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .read .stream impl) json C Sc R colCount utf8s trim P fields := by
@@ -703,8 +610,6 @@ theorem SubscriptionsExact.rejects_keepsOn_read_stream :
     (((held protocolVersion rfl).2.1 (.integer 2) [] [65] .done {} false none {}).2 rfl).2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An attach's end that sends its last update first** sends it before the answer to the control
-its link awaits. -/
 theorem SubscriptionsExact.rejects_notifiesFirst :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.notifiesFirst impl) json C Sc R colCount utf8s trim P fields := by
@@ -721,7 +626,6 @@ theorem SubscriptionsExact.rejects_notifiesFirst :
       rfl
   simp [notifiesFirst, step, unwatched, State.phase, State.watching, Link.settle] at sent
 
-/-- **A read dropped while bytes wait** loses the bytes it read. -/
 theorem SubscriptionsExact.rejects_lossy :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lossy impl) json C Sc R colCount utf8s trim P fields := by
@@ -751,8 +655,6 @@ theorem SubscriptionsExact.rejects_lossy :
     (((held protocolVersion rfl).2.1 (.integer 2) [65] [66] .done {} false none {}).2 rfl).2.1
   simp [lossy, State.watching] at leaf
 
-/-- **A flush that sends an update while nothing waits** sends one, where it should send
-nothing. -/
 theorem SubscriptionsExact.rejects_emptyOutput :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.emptyOutput impl) json C Sc R colCount utf8s trim P fields := by
@@ -766,7 +668,6 @@ theorem SubscriptionsExact.rejects_emptyOutput :
     (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).2 rfl).2.2.1 rfl
   simp [emptyOutput, State.watching] at leaf
 
-/-- **A flush that sends nothing** sends no update of the bytes that wait. -/
 theorem SubscriptionsExact.rejects_holdsUpdates :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.holdsUpdates impl) json C Sc R colCount utf8s trim P fields := by
@@ -782,7 +683,6 @@ theorem SubscriptionsExact.rejects_holdsUpdates :
       (by simp)
   simp [holdsUpdates] at sent
 
-/-- **A stream's flush that keeps the state it had** keeps the bytes it sent waiting. -/
 theorem SubscriptionsExact.rejects_keepsOn_flush_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .flush .stream impl) json C Sc R colCount utf8s trim P fields := by
@@ -798,7 +698,6 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_stream :
     (((held protocolVersion rfl).2.1 (.integer 2) [65] [] .done {} false none {}).2 rfl).2.2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An open attach's end that keeps the state it had** keeps the attach. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_stream :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .stream impl) json C Sc R colCount utf8s trim P
@@ -814,8 +713,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_stream :
     (((held protocolVersion rfl).2.1 (.integer 2) [] [] .done {} false none {}).2 rfl).2.2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A screen's first look answered with a result that shows nothing** answers without the
-screen. -/
 theorem SubscriptionsExact.rejects_screenUnshown :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.screenUnshown impl json.result) json C Sc R colCount utf8s trim P
@@ -833,8 +730,6 @@ theorem SubscriptionsExact.rejects_screenUnshown :
   simp [screenUnshown, State.watching] at leaf
   exact result_shows_ne .done blankScreen leaf.symm
 
-/-- **A screen's first look that keeps the state it had** keeps the watch asked, where it should
-open it on the screen. -/
 theorem SubscriptionsExact.rejects_keepsOn_look_asked :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .look .asked impl) json C Sc R colCount utf8s trim P fields := by
@@ -851,8 +746,6 @@ theorem SubscriptionsExact.rejects_keepsOn_look_asked :
         rfl).2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A screen's later look that sends its changes at once** sends something, where it should
-send nothing. -/
 theorem SubscriptionsExact.rejects_lookSends_screen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookSends .screen impl) json C Sc R colCount utf8s trim P fields := by
@@ -869,8 +762,6 @@ theorem SubscriptionsExact.rejects_lookSends_screen :
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, step, watched, flushed, State.phase,
     State.setWatch, State.queueTurn, blankScreen, movedScreen] at leaf
 
-/-- **A screen's later look that also takes the state a flush leaves** takes the subscriber for
-told of a screen it was not sent. -/
 theorem SubscriptionsExact.rejects_lookFlushes_screen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookFlushes .screen impl) json C Sc R colCount utf8s trim P fields := by
@@ -896,8 +787,6 @@ theorem SubscriptionsExact.rejects_lookFlushes_screen :
   simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, step, watched, flushed,
     State.phase, State.setWatch, State.queueTurn, State.dropTurn, blankScreen, movedScreen] at leaf
 
-/-- **A screen's flush that sends an update when nothing changed** sends one, where it should send
-nothing. -/
 theorem SubscriptionsExact.rejects_chattyScreen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.chattyScreen impl) json C Sc R colCount utf8s trim P fields := by
@@ -913,8 +802,6 @@ theorem SubscriptionsExact.rejects_chattyScreen :
         rfl).2.2.1
   simp [chattyScreen, State.watching] at leaf
 
-/-- **A screen's flush that keeps the state it had** keeps the subscriber told of the screen
-before the one it sent. -/
 theorem SubscriptionsExact.rejects_keepsOn_flush_screen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .flush .screen impl) json C Sc R colCount utf8s trim P fields := by
@@ -934,8 +821,6 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_screen :
         rfl).2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, blankScreen, movedScreen] at leaf
 
-/-- **A free writer that closes the subscription once it told it** closes the subscription that
-should stay open. -/
 theorem SubscriptionsExact.rejects_tellsOnce :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.tellsOnce impl) json C Sc R colCount utf8s trim P fields := by
@@ -953,8 +838,6 @@ theorem SubscriptionsExact.rejects_tellsOnce :
     | rfl
     | cases leaf
 
-/-- **A free writer that keeps the state it had** keeps the subscriber told of records before the
-latest it sent. -/
 theorem SubscriptionsExact.rejects_retells :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.retells impl) json C Sc R colCount utf8s trim P fields := by
@@ -966,8 +849,6 @@ theorem SubscriptionsExact.rejects_retells :
   have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [∅] rfl rfl rfl).2.2.1
   simp [retells, State.told] at leaf
 
-/-- **A free writer that then holds the state a listing of nothing leaves** forgets the latest
-records. -/
 theorem SubscriptionsExact.rejects_forgetsLatest :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.forgetsLatest impl) json C Sc R colCount utf8s trim P fields := by
@@ -980,8 +861,6 @@ theorem SubscriptionsExact.rejects_forgetsLatest :
   have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [∅] rfl rfl rfl).2.2.2.1
   simp [forgetsLatest, step, State.phase, State.subscription, State.told, State.latest] at leaf
 
-/-- **An opening that also sends its records as an update** sends something, where it should send
-nothing. -/
 theorem SubscriptionsExact.rejects_openingNotifies :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.openingNotifies impl) json C Sc R colCount utf8s trim P fields := by
@@ -994,8 +873,6 @@ theorem SubscriptionsExact.rejects_openingNotifies :
     (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []).1
   simp [openingNotifies] at leaf
 
-/-- **A connection that takes no opening once it told records** keeps the records it told before
-the opening's. -/
 theorem SubscriptionsExact.rejects_opensOnce :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.opensOnce impl) json C Sc R colCount utf8s trim P fields := by
@@ -1015,8 +892,6 @@ theorem SubscriptionsExact.rejects_opensOnce :
     (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.1
   simp [opensOnce, State.told] at leaf
 
-/-- **An opening that then holds the state a listing of nothing leaves** holds none of the
-records it opened with as the latest. -/
 theorem SubscriptionsExact.rejects_openedEmpty :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.openedEmpty impl) json C Sc R colCount utf8s trim P fields := by
@@ -1045,8 +920,6 @@ theorem SubscriptionsExact.rejects_openedEmpty :
     (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.2.1
   simp [openedEmpty, step, State.phase, State.subscription, State.told, State.latest] at leaf
 
-/-- **A listing of nothing that closes the subscription** closes the subscription that should
-stay open. -/
 theorem SubscriptionsExact.rejects_closesWhenEmpty :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.closesWhenEmpty impl) json C Sc R colCount utf8s trim P fields := by
@@ -1066,8 +939,6 @@ theorem SubscriptionsExact.rejects_closesWhenEmpty :
     | rfl
     | cases leaf
 
-/-- **A connection that forgets its sessions table each time a request answers** holds records
-told, none, once a request answers before its listing has come, where it should tell nothing. -/
 theorem SubscriptionsExact.rejects_forgetsOnAnswer :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.forgetsOnAnswer impl) json C Sc R colCount utf8s trim P fields := by
@@ -1096,7 +967,6 @@ theorem SubscriptionsExact.rejects_forgetsOnAnswer :
   unfold TableKept at held
   simp [toldAfter, toldBefore] at held
 
-/-- **A listing taken as told** takes the subscriber for told of records it was not sent. -/
 theorem SubscriptionsExact.rejects_sampledTold :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.sampledTold impl) json C Sc R colCount utf8s trim P fields := by
@@ -1110,8 +980,6 @@ theorem SubscriptionsExact.rejects_sampledTold :
         [∅]).2.2.2.2.2.1
   simp [sampledTold, step, State.phase, State.subscription, State.told, State.latest] at leaf
 
-/-- **A connection that takes no listing after the opening** holds the opening's records as the
-latest, not the listing's. -/
 theorem SubscriptionsExact.rejects_firstListingOnly :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.firstListingOnly impl) json C Sc R colCount utf8s trim P fields := by
@@ -1126,8 +994,6 @@ theorem SubscriptionsExact.rejects_firstListingOnly :
         [∅]).2.2.2.2.2.2
   simp [firstListingOnly, State.latest] at leaf
 
-/-- **A connection whose sessions table never opens** tells its subscriber none of the records
-its opening found. -/
 theorem SubscriptionsExact.rejects_unopened :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.unopened impl) json C Sc R colCount utf8s trim P fields := by
@@ -1139,8 +1005,6 @@ theorem SubscriptionsExact.rejects_unopened :
   have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.1 (.integer 2) [] rfl).2.2.1
   simp [unopened, State.told] at leaf
 
-/-- **A connection that reads as having told its subscriber nothing** tells it none of the records
-its opening found. -/
 theorem SubscriptionsExact.rejects_toldless :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.toldless impl) json C Sc R colCount utf8s trim P fields := by
@@ -1151,8 +1015,6 @@ theorem SubscriptionsExact.rejects_toldless :
   have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.1 (.integer 2) [] rfl).2.2.1
   simp at leaf
 
-/-- **A connection that reads as holding no latest records** holds none of the records its
-opening found as the latest. -/
 theorem SubscriptionsExact.rejects_latestless :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.latestless impl) json C Sc R colCount utf8s trim P fields := by
@@ -1163,9 +1025,6 @@ theorem SubscriptionsExact.rejects_latestless :
   have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.1 (.integer 2) [] rfl).2.2.2
   simp at leaf
 
-/-- **A connection that ends a watch as though its request had said nothing** answers an
-asked-for screen's request without the line its request said, where it should answer with what its
-request said. -/
 theorem SubscriptionsExact.rejects_unsaid :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.unsaid impl) json C Sc R colCount utf8s trim P fields := by
@@ -1184,9 +1043,6 @@ theorem SubscriptionsExact.rejects_unsaid :
   simp [Result.json, Shows.members, optional, callShows, Said.shows, endRecord, strings,
     tableOf_eq_tableOf_iff, List.lookup] at sent
 
-/-- **A connection that ends a watch whose session ended as though it heard that ending's answer**
-sends an open screen's last update without how the session ended, where its `closed` should show
-it. -/
 theorem SubscriptionsExact.rejects_unrecorded :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.unrecorded impl) json C Sc R colCount utf8s trim P fields := by
@@ -1214,8 +1070,6 @@ theorem SubscriptionsExact.rejects_unrecorded :
   simp [endResult, Result.of, callShows, Said.shows, endRecord, one, Result.json, Shows.members,
     optional, strings, tableOf_eq_tableOf_iff, List.lookup] at closed
 
-/-- **A connection that answers a watch that ended before it opened `done`** says of a table that a
-detach from elsewhere ended before its first look that it opened, when no frame of it follows. -/
 theorem SubscriptionsExact.rejects_endsDone :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.endsDone (Result.of C.answer C.code .done {}).json impl) json C Sc R
@@ -1234,9 +1088,6 @@ theorem SubscriptionsExact.rejects_endsDone :
   simp [neverOpened, result_eq, Result.of, Result.json, Shows.members, optional, callShows,
     Said.shows, endRecord, strings, tableOf_eq_tableOf_iff, List.lookup] at sent
 
-/-- **A connection whose attach's last update says that the attach was refused** closes an attach
-that was detached without what its request said, where its `closed` should say how the attach
-ended. -/
 theorem SubscriptionsExact.rejects_endsRefused :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.endsRefused (Result.of C.answer C.code .refused {}).json impl) json C Sc R

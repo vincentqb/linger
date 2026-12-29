@@ -1,13 +1,3 @@
-# Headline theorems. The challenge library reads Challenge.lean: its statement step holds each
-# headline to a kill marked `@[kills headline]`, and to a witness marked `@[witness headline]` when
-# a hypothesis is about a hole, and writes comparator.json, and `./lake comparator` checks that
-# Theorems.Solution proves the same statements. What the library does not see is outside linger,
-# which it trusts: so a statement's meaning rests on no package's code either, as a spec module
-# imports, from anywhere, only spec modules, a CoreSpec or WorldSpec one, the modules ExactJSON's
-# own challenge states its laws over, `ExactJSON.Value`, its values and classes,
-# `ExactJSON.Rfc8259`, RFC 8259's grammar, and `ExactJSON.Canonical`, its canonical text, or
-# `ExactJSON.RPC.Spec`, the JSON-RPC envelope and `respond` its challenge states its laws over,
-# and none of them all of one.
 spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(mod,    n, i, part) {
@@ -23,13 +13,6 @@ spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec
 [ -z "$spec_imports_bad" ] || {
   printf '%s\n' "$spec_imports_bad" >&2
   fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value, ExactJSON.Rfc8259, ExactJSON.Canonical and ExactJSON.RPC.Spec"; }
-# The roles' rules, which the challenge library no longer reads from a module's name: a CoreSpec
-# module imports only CoreSpec modules, a WorldSpec module only CoreSpec and WorldSpec ones and a
-# CoreCode module only CoreSpec and CoreCode ones, linger's or a package's, and pure code, CoreSpec
-# and CoreCode, names no IO, initializer or `dbg` tracing. ExactJSON, whose modules have no role,
-# is pure code: a CoreSpec module may import its values and classes, `ExactJSON.Value`, RFC 8259's
-# grammar, `ExactJSON.Rfc8259`, its canonical text, `ExactJSON.Canonical`, and its JSON-RPC's
-# envelope, `ExactJSON.RPC.Spec`, and a CoreCode module any of its modules.
 role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(name, sep,    n, i, part) {
@@ -49,17 +32,9 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 [ -z "$role_imports_bad" ] || {
   printf '%s\n' "$role_imports_bad" >&2
   fail "a module imports outside its role: CoreSpec imports CoreSpec, WorldSpec also WorldSpec, CoreCode also CoreCode"; }
-# An initializer is a command, so `initialize` counts where a command starts, after its attributes
-# and modifiers: a constructor named for JSON-RPC's `initialize`, as `Serve.Method`'s, is none.
 ! code_grep '(^|[^[:alnum:]_."])(IO|BaseIO|EIO|dbg_trace|dbgTrace|dbgTraceIfShared)([^[:alnum:]_"]|$)|^[[:space:]]*(@[[][^]]*[]][[:space:]]*)*((private|public|protected|noncomputable|unsafe)[[:space:]]+)*(builtin_)?initialize([^[:alnum:]_"]|$)' \
     '*/CoreSpec*.lean' '*/CoreCode*.lean' \
   || fail "pure code names IO, an initializer or dbg tracing: effects are data there, executed in WorldCode"
-# Each challenge's library, linger's and each package's, is named for its package, as
-# `LingerChallenge` and `FuzzyChallenge` are, and has one root, the module `Challenge`, which the
-# statement step and the lint look for among a package's library roots: a workspace that requires
-# linger holds every package's libraries, and Lake takes two libraries of one name for one, so it
-# may build, load or link only one of them. A challenge's library silences only its sorry
-# warnings, and it proves nothing, so no default target builds it.
 for cl_dir in . $checkout_packages; do
   if [ "$cl_dir" = . ]; then
     cl_file=lakefile.lean; cl_lib=LingerChallenge
@@ -73,7 +48,6 @@ for cl_dir in . $checkout_packages; do
   ! grep -qE "^@[[]default_target[]][[:space:]]+lean_lib $cl_lib([[:space:]]|$)" "$cl_file" \
     || fail "$cl_file: the $cl_lib library proves nothing; keep it out of the default targets"
 done
-# Nor does any other library, linger's or a package's, share its name with another package's.
 cl_shared="$(code_grep '^[[:space:]]*(@[[][^]]*[]][[:space:]]*)?lean_lib[[:space:]]' lakefile.lean 'packages/*/lakefile.lean' \
   | sed 's/^[^:]*:[0-9]*:[[:space:]]*//; s/^@[[][^]]*[]][[:space:]]*//; s/«//g; s/»//g' \
   | awk '{ print $2 }' | LC_ALL=C sort | uniq -d | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }')"
@@ -81,17 +55,7 @@ cl_shared="$(code_grep '^[[:space:]]*(@[[][^]]*[]][[:space:]]*)?lean_lib[[:space
   || fail "two of the checkout's packages declare a lean_lib named $cl_shared: Lake takes them for one library, so it may build, load or link only one of them"
 
 
-# Every exit is an answer: `main` exits with the code of the answer its route gives (above), and
-# the executors it routes to answer in `Linger.Os.Answer`, the selector as the session commands
-# do. So in the command shells a function that yields a process status,
-# one declared to return an answer, or a `UInt32` or `UInt8` as `main` and `IO.Process.exit` take,
-# returns no literal number; `IO.Process.exit` takes only an answer's code; and a daemon reports
-# why a program did not start with an answer's code, which its command exits with. Other numbers
-# in the shells, as durations, sizes and descriptors, are no status and pass.
-# shellcheck disable=SC2016  # $0 below is awk's record; single quotes are the point
 STATUS_AWK='
-# The type after the last top-level colon of a declaration header, up to its top-level ":=",
-# which sets `assigned`; brackets and braces nest as parentheses do.
 function result(header,    n, i, c, depth, colon) {
   n = length(header); depth = 0; colon = 0; assigned = 0
   for (i = 1; i <= n; i++) {
@@ -106,10 +70,7 @@ function settle(type) {
   gsub(/[[:space:]]+/, " ", type); sub(/^ /, "", type); sub(/ $/, "", type)
   yields = type ~ /^(IO|BaseIO) (Answer|Os[.]Answer|Linger[.]Os[.]Answer|UInt32|UInt8)$/; open = 0 }
 FNR == 1 { open = 0; yields = 0; header = "" }
-# A command in column 0 ends the declaration before it, and a definition begins one, whose header
-# runs to its top-level ":=" or its first match alternative. Other lines in column 0, as those
-# of a doc comment or a string literal, continue what they are in.
-/^([/]-|@[[]|#|((private|protected|public|noncomputable|partial|unsafe|meta)[[:space:]]+)*(def|abbrev|instance|theorem|lemma|opaque|axiom|example|structure|inductive|class|section)([[:space:]]|$)|(namespace|end|mutual)([[:space:]]|$)|(open|variable)[[:space:]])/ {
+/^(@[[]|#|((private|protected|public|noncomputable|partial|unsafe|meta)[[:space:]]+)*(def|abbrev|instance|theorem|lemma|opaque|axiom|example|structure|inductive|class|section)([[:space:]]|$)|(namespace|end|mutual)([[:space:]]|$)|(open|variable)[[:space:]])/ {
   open = 0; yields = 0; header = ""
   if ($0 ~ /^(@[[][^]]*[]][[:space:]]*)*((private|protected|public|noncomputable|partial|unsafe)[[:space:]]+)*(def|abbrev|instance)([[:space:]]|$)/)
     open = 1 }
@@ -118,10 +79,7 @@ open { header = header " " $0; type = result(header); if (assigned) settle(type)
 yields { print FILENAME ":" FNR }'
 shell_paths="$(git ls-files -- 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')"
 [ -n "$shell_paths" ] || fail "no command shells found"
-# shellcheck disable=SC2086  # one tracked path per word
 status_lines="$(awk "$STATUS_AWK" $shell_paths /dev/null)"
-# The reader must find what `main` and the executor below the command line yield, at the line
-# that ends each one's header.
 for entry in 'Linger/App/WorldCode/Main.lean:^def main ' \
     'Linger/Selector/WorldCode.lean:^    [(]readOnly : Bool := false[)] : IO Linger[.]Os[.]Answer :=$'; do
   entry_line="$(grep -n "${entry#*:}" "${entry%%:*}" | cut -d: -f1)"

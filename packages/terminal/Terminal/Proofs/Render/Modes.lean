@@ -9,29 +9,9 @@ import all Terminal.Proofs.Conform.Parse
 import all Init.Data.String.Legacy
 import all Terminal.Proofs.Marked
 
-/-! # The modes, both directions: the hand-back and the restore
-
-The lead-in that grounds any receiver, the hand-back's canonical modes
-(`leave_canonical`), `MMap` (modes-from-ground with per-chunk transforms), and the
-value claims that `restore` installs the session's pen in any receiver (`restore_pen_any`) and its
-modes through the final `CUP` (`restore_modes_placed`), behind `replay_restores` in
-`packages/terminal/Challenge.lean`. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
-
-/-! ### The lead-in grounds any receiver
-
-`Ends`, `Quiet` and `Keeps` all assume the receiver starts in `ground`, and a claim
-about every receiver cannot: a client left mid-OSC or mid-DCS swallows every byte until
-its terminator, so a restore stream fed to one without a lead-in would display nothing
-at all.
-
-`prologueAnsi` leads with `ESC \` for that reason, and these are the theorems saying
-it works — the `packages/terminal/Terminal/Tests/Render.lean` `midOsc`/`midDcs` cases in proof form, over *all*
-receivers rather than five of them. Split in two so that each proof unfolds one
-`Vt.step`: where `ESC` lands, and what `\` does from there. -/
 
 theorem un_abortUtf8_esc (w : Vt) : (w.abortUtf8 0x1B).u8need = 0 := by
   unfold Vt.abortUtf8
@@ -42,9 +22,6 @@ theorem un_abortUtf8_esc (w : Vt) : (w.abortUtf8 0x1B).u8need = 0 := by
       decide_eq_true_eq] at h
     omega
 
-/-- Where `ESC` lands, from anywhere: `.esc` (including an interrupted
-intermediate sequence and a held C1 byte), or one of the two string states with its ST check
-armed. The following `\` finishes each of these states. -/
 theorem esc_lands (w : Vt) :
     ((w.step 0x1B).pstate = .esc ∨
         (∃ acc, (w.step 0x1B).pstate = .osc acc true) ∨
@@ -98,7 +75,6 @@ theorem esc_lands (w : Vt) :
       cases e <;> exact hun
   | .c1 p => exact absurd h (hc1 p)
 
-/-- …and `\` finishes every one of them. -/
 theorem st_finish (u : Vt) (hu : u.u8need = 0)
     (h :
       u.pstate = .esc ∨
@@ -133,7 +109,6 @@ theorem st_finish (u : Vt) (hu : u.u8need = 0)
     show ((u.stepStr sos true 0x5C).pstate = _) ∧ ((u.stepStr sos true 0x5C).u8need = _)
     exact ⟨rfl, hu⟩
 
-/-- **`ESC \` returns any receiver to `ground` with nothing half-decoded.** -/
 theorem st_grounds (w : Vt) :
     (w.feed (escSeq 0x5C)).pstate = .ground ∧ (w.feed (escSeq 0x5C)).u8need = 0 := by
   rw [show escSeq 0x5C = [0x1B, 0x5C] from by simp [escSeq, escB],
@@ -141,9 +116,6 @@ theorem st_grounds (w : Vt) :
   obtain ⟨hstate, hun⟩ := esc_lands w
   exact st_finish _ hun (hstate.elim Or.inl (fun h => Or.inr (Or.inr h)))
 
-/-- What a repaint writes first, as the six sequences it is: ST, the margins off, the main
-screen, the end of a hyperlink, then keyboard quiet, xterm's modifyOtherKeys reset and kitty's
-keyboard flags popped. -/
 theorem lead_eq :
     lead.flatMap Write.bytes =
       escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false ++ Write.unlink.bytes ++
@@ -151,23 +123,17 @@ theorem lead_eq :
         Keys.pop.bytes := by
   decide +kernel
 
-/-- The end of a hyperlink ends in ST, so it too grounds any receiver. -/
 theorem unlink_grounds (w : Vt) :
     (w.feed Write.unlink.bytes).pstate = .ground ∧ (w.feed Write.unlink.bytes).u8need = 0 := by
   rw [show Write.unlink.bytes = [0x1B, 0x5D, 0x38, 0x3B, 0x3B] ++ escSeq 0x5C from rfl, feed_append]
   exact st_grounds _
 
-/-- Keyboard quiet, two control sequences, keeps a grounded receiver grounded, with nothing
-half-decoded. -/
 theorem quiet_grounds {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ((v.feed Keys.reset.bytes).feed Keys.pop.bytes).pstate = .ground ∧
       ((v.feed Keys.reset.bytes).feed Keys.pop.bytes).u8need = 0 := by
   rw [Vt.Marked.feed_quiet hg hu]
   exact ⟨hg, hu⟩
 
-/-- What a repaint writes first grounds any receiver, with nothing half-decoded: the end of a
-hyperlink ends in ST, and keyboard quiet after it, two control sequences, forgets only REP's
-character. -/
 theorem lead_grounds (w : Vt) :
     (w.feed (lead.flatMap Write.bytes)).pstate = .ground ∧
       (w.feed (lead.flatMap Write.bytes)).u8need = 0 := by
@@ -175,7 +141,6 @@ theorem lead_grounds (w : Vt) :
   obtain ⟨g, u⟩ := unlink_grounds (w.feed (escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 false))
   exact quiet_grounds g u
 
-/-- The reset of a colour ends in ST, so it too grounds any receiver. -/
 theorem colourReset_grounds (w : Vt) (c : Nat) :
     (w.feed (Write.colourReset c).bytes).pstate = .ground ∧
       (w.feed (Write.colourReset c).bytes).u8need = 0 := by
@@ -184,9 +149,6 @@ theorem colourReset_grounds (w : Vt) (c : Nat) :
     feed_append]
   exact st_grounds _
 
-/-- **The prologue grounds any receiver**, since `Ends` carries the rest. This is what
-lets a claim with no hypothesis on the receiver at all be composed from the chunk
-lemmas, which all assume `ground`. -/
 theorem prologue_grounds (v w : Vt) : (w.feed (prologueAnsi v)).pstate = .ground := by
   simp only [prologueAnsi, feed_append]
   exact
@@ -198,8 +160,6 @@ theorem prologue_grounds (v w : Vt) : (w.feed (prologueAnsi v)).pstate = .ground
               (ends_modeSet 6 false _
                 (ends_csiNum 4 0x6C (by decide) (by decide) _ (lead_grounds w).1))))))
 
-/-- **The body grounds any receiver**: every stage `restoreBody` emits after the prologue
-is `Ends`, so the chain starts from `prologue_grounds`. -/
 theorem restoreBody_grounds (v w : Vt) : (w.feed (restoreBody v)).pstate = .ground := by
   simp only [restoreBody, feed_append]
   exact
@@ -214,9 +174,6 @@ theorem restoreBody_grounds (v w : Vt) : (w.feed (restoreBody v)).pstate = .grou
                     (ends_cleanAnsi _
                       (ends_csiNum 0 0x6D (by decide) (by decide) _ (prologue_grounds v w))))))))))
 
-/-- **`restore` grounds any receiver**: this prefix, through the final `CUP`, and the
-whole stream in `restore_grounds`. No assumption on the client's parser state at all,
-which is what the `ESC \` lead-in buys. The `u8need` half is `restore_u8_zero`. -/
 theorem restore_placed_grounds (v w : Vt) :
     (w.feed (restoreBody v ++ cursorAnsi v)).pstate = .ground := by
   rw [feed_append]
@@ -227,18 +184,6 @@ theorem restore_grounds (v w : Vt) : (w.feed (restore v)).pstate = .ground := by
   rw [feed_append]
   exact ends_cursorPendingAnsi v _ (restore_placed_grounds v w)
 
-/-! ### …and so does the hand-back
-
-`leaveAnsi` is the hand-back: whatever the session's last program left behind, the
-detaching client returns the terminal to a state the next program can use. Its parser
-claim is `restore_grounds` with the same lead-in doing the same job — without it, a
-program that died mid-OSC or mid-DCS would swallow the hand-back as it would a repaint —
-and the same proof, one chunk longer.
-
-Its *value* claims (each mode at its canonical setting, for every receiver) are the
-easiest value claims of all: the hand-back has no `ite` and no dependence on a `Vt`. -/
-
-/-- A parameterless CSI: the receiver's own defaults apply. -/
 theorem ends_csiPlain (final : UInt8) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
     Ends (csiPlain final) := by simpa [csiPlain] using ends_csi_seq [] final ParamBytes.nil h1 h2
 
@@ -249,7 +194,6 @@ theorem finish_empty_title (v : Vt) :
   have hdecode : Cut.title [] = some "" := by decide
   simp [Vt.oscFinish, hdecode]
 
-/-- On a fresh terminal, OSC 2 with the payload `t` sets the window title to `t`. -/
 theorem title_observed :
     ((Vt.init 2 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x74, 0x07]).windowTitle = "t" := by
   have hdecode : Cut.title [0x74] = some "t" := by decide
@@ -261,9 +205,6 @@ theorem title_observed :
   rw [hosc]
   simp [Vt.oscFinish, hdecode, Vt.windowTitle]
 
-/-- Empty OSC 2 sets the title absolutely. Its leading ESC aborts even a pending
-UTF-8 character; every other field is preserved. No title bound or prior value is
-assumed. The hand-back supplies the ground premise with its ST lead-in. -/
 theorem defaultTitleAnsi_feed {v : Vt} (hg : v.pstate = .ground) :
     v.feed defaultTitleAnsi =
       { v.abortUtf8 0x1B with
@@ -305,8 +246,6 @@ theorem defaultTitleAnsi_pen {v : Vt} (hg : v.pstate = .ground) :
   · exact pen_print _ _
   · rfl
 
-/-- The tab stops' writes, as the chunks the proofs below fold: TBC 3, then CHA and HTS at each
-column a multiple of eight but the first, then DECST8C; DECST8C alone at width 0. -/
 theorem tabStops_bytes (width : Nat) :
     (tabStops width).flatMap Write.bytes =
       (if width = 0 then []
@@ -329,7 +268,6 @@ theorem tabStops_bytes (width : Nat) :
         simp [Write.bytes, Ref.params, Conform.dec_eq_digits, csiNum, csiB, escSeq, escB]
   · decide +kernel
 
-/-- The tab stops' writes end in ground from ground. -/
 theorem ends_tabStops (width : Nat) : Ends ((tabStops width).flatMap Write.bytes) := by
   rw [tabStops_bytes]
   exact
@@ -340,8 +278,6 @@ theorem ends_tabStops (width : Nat) : Ends ((tabStops width).flatMap Write.bytes
                 (ends_escSeq 0x48 (by decide))))).append
       (ends_csiPriv 5 0x57 (by decide) (by decide))
 
-/-- The hand-back for a terminal `width` columns wide, as the chunks the proofs below fold, in
-order, with its tab stops one chunk (`tabStops_bytes`). -/
 theorem leave_chunks (width : Nat) :
     leaveAnsi width =
       (escSeq 0x5C ++ modeSet 69 false ++ modeSet 1049 true ++ csiPriv 5 0x57 ++ Keys.pop.bytes ++
@@ -386,9 +322,6 @@ theorem leave_chunks (width : Nat) :
     decide +kernel
   · decide +kernel
 
-/-- **Hand-back establishes a parser boundary and an empty title for every
-receiver and every width.** Pending OSC, DCS, CSI, escapes, UTF-8 and alternate-screen state are
-all admitted, with no restriction on the old title. -/
 theorem leave_boundary_title (w : Vt) (width : Nat) :
     (w.feed (leaveAnsi width)).pstate = .ground ∧
       (w.feed (leaveAnsi width)).u8need = 0 ∧ (w.feed (leaveAnsi width)).title = "" := by
@@ -440,18 +373,8 @@ theorem leave_boundary_title (w : Vt) (width : Nat) :
   rw [defaultTitleAnsi_feed e39]
   exact ⟨rfl, un_abortUtf8_esc _, rfl⟩
 
-/-- **The hand-back grounds any receiver**, at any width. No hypothesis on its parser,
-UTF-8 decoder, screen or title. -/
 theorem leave_grounds (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).pstate = .ground :=
   (leave_boundary_title w width).1
-
-/-! ## The hand-back leaves the modes canonical
-
-`leave_grounds` gave the parser half for any receiver; this gives the modes half.
-The machinery is a `Modes`-projection analog of `Keeps`: `modeSet_modes` exposes a
-private mode set as its `setMode`, `MMap` composes per-chunk modes transforms from
-ground, and `leave_modes` folds the hand-back's chunks — each mode set absolutely, each
-non-mode chunk transparent — to the default record, for **any** receiver `w`. -/
 
 theorem modes_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).modes = v.modes := by rfl
 
@@ -462,16 +385,12 @@ theorem modes_toMain (v : Vt) : v.toMain.modes = v.modes := by rw [frame_toMain]
 theorem modes_leaveAltClear (v : Vt) : v.leaveAltClear.modes = v.modes := by
   rw [frame_leaveAltClear]
 
-/-- Leaving the alternate screen with mode 1049 keeps every mode but origin, which it restores
-from what DECSC saved for the main screen. -/
 theorem modes_leaveAlt (v : Vt) :
     v.leaveAlt.modes = { v.modes with origin := v.leaveAlt.modes.origin } := by
   unfold Vt.leaveAlt Vt.restoreCursor Vt.restoreFrom Vt.toMain; split <;> rfl
 
 theorem modes_enterAlt (v : Vt) : v.enterAlt.modes = v.modes := by rw [frame_enterAlt]
 
-/-- A mode set's modes are a function of the modes before, except the resets of 1048 and 1049,
-which restore a saved origin mode. -/
 theorem modes_setMode {w1 w2 : Vt} (p : Bool) (n : Nat) (on : Bool)
     (hr : ¬(on = false ∧ (n = 1048 ∨ n = 1049))) (h : w1.modes = w2.modes) :
     (w1.setMode p n on).modes = (w2.setMode p n on).modes := by
@@ -480,9 +399,6 @@ theorem modes_setMode {w1 w2 : Vt} (p : Bool) (n : Nat) (on : Bool)
     simp_all [modes_moveTo, modes_toAlt, modes_toMain, modes_leaveAltClear, modes_enterAlt,
       Vt.saveCursor]
 
-/-- **A private mode set, as a state equation.** `?<n>h` / `?<n>l` *is* `setMode true n on`,
-with the parser back in ground. `modeSet_modes` gave only the `Modes` field, which cannot see
-`?1049h`'s real work — stashing the grid and blanking the screen. -/
 theorem modeSet_feed_eq (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v : Vt}
     (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (modeSet n on) =
@@ -503,7 +419,6 @@ theorem modeSet_feed_eq (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v 
   · rw [csiDispatch_rm_one _ _ n false rfl rfl rfl, setMode_pstate]; rfl
   · rw [csiDispatch_sm_one _ _ n false rfl rfl rfl, setMode_pstate]; rfl
 
-/-- IRM changes no state beyond its own mode bit. -/
 theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (csiNum 4 (if on then 0x68 else 0x6C)) =
       { w with
@@ -539,7 +454,6 @@ theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8nee
   · rw [csiDispatch_sm_one _ _ 4 false rfl rfl rfl]
     simp [Vt.setMode, ← hg]
 
-/-- A charset designation changes only the designated bank. -/
 theorem charset_feed_eq (i b : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ b) (hhi : b ≤ 0x7E)
     {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (escCharset i b) =
@@ -560,7 +474,6 @@ theorem charset_feed_eq (i b : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 �
   rw [stepEscInter_final _ i b hlo hhi]
   rcases hi with h | h <;> subst h <;> simp [← hg, hu]
 
-/-- SI and SO do not touch the cursor or its pending bit. -/
 theorem shift_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed [if on then 0x0E else 0x0F] =
       { w with
@@ -576,10 +489,6 @@ theorem modeSet_modes (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v : 
   rw [modeSet_feed_eq n on hn hlt hg hu]
   exact ⟨rfl, rfl, (un_setMode v true n on).trans hu⟩
 
-/-! ### DECRC, and the slot a cursor outside the region comes back from -/
-
-/-- DECRC restores what DECSC saved: the cursor with its wait, the pen, origin mode and the
-character sets, and, a sequence, clears REP's character. -/
 theorem decrc_feed_eq (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (escSeq 0x38) =
       { w with
@@ -600,7 +509,6 @@ theorem decrc_feed_eq (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
   rw [h]
   exact settle_false (by exact hg) (by exact hu)
 
-/-- `?47h` shows the alternate screen unless it is shown, and clears REP's character. -/
 theorem show47_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (modeSet 47 true) = { w.toAlt with last := none } := by
   rw [modeSet_feed_eq 47 true (by decide) (by decide) hg hu]
@@ -612,7 +520,6 @@ theorem show47_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
   unfold Vt.toAlt
   split <;> rfl
 
-/-- `?47l` shows the main screen unless it is shown, and clears REP's character. -/
 theorem hide47_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (modeSet 47 false) = { w.toMain with last := none } := by
   rw [modeSet_feed_eq 47 false (by decide) (by decide) hg hu]
@@ -624,14 +531,9 @@ theorem hide47_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
   unfold Vt.toMain
   split <;> rfl
 
-/-- The slot `anchorAnsi v` restores of a receiver `w` that shows the screen `v` shows: `w`'s own
-when `v`'s keeps the cursor's row (`Vt.anchors`), and else the other screen's (`Vt.otherOf`). -/
 def anchorFrom (v w : Vt) : Saved :=
   if Vt.anchors v.top v.bot v.cursor.y v.saved then w.saved else Vt.otherOf w.altGrid w.altSaved
 
-/-- What `anchorAnsi v` leaves of a receiver `w` that shows the screen `v` shows: the slot
-`anchorFrom` names restored, and, when that slot is the other screen's, what the alternate screen
-keeps while it is shown emptied, or the main screen's stashed ends while it is shown. -/
 def anchored (v w : Vt) : Vt :=
   { w with
     cursor := (anchorFrom v w).cur, pen := (anchorFrom v w).pen,
@@ -647,8 +549,6 @@ def anchored (v w : Vt) : Vt :=
       if Vt.anchors v.top v.bot v.cursor.y v.saved || w.altGrid.isSome then w.stashEnds else #[],
     last := none }
 
-/-- **The DECRC of the slot that keeps a cursor outside the region**, on a receiver that shows the
-screen the session shows: what `anchored` says. -/
 theorem anchorAnsi_feed_eq (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0)
     (hal : w.altGrid.isSome = v.altGrid.isSome) : w.feed (anchorAnsi v) = anchored v w := by
   unfold anchorAnsi
@@ -696,8 +596,6 @@ theorem anchorAnsi_feed_eq (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need =
       simp only [anchored, anchorFrom, hk, Bool.false_eq_true, ↓reduceIte, Bool.false_or, hw,
         Option.isNone_some, Option.isSome_some, Vt.otherOf, Vt.toAlt, Option.isSome_none]
 
-/-- The DECRC of the slot that keeps a cursor outside the region leaves any quiet receiver quiet:
-each of its sequences ends in ground with nothing half-decoded. -/
 theorem anchorAnsi_quiet (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     (w.feed (anchorAnsi v)).pstate = .ground ∧ (w.feed (anchorAnsi v)).u8need = 0 := by
   have hd (x : Vt) (hx : x.pstate = .ground) (hxu : x.u8need = 0) :
@@ -722,8 +620,6 @@ theorem anchorAnsi_quiet (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0
       obtain ⟨b1, b2⟩ := hd _ a1 a2
       exact ha _ b1 b2
 
-/-! ## MMap — modes-from-ground, and per-chunk transforms -/
-
 def MMap (f : Modes → Modes) (bs : Bytes) : Prop :=
   ∀ v : Vt,
     v.pstate = .ground →
@@ -747,8 +643,6 @@ theorem zeroed_eq {w : Vt} (h0 : w.u8need = 0) (ha : w.u8acc = 0) :
   subst ha
   rfl
 
-/-- **`ESC` ends the character the decoder holds**, one U+FFFD for the bytes read so far,
-and leaves it empty. -/
 theorem abort_esc {w : Vt} (hok : U8Ok w) :
     w.abortUtf8 0x1B =
       if 0 < w.u8need then
@@ -767,8 +661,6 @@ theorem abort_esc {w : Vt} (hok : U8Ok w) :
     rw [ite_eq_right (by simp [h0]), ite_eq_right hn]
     exact (zeroed_eq h0 (hok h0)).symm
 
-/-- In ground, `ESC` meets the decoder first: the step is the step from what `abortUtf8`
-leaves. -/
 theorem step_esc_eq {w : Vt} (hg : w.pstate = .ground) :
     w.step 0x1B = Vt.step (w.abortUtf8 0x1B) 0x1B := by
   have hg' : (w.abortUtf8 0x1B).pstate = .ground := (ps_abortUtf8 w 0x1B).trans hg
@@ -780,21 +672,6 @@ theorem modes_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).modes = v.modes :
   · exact modes_print _ _
   · rfl
 
-/-- **`MMap` without its `u8need` precondition, for an ESC-leading chunk.**
-
-`MMap` demands `u8need = 0` going in, and after the scrollback stage's *glyph*
-bytes nothing in the repo supplies that: `Ends` is deliberately scoped to
-`pstate`, `uz_feed` needs the very fact it would prove, and
-`gridAnsi_writes_rows` — the only source of u8-quiescence after a paint —
-demands `painted.size = receiver.rows`, which the ring violates by design. So the
-mode re-establishment at the end of the stage would have no route.
-
-The case split is what makes it free. With `u8need = 0` the hypothesis applies
-directly; with `u8need` positive the leading ESC's `abortUtf8` prints one U+FFFD and empties
-the decoder, which keeps `modes`, and the step goes on from there. Both branches land on `h`.
-
-This delivers four of `scrollback_entry`'s sixteen conjuncts at once (`u8need`,
-`insert`, `wrap`, `origin`) — the fifth, `u8acc`, follows by `u8Ok_feed`. -/
 theorem mmap_of_esc_lead {f : Modes → Modes} {rest : Bytes} (h : MMap f ((0x1B : UInt8) :: rest))
     {v : Vt} (hg : v.pstate = .ground) :
     (v.feed ((0x1B : UInt8) :: rest)).pstate = .ground ∧
@@ -817,8 +694,6 @@ theorem mmap_id_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params
     (hmodes : ∀ (w : Vt) (t : CsiState), (w.csiDispatch t final).modes = w.modes) :
     MMap id (csiB ++ params ++ [final]) := fixes_csi_seq psBlind_modes params final hp h1 h2 hmodes
 
-/-! ### per-final dispatch-modes facts for the preservers -/
-
 theorem modes_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = false) :
     (v.csiDispatch s 0x72).modes = v.modes := by rw [frame_csiDispatch_stbm v s hp]
 
@@ -827,8 +702,6 @@ theorem modes_csiDispatch_cup (v : Vt) (s : CsiState) : (v.csiDispatch s 0x48).m
 
 theorem modes_csiDispatch_sgr (v : Vt) (s : CsiState) : (v.csiDispatch s 0x6D).modes = v.modes := by
   rw [frame_csiDispatch_sgr]
-
-/-! ### per-chunk MMap bridges -/
 
 def smMod (n : Nat) (on : Bool) (m : Modes) : Modes :=
   (Vt.setMode { Vt.init 1 1 with modes := m } true n on).modes
@@ -841,9 +714,6 @@ theorem mmap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535)
     ⟨hp, hun, by
       rw [hm]; exact modes_setMode true n on hr rfl⟩
 
-/-- **Leaving the alternate screen with `?1049l`**, on the modes: every mode is kept but origin,
-which mode 1049 restores from the stash. The modes after are therefore not a function of the
-modes before, and a chain that turns origin mode off later reads them through this. -/
 theorem leave1049_modes {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     (v.feed (modeSet 1049 false)).pstate = .ground ∧
       (v.feed (modeSet 1049 false)).u8need = 0 ∧
@@ -893,7 +763,6 @@ theorem mmap_id_si : MMap id [0x0F] := fun v hg hu => by
     shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
-/-- A marked write with `<`, `=` or `>`, the keyboard quiet among them: modes untouched. -/
 theorem mmap_id_marked {k : UInt8} (hk1 : 0x3C ≤ k) (hk2 : k ≤ 0x3E) (ps : List Nat) {final : UInt8}
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) : MMap id (Write.marked k ps final).bytes :=
   fun v hg hu => by
@@ -919,7 +788,6 @@ theorem mmap_id_defaultTitleAnsi : MMap id defaultTitleAnsi := by
   rw [ite_eq_right (by simp [hu])]
   exact ⟨rfl, hu, rfl⟩
 
-/-- DECSCUSR sets the cursor's shape, from ground with nothing half-decoded. -/
 theorem mmap_shape (k : Fin 7) :
     MMap
       (fun m =>
@@ -930,7 +798,6 @@ theorem mmap_shape (k : Fin 7) :
   rw [shape_feed_eq k hg hu]
   exact ⟨hg, hu, rfl⟩
 
-/-- …and `CSI 0 SP q`, the hand-back's, the terminal's own shape. -/
 theorem mmap_shape_zero :
     MMap
       (fun m =>
@@ -951,8 +818,6 @@ theorem mmap_id_append {a b : Bytes} (ha : MMap id a) (hb : MMap id b) : MMap id
 
 theorem mmap_id_streamPred : StreamPred (MMap id) := ⟨MMap.nil, mmap_id_append⟩
 
-/-- …and `CSI 7 SP q`, xterm's cursor as its resources set it, the cursor the terminal starts
-with, steady. -/
 theorem mmap_shape_seven :
     MMap
       (fun m =>
@@ -963,12 +828,9 @@ theorem mmap_shape_seven :
   rw [shape7_feed_eq hg hu]
   exact ⟨hg, hu, rfl⟩
 
-/-- `?69l`, the margins off, writes no mode: linger's terminal keeps no left or right margin. -/
 theorem mmap_id_margins : MMap id (modeSet 69 false) :=
   (mmap_modeSet 69 false (by decide) (by decide) (by simp)).congr fun _ => rfl
 
-/-- `?1049h`, the alternate screen, writes no mode: it saves the cursor, shows the alternate
-screen and clears it. -/
 theorem mmap_id_enter1049 : MMap id (modeSet 1049 true) := by
   intro v hg hu
   obtain ⟨hm, hp, hun⟩ := modeSet_modes 1049 true (by decide) (by decide) hg hu
@@ -976,47 +838,37 @@ theorem mmap_id_enter1049 : MMap id (modeSet 1049 true) := by
   rw [hm, show v.setMode true 1049 true = v.enterAlt from rfl]
   exact modes_enterAlt v
 
-/-- DECST8C writes no mode. -/
 theorem mmap_id_decst8c : MMap id (csiPriv 5 0x57) := fixes_decst8c psBlind_modes
 
-/-- The end of a hyperlink writes no mode. -/
 theorem mmap_id_unlink : MMap id Write.unlink.bytes := fixes_unlink psBlind_modes
 
-/-- The reset of a colour writes no mode. -/
 theorem mmap_id_colourReset {c : Nat} (hc : c = 104 ∨ c = 110 ∨ c = 111 ∨ c = 112) :
     MMap id (Write.colourReset c).bytes := fixes_colourReset psBlind_modes hc
 
-/-- TBC writes the tab stops alone. -/
 theorem mmap_id_tbc : MMap id (csiNum 3 0x67) :=
   fixes_csiNum psBlind_modes 3 0x67 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_tbc]
 
-/-- CHA moves the cursor alone. -/
 theorem mmap_id_cha (n : Nat) : MMap id (csiNum n 0x47) :=
   fixes_csiNum psBlind_modes n 0x47 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cha]
 
-/-- CUU moves the cursor alone. -/
 theorem frame_csiDispatch_cuu (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x41 = { v with cursor := (v.csiDispatch s 0x41).cursor } := by
   by_cases hi : (s.ignore || !s.takes 0x41) = true
   · rw [csiDispatch_skipped v hi]
   · unfold Vt.csiDispatch; rw [ite_eq_right hi]; rfl
 
-/-- CUD moves the cursor alone. -/
 theorem frame_csiDispatch_cud (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x42 = { v with cursor := (v.csiDispatch s 0x42).cursor } := by
   by_cases hi : (s.ignore || !s.takes 0x42) = true
   · rw [csiDispatch_skipped v hi]
   · unfold Vt.csiDispatch; rw [ite_eq_right hi]; rfl
 
-/-- CUU writes no mode. -/
 theorem mmap_id_cuu (n : Nat) : MMap id (csiNum n 0x41) :=
   fixes_csiNum psBlind_modes n 0x41 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cuu]
 
-/-- CUD writes no mode. -/
 theorem mmap_id_cud (n : Nat) : MMap id (csiNum n 0x42) :=
   fixes_csiNum psBlind_modes n 0x42 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cud]
 
-/-- HTS writes a tab stop alone. -/
 theorem mmap_id_hts : MMap id (escSeq 0x48) := by
   intro v hg hu
   rw [show escSeq 0x48 = [0x1B, 0x48] from rfl,
@@ -1024,7 +876,6 @@ theorem mmap_id_hts : MMap id (escSeq 0x48) := by
     step_of_esc_quiet 0x48 rfl (by simpa using hu)]
   exact ⟨rfl, hu, rfl⟩
 
-/-- The tab stops' writes write no mode. -/
 theorem mmap_id_tabStops (width : Nat) : MMap id ((tabStops width).flatMap Write.bytes) := by
   rw [tabStops_bytes]
   exact
@@ -1034,10 +885,6 @@ theorem mmap_id_tabStops (width : Nat) : MMap id ((tabStops width).flatMap Write
           (mmap_id_streamPred.flatMap fun i => mmap_id_append (mmap_id_cha (i + 1)) mmap_id_hts))
       mmap_id_decst8c
 
-/-- **The hand-back leaves the modes canonical, for any receiver and any width.** `leaveAnsi`'s
-lead-in grounds `w`, then each mode chunk sets its field absolutely and the non-mode
-chunks leave modes alone, so the composite is the default record regardless of what
-the session left behind. -/
 theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = ({} : Modes) := by
   rw [leave_chunks]
   simp only [List.append_assoc]
@@ -1099,28 +946,12 @@ theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = 
           cases e <;> rfl)
         _ hlg hlu).2.2
 
-/-- **The hand-back, parser and modes.** The hand-back returns the parser to ground
-and the modes to the default, for any receiver and any width — the value companion to
-`leave_grounds`. -/
 theorem leave_canonical (w : Vt) (width : Nat) :
     (w.feed (leaveAnsi width)).pstate = .ground ∧ (w.feed (leaveAnsi width)).modes = ({} : Modes) :=
   ⟨leave_grounds w width, leave_modes w width⟩
 
-/-- **The hand-back writes the sequences the specification states, and no others.** -/
 theorem leave_stated (width : Nat) : leaveAnsi width = (handback width).flatMap Write.bytes := rfl
 
-/-! ## Restore installs the session's modes
-
-The mirror of `leave_modes`. `restore`'s prologue grounds any receiver; the chunks
-up to the title only need to leave the parser in `ground` (the `Ends` ladder, no
-modes reasoning — so the repaint is *not* dragged into a modes proof), and the
-title's leading `ESC` clears `u8need` (`uz_titleAnsi`); then `modesAnsi` sets every
-mode field to the session's value (`mmap_modesAnsi`, a constant transform once the
-mouse field is in its allowlist) and the suffix preserves them. -/
-
-/-! ### SUFFIX preservers (modes untouched) -/
-
-/-- `ED` writes cells, never a mode. -/
 theorem mmap_id_ed (n : Nat) : MMap id (csiNum n 0x4A) :=
   fixes_csiNum psBlind_modes n 0x4A (by decide) (by decide) fun w t => by
     unfold Vt.csiDispatch
@@ -1133,13 +964,11 @@ theorem mmap_id_ed (n : Nat) : MMap id (csiNum n 0x4A) :=
           w.modes
       split <;> exact modes_eraseScreen w _
 
-/-- `CUP` home sets no mode. -/
 theorem mmap_id_home : MMap id (csiPlain 0x48) := by
   rw [show csiPlain 0x48 = csiB ++ [] ++ [0x48] from by simp [csiPlain]]
   exact
     fixes_csi_seq psBlind_modes [] 0x48 ParamBytes.nil (by decide) (by decide) modes_csiDispatch_cup
 
-/-- The clean slate sets no mode. -/
 theorem mmap_id_cleanAnsi : MMap id cleanAnsi := by
   unfold cleanAnsi
   exact mmap_id_append (mmap_id_append (mmap_id_cup 9999 9999) (mmap_id_ed 1)) mmap_id_home
@@ -1162,8 +991,6 @@ theorem mmap_id_charsetAnsi (v : Vt) : MMap id (charsetAnsi v) :=
 theorem mmap_id_cursorAnsi (v : Vt) : MMap id (cursorAnsi v) :=
   mmap_id_streamPred.cursorAnsi mmap_id_cup v
 
-/-- Glyph bytes leave a projection alone, whatever the decoder holds, when printing and
-the decoder's own updates do. -/
 theorem proj_glyph_step {α : Type} {π : Vt → α} (hprint : ∀ w c, π (w.print c) = π w)
     (hu8 :
       ∀ (w : Vt) n a,
@@ -1259,13 +1086,9 @@ theorem mmap_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
   rw [he] at hm ⊢
   exact mmap_of_esc_lead hm hg
 
-/-- CUU or CUD to a row writes no mode. -/
 theorem mmap_id_rowMoveAnsi (a b : Nat) : MMap id (rowMoveAnsi a b) :=
   mmap_id_streamPred.rowMoveAnsi mmap_id_cuu mmap_id_cud a b
 
-/-! ### The window title leaves nothing half-decoded -/
-
-/-- The title's leading `ESC` clears any pending UTF-8, and the OSC walk keeps it clear. -/
 theorem uz_titleAnsi (v : Vt) {g : Vt} (hg : g.pstate = .ground) :
     (g.feed (titleAnsi v)).u8need = 0 := by
   have h : MMap id (titleAnsi v) := by
@@ -1274,16 +1097,9 @@ theorem uz_titleAnsi (v : Vt) {g : Vt} (hg : g.pstate = .ground) :
   rw [show titleAnsi v = 0x1B :: (titleAnsi v).tail from by simp [titleAnsi, escB]] at h ⊢
   exact (mmap_of_esc_lead h hg).2.1
 
-/-! ### modesAnsi sets every mode to the session's value
-
-Each mode chunk is given its *explicit* record-update transform (not the opaque
-`smMod`), so the composite of thirteen is a shallow nest of `{· with field := …}`
-that `rfl` collapses — `smMod` nested that deep blows the `whnf` budget. -/
-
 theorem mmap_wrap (b : Bool) : MMap (fun m => { m with wrap := b }) (modeSet 7 b) :=
   (mmap_modeSet 7 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
-/-- Autowrap set or reset on a decoder in ground state, whatever it holds of a UTF-8 sequence. -/
 theorem wrap_of_ground (b : Bool) {v : Vt} (hg : v.pstate = .ground) :
     (v.feed (modeSet 7 b)).pstate = .ground ∧
       (v.feed (modeSet 7 b)).u8need = 0 ∧
@@ -1293,8 +1109,6 @@ theorem wrap_of_ground (b : Bool) {v : Vt} (hg : v.pstate = .ground) :
   rw [he] at hm ⊢
   exact mmap_of_esc_lead hm hg
 
-/-- The held cell's repaint between its pen and the pen restored writes no mode but autowrap,
-which it turns on unless the wrap is armed (`heldText`). -/
 theorem mmap_heldText (cur : Cursor) (cell : Cell) (pen : Pen) :
     MMap (fun m => { m with wrap := m.wrap || !cur.armed })
       (penSgr cell.pen ++ heldText cur cell ++ penSgr pen) := by
@@ -1320,8 +1134,6 @@ theorem mmap_heldText (cur : Cursor) (cell : Cell) (pen : Pen) :
     show v.modes = { v.modes with wrap := v.modes.wrap || false }
     rw [Bool.or_false]
 
-/-- The margin repaint writes no mode but autowrap, which it turns on where it repaints a hold
-whose wrap is not armed. -/
 theorem mmap_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
     MMap
       (fun m =>
@@ -1361,8 +1173,6 @@ theorem mmap_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : N
     have e : (m.wrap || (!([] : Bytes).isEmpty && !cur.armed)) = m.wrap := by simp
     exact (congrArg (fun b => ({ m with wrap := b } : Modes)) e).symm
 
-/-- The margin repaint by column writes no mode but autowrap, which it turns on where it repaints a
-hold whose wrap is not armed. -/
 theorem mmap_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     MMap
       (fun m =>
@@ -1424,8 +1234,6 @@ theorem mmap_mouseSet (n : Nat) (hn : (n == 9 || n == 1000 || n == 1002 || n == 
     (mmap_modeSet n true (by omega) (by omega) (by simp)).congr
       (fun m => by rcases hn' with h | h | h | h <;> subst h <;> rfl)
 
-/-- The mouse's resets, every protocol's, then the protocol set when a program sets it: the
-mouse tracks `p` after, when a program sets `p`, and nothing otherwise. -/
 theorem mmap_mouseAnsi (p : Nat) :
     MMap
       (fun m =>
@@ -1452,8 +1260,6 @@ theorem mmap_mouseAnsi (p : Nat) :
   · simp only [hc, ↓reduceIte, Bool.false_eq_true]
     rfl
 
-/-- A reset of the mode of encoding `e`: the encoding is none after when it was `e`, and stays
-otherwise. -/
 theorem mmap_encodingOff (e : Encoding) (he : e ≠ .none) :
     MMap
       (fun m => { m with mouseEncoding := if m.mouseEncoding = e then .none else m.mouseEncoding })
@@ -1464,15 +1270,12 @@ theorem mmap_encodingOff (e : Encoding) (he : e ≠ .none) :
     exact
       (mmap_modeSet _ false (by decide) (by decide) (by simp [Encoding.mode])).congr (fun m => rfl)
 
-/-- A set of the mode of encoding `e` selects it. -/
 theorem mmap_encodingSet (e : Encoding) (he : e ≠ .none) :
     MMap (fun m => { m with mouseEncoding := e }) (modeSet e.mode true) := by
   cases e
   · exact absurd rfl he
   all_goals exact (mmap_modeSet _ true (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
-/-- The encodings' resets, then the encoding set when there is one: the reports are in `e`
-after, whichever encoding they were in. -/
 theorem mmap_encodingAnsi (e : Encoding) :
     MMap (fun m => { m with mouseEncoding := e }) (encodingAnsi e) := by
   unfold encodingAnsi
@@ -1502,8 +1305,6 @@ theorem mmap_focus (b : Bool) : MMap (fun m => { m with focusEvents := b }) (mod
 theorem mmap_origin (b : Bool) : MMap (fun m => { m with origin := b }) (modeSet 6 b) :=
   (mmap_modeSet 6 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
-/-- The re-arm at the margin leaves autowrap and insert mode the session's, and no other mode
-changed. -/
 theorem mmap_rearm (v : Vt) :
     MMap
       (fun m =>
@@ -1522,8 +1323,6 @@ theorem mmap_rearm (v : Vt) :
         (mmap_irm v.modes.insert)).congr
     fun _ => rfl
 
-/-- The move after the DECRC of the anchoring slot leaves a quiet receiver quiet, with modes `M`
-as they were when autowrap and insert mode are the session's there. -/
 theorem outsideMove_modes (v : Vt) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0)
     {M : Modes} (hm : w.modes = M) (hw : M.wrap = v.modes.wrap) (hi : M.insert = v.modes.insert) :
     (w.feed (outsideMove v)).pstate = .ground ∧
@@ -1542,7 +1341,6 @@ theorem outsideMove_modes (v : Vt) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8
   · obtain ⟨h1, h2, h3⟩ := ((hrest.comp mmap_id_si).comp (mmap_id_charsetAnsi v)) w hg hu
     exact ⟨h1, h2, h3.trans hm⟩
 
-/-- The move after the DECRC of the anchoring slot leaves any quiet receiver quiet. -/
 theorem outsideMove_quiet (v : Vt) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     (w.feed (outsideMove v)).pstate = .ground ∧ (w.feed (outsideMove v)).u8need = 0 := by
   unfold outsideMove outsideFinish
@@ -1554,9 +1352,6 @@ theorem outsideMove_quiet (v : Vt) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8
   · obtain ⟨h1, h2, -⟩ := ((hrest.comp mmap_id_si).comp (mmap_id_charsetAnsi v)) w hg hu
     exact ⟨h1, h2⟩
 
-/-- The pending-wrap fix-up leaves modes `M` as they were, when autowrap and insert mode are the
-session's there and, for a cursor outside the region, the receiver shows the session's screen and
-the slot it restores keeps `M`'s origin mode. -/
 theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) {M : Modes}
     (hm : w.modes = M) (hw : M.wrap = v.modes.wrap) (hi : M.insert = v.modes.insert)
     (hout :
@@ -1595,18 +1390,6 @@ theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8n
       exact ((mmap_id_penSgr v.pen) _ h1 h2).2.2.trans h3
     · exact hm
 
-/-- **The scrollback stage's mode tail, from a receiver whose decoder may be
-mid-sequence.** `scrollbackAnsi` ends with `4l ?6l ?7h`, contiguous and
-ESC-leading, and this is the whole reason for that shape: an `MMap` cannot be
-pushed backwards across the ring's glyph bytes, so the three modes
-`gridAnsi_writes_grid` needs are re-established *after* the paint, where
-`mmap_irm`/`mmap_origin`/`mmap_wrap` already close them, and `mmap_of_esc_lead`
-supplies the missing `u8need = 0`.
-
-Fourteen bytes, and behaviourally inert in every fixture (`prologueAnsi` already
-established the same three, and nothing between them and here changes them). So
-a test could not catch their removal; what catches it is this theorem — drop them
-and `scrollback_entry`'s `insert` and `wrap` conjuncts stop closing. -/
 theorem sbTail_modes {y : Vt} (hg : y.pstate = .ground) :
     (y.feed (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true)).pstate = .ground ∧
       (y.feed (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true)).u8need = 0 ∧
@@ -1635,14 +1418,9 @@ theorem sbTail_modes {y : Vt} (hg : y.pstate = .ground) :
 
 attribute [ext] Modes
 
-/-- The mouse protocol `modesAnsi` leaves a receiver tracking: the session's when a program sets
-it, and none for any other number, though no terminal a session holds or a checkpoint loads as
-tracks another protocol. -/
 def keptMouse (p : Nat) : Nat :=
   if (p == 9 || p == 1000 || p == 1002 || p == 1003) = true then p else 0
 
-/-- **`modesAnsi` sets every mode to the session's**, the mouse to the protocol it keeps
-(`keptMouse`), and leaves the receiver's synchronized update alone, which it does not write. -/
 theorem mmap_modesAnsi (v : Vt) :
     MMap
       (fun m =>
@@ -1664,10 +1442,6 @@ theorem mmap_modesAnsi (v : Vt) :
   have h13 := h12.comp (mmap_irm v.modes.insert)
   exact h13.congr (fun m => rfl)
 
-/-! ### The value claim for the modes -/
-
-/-- Through the final `CUP`, the restore leaves the session's modes, but the mouse at the protocol
-`modesAnsi` keeps and the synchronized update the receiver had. -/
 theorem restore_modes_placed (v w : Vt) :
     (w.feed (restoreBody v ++ cursorAnsi v)).modes =
       { v.modes with
@@ -1686,7 +1460,6 @@ theorem restore_modes_placed (v w : Vt) :
   obtain ⟨g3, u3, m3⟩ := mmap_id_penSgr v.pen _ g2 u2
   rw [((mmap_id_cursorAnsi v _ g3 u3).2.2.trans m3).trans (m2.trans m1)]
 
-/-- `cursorAnsi` is one `CUP`, and a CSI final leaves nothing half-decoded from any state. -/
 theorem u8_zero_after_cursorAnsi (v w : Vt) : (w.feed (cursorAnsi v)).u8need = 0 := by
   unfold cursorAnsi csiNum2
   split <;>
@@ -1696,14 +1469,6 @@ theorem u8_zero_after_cursorAnsi (v w : Vt) : (w.feed (cursorAnsi v)).u8need = 0
               (ParamBytes.cons (by decide) (by decide) ParamBytes.nil)).append
           (paramBytes_digits _))
         (by decide) _
-
-/-! ### Restore installs the pen too (a restored field outside the modes)
-
-`restore` installs the session's pen into any receiver, which the `dirty`-receiver
-fixtures of `packages/terminal/Terminal/Tests/Render.lean` check by example.
-`penSgr_feed` sets the pen;
-`fixes_csiNum2` at the pen projection shows the trailing `cursorAnsi` (a
-`CUP`/`moveTo`) preserves it. -/
 
 theorem pen_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).pen = v.pen := by rfl
 
@@ -1717,17 +1482,11 @@ theorem pen_cursorAnsi (v : Vt) {g : Vt} (hg : g.pstate = .ground) (hu : g.u8nee
     exact
       (fixes_csiNum2 psBlind_pen _ _ 0x48 (by decide) (by decide) pen_csiDispatch_cup g hg hu).2.2
 
-/-- `modesAnsi` ends with `CSI 4 h/l` (IRM), and a CSI final zeroes `u8need`
-regardless of what came before. -/
 theorem un_modesAnsi (v : Vt) (g : Vt) : (g.feed (modesAnsi v)).u8need = 0 := by
   unfold modesAnsi
   rw [feed_append]
   exact u8_zero_after_csi (digits 4) _ (paramBytes_digits 4) (by cases v.modes.insert <;> decide) _
 
-/-- **The pen, restored.** `restore` installs the session's pen into any receiver:
-the body ends `… charsetAnsi ++ penSgr v.pen`, `penSgr_feed` sets the pen to exactly
-`v.pen` from the grounded prefix, and the trailing `cursorAnsi` (a `CUP`, i.e.
-`moveTo`) preserves it. -/
 theorem restore_pen_placed (v w : Vt) : (w.feed (restoreBody v ++ cursorAnsi v)).pen = v.pen := by
   simp only [restoreBody, feed_append]
   have hg :=

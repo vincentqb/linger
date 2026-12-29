@@ -3,21 +3,13 @@ module
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 
-/-! Reprinting a canonical margin glyph restores its complete state while arming
-pending wrap. This layer works on characters and is independent of the byte emitter. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-- How the rows of a screen `rows` high, which end as `es` records, end once a print covers the
-last column of row `y`: a row that ended with a pad ends soft (`Vt.printEnds`), and every other
-row as it did. -/
 def marginEnds (es : Array End) (rows y : Nat) : Array End :=
   if endOf es rows y = .padded then setEndAt es y .soft else es
 
-/-- A print in replacement mode that reaches the last column ends the rows as `marginEnds`
-says. -/
 theorem printEnds_margin {u : Vt} {n : Nat} (hins : u.modes.insert = false)
     (h : u.cols ≤ u.cursor.x + n) : (u.printEnds n).ends = marginEnds u.ends u.rows u.cursor.y := by
   unfold Vt.printEnds marginEnds Vt.rowEnd
@@ -38,8 +30,6 @@ theorem pairs_congr {r s : Row} (h : ∀ j, PairOk r j) (hw : ∀ j, (s.at j).wi
   · obtain ⟨hne, hbase⟩ := (h j).2 ((hw j) ▸ h0)
     exact ⟨hne, (hw (j - 1)).trans hbase⟩
 
-/-- A base cell may change its text without changing the canonical pair layout,
-provided its width and pen stay the same. Shadows cannot be edited this way. -/
 theorem pairs_set {row : Row} (h : ∀ j, PairOk row j) (x : Nat) (c : Cell) (hx : x < row.size)
     (hw : c.width = (row.at x).width) (hp : c.pen = (row.at x).pen) (hn : c.width ≠ 0) :
     ∀ j, PairOk (row.setIfInBounds x c) j := by
@@ -127,8 +117,6 @@ theorem markState_row_ne (v : Vt) (x y z : Nat) (ms : List Char) (hz : z ≠ y) 
   dsimp only
   rw [getD_set_ne _ _ _ _ _ hz]
 
-/-- Whether a row keeps its pad before row `y` is the same before and after a mark joins a cell of
-row `y`. -/
 theorem padsBefore_markState (v : Vt) (x y : Nat) (ms : List Char) (r : Row) (hy : y < v.grid.size)
     (hx : x < (v.getRow y).size) :
     Ref.padsBefore r ((markState v x y ms).getRow y) = Ref.padsBefore r (v.getRow y) := by
@@ -137,7 +125,6 @@ theorem padsBefore_markState (v : Vt) (x y : Nat) (ms : List Char) (r : Row) (hy
   unfold Ref.padsBefore
   rw [h]
 
-/-- Rule A at row `y` commutes with a mark that joins a cell of row `y`. -/
 theorem unpadAbove_markState (v : Vt) (x y : Nat) (ms : List Char) (on : Bool)
     (hy : y < v.grid.size) (hx : x < (v.getRow y).size) :
     Vt.unpadAbove (markState v x y ms) y on = markState (Vt.unpadAbove v y on) x y ms := by
@@ -195,8 +182,6 @@ theorem unpadAbove_markState (v : Vt) (x y : Nat) (ms : List Char) (on : Bool)
       by rw [he, hs]
     _ = markState (Vt.unpadAbove v y on) x y ms := rfl
 
-/-- A print that covers the last column of row `y` leaves the row ending soft or hard, never
-padded. -/
 theorem endOf_marginEnds (es : Array End) (rows y : Nat) :
     (endOf (marginEnds es rows y) rows y == .padded) = false := by
   unfold marginEnds
@@ -214,14 +199,11 @@ theorem endOf_marginEnds (es : Array End) (rows y : Nat) :
     revert h
     cases endOf es rows y <;> decide
 
-/-- A cell a repaint reproduces that takes columns takes one or two (`glyphWidth_le`). -/
 theorem base_width {c : Cell} (hc : CellOk c) (hn : c.width ≠ 0) : c.width = 1 ∨ c.width = 2 := by
   have h := glyphWidth_le c.base c.marks
   rw [hc.width hn] at h
   omega
 
-/-- A mark that joins the glyph at column `cx` (`Vt.markCol`) without widening it, below the cap,
-adds itself to the glyph's marks and ends the rows as `Vt.markEnds` says. -/
 theorem print_markCol {v : Vt} {m : Char} {cx : Nat} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false) (hcol : v.markCol = cx)
     (hcap : (v.getCell cx v.cursor.y).marks.length < 8) :
@@ -243,16 +225,12 @@ theorem print_markCol {v : Vt} {m : Char} {cx : Nat} (hpc : v.printChar m = m)
   rw [ite_eq_right (show ¬((v.getCell cx v.cursor.y).marks.length ≥ 8) from by omega)]
   split <;> rfl
 
-/-- The column a mark joins (`Vt.markCol`) stays put when a mark joins a cell of the cursor's
-row. -/
 theorem markCol_markState (v : Vt) (x : Nat) (ms : List Char) (hy : v.cursor.y < v.grid.size)
     (hx : x < (v.getRow v.cursor.y).size) : (markState v x v.cursor.y ms).markCol = v.markCol := by
   have hcur : (markState v x v.cursor.y ms).cursor = v.cursor := rfl
   unfold Vt.markCol
   simp only [hcur, markState_width v x v.cursor.y _ ms hy hx]
 
-/-- A mark added to the cell at column `x` of a marked state, with the row's repair, is the marked
-state with one more mark. -/
 theorem markState_mark (v : Vt) (x y : Nat) (ms : List Char) (m : Char) (hy : y < v.grid.size)
     (hx : x < (v.getRow y).size) (hpair : ∀ j, PairOk (v.getRow y) j)
     (hn : (v.getCell x y).width ≠ 0) :
@@ -270,8 +248,6 @@ theorem markState_mark (v : Vt) (x y : Nat) (ms : List Char) (m : Char) (hy : y 
   rw [put_twice v x y _ _ hy]
   exact markState_mend _ hy hx hpair hn
 
-/-- A mark that joins the glyph at column `x` of a marked state, emittable, of no width or a flag's
-second half, below the cap and without widening the glyph, joins the glyph's marks. -/
 theorem print_mark_state (v : Vt) (x : Nat) (ms : List Char) (m : Char)
     (hy : v.cursor.y < v.grid.size) (hx : x < (v.getRow v.cursor.y).size)
     (hpair : ∀ j, PairOk (v.getRow v.cursor.y) j) (hn : (v.getCell x v.cursor.y).width ≠ 0)
@@ -315,9 +291,6 @@ theorem print_mark_state (v : Vt) (x : Nat) (ms : List Char) (m : Char)
     markState_mark v x v.cursor.y ms m hy hx hpair hn]
   rfl
 
-/-- The states a marked state of `v` at column `x` of row `y` with marks `ms` stands for: they
-differ from it only in the character REP repeats and in how the rows and the history's rows
-end. -/
 def Marked (v : Vt) (x y : Nat) (ms : List Char) (u : Vt) : Prop :=
   ∃ (l : Option Char) (es se : Array End),
     u =
@@ -326,8 +299,6 @@ def Marked (v : Vt) (x y : Nat) (ms : List Char) (u : Vt) : Prop :=
           last := l, ends := es, sb := { v.sb with ends := se } }
         x y ms
 
-/-- A state with a marked state's grid, otherwise the source state but for the character REP
-repeats and how its rows and the history's rows end, is marked. -/
 theorem marked_grid {V : Vt} {x y : Nat} {ms : List Char} {u : Vt}
     (hgrid : u.grid = (markState V x y ms).grid)
     (hrest :
@@ -339,14 +310,11 @@ theorem marked_grid {V : Vt} {x y : Nat} {ms : List Char} {u : Vt}
     (congrArg (fun g => { u with grid := g }) hgrid).trans
       (congrArg (fun s : Vt => { s with grid := (markState V x y ms).grid }) hrest)⟩
 
-/-- A state whose cell holds no marks is its own marked state with none. -/
 theorem markState_nil (v : Vt) (x y : Nat) (h : (v.getCell x y).marks = []) :
     markState v x y [] = v := by
   have e := markState_self v x y
   rwa [h] at e
 
-/-- The source state but for the character REP repeats and how its rows and the history's rows
-end is marked with no marks when its cell holds none. -/
 theorem marked_nil {V : Vt} {x y : Nat} {u : Vt} (hm : (V.getCell x y).marks = [])
     (hu :
       u =
@@ -360,9 +328,6 @@ theorem marked_nil {V : Vt} {x y : Nat} {u : Vt} (hm : (V.getCell x y).marks = [
             last := u.last, ends := u.ends, sb := { V.sb with ends := u.sb.ends } }
           x y hm).symm⟩
 
-/-- A mark that joins the glyph at column `x` of a marked state, emittable, of no width or a flag's
-second half, below the cap and without widening the glyph, keeps the state marked, with itself
-among the marks. -/
 theorem print_mark {V : Vt} {x : Nat} {ms : List Char} {m : Char} {u : Vt}
     (hy : V.cursor.y < V.grid.size) (hx : x < (V.getRow V.cursor.y).size)
     (hpair : ∀ j, PairOk (V.getRow V.cursor.y) j) (hn : (V.getCell x V.cursor.y).width ≠ 0)
@@ -385,8 +350,6 @@ theorem print_mark {V : Vt} {x : Nat} {ms : List Char} {m : Char} {u : Vt}
           last := l, ends := es, sb := { V.sb with ends := se } }
         x ms m hy hx hpair hn h0 h1 hcol hw hwd hem hcap⟩
 
-/-- Marks that each keep a marked state marked, with themselves among the marks, keep it marked,
-with all of them among the marks. -/
 theorem print_marks (v : Vt) (x y : Nat) :
     ∀ (rest ms : List Char) (u : Vt),
       (∀ (pre post : List Char) (m : Char) (u' : Vt),
@@ -409,8 +372,6 @@ theorem print_marks (v : Vt) (x y : Nat) :
         (by simpa using h1)
     simpa using h2
 
-/-- A mark among the marks a glyph keeps is emittable, and of no width but as the first of them
-after a regional base. -/
 theorem marksOk_split {b m : Char} {pre post : List Char} (h : MarksOk b (pre ++ m :: post)) :
     Emittable m ∧ (charWidth m = 0 ∨ Ref.regional b = true ∧ Ref.regional m = true ∧ pre = []) := by
   cases pre with
@@ -419,7 +380,6 @@ theorem marksOk_split {b m : Char} {pre post : List Char} (h : MarksOk b (pre ++
     have hm := h.2.2 m (List.mem_append_right pre List.mem_cons_self)
     exact ⟨hm.2, Or.inl hm.1⟩
 
-/-- A character in a list splits it at its first occurrence. -/
 theorem split_first (a : Char) : ∀ l : List Char, a ∈ l → ∃ s t, l = s ++ a :: t ∧ a ∉ s
   | [], h => nomatch h
   | b :: l, h => by
@@ -431,8 +391,6 @@ theorem split_first (a : Char) : ∀ l : List Char, a ∈ l → ∃ s t, l = s +
       · exact hb e.symm
       · exact hs e
 
-/-- A run of the marks a glyph keeps, printed in turn after the marks before it, keeps the state
-marked, with the run among the marks, when the glyph does not widen. -/
 theorem print_phase (V : Vt) (x : Nat) (b : Char) (full ms rest tail : List Char) (u : Vt)
     (hfull : MarksOk b full) (hlen : full.length ≤ 8) (hsplit : full = ms ++ rest ++ tail)
     (hy : V.cursor.y < V.grid.size) (hx : x < (V.getRow V.cursor.y).size)
@@ -469,9 +427,6 @@ theorem print_phase (V : Vt) (x : Nat) (b : Char) (full ms rest tail : List Char
   · simp only [List.length_append, List.length_cons] at hlen ⊢
     omega
 
-/-- Reprinting the base of a margin glyph that does not join a flag holds the cursor at the margin,
-arming the wrap under autowrap, leaves REP its character, and ends a row that ended with a pad soft
-(`marginEnds`). -/
 theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
@@ -581,7 +536,6 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
     rw [hadv]
     rfl
 
-/-- Two rows of one size that agree at every column are equal. -/
 theorem row_ext {r s : Row} (hs : r.size = s.size) (h : ∀ j, r.at j = s.at j) : r = s := by
   refine Array.ext hs (fun j h1 h2 => ?_)
   have g1 : r.getD j default = r[j] := by
@@ -592,8 +546,6 @@ theorem row_ext {r s : Row} (hs : r.size = s.size) (h : ∀ j, r.at j = s.at j) 
     rfl
   exact g1.symm.trans ((h j).trans g2)
 
-/-- A print's repair after a write at column `x` of a row whose pairs are whole, where column `x`
-holds no shadow, leaves every column but `x` and `x + 1` as the row held it. -/
 theorem mendNear_far (row : Row) (x : Nat) (n : Cell) (hpair : ∀ j, PairOk row j)
     (hcells : ∀ j, CellOk (row.at j)) (hx0 : (row.at x).width ≠ 0) :
     ∀ j, j ≠ x → j ≠ x + 1 → Row.at (Row.mendNear (row.setIfInBounds x n) x) j = row.at j := by
@@ -636,9 +588,6 @@ theorem mendNear_far (row : Row) (x : Nat) (n : Cell) (hpair : ∀ j, PairOk row
               rw [hne _ hj1', hne j hj]; exact hs)).1,
         hne j hj]
 
-/-- A write at column `x` of a row that differs from `row` at most at columns `x` and `x + 1`,
-overwritten by the glyph `g` with its shadow after it, is `row` with `g` at `x`, when `row` holds
-there a wide glyph in `g`'s pen. -/
 theorem widen_row_core (row M : Row) (x : Nat) (n1 g : Cell) (hMs : M.size = row.size)
     (hMf : ∀ j, j ≠ x → j ≠ x + 1 → M.at j = row.at j) (hpair : ∀ j, PairOk row j)
     (h2 : (row.at x).width = 2) (hx1 : x + 1 < row.size) (hgp : g.pen = (row.at x).pen) :
@@ -676,9 +625,6 @@ theorem widen_row_core (row M : Row) (x : Nat) (n1 g : Cell) (hMs : M.size = row
       rw [e1, e2, e3]
       exact hMf j hj hj1
 
-/-- A narrow write at column `x` of a row whose pairs are whole and whose column `x` holds a wide
-glyph, its repair, two writes at `x` and the shadow of the second after it, with the repair, give
-the row with that second write at `x`, when it is wide in the glyph's pen. -/
 theorem widen_row (row : Row) (x : Nat) (n0 n1 g : Cell) (hpair : ∀ j, PairOk row j)
     (hcells : ∀ j, CellOk (row.at j)) (h2 : (row.at x).width = 2) (hx1 : x + 1 < row.size)
     (hg2 : g.width = 2) (hgp : g.pen = (row.at x).pen) :
@@ -695,14 +641,12 @@ theorem widen_row (row : Row) (x : Nat) (n0 n1 g : Cell) (hpair : ∀ j, PairOk 
     Row.mendNear, mendAt_of_pairOk hT, mendAt_of_pairOk hT, mendAt_of_pairOk hT,
     mendAt_of_pairOk hT]
 
-/-- Row `y` of a state whose grid is `G` with row `y`, inside `G`, set to `r` is `r`. -/
 theorem getRow_of_grid {a : Vt} {G : Array Row} {y : Nat} {r : Row}
     (ha : a.grid = G.setIfInBounds y r) (hy : y < G.size) : a.getRow y = r := by
   unfold Vt.getRow
   rw [ha]
   exact getD_set_self _ _ _ _ hy
 
-/-- A cell written to row `y` of such a state is written to `r`. -/
 theorem grid_putCell_of {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat) (c : Cell)
     (ha : a.grid = G.setIfInBounds y r) (hy : y < G.size) :
     (a.putCell x y c).grid = G.setIfInBounds y (r.setIfInBounds x c) := by
@@ -710,7 +654,6 @@ theorem grid_putCell_of {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat) (
   show a.grid.setIfInBounds y ((a.getRow y).setIfInBounds x c) = _
   rw [getRow_of_grid ha hy, ha, Array.setIfInBounds_setIfInBounds]
 
-/-- A print's repair of row `y` of such a state repairs `r`. -/
 theorem grid_mendRow_of {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat)
     (ha : a.grid = G.setIfInBounds y r) (hy : y < G.size) :
     (a.mendRow x y).grid = G.setIfInBounds y (r.mendNear x) := by
@@ -718,15 +661,12 @@ theorem grid_mendRow_of {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat)
   show a.grid.setIfInBounds y ((a.getRow y).mendNear x) = _
   rw [getRow_of_grid ha hy, ha, Array.setIfInBounds_setIfInBounds]
 
-/-- A marked state of such a state writes its cell to `r`. -/
 theorem grid_markState_of {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat) (ms : List Char)
     (ha : a.grid = G.setIfInBounds y r) (hy : y < G.size) :
     (markState a x y ms).grid =
       G.setIfInBounds y (r.setIfInBounds x { a.getCell x y with marks := ms }) :=
   grid_putCell_of x _ ha hy
 
-/-- A glyph and its shadow written to row `y` of such a state, with the row's repair, are written
-to `r`, which is repaired. -/
 theorem grid_widen {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat) (g : Cell)
     (ha : a.grid = G.setIfInBounds y r) (hy : y < G.size) :
     (((a.putCell x y g).putCell (x + 1) y (Cell.shadow g)).mendRow x y).grid =
@@ -734,8 +674,6 @@ theorem grid_widen {a : Vt} {G : Array Row} {y : Nat} {r : Row} (x : Nat) (g : C
         (Row.mendNear ((r.setIfInBounds x g).setIfInBounds (x + 1) (Cell.shadow g)) x) :=
   grid_mendRow_of x (grid_putCell_of (x + 1) _ (grid_putCell_of x g ha hy) hy) hy
 
-/-- With no wrap pending, one column past a glyph that takes columns at column `t`, a mark joins
-column `t`. -/
 theorem markCol_settled {v : Vt} {t : Nat} (hp : v.cursor.pending = false) (ht : v.cursor.x = t + 1)
     (hw : (v.getCell t v.cursor.y).width ≠ 0) : v.markCol = t := by
   unfold Vt.markCol
@@ -746,34 +684,25 @@ theorem markCol_settled {v : Vt} {t : Nat} (hp : v.cursor.pending = false) (ht :
     exact absurd h.1 hw
   · rfl
 
-/-- The cell a narrow reprint writes for the glyph at the cursor: its base alone, one column wide,
-in the cursor's pen. -/
 def narrowCell (w : Vt) : Cell :=
   { base := (w.getCell w.cursor.x w.cursor.y).base, marks := [], width := 1, pen := w.pen }
 
-/-- The state a narrow reprint of the glyph at the cursor reaches before the margin: its base alone
-there (`narrowCell`), the row repaired, and the cursor past it. -/
 def narrowState (w : Vt) : Vt :=
   { (w.putCell w.cursor.x w.cursor.y (narrowCell w)).mendRow w.cursor.x w.cursor.y with
     cursor :=
       { w.cursor with
         x := w.cursor.x + 1, pending := false, armed := false } }
 
-/-- The narrow state but for the character REP repeats and how its rows and the history's rows
-end. -/
 def narrowAs (w : Vt) (l : Option Char) (es se : Array End) : Vt :=
   { narrowState w with
     last := l, ends := es, sb := { (narrowState w).sb with ends := se } }
 
-/-- The state with the cursor held at the margin, its wrap armed under autowrap. -/
 def marginState (w : Vt) : Vt :=
   { w with
     cursor :=
       { w.cursor with
         x := w.cols - 1, pending := true, armed := w.modes.wrap } }
 
-/-- A narrow reprint of the base of the glyph at the cursor, before the margin, reaches the narrow
-state with no marks. -/
 theorem print_narrow_base (w : Vt) (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (harm : w.cursor.armed = false) (hem : Emittable (w.getCell w.cursor.x w.cursor.y).base)
@@ -800,46 +729,37 @@ theorem print_narrow_base (w : Vt) (h0 : w.g0Line = false) (h1 : w.g1Line = fals
     cursor_printAdvance_lt _ _ (by exact hfit)]
   exact marked_nil (congrArg Cell.marks hn) rfl
 
-/-- The states that agree with `V` but in their grid, their cursor, the character REP repeats, and
-how their rows and the history's rows end. -/
 def Framed (V u : Vt) : Prop :=
   ∃ (g : Array Row) (c : Cursor) (l : Option Char) (e se : Array End),
     u =
       { V with
         grid := g, cursor := c, last := l, ends := e, sb := { V.sb with ends := se } }
 
-/-- A framed state's screen is as wide as its frame's. -/
 theorem framed_cols {V u : Vt} (h : Framed V u) : u.cols = V.cols := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   rfl
 
-/-- A framed state has its frame's modes. -/
 theorem framed_modes {V u : Vt} (h : Framed V u) : u.modes = V.modes := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   rfl
 
-/-- A framed state reads G0 as its frame does. -/
 theorem framed_g0Line {V u : Vt} (h : Framed V u) : u.g0Line = V.g0Line := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   rfl
 
-/-- A framed state reads G1 as its frame does. -/
 theorem framed_g1Line {V u : Vt} (h : Framed V u) : u.g1Line = V.g1Line := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   rfl
 
-/-- Writing a cell keeps a state framed. -/
 theorem framed_putCell {V u : Vt} (x y : Nat) (c : Cell) (h : Framed V u) :
     Framed V (u.putCell x y c) := by
   obtain ⟨g, c', l, e, se, rfl⟩ := h
   exact ⟨_, c', l, e, se, rfl⟩
 
-/-- Repairing a row keeps a state framed. -/
 theorem framed_mendRow {V u : Vt} (x y : Nat) (h : Framed V u) : Framed V (u.mendRow x y) := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   exact ⟨_, c, l, e, se, rfl⟩
 
-/-- Moving the cursor and setting how the rows end keeps a state framed. -/
 theorem framed_cursorEnds {V u : Vt} (c : Cursor) (e : Array End) (h : Framed V u) :
     Framed V
       { u with
@@ -847,28 +767,22 @@ theorem framed_cursorEnds {V u : Vt} (c : Cursor) (e : Array End) (h : Framed V 
   obtain ⟨g, c', l, e', se, rfl⟩ := h
   exact ⟨g, c, l, e, se, rfl⟩
 
-/-- Softening the row above keeps a state framed. -/
 theorem framed_unpadAbove {V u : Vt} (y : Nat) (on : Bool) (h : Framed V u) :
     Framed V (u.unpadAbove y on) := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   exact ⟨g, c, l, _, _, rfl⟩
 
-/-- A state framed by `w` is framed by `w` with the cursor at the margin. -/
 theorem framed_margin {w u : Vt} (h : Framed w u) : Framed (marginState w) u := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   exact ⟨g, c, l, e, se, rfl⟩
 
-/-- A marked state of a framed state is framed. -/
 theorem framed_markState {V u : Vt} (x y : Nat) (ms : List Char) (h : Framed V u) :
     Framed V (markState u x y ms) := framed_putCell x y _ h
 
-/-- The narrow state, as it may differ, is framed by the state it reprints. -/
 theorem framed_narrowAs (w : Vt) (l : Option Char) (es se : Array End) :
     Framed w (narrowAs w l es se) :=
   ⟨(narrowAs w l es se).grid, (narrowAs w l es se).cursor, l, es, se, rfl⟩
 
-/-- A state framed by `V`, with `V`'s cursor and the grid of the marked state of `V` with marks
-`ms`, is marked. -/
 theorem marked_of_framed {V : Vt} {x y : Nat} {ms : List Char} {u : Vt} (hf : Framed V u)
     (hg : u.grid = (markState V x y ms).grid) (hc : u.cursor = V.cursor) : Marked V x y ms u := by
   obtain ⟨g, c, l, e, se, rfl⟩ := hf
@@ -877,14 +791,11 @@ theorem marked_of_framed {V : Vt} {x y : Nat} {ms : List Char} {u : Vt} (hf : Fr
   subst hg' hc'
   exact ⟨l, e, se, rfl⟩
 
-/-- A marked state stays marked when REP is left nothing to repeat. -/
 theorem marked_lastNone {V : Vt} {x y : Nat} {ms : List Char} {u : Vt} (h : Marked V x y ms u) :
     Marked V x y ms { u with last := none } := by
   obtain ⟨l, es, se, rfl⟩ := h
   exact ⟨none, es, se, rfl⟩
 
-/-- A mark of no width that widens the glyph it joins (`Vt.widens`) prints as `Vt.printWiden`
-does, and leaves REP nothing to repeat when it is a format character. -/
 theorem print_widens {v : Vt} {c : Char} (hpc : v.printChar c = c) (hz : charWidth c = 0)
     (hwid : v.widens c = true) :
     v.print c =
@@ -893,9 +804,6 @@ theorem print_widens {v : Vt} {c : Char} (hpc : v.printChar c = c) (hz : charWid
   simp only [hpc]
   rw [ite_eq_left (show (charWidth c == 0 || v.joinsFlag c) = true by simp [hz]), ite_eq_left hwid]
 
-/-- A mark that widens the glyph at column `t` (`Vt.markCol`) of a screen too narrow to hold it
-before the last column lays the glyph two columns wide with the mark among its marks, at the
-margin with a wrap pending. -/
 theorem printWiden_eq {v : Vt} {c : Char} {t y : Nat} (hcol : v.markCol = t) (hyc : v.cursor.y = y)
     (hfit : t + 1 < v.cols) (hge : v.cols ≤ t + 2) :
     v.printWiden c =
@@ -924,8 +832,6 @@ theorem printWiden_eq {v : Vt} {c : Char} {t y : Nat} (hcol : v.markCol = t) (hy
   rw [Bool.or_false]
   rfl
 
-/-- The cursor at the margin with a wrap pending, set from a state whose cursor stands one column
-past `w`'s and whose screen is as wide as `w`'s, is `w`'s cursor at the margin. -/
 theorem cursor_margin {U w : Vt}
     (hU :
       U.cursor =
@@ -939,9 +845,6 @@ theorem cursor_margin {U w : Vt}
         x := w.cols - 1, pending := true, armed := w.modes.wrap } := by
   rw [hU, hc, hm]
 
-/-- VS16 printed on a state framed by `w`, whose cursor stands one column past the narrow reprint
-of the glyph at `w`'s cursor with the marks `pre`, lays the glyph two columns wide again, at the
-margin with a wrap pending. -/
 theorem vs16_core (w U : Vt) (m : Char) (pre : List Char) (hg : Good w) (hr : Renderable w)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
@@ -1016,8 +919,6 @@ theorem vs16_core (w U : Vt) (m : Char) (pre : List Char) (hg : Good w) (hr : Re
   · exact marked_lastNone hR
   · exact hR
 
-/-- VS16 printed after the narrow reprint of the base of a glyph it widened, and after the marks
-before it, lays the glyph two columns wide again, at the margin with a wrap pending. -/
 theorem print_vs16 (w : Vt) (m : Char) (pre : List Char) (u : Vt) (hg : Good w) (hr : Renderable w)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
@@ -1054,8 +955,6 @@ theorem print_vs16 (w : Vt) (m : Char) (pre : List Char) (u : Vt) (hg : Good w) 
       ((markState_at (narrowAs w l es se) w.cursor.x w.cursor.y pre hAy hAx).trans
         (congrArg (fun c => { c with marks := pre }) hAc))
 
-/-- The narrow reprint of the base of a glyph that VS16 widened, before the margin, and the marks
-before its first VS16 reach the narrow state with those marks. -/
 theorem print_narrow_marks (w : Vt) (pre post : List Char) (hg : Good w) (hr : Renderable w)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
     (hpend : w.cursor.pending = false) (hb1 : Ref.width (w.getCell w.cursor.x w.cursor.y).base = 1)
@@ -1131,10 +1030,6 @@ theorem print_narrow_marks (w : Vt) (pre post : List Char) (hg : Good w) (hr : R
 end PendingGlyph
 
 open PendingGlyph in
-/-- Replaying the base and all stored marks of a canonical margin glyph that does not join a flag
-changes only the cursor, to the margin with wrap pending, the character REP repeats, and how the
-rows and the history's rows end. The equation preserves every other field, including both grids,
-saved state, parser state and the history's rows. -/
 theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)

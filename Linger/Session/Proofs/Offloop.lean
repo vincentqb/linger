@@ -3,16 +3,8 @@ module
 public import Linger.Session.CoreSpec
 import all Linger.Session.CoreCode
 
-/-! # A daemon's off-loop writes coalesce, and the latest one reaches the disk
-
-Writes of one kind run one at a time (`Offloop.ask`, `Offloop.done`): a write starts only when
-none runs, so the writes started outnumber the writes that ended by at most the one running, and
-the latest write asked for is the last to start, at once or as soon as the running one ends
-(`Offloop.coalesces_holds`). -/
-
 namespace Linger.Session
 
-/-- One if a write runs, else none. -/
 def runs {W : Type} (o : Offloop W W) : Nat := if o.running.isSome then 1 else 0
 
 theorem cycle_started {W : Type} (o : Offloop W W × List W) (op : Offloop.Op W) (k : Nat)
@@ -42,7 +34,6 @@ theorem foldl_started {W : Type} (ops : List (Offloop.Op W)) (o : Offloop W W ×
     have := ih _ _ (cycle_started o op k h)
     cases hd : op.isDone <;> simp [hd] at this ⊢ <;> omega
 
-/-- **Writes never queue**: each write started but the first follows the end of one that ran. -/
 theorem Offloop.started_bound {W : Type} (ops : List (Offloop.Op W)) :
     (ops.foldl (Offloop.cycle Offloop.ask Offloop.done) ({}, [])).2.length ≤
       (ops.filter Offloop.Op.isDone).length + 1 := by
@@ -51,7 +42,6 @@ theorem Offloop.started_bound {W : Type} (ops : List (Offloop.Op W)) :
     unfold runs; split <;> omega
   omega
 
-/-- A write waits only while another runs. -/
 theorem foldl_steady {W : Type} (ops : List (Offloop.Op W)) (o : Offloop W W × List W)
     (h : o.1.waiting.isSome → o.1.running.isSome) :
     (ops.foldl (Offloop.cycle Offloop.ask Offloop.done) o).1.waiting.isSome →
@@ -65,7 +55,6 @@ theorem foldl_steady {W : Type} (ops : List (Offloop.Op W)) (o : Offloop W W × 
     | ask w => by_cases r : s.running.isSome <;> simp_all [Offloop.cycle, Offloop.ask]
     | done => cases hw : s.waiting <;> simp [Offloop.cycle, Offloop.done, hw]
 
-/-- Ends heard while no write waits start nothing. -/
 theorem foldl_ends {W : Type} (n : Nat) (o : Offloop W W × List W) (h : o.1.waiting = none) :
     ((List.replicate n (Offloop.Op.done : Offloop.Op W)).foldl
           (Offloop.cycle Offloop.ask Offloop.done) o).2 =
@@ -80,8 +69,6 @@ theorem foldl_ends {W : Type} (n : Nat) (o : Offloop W W × List W) (h : o.1.wai
       simp [Offloop.cycle, Offloop.done, h]
     rw [this, ih _ rfl]
 
-/-- **The latest write reaches the disk**: the last write asked for is the last to start, or, while
-the one before it still runs, the one that waits to start. -/
 theorem Offloop.latest_started {W : Type} (earlier : List (Offloop.Op W)) (w : W) (ends : Nat) :
     ((earlier ++ (.ask w : Offloop.Op W) :: List.replicate ends .done).foldl
             (Offloop.cycle Offloop.ask Offloop.done) ({}, [])).2.getLast? =
@@ -122,13 +109,9 @@ theorem Offloop.latest_started {W : Type} (earlier : List (Offloop.Op W)) (w : W
     rw [asked, foldl_ends ends _ idle]
     simp
 
-/-- A daemon decides a write it asks for off its loop as `Offloop.askOf` says: it starts at once
-while none runs, and otherwise waits in place of any that waited. -/
 theorem Offloop.ask_askOf {R W : Type} (o : Offloop R W) (w : W) :
     Offloop.ask o w = Offloop.askOf o w := rfl
 
-/-- **A daemon's off-loop writes coalesce** (`Offloop.Coalesces`): the latest write asked for is
-the last to start, and the writes started outnumber the ends heard by one at most. -/
 theorem Offloop.coalesces_holds : Offloop.Coalesces Offloop.ask Offloop.done :=
   fun earlier w ends => ⟨Offloop.latest_started earlier w ends, Offloop.started_bound⟩
 

@@ -12,12 +12,6 @@ import all Linger.Session.Proofs.Attach
 import all Linger.Session.Proofs.Hold
 import Linger.Session.Proofs.Laws
 
-/-! # Part 8 of `Challenge.lean`, a session's holder, its worker and its clients: the proofs of its
-headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger

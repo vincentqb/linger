@@ -6,51 +6,11 @@ import Terminal.CoreCode.Vt
 
 public section
 
-/-! # Linger.Terminal.Suites.Conform — the emulator against the reference, and against tmux
-
-One fixture of the reference's core sequences, `fixture`, fed through the real emulator as the
-daemon feeds a session's output. The emulator must show what the reference model
-(`Terminal.Vt.Ref`) computes for it, cell by cell with each cell's pen, with the cursor, the pen
-and the title, and it must show what tmux 3.8 showed for the same bytes, captured once with
-`tmux capture-pane` on a 10×6 pane: an independent emulator, since no X server on the host runs
-xterm. The fixture keeps to what tmux and the reference agree on: it enters no alternate screen
-and runs no IL or DL, whose cursor tmux leaves where ECMA-48 moves it to the line home. Beside it,
-DECSTBM with each parameter written 0 (`CSI 0 ; 0 r`), which the reference writes with none
-(`CSI r`): it makes the whole screen the scroll region and homes the cursor, as the VT510 reads a
-parameter of 0 as its default, where tmux 3.8 reads its bottom as 1 and keeps the region. Then
-xterm's ED 3, Erase Saved Lines (`CSI 3 J`), which the reference leaves out: fed a screen with a
-row of history, it empties the history and leaves the rows and the cursor as they were. And three
-sequences linger does not implement, which do nothing: xterm's XTSMGRAPHICS
-(`CSI ? 1 ; 1 ; 0 S`) and XTHIMOUSE (`CSI 2 ; 1 ; 1 ; 1 ; 2 T`), whose final bytes are SU's and
-SD's, scroll nothing, and a private marker after a sequence's first byte voids the sequence, as
-xterm's parser ignores it: `CSI 1 ? h` sets no mode, nor `CSI > ? 25 l` resets one.
-
-Then what the advertised terminal draws, each as the standard that defines it says or, where it is
-silent, as the reference model reads it, against the reference's own bytes: REP (`CSI Pn b`)
-repeats the character before it, at most a screenful of times, and nothing after DEL, a control or
-a sequence, REP among them; DECSTR (`CSI ! p`) resets the pen, the modes it names, the region, the
-saved cursor and the character sets, keeping autowrap on and the cursor where it is; RIS (`ESC c`)
-erases the history and what XTSAVE saved and keeps the title; SGR 8 and 28 conceal and reveal, 21
-underlines doubly and 24 ends both underlines, and `4:0` to `4:5` set the underline's style, no
-sub-parameter read as a parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a
-blank and `0` as itself; `CSI s` with a parameter does nothing and `CSI u` with one restores as
-DECRC does; HP's memory lock and unlock (`ESC l`, `ESC m`) do nothing; after autowrap is set again,
-a print over a hold laid with autowrap off overwrites the last column; DECRC and leaving the
-alternate screen with 1049 restore the character sets, and a row saved above the scroll region under
-origin mode; CAN and SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is ignored;
-inside a sequence a byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits for the byte
-after it and FF drops the sequence; after a string's ESC a control executes, `\` and, in an OSC, BEL
-end the string, and any other byte abandons it; and malformed UTF-8 prints one U+FFFD for each
-maximal subpart, a format character attaching to the character before it. -/
-
 namespace Linger.Terminal.Suites.Conform
 
 open Verify.Harness
 open Terminal.Vt Terminal.Vt.Ref
 
-/-- The fixture: printing with autowrap and a deferred wrap at the right margin, CR, LF, HT, BS,
-the cursor movements, ICH, DCH, ECH, EL, ED, SGR with 8, 256 and 24-bit colours, DECSC and DECRC,
-DECSTBM with IND and RI inside the region, DECAWM off and on, and an OSC 2 title. -/
 def fixture : List Seq :=
   [.print 'h', .print 'i', .cr, .lf, .sgr [.bold, .fg8 1], .print 'X', .sgr [], .ht, .print 'T',
     .cup 3 2, .print 'a', .print 'b', .print 'c', .cub 2, .el 0, .cup 1 9, .print 'w', .print 'r',
@@ -62,35 +22,22 @@ def fixture : List Seq :=
     .print '2', .print '3', .print '4', .print '5', .print '6', .print '7', .print '8', .print '9',
     .print '0', .print '!', .set .wrap true, .ind, .title false "fixture"]
 
-/-- The screen a fresh terminal of this size shows, as the reference holds it: blank, homed, the
-default pen and modes, the whole screen as the region, a tab stop every eight columns and an
-empty history that keeps the emulator's `sbCap` rows. -/
 def fresh (cols rows : Nat) : Screen :=
   { cols, rows, cell := fun _ _ => {}, x := 0, y := 0, pending := false, pen := {}, modes := {},
     top := 0, bot := rows - 1, tabs := fun i => i % 8 == 0 && i != 0, saved := {}, main := none,
     title := "", bell := false, cap := sbCap }
 
-/-- What tmux 3.8 showed for the fixture's bytes on a 10×6 pane: its rows, as `capture-pane -p`
-printed them padded to the width, the cursor and the title. -/
 def tmuxRows :
     List
       String := ["        wr", "123456789!", " a u      ", "v f       ", "          ", "          "]
 
-/-- …the cursor tmux reported, column then row. -/
 def tmuxCursor : Nat × Nat := (9, 2)
 
-/-- A row's characters. -/
 def rowChars (row : Row) (cols : Nat) : String :=
   String.ofList ((List.range cols).map fun x => (row.getD x default).base)
 
-/-- The base character of a terminal's cell. -/
 def baseAt (v : Vt) (x y : Nat) : Char := ((v.getRow y).getD x default).base
 
-/-- What the advertised terminal draws: REP, DECSTR, RIS, the SGR attributes and underline
-styles, DEC Special Graphics, `CSI s` and `CSI u` with a parameter, HP's memory lock, a print over
-a hold laid with autowrap off, the character sets DECRC and 1049 restore, and what it makes of CAN,
-SUB, a C1 control, a high byte inside a sequence, the byte after a string's ESC and malformed
-UTF-8. -/
 def drawn : IO Unit := do
   let rep := (Vt.init 4 2).feed ([0x61] ++ Seq.bytes (.rep 2))
   let capped := (Vt.init 2 2).feed ([0x61] ++ Seq.bytes (.rep 65535))
@@ -276,9 +223,6 @@ def drawn : IO Unit := do
         marked.cursorPos == (2, 0))
       "malformed UTF-8 prints one U+FFFD for each maximal subpart, as Unicode §3.9 says, and a format character such as U+200E attaches to the character before it, taking no column, as xterm's tables make it zero width"
 
-/-- The checks: the emulator against the reference, cell by cell, and against tmux, its DECSTBM
-of zeros and its ED 3 against xterm's, the sequences it does not implement, which do nothing, and
-what the advertised terminal draws (`drawn`). -/
 def checks : IO Unit := do
   let bytes := fixture.flatMap Seq.bytes
   let v := (Vt.init 10 6).feed bytes

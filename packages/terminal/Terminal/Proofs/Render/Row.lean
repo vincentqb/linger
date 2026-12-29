@@ -4,48 +4,16 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.History
 
-/-! # The row painter
-
-`PaintState` and `Matches` (the row induction's invariant), one step lemma per cell
-shape, the mark loop, and the facts about `rowSlot`'s fold that `rowAnsi_writes_row`, in
-`Terminal.Proofs.Render.Grid`, uses to assemble them. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## `PaintState` and `Matches`, the row induction's invariant
-
-The row induction runs over a named invariant, which is what makes the
-exact claim affordable. `rowAnsi` already threads `(bytes, pen)`; what the invariant
-adds is the cursor and the two things a receiver has that the emitter cannot see —
-wrap-`pending`, which is load-bearing because no absolute cursor move can express it, and the
-decoder triple.
-
-Design constraints, each a way the obvious statement would be wrong:
-
-* the parser component is a **triple** (`pstate`, `u8need`, `u8acc`), not a pair —
-  `cellText_feed` needs the third, so every rung re-establishes it rather than assuming it once;
-* the frontier `k` must be a **glyph-group boundary**. If `k` ever sat between a width-2
-  base and its shadow, `halfPair (k-1)` would be true at that moment and the re-mend
-  would blank the base the previous rung had just painted. Hence `frontier`;
-* `Matches` asserts **nothing** about columns `≥ k`. That is what lets the theorem
-  quantify over an arbitrary client: every unpainted column still holds the previous
-  occupant's junk, half pairs included.
--/
-
-/-- Where the painter believes the receiver is. -/
 structure PaintState where
   x : Nat
   y : Nat
   pen : Pen
   pending : Bool
 
-/-- `Matches w P g k` — the receiver agrees with row `g` on columns `< k`, its cursor and pen are
-`P`, the wrap armed where it holds, its decoder is quiet, and the receiver-side context every rung
-needs (autowrap on, IRM off, ASCII charsets, a full-length row) holds. The context travels inside
-the invariant rather than beside it so that one step lemma re-establishes everything the next one
-needs. -/
 structure Matches (w : Vt) (P : PaintState) (g : Row) (k : Nat) : Prop where
   curX : w.cursor.x = P.x
   curY : w.cursor.y = P.y
@@ -61,29 +29,9 @@ structure Matches (w : Vt) (P : PaintState) (g : Row) (k : Nat) : Prop where
   ascii1 : w.g1Line = false
   rowLen : (w.getRow P.y).size = w.cols
   inGrid : P.y < w.grid.size
-  /-- `k` is a glyph-group boundary: it never splits a wide pair. -/
   frontier : k = 0 ∨ (g.at (k - 1)).width ≠ 2
   cells : ∀ j, j < k → w.getCell j P.y = g.at j
 
-/-- **The repair sweep keeps the painted prefix.**
-
-Separating this from "the writes missed the prefix" is what lets one lemma serve every
-cell shape: the narrow rung has one write, the wide rung two, the mark rung one at a
-lower column. Each rung shows its own writes are invisible below the frontier (one
-`at_putCell_ne` per write) and then applies this.
-
-The case analysis is on the *source* row's shape at each column — which the induction
-knows, because the prefix already equals the source there — and `RowOk.pairs` is what
-turns "width 0 at `j`" into "a whole pair at `j-1`", so `mend_keeps_wide` applies to the
-pair rather than to half of it. It cannot be done per *row*: `mend_of_pairOk` needs the
-whole row pair-consistent, and mid-paint it is not — every column above the frontier
-still holds the previous occupant's junk, half pairs included. The window's position
-does not matter: the repair keeps a whole pair or a narrow cell wherever it runs.
-
-`hfront` rules out the one bad split. Without it `j = k-1` could be a width-2 base whose
-shadow sits at `k`, unpainted, so the sweep would see a half pair and blank the base the
-previous rung just painted. Verified load-bearing: replacing it with `True` collapses
-exactly the width-2 case. -/
 theorem mend_keeps_prefix {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
     (hcells : ∀ j, j < k → u.getCell j y = g.at j) (hfront : k = 0 ∨ (g.at (k - 1)).width ≠ 2)
     (hy : y < u.grid.size) {x0 : Nat} : ∀ j, j < k → (u.mendRow x0 y).getCell j y = g.at j := by
@@ -127,13 +75,6 @@ theorem mend_keeps_prefix {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
           rw [hat (j + 1) hshIn, hat j hj]; exact (hrow.pairs j).1 hz)
     rw [h0]; exact hwj
 
-/-! ### Glyph widths and marks
-
-A cell of two columns is a base of two columns or a base of one that VS16 (U+FE0F) among its
-marks widens (`Ref.glyphWidth`), and a prefix of a cell's marks keeps it one a repaint reproduces
-as long as the width it claims is the one those marks give its base. -/
-
-/-- A glyph of one column has a base of one column. -/
 theorem charWidth_of_glyphWidth_one {b : Char} {ms : List Char} (h : Ref.glyphWidth b ms = 1) :
     charWidth b = 1 := by
   unfold Ref.glyphWidth at h
@@ -143,7 +84,6 @@ theorem charWidth_of_glyphWidth_one {b : Char} {ms : List Char} (h : Ref.glyphWi
   · rw [ite_eq_right hv] at h
     exact h
 
-/-- A glyph that takes a column has a base that takes one. -/
 theorem charWidth_ne_of_glyphWidth {b : Char} {ms : List Char} (h : Ref.glyphWidth b ms ≠ 0) :
     charWidth b ≠ 0 := by
   unfold Ref.glyphWidth at h
@@ -154,25 +94,21 @@ theorem charWidth_ne_of_glyphWidth {b : Char} {ms : List Char} (h : Ref.glyphWid
   · rw [ite_eq_right hv] at h
     exact h
 
-/-- A base not of one column is as wide as its glyph, whatever its marks. -/
 theorem glyphWidth_of_ne_one {b : Char} {ms : List Char} (h : charWidth b ≠ 1) :
     Ref.glyphWidth b ms = charWidth b := by
   unfold Ref.glyphWidth
   exact ite_eq_right fun h' => h h'.1
 
-/-- Marks without VS16 leave a glyph as wide as its base. -/
 theorem glyphWidth_of_not_mem {b : Char} {ms : List Char} (h : '\uFE0F' ∉ ms) :
     Ref.glyphWidth b ms = charWidth b := by
   unfold Ref.glyphWidth
   exact ite_eq_right fun h' => h h'.2
 
-/-- VS16 among the marks of a base of one column makes the glyph two columns wide. -/
 theorem glyphWidth_of_mem {b : Char} {ms : List Char} (hb : charWidth b = 1) (h : '\uFE0F' ∈ ms) :
     Ref.glyphWidth b ms = 2 := by
   unfold Ref.glyphWidth
   exact ite_eq_left ⟨hb, h⟩
 
-/-- A glyph of two columns has a base of two columns, or a base of one with VS16 among its marks. -/
 theorem charWidth_of_glyphWidth_two {b : Char} {ms : List Char} (h : Ref.glyphWidth b ms = 2) :
     charWidth b = 2 ∨ (charWidth b = 1 ∧ '\uFE0F' ∈ ms) := by
   unfold Ref.glyphWidth at h
@@ -181,14 +117,12 @@ theorem charWidth_of_glyphWidth_two {b : Char} {ms : List Char} (h : Ref.glyphWi
   · rw [ite_eq_right hv] at h
     exact Or.inl h
 
-/-- The marks a glyph keeps keep that property on any prefix. -/
 theorem MarksOk.of_append {b : Char} {ms t : List Char} (h : MarksOk b (ms ++ t)) :
     MarksOk b ms := by
   cases ms with
   | nil => trivial
   | cons a l => exact ⟨h.1, h.2.1, fun m' hm' => h.2.2 m' (List.mem_append_left t hm')⟩
 
-/-- The marks of a glyph whose base is no regional indicator are each of no width. -/
 theorem MarksOk.width_zero {b : Char} (hb : Ref.regional b = false) :
     ∀ {ms : List Char}, MarksOk b ms → ∀ m ∈ ms, charWidth m = 0
   | [], _, _, hm => nomatch hm
@@ -199,8 +133,6 @@ theorem MarksOk.width_zero {b : Char} (hb : Ref.regional b = false) :
       · exact absurd (hb.symm.trans hr) (by decide)
     · exact (h.2.2 m hm).1
 
-/-- A cell with a prefix of the marks of a cell a repaint reproduces, claiming the width those
-marks give its base, is one a repaint reproduces. -/
 theorem cellOk_of_prefix {c : Cell} {ms : List Char} {n : Nat} (hc : CellOk c) (hp : ms <+: c.marks)
     (hn : n ≠ 0 → Ref.glyphWidth c.base ms = n) :
     CellOk
@@ -216,7 +148,6 @@ theorem cellOk_of_prefix {c : Cell} {ms : List Char} {n : Nat} (hc : CellOk c) (
     ⟨hc.base, hn, by
       show ms.length ≤ 8; omega, MarksOk.of_append hmk⟩
 
-/-- A prefix of the marks of a glyph as wide as its base leaves the glyph as wide. -/
 theorem glyphWidth_prefix {c : Cell} {ms : List Char} (hc : CellOk c) (hp : ms <+: c.marks)
     (hb : charWidth c.base = c.width) (h0 : c.width ≠ 0) : Ref.glyphWidth c.base ms = c.width := by
   by_cases h1 : charWidth c.base = 1
@@ -229,7 +160,6 @@ theorem glyphWidth_prefix {c : Cell} {ms : List Char} (hc : CellOk c) (hp : ms <
   · rw [glyphWidth_of_ne_one h1]
     exact hb
 
-/-- A list holding `a` is a prefix without `a`, then `a`, then the rest. -/
 theorem split_first {a : Char} : ∀ {l : List Char}, a ∈ l → ∃ s t, l = s ++ a :: t ∧ a ∉ s
   | [], h => nomatch h
   | b :: l, h => by
@@ -245,20 +175,6 @@ theorem split_first {a : Char} : ∀ {l : List Char}, a ∈ l → ∃ s t, l = s
       · exact hb e.symm
       · exact hns e
 
-/-! ### The step lemmas
-
-One per cell shape. Each takes `Matches … k` and returns `Matches … (k+1)` (or `(k+2)`
-for a pair), so the row walk is a fold rather than a case analysis, and each
-re-establishes every field of the invariant the next rung reads.
-
-`hfit : k + 1 < w.cols` is the *interior* case. The final column is deliberately a
-separate rung: there the advance clamps and arms wrap-pending, which is the state no
-absolute cursor move can express. -/
-
-/-- **One narrow cell with no marks.** The write is the same in the interior and at the
-right margin; only the advance differs, and `hadv` says which one ran: in the interior the
-cursor moves one column right, at the margin it clamps and arms wrap-pending, which the
-following `carriageReturn` discards. -/
 theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hwid : (g.at k).width = 1)
     (hmk : (g.at k).marks = []) (hpen : (g.at k).pen = P.pen) (hy : P'.y = P.y)
@@ -384,7 +300,6 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
       rw [getCell_write_mendRow_narrow _ _ _ _ rfl hgs hrl]
       exact Cell.ext rfl hmk.symm hwid.symm (hm.pen.trans hpen.symm)
 
-/-- **One narrow cell with no marks, in the interior of a row.** The first rung. -/
 theorem step_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 1) (hmk : (g.at k).marks = []) (hpen : (g.at k).pen = P.pen) :
@@ -393,9 +308,6 @@ theorem step_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
         x := k + 1, pending := false }
       g (k + 1) := step_narrow_gen hrow hm hPx hpend hwid hmk hpen rfl rfl (Or.inl ⟨hfit, rfl, rfl⟩)
 
-/-- **One narrow cell at the right margin.** `x` does not move (it is already `cols - 1`);
-what changes is `pending`, which is why the row-exit shape is `x = cols - 1` and not a claim
-about `pending`. -/
 theorem step_narrow_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hk : k < w.cols)
     (hmar : w.cols ≤ k + 1) (hwid : (g.at k).width = 1) (hmk : (g.at k).marks = [])
@@ -403,13 +315,6 @@ theorem step_narrow_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow :
     Matches (w.feed (cellText (g.at k))) { P with pending := true } g (k + 1) :=
   step_narrow_gen hrow hm hPx hpend hwid hmk hpen rfl rfl (Or.inr ⟨hk, hmar, hPx, rfl⟩)
 
-/-- **A wide glyph and its shadow — one rung, `k` to `k+2`.**
-
-The pair is consumed together, and that is a correctness requirement rather than a
-convenience: if the frontier ever sat between a base and its shadow, `halfPair (k-1)`
-would be true at that moment and the repair sweep would blank the base the rung had just
-painted. The shadow's own slot in `rowAnsi`'s fold emits nothing, so there is no second
-rung to give it. -/
 theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hmk : (g.at k).marks = []) (hpen : (g.at k).pen = P.pen)
@@ -565,7 +470,6 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
         rw [h1]
         exact (shadow_congr hpenW).trans hsh.symm
 
-/-- **A wide glyph and its shadow — one rung, `k` to `k+2`**, in the interior. -/
 theorem step_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hfit2 : k + 2 < w.cols) (hwid : (g.at k).width = 2) (hmk : (g.at k).marks = [])
@@ -576,11 +480,6 @@ theorem step_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.
       g (k + 2) :=
   step_wide_gen hrow hm hPx hpend hfit hwid hmk hpen rfl rfl (Or.inl ⟨hfit2, rfl, rfl⟩) hj
 
-/-- **A pen change.** `rowAnsi` emits `penSgr c.pen` before a cell whose pen differs from
-the one it is carrying, and that is the whole of the SGR handling: the glyph bytes carry no
-colour, so the cell the receiver *stores* takes the receiver's current pen
-(`Vt.printPut`). This rung is what makes the cell rungs' `hpen` hypothesis discharegable,
-and it is where the invariant's `pen` field earns its keep. -/
 theorem step_pen {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : Matches w P g k) (p : Pen) :
     Matches (w.feed (penSgr p)) { P with pen := p } g k := by
   have heq :
@@ -633,24 +532,12 @@ theorem step_pen {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : Matches w P
       hm.ascii0, hm.ascii1, hrow ▸ hm.rowLen, hm.inGrid, hm.frontier, fun j hj =>
       (hcell j).trans (hm.cells j hj)⟩
 
-/-! ### The mark loop
-
-A cell's marks are printed one at a time *after* its base glyph, and each one lands on
-a cell the previous rung already painted. So the loop does not move the frontier — it
-refines what sits below it, and the honest way to say that is to move the **source
-row**: after `n` marks the receiver agrees with `withMarks g k (ms.take n)`, and after
-all of them with `g` itself. Reusing `Matches` this way is what keeps the sixteen-field
-bookkeeping out of the loop; a bespoke mid-cell invariant would have restated it. -/
-
-/-- The source row with column `k`'s marks replaced. -/
 def withMarks (g : Row) (k : Nat) (ms : List Char) : Row :=
   g.setIfInBounds k { g.at k with marks := ms }
 
 theorem size_withMarks (g : Row) (k : Nat) (ms : List Char) : (withMarks g k ms).size = g.size := by
   simp [withMarks]
 
-/-- Out of range it is the identity, which is why no lemma here needs a column bound
-except the one that reads column `k` back. -/
 theorem withMarks_of_ge (g : Row) (k : Nat) (ms : List Char) (h : g.size ≤ k) :
     withMarks g k ms = g := by simp [withMarks, Array.setIfInBounds, Nat.not_lt.mpr h]
 
@@ -664,9 +551,6 @@ theorem at_withMarks_ne (g : Row) (k : Nat) (ms : List Char) (j : Nat) (h : j �
   unfold withMarks Row.at
   exact getD_set_ne g k j _ default h
 
-/-- **`withMarks` rewrites nothing but a mark list.** Every column keeps its base, its
-width and its pen — which is what makes the truncated row still pair-consistent, and
-`Cell.shadow` (a blank carrying the base's pen) unchanged. -/
 theorem withMarks_keeps (g : Row) (k : Nat) (ms : List Char) (x : Nat) :
     ((withMarks g k ms).at x).base = (g.at x).base ∧
       ((withMarks g k ms).at x).width = (g.at x).width ∧
@@ -681,14 +565,6 @@ theorem withMarks_keeps (g : Row) (k : Nat) (ms : List Char) (x : Nat) :
   · rw [at_withMarks_ne g k ms x hx]
     exact ⟨rfl, rfl, rfl⟩
 
-/-- The truncated row is still one a repaint can reproduce, when the cell at `k` with the marks
-`ms` is (`hc`).
-
-`hwid` is what the pair clause needs: column
-`k` is a glyph — never a shadow — so it is not the second half of anything, and the
-only column whose *content* the pair rule constrains is a shadow. Its own shadow (if
-it has one) is untouched and still canonical, because `Cell.shadow` reads the pen and
-nothing else. -/
 theorem rowOk_withMarks {cols : Nat} {g : Row} {k : Nat} {ms : List Char} (hrow : RowOk cols g)
     (hwid : (g.at k).width ≠ 0) (hc : CellOk { g.at k with marks := ms }) :
     RowOk cols (withMarks g k ms) := by
@@ -722,10 +598,6 @@ theorem rowOk_withMarks {cols : Nat} {g : Row} {k : Nat} {ms : List Char} (hrow 
         ⟨hne0, by
           rw [(withMarks_keeps g k ms (x - 1)).2.1]; exact hpr⟩
 
-/-- **`Matches … k` reads the source row only below `k`.** So a rung may swap the row
-out from under it for any row that agrees there — which is how the mark loop enters
-(against `withMarks g k []`, the cell as the base glyph alone leaves it) and how it
-leaves (against `g`, once every mark is on). -/
 theorem matches_below {w : Vt} {P : PaintState} {g g' : Row} {k : Nat}
     (h : ∀ j, j < k → g'.at j = g.at j) (hm : Matches w P g k) : Matches w P g' k := by
   refine
@@ -743,9 +615,6 @@ theorem matches_below {w : Vt} {P : PaintState} {g g' : Row} {k : Nat}
     rw [h j hj]
     exact hm.cells j hj
 
-/-- Full pointwise agreement, for the loop's *exit*: after every mark is on, the
-receiver matches `withMarks g k (g.at k).marks`, which reads back as `g` at every
-column. -/
 theorem matches_row_congr {w : Vt} {P : PaintState} {g g' : Row} {k : Nat}
     (h : ∀ j, g'.at j = g.at j) (hm : Matches w P g' k) : Matches w P g k := by
   refine
@@ -761,10 +630,6 @@ theorem matches_row_congr {w : Vt} {P : PaintState} {g g' : Row} {k : Nat}
     rw [← h j]
     exact hm.cells j hj
 
-/-- **The cell at `k` with its marks stripped**, as a base rung paints it: still a row a repaint
-can reproduce, the same width and pen, no marks, the base glyph's bytes, and matched below `k`.
-Both mark rungs and both of their `OffRow` mirrors enter the mark loop through it. The cell is as
-wide as its base (`hbw`): VS16 widens no glyph here. -/
 theorem strip_marks {w : Vt} {P : PaintState} {g : Row} {k n : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hk : k < w.cols) (hwid : (g.at k).width = n)
     (hbw : charWidth (g.at k).base = n) (hn : n ≠ 0) (hpen : (g.at k).pen = P.pen) :
@@ -796,8 +661,6 @@ theorem strip_marks {w : Vt} {P : PaintState} {g : Row} {k n : Nat} (hrow : RowO
           rw [hbw]; exact hn)]
     simp [utf8s]
 
-/-- A cell of a row a repaint can reproduce, but for a shadow, writes its base as itself, then
-its marks. -/
 theorem cellText_of_width {cols : Nat} {g : Row} {k : Nat} (hrow : RowOk cols g)
     (hw : (g.at k).width ≠ 0) :
     cellText (g.at k) = utf8 (safeChar (g.at k).base) ++ utf8s (g.at k).marks := by
@@ -807,15 +670,12 @@ theorem cellText_of_width {cols : Nat} {g : Row} {k : Nat} (hrow : RowOk cols g)
         (by
           rw [(hrow.cells k).width hw]; exact hw))]
 
-/-- …and the loop's exit: the row with column `k`'s own marks back on reads as `g`. -/
 theorem withMarks_own (g : Row) {k : Nat} (hkg : k < g.size) (j : Nat) :
     (withMarks g k (g.at k).marks).at j = g.at j := by
   by_cases hjk : j = k
   · subst hjk; rw [at_withMarks_self g j (g.at j).marks hkg]
   · exact at_withMarks_ne g k (g.at k).marks j hjk
 
-/-- The marks fold preserves the column count — each `print` does (`cols_print`), so the
-whole walk does. -/
 theorem foldl_print_cols (l : List Char) (u : Vt) :
     (l.foldl (fun w c => w.print (safeChar c)) u).cols = u.cols := by
   induction l generalizing u with
@@ -823,24 +683,15 @@ theorem foldl_print_cols (l : List Char) (u : Vt) :
   | cons a l ih =>
     rw [List.foldl_cons, ih]; exact cols_print u (safeChar a)
 
-/-- `safeChar` is the identity on a list of emittable marks, so the marks the painter
-re-emits are exactly the ones the cell stored. -/
 theorem map_safeChar_id (l : List Char) (h : ∀ x ∈ l, Emittable x) : l.map safeChar = l :=
   (List.map_congr_left fun x hx => safeChar_of_emittable (h x hx)).trans (List.map_id l)
 
-/-- **Where a mark for column `wcol` finds the cursor**, each place one from which
-`Vt.printMark` writes the cell at `wcol`: one column right of it with wrap-pending clear, or on
-it with wrap-pending (a narrow glyph's advance, in the interior or at the margin); or, for a
-wide glyph whose shadow at `wcol + 1` the frontier `kf` covers, the same around the shadow (the
-wide glyph's own advance), which `printMark` follows back to its glyph. -/
 def Aims (g : Row) (wcol kf : Nat) (Q : PaintState) : Prop :=
   (Q.x = wcol + 1 ∧ Q.pending = false) ∨
     (Q.x = wcol ∧ Q.pending = true) ∨
     ((g.at (wcol + 1)).width = 0 ∧
       wcol + 1 < kf ∧ ((Q.x = wcol + 2 ∧ Q.pending = false) ∨ (Q.x = wcol + 1 ∧ Q.pending = true)))
 
-/-- With no wrap pending, a mark joins the glyph before the cursor (`Vt.markCol`) when that cell
-is no shadow. -/
 theorem markCol_back {v : Vt} (hpd : v.cursor.pending = false)
     (hnw : (v.getCell (v.cursor.x - 1) v.cursor.y).width ≠ 0) : v.markCol = v.cursor.x - 1 := by
   have hb : ((v.getCell (v.cursor.x - 1) v.cursor.y).width == 0) = false :=
@@ -848,7 +699,6 @@ theorem markCol_back {v : Vt} (hpd : v.cursor.pending = false)
   unfold Vt.markCol
   simp only [hpd, Bool.false_eq_true, ↓reduceIte, hb, Bool.false_and]
 
-/-- …and past a shadow, the glyph two columns before the cursor. -/
 theorem markCol_back_shadow {v : Vt} (hpd : v.cursor.pending = false)
     (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0) (hne : v.cursor.x - 1 ≠ 0) :
     v.markCol = v.cursor.x - 1 - 1 := by
@@ -857,8 +707,6 @@ theorem markCol_back_shadow {v : Vt} (hpd : v.cursor.pending = false)
   unfold Vt.markCol
   simp only [hpd, Bool.false_eq_true, ↓reduceIte, hb, hc, Bool.and_self]
 
-/-- **Where `Aims` finds the cursor, a mark joins column `wcol`.** The glyph a mark joins
-(`Vt.markCol`) is the one at `wcol`, and the cursor wraps or is past the first column. -/
 theorem markCol_of_aims {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat} {done : List Char}
     (hwid : (g.at wcol).width ≠ 0) (hkg : wcol < g.size) (hlt : wcol < kf)
     (hdisj : Aims g wcol kf Q) (hm : Matches w Q (withMarks g wcol done) kf) :
@@ -892,9 +740,6 @@ theorem markCol_of_aims {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat} {don
     unfold Vt.markCol
     simp [hpd, hx, hyk, hsq]
 
-/-- **A mark the cell keeps is one `print` writes as a mark.** Where `Aims` finds the cursor, a
-mark that the cell at `wcol` keeps after the marks `done` (`hc`) is of no width or joins a flag,
-and widens nothing (`Vt.widens`): a narrow cell keeps its width with it. -/
 theorem mark_joins {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat} {done : List Char}
     (hwid : (g.at wcol).width ≠ 0) (hkg : wcol < g.size) (hlt : wcol < kf)
     (hdisj : Aims g wcol kf Q) (hm : Matches w Q (withMarks g wcol done) kf) {m : Char}
@@ -923,11 +768,6 @@ theorem mark_joins {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat} {done : L
     · simp [h1, hg]
     · simp [h1]
 
-/-- **One mark on column `wcol`, as a print.** Where `Aims` finds the cursor, a mark the cell at
-`wcol` keeps after the marks `done` (`hc`) is written onto that cell, the row mended there, and the
-cursor left where it was. Each place `Aims` names has its `printMark` equation
-(`print_mark_eq`, `print_mark_pending_eq`, `print_mark_shadow_eq`,
-`print_mark_pending_shadow_eq`), and all four write `wcol`. -/
 theorem mark_print {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat} {done : List Char}
     (hwid : (g.at wcol).width ≠ 0) (hkg : wcol < g.size) (hlt : wcol < kf)
     (hdisj : Aims g wcol kf Q) (hm : Matches w Q (withMarks g wcol done) kf) {m : Char}
@@ -999,15 +839,6 @@ theorem mark_print {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat} {done : L
       ⟨by rw [print_mark_pending_shadow_eq hpc hw hwd hpd hsh (by omega) hcapp, hx1, hyk, hcelleq],
         cursor_print_mark_pending_shadow hpc hw hwd hpd hsh (by omega) hcapp⟩
 
-/-- **One mark lands on column `wcol` and moves nothing.** The receiver's row already
-agrees with `withMarks g wcol done` (the source cell with only the marks seen so far, at a
-frontier `kf` already past it); one more `print (safeChar m)` extends that to
-`withMarks g wcol (done ++ [safeChar m])`, when the cell keeps `m` after `done` (`hc`).
-
-The write column `wcol` is separate from the frontier `kf` so that this one lemma serves
-both the narrow cell (`wcol = k`, `kf = k + 1`) and the marks of a **wide** glyph
-(`wcol = k`, `kf = k + 2`), whose frontier already covers the shadow. `mark_print` is the
-write itself. -/
 theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat}
     {done : List Char} (hrow : RowOk cols g) (hcols : w.cols = cols) (hwid : (g.at wcol).width ≠ 0)
     (hwcol : wcol < cols) (hlt : wcol < kf) (hdisj : Aims g wcol kf Q)
@@ -1081,11 +912,6 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
       mend_keeps_prefix (u := w.putCell wcol Q.y { g.at wcol with marks := done ++ [m] }) hrowW
         hcellsW hfront hgsW j hj
 
-/-- **The mark loop.** Fold `mark_step` over the marks not yet emitted: the receiver's
-row grows from `withMarks g wcol acc` to `withMarks g wcol (acc ++ rest.map safeChar)`, and
-the paint state `Q` never moves because a mark moves no cursor. Each prefix of `rest` after
-`acc` is one the cell keeps. `cols` is fixed once; each step's receiver keeps it
-(`cols_print`), which is what lets the one `RowOk cols g` serve the whole fold. -/
 theorem marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf : Nat} (hrow : RowOk cols g)
     (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols) (hlt : wcol < kf)
     (hdisj : Aims g wcol kf Q) :
@@ -1113,9 +939,6 @@ theorem marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf : Nat} (hrow
         hucols' hstep
     simpa [List.foldl_cons, List.map_cons, List.append_assoc, hsafe] using hrec
 
-/-- **One narrow cell with its marks.** `step_narrow_gen` paints the base glyph, leaving the
-receiver matching `withMarks g k []`; `marks_fold` then walks the marks on. In the interior
-they attach one column left of the cursor; at the margin, *on* it, under wrap-pending. -/
 theorem step_narrow_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
     (hwid : (g.at k).width = 1) (hpen : (g.at k).pen = P.pen) (hy : P'.y = P.y)
@@ -1152,8 +975,6 @@ theorem step_narrow_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
   simp only [List.nil_append] at hfold
   exact matches_row_congr (withMarks_own g hkg) hfold
 
-/-- **One narrow cell with its marks, in the interior.** `step_narrow` is its `marks = []`
-special case. -/
 theorem step_narrow_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 1) (hpen : (g.at k).pen = P.pen) :
@@ -1163,12 +984,6 @@ theorem step_narrow_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : 
       g (k + 1) :=
   step_narrow_marks_gen hrow hm hPx hpend hwid hpen rfl rfl (Or.inl ⟨hfit, rfl, rfl⟩)
 
-/-- **A wide glyph carrying its own marks.** `step_wide_gen` paints the base glyph and its
-shadow, leaving the receiver matching `withMarks g k []` at the frontier `k + 2`; `marks_fold`
-then walks the marks on. Each mark aims at the shadow — the cell before the cursor in the
-interior, the cursor's own under wrap-pending at the margin — and `printMark` follows the shadow
-back to the glyph at `k`. The base is two columns wide itself (`hbw`) and joins no flag before
-it (`hj`). -/
 theorem step_wide_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 2) (hpen : (g.at k).pen = P.pen)
@@ -1212,8 +1027,6 @@ theorem step_wide_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hr
   simp only [List.nil_append] at hfold
   exact matches_row_congr (withMarks_own g hkg) hfold
 
-/-- **A wide glyph carrying its own marks**, in the interior (`k + 2 < cols`). `step_wide` is
-its `marks = []` special case. -/
 theorem step_wide_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hfit2 : k + 2 < w.cols) (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 2)
@@ -1224,9 +1037,6 @@ theorem step_wide_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : Ro
       g (k + 2) :=
   step_wide_marks_gen hrow hm hPx hpend hfit hwid hbw hpen rfl rfl (Or.inl ⟨hfit2, rfl, rfl⟩) hj
 
-/-- **A marked narrow cell at the right margin.** Row-exit shape: `x = P.x` (unchanged,
-already `cols - 1`) with `pending := true`, left for the following `carriageReturn` to
-discard. -/
 theorem step_narrow_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat}
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
     (hk : k < w.cols) (hmar : w.cols ≤ k + 1) (hwid : (g.at k).width = 1)
@@ -1234,9 +1044,6 @@ theorem step_narrow_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat}
     Matches (w.feed (cellText (g.at k))) { P with pending := true } g (k + 1) :=
   step_narrow_marks_gen hrow hm hPx hpend hwid hpen rfl rfl (Or.inr ⟨hk, hmar, hPx, rfl⟩)
 
-/-- **A wide glyph whose shadow is the final column.** The pair fits (`k + 1 < cols`) but
-ends at the margin (`cols ≤ k + 2`), so the advance clamps to `cols - 1` and arms
-wrap-pending. -/
 theorem step_wide_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hmar : w.cols ≤ k + 2) (hwid : (g.at k).width = 2) (hmk : (g.at k).marks = [])
@@ -1247,8 +1054,6 @@ theorem step_wide_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : R
       g (k + 2) :=
   step_wide_gen hrow hm hPx hpend hfit hwid hmk hpen rfl rfl (Or.inr ⟨hmar, rfl, rfl⟩) hj
 
-/-- **A wide glyph carrying marks, whose shadow is the final column.** Row-exit: `x = cols - 1`
-with `pending := true`, as `step_wide_margin` leaves it, since a mark moves no cursor. -/
 theorem step_wide_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hmar : w.cols ≤ k + 2) (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 2)
@@ -1259,15 +1064,6 @@ theorem step_wide_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hr
       g (k + 2) :=
   step_wide_marks_gen hrow hm hPx hpend hfit hwid hbw hpen rfl rfl (Or.inr ⟨hmar, rfl, rfl⟩) hj
 
-/-! ### A glyph at the frontier joins no flag
-
-A regional indicator joins the glyph a mark joins (`Vt.markCol`) when that glyph is a regional
-indicator with no marks (`Vt.joinsFlag`). At the frontier the cell before the cursor is a narrow
-glyph, which is no regional indicator, or the shadow of the glyph two columns left of the frontier,
-so a glyph painted there joins no flag unless the row holds that glyph back (`heldBack`). -/
-
-/-- **A character printed at the frontier joins no flag** unless the glyph two columns left of the
-frontier is a regional indicator of two columns with no marks (`hheld`). -/
 theorem joinsFlag_of_matches_char {w : Vt} {P : PaintState} {g : Row} {k : Nat} (c : Char)
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
     (hheld :
@@ -1324,15 +1120,12 @@ theorem joinsFlag_of_matches_char {w : Vt} {P : PaintState} {g : Row} {k : Nat} 
           rw [hb1]; decide)] at hrb
     exact absurd hrb (by decide)
 
-/-- `heldBack` as the conjunction it computes. -/
 theorem heldBack_eq (row : Row) (x : Nat) :
     heldBack row x =
       ((row.at x).width == 2 && Ref.regional (row.at x).base && (row.at x).marks.isEmpty &&
         (row.at (x + 2)).width != 0 &&
         Ref.regional (row.at (x + 2)).base) := rfl
 
-/-- **A glyph painted at the frontier joins no flag** when the row holds back no glyph two columns
-left of it (`heldBack`). -/
 theorem joinsFlag_of_matches {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hwid : (g.at k).width ≠ 0)
     (hheld : 2 ≤ k → heldBack g (k - 2) = false) : w.joinsFlag (g.at k).base = false := by
@@ -1344,26 +1137,14 @@ theorem joinsFlag_of_matches {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow
   · rw [hrk, show ((g.at k).width != 0) = true from bne_iff_ne.mpr hwid] at h
     exact absurd h (by decide)
 
-/-! ### A narrow glyph VS16 widens
-
-A cell of two columns whose base is one column wide holds VS16 (U+FE0F) among its marks
-(`Ref.glyphWidth`). The painter writes its base, which lays a narrow glyph; the marks before the
-first VS16, which join it; VS16, which widens it to two columns (`Vt.printWiden`); and the marks
-after it, which join the wide glyph. Until VS16 the receiver matches `narrowRow g k`: the row with
-the cell at `k` narrow without marks and its shadow a default cell. -/
-
-/-- The row `g` with the cell at `k` one column wide without marks and the cell after it a default
-cell: what the receiver holds of a glyph VS16 widens before VS16 arrives. -/
 def narrowRow (g : Row) (k : Nat) : Row :=
   (g.setIfInBounds k
         { g.at k with
           marks := [], width := 1 }).setIfInBounds
     (k + 1) default
 
-/-- `narrowRow` keeps a row's length. -/
 theorem size_narrowRow (g : Row) (k : Nat) : (narrowRow g k).size = g.size := by simp [narrowRow]
 
-/-- The cell `narrowRow` holds at `k`. -/
 theorem at_narrowRow_self {g : Row} {k : Nat} (hk : k + 1 < g.size) :
     (narrowRow g k).at k =
       { g.at k with
@@ -1371,20 +1152,16 @@ theorem at_narrowRow_self {g : Row} {k : Nat} (hk : k + 1 < g.size) :
   unfold narrowRow Row.at
   rw [getD_set_ne _ _ _ _ _ (by omega), getD_set_self _ _ _ _ (by omega)]
 
-/-- The cell `narrowRow` holds after `k`. -/
 theorem at_narrowRow_next {g : Row} {k : Nat} (hk : k + 1 < g.size) :
     (narrowRow g k).at (k + 1) = default := by
   unfold narrowRow Row.at
   rw [getD_set_self _ _ _ _ (by simpa using hk)]
 
-/-- Every other cell `narrowRow` keeps. -/
 theorem at_narrowRow_ne {g : Row} {k x : Nat} (h0 : x ≠ k) (h1 : x ≠ k + 1) :
     (narrowRow g k).at x = g.at x := by
   unfold narrowRow Row.at
   rw [getD_set_ne _ _ _ _ _ h1, getD_set_ne _ _ _ _ _ h0]
 
-/-- **`narrowRow` is a row a repaint reproduces** when the cell at `k` is two columns wide with a
-base of one column. -/
 theorem rowOk_narrowRow {cols : Nat} {g : Row} {k : Nat} (hrow : RowOk cols g)
     (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 1) (hk : k + 1 < g.size) :
     RowOk cols (narrowRow g k) := by
@@ -1434,23 +1211,16 @@ theorem rowOk_narrowRow {cols : Nat} {g : Row} {k : Nat} (hrow : RowOk cols g)
           rw [at_narrowRow_ne (by omega) hx2]
           exact h2
 
-/-- Two terminals with the same grid, width and pen read the same rows. -/
 theorem getRow_congr {u v : Vt} (hg : u.grid = v.grid) (hc : u.cols = v.cols) (hp : u.pen = v.pen)
     (y : Nat) : u.getRow y = v.getRow y := by
   unfold Vt.getRow
   rw [hg, hc, hp]
 
-/-- Two terminals with the same grid, width and pen read the same cells. -/
 theorem getCell_congr {u v : Vt} (hg : u.grid = v.grid) (hc : u.cols = v.cols) (hp : u.pen = v.pen)
     (x y : Nat) : u.getCell x y = v.getCell x y := by
   unfold Vt.getCell
   rw [getRow_congr hg hc hp]
 
-/-- **A mark that widens a narrow glyph, as a print.** With the cursor just past the narrow glyph
-`c` at `k`, no wrap pending and a column after `k`, a mark of no width that makes `c` two columns
-wide (`Vt.widens`) lays `c` with the mark at `k` and its shadow at `k + 1`, mends the row there
-(`Vt.printWiden`, `Vt.layWide`), and leaves the cursor past the pair, or on the shadow with a wrap
-pending at the margin. -/
 theorem print_widen {v : Vt} {k : Nat} {c G : Cell} {m : Char} (hpc : v.printChar m = m)
     (hmw : charWidth m = 0) (hx : v.cursor.x = k + 1) (hpd : v.cursor.pending = false)
     (hc : v.getCell k v.cursor.y = c) (hcw : c.width = 1) (hcap : c.marks.length < 8)
@@ -1515,8 +1285,6 @@ theorem print_widen {v : Vt} {k : Nat} {c G : Cell} {m : Char} (hpc : v.printCha
   · rw [ite_eq_right h2, ite_eq_right h2]
     exact ⟨rfl, rfl⟩
 
-/-- **A pair written at the frontier keeps the painted prefix**: after the glyph of two columns at
-`k` and its shadow are written and the row mended, the row reads as `g` below `k + 2`. -/
 theorem cells_write_wide {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
     (hcells : ∀ j, j < k → u.getCell j y = g.at j) (hfront : k = 0 ∨ (g.at (k - 1)).width ≠ 2)
     (hy : y < u.grid.size) (hk : k + 1 < (u.getRow y).size) (hwid : (g.at k).width = 2) :
@@ -1550,10 +1318,6 @@ theorem cells_write_wide {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
     · rw [show j = k by omega, h0]
     · rw [show j = k + 1 by omega, h1, (hrow.pairs k).1 hwid]
 
-/-- **A narrow glyph VS16 widens — one rung, `k` to `k + 2`.** `step_narrow_gen` lays the base on
-`narrowRow g k`, `marks_fold` walks the marks before the first VS16 onto it, VS16 widens it to the
-pair `withMarks g k (before ++ [VS16])` holds (`print_widen`, `cells_write_wide`), and `marks_fold`
-walks the marks after VS16 onto the pair, aimed at its shadow. -/
 theorem step_vs16_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 1) (hpen : (g.at k).pen = P.pen)
@@ -1765,7 +1529,6 @@ theorem step_vs16_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
     List.append_assoc, List.singleton_append, ← hsplit] at hfold2
   exact matches_row_congr (withMarks_own g hkg) hfold2
 
-/-- **A narrow glyph VS16 widens, in the interior** (`k + 2 < cols`). -/
 theorem step_vs16 {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit2 : k + 2 < w.cols)
     (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 1) (hpen : (g.at k).pen = P.pen) :
@@ -1775,8 +1538,6 @@ theorem step_vs16 {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.
       g (k + 2) :=
   step_vs16_gen hrow hm hPx hpend (by omega) hwid hbw hpen rfl rfl (Or.inl ⟨hfit2, rfl, rfl⟩)
 
-/-- **A narrow glyph VS16 widens, whose shadow is the final column.** Row-exit: `x = cols - 1`
-with `pending := true`, as `step_wide_margin` leaves it. -/
 theorem step_vs16_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hmar : w.cols ≤ k + 2) (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 1)
@@ -1787,8 +1548,6 @@ theorem step_vs16_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : R
       g (k + 2) :=
   step_vs16_gen hrow hm hPx hpend hfit hwid hbw hpen rfl rfl (Or.inr ⟨hmar, rfl, rfl⟩)
 
-/-- **A cell of two columns, whichever way it is two columns wide**: a base of two columns with
-its marks, which joins no flag before it (`hj`), or a base of one column VS16 widens. -/
 theorem step_two_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen) (hy : P'.y = P.y)
@@ -1802,7 +1561,6 @@ theorem step_two_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : Ro
   · exact step_wide_marks_gen hrow hm hPx hpend hfit hwid h2 hpen hy hp hadv hj
   · exact step_vs16_gen hrow hm hPx hpend hfit hwid h1.1 hpen hy hp hadv
 
-/-- **A cell of two columns, in the interior** (`k + 2 < cols`). -/
 theorem step_two {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit2 : k + 2 < w.cols)
     (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen)
@@ -1813,8 +1571,6 @@ theorem step_two {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.c
       g (k + 2) :=
   step_two_gen hrow hm hPx hpend (by omega) hwid hpen rfl rfl (Or.inl ⟨hfit2, rfl, rfl⟩) hj
 
-/-- **A cell of two columns whose shadow is the final column.** Row-exit: `x = cols - 1` with
-`pending := true`. -/
 theorem step_two_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hmar : w.cols ≤ k + 2) (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen)
@@ -1825,16 +1581,6 @@ theorem step_two_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : Ro
       g (k + 2) :=
   step_two_gen hrow hm hPx hpend hfit hwid hpen rfl rfl (Or.inr ⟨hmar, rfl, rfl⟩) hj
 
-/-! ### The row fold's lemmas
-
-The rungs above are one cell (or one pair) each; `rowAnsi_writes_row`, in
-`Terminal.Proofs.Render.Grid`, folds them over the row. It rests on two structural facts
-about `rowSlot`: it only ever *appends* to the byte accumulator, and its pen evolution
-ignores the bytes already there. That lets the fold be peeled a cell at a time (or a pair at
-a time for a wide glyph) with the receiver threaded through. -/
-
-/-- `rowSlot` appends to the byte accumulator and its pen output ignores the bytes already
-accumulated. -/
 theorem rowSlot_split (B : Bytes) (p : Pen) (c : Cell) :
     (rowSlot (B, p) c).1 = B ++ (rowSlot ([], p) c).1 ∧
       (rowSlot (B, p) c).2 = (rowSlot ([], p) c).2 := by
@@ -1847,7 +1593,6 @@ theorem rowSlot_split (B : Bytes) (p : Pen) (c : Cell) :
     · rw [ite_eq_left hp, ite_eq_left hp]; exact ⟨by simp, rfl⟩
     · rw [ite_eq_right hp, ite_eq_right hp]; exact ⟨by simp [List.append_assoc], rfl⟩
 
-/-- …and therefore so does the whole fold. -/
 theorem rowSlot_fold_split :
     ∀ (cs : List Cell) (B : Bytes) (p : Pen),
       (cs.foldl rowSlot (B, p)).1 = B ++ (cs.foldl rowSlot ([], p)).1 ∧
@@ -1865,9 +1610,6 @@ theorem rowSlot_fold_split :
     · rw [h0.1, h1.1, hb, List.append_assoc]
     · rw [h0.2, h1.2]
 
-/-- Peel the head of a `range`-indexed cell list: `g.at n` followed by the same shape at
-`n + 1`. This is how the row walk advances one column without ever materializing
-`g.toList`. -/
 theorem range_map_cons (g : Row) (n m : Nat) (hm : 0 < m) :
     (List.range m).map (fun i => g.at (n + i)) =
       g.at n :: (List.range (m - 1)).map (fun i => g.at (n + 1 + i)) := by
@@ -1880,8 +1622,6 @@ theorem range_map_cons (g : Row) (n m : Nat) (hm : 0 < m) :
   show g.at (n + (i + 1)) = g.at (n + 1 + i)
   rw [show n + (i + 1) = n + 1 + i from by omega]
 
-/-- The array fold `rowAnsi` runs is the fold over `g`'s cells read positionally, which is
-the shape `paint_range` inducts on. -/
 theorem foldl_rowSlot_range (g : Row) (acc : Bytes × Pen) :
     g.foldl rowSlot acc = ((List.range g.size).map (fun i => g.at i)).foldl rowSlot acc := by
   rw [← Array.foldl_toList]
@@ -1896,9 +1636,6 @@ theorem foldl_rowSlot_range (g : Row) (acc : Bytes × Pen) :
     rw [Array.getElem_toList, Array.getD, dite_eq_left hi]
     rfl
 
-/-- The optional `SGR` `rowSlot` emits before a cell whose pen differs from the one in
-effect: either empty (pens match) or `penSgr`, and in both cases the receiver's pen ends at
-the cell's. Wraps `step_pen` so the row walk need not case on the pen at every cell. -/
 theorem pen_prefix_matches {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : Matches w P g k)
     (c : Cell) :
     Matches (w.feed (if c.pen == P.pen then ([] : Bytes) else penSgr c.pen)) { P with pen := c.pen }
@@ -1912,9 +1649,6 @@ theorem pen_prefix_matches {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : M
   · rw [ite_eq_right hpe]
     exact step_pen hm c.pen
 
-/-! ### `rowSlot`'s output per cell shape, folding from empty bytes. -/
-
-/-- A cell that takes a column writes its pen's `SGR` when the pen changes, then its text. -/
 theorem rowSlot_eq_glyph (c : Cell) (p : Pen) (hw : c.width ≠ 0) :
     rowSlot ([], p) c = ((if c.pen == p then [] else penSgr c.pen) ++ cellText c, c.pen) := by
   unfold rowSlot
@@ -1924,14 +1658,11 @@ theorem rowSlot_eq_glyph (c : Cell) (p : Pen) (hw : c.width ≠ 0) :
   · rw [ite_eq_left hpe, ite_eq_left hpe]
   · rw [ite_eq_right hpe, ite_eq_right hpe]; simp
 
-/-- A shadow writes nothing. -/
 theorem rowSlot_eq_shadow (c : Cell) (B : Bytes) (p : Pen) (hw : c.width = 0) :
     rowSlot (B, p) c = (B, p) := by
   unfold rowSlot
   dsimp only
   rw [ite_eq_left (show (c.width == 0) = true from by simp [hw])]
-
-/-! ### Column count is preserved across a cell's bytes (for the row walk's recursion). -/
 
 theorem penSgr_cols {w : Vt} (p : Pen) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     (w.feed (penSgr p)).cols = w.cols := by rw [penSgr_feed p hg hu]
@@ -1972,22 +1703,12 @@ theorem utf8s_quiet (ms : List Char) {w : Vt} (hg : w.pstate = .ground) (hu : w.
       (w.feed (utf8s ms)).u8need = 0 ∧ (w.feed (utf8s ms)).u8acc = 0 := by
   rw [utf8s_feed ms hg hu ha]; exact foldl_print_quiet ms w hg hu ha
 
-/-! ### The cells a row holds back
-
-The renderer holds back each regional indicator of two columns with no marks before a glyph whose
-base is a regional indicator (`heldBack`): it paints the row with each such cell and its shadow
-blank (`withHeld`), a row a repaint reproduces (`rowOk_withHeld`) that holds no cell back
-(`joinless_withHeld`), and then writes each held cell at its column (`heldAnsi`). -/
-
-/-- A row that holds no cell back (`heldBack`). -/
 def Joinless (g : Row) : Prop := ∀ x, heldBack g x = false
 
-/-- A cell is held back only before a glyph whose base is a regional indicator. -/
 theorem heldBack_of_regional {row : Row} {x : Nat}
     (h : Ref.regional (row.at (x + 2)).base = false) : heldBack row x = false := by
   rw [heldBack_eq, h, Bool.and_false]
 
-/-- No cell is held back within two columns of a row's end. -/
 theorem heldBack_of_size_le {row : Row} {x : Nat} (h : row.size ≤ x + 2) :
     heldBack row x = false := by
   have hd : Ref.regional (row.at (x + 2)).base = false := by
@@ -1995,41 +1716,34 @@ theorem heldBack_of_size_le {row : Row} {x : Nat} (h : row.size ≤ x + 2) :
     decide
   exact heldBack_of_regional hd
 
-/-- A cell held back is two columns wide. -/
 theorem width_of_heldBack {row : Row} {x : Nat} (h : heldBack row x = true) :
     (row.at x).width = 2 := by
   rw [heldBack_eq] at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   exact h.1.1.1.1
 
-/-- A cell held back has a regional indicator for its base. -/
 theorem regional_of_heldBack {row : Row} {x : Nat} (h : heldBack row x = true) :
     Ref.regional (row.at x).base = true := by
   rw [heldBack_eq] at h
   simp only [Bool.and_eq_true] at h
   exact h.1.1.1.2
 
-/-- A cell held back has no marks. -/
 theorem marks_of_heldBack {row : Row} {x : Nat} (h : heldBack row x = true) :
     (row.at x).marks = [] := by
   rw [heldBack_eq] at h
   simp only [Bool.and_eq_true, List.isEmpty_iff] at h
   exact h.1.1.2
 
-/-- A cell not two columns wide is not held back. -/
 theorem heldBack_of_width {row : Row} {x : Nat} (h : (row.at x).width ≠ 2) :
     heldBack row x = false := by
   cases hb : heldBack row x
   · rfl
   · exact absurd (width_of_heldBack hb) h
 
-/-- `withHeld` keeps a row's length. -/
 theorem size_withHeld (row : Row) : (withHeld row).size = row.size := by
   unfold withHeld
   exact Array.size_ofFn
 
-/-- The cell `withHeld` holds at a column of the row: a blank of one column in the cell's pen where
-the row holds the cell or the one before it back, else the cell. -/
 theorem at_withHeld {row : Row} {x : Nat} (hx : x < row.size) :
     (withHeld row).at x =
       if heldBack row x || x != 0 && heldBack row (x - 1) then
@@ -2041,7 +1755,6 @@ theorem at_withHeld {row : Row} {x : Nat} (hx : x < row.size) :
   rw [Array.getD, dite_eq_left hs]
   exact Array.getElem_ofFn hs
 
-/-- A cell `withHeld` keeps. -/
 theorem at_withHeld_of_false {row : Row} {x : Nat}
     (h : (heldBack row x || x != 0 && heldBack row (x - 1)) = false) :
     (withHeld row).at x = row.at x := by
@@ -2056,14 +1769,12 @@ theorem at_withHeld_of_false {row : Row} {x : Nat}
           rw [size_withHeld]; omega),
       at_of_size_le row x (by omega)]
 
-/-- A cell `withHeld` blanks. -/
 theorem at_withHeld_of_true {row : Row} {x : Nat} (hx : x < row.size)
     (h : (heldBack row x || x != 0 && heldBack row (x - 1)) = true) :
     (withHeld row).at x = { base := ' ', marks := [], width := 1, pen := (row.at x).pen } := by
   rw [at_withHeld hx]
   exact ite_eq_left h
 
-/-- A cell of `withHeld` other than one column wide is one `withHeld` keeps. -/
 theorem kept_of_withHeld {row : Row} {x : Nat} (hw : ((withHeld row).at x).width ≠ 1) :
     (heldBack row x || x != 0 && heldBack row (x - 1)) = false := by
   cases hc : (heldBack row x || x != 0 && heldBack row (x - 1))
@@ -2076,8 +1787,6 @@ theorem kept_of_withHeld {row : Row} {x : Nat} (hw : ((withHeld row).at x).width
             rw [size_withHeld]; omega)] at hw
       exact (hw rfl).elim
 
-/-- **`withHeld` keeps a row one a repaint reproduces**: a held cell and its shadow become two
-blanks of one column, and every other cell and pair stays. -/
 theorem rowOk_withHeld {cols : Nat} {g : Row} (hrow : RowOk cols g) : RowOk cols (withHeld g) := by
   refine
     ⟨by
@@ -2130,8 +1839,6 @@ theorem rowOk_withHeld {cols : Nat} {g : Row} (hrow : RowOk cols g) : RowOk cols
       rw [at_withHeld_of_false h1]
       exact h2
 
-/-- **`withHeld` holds no cell back**: a cell it keeps held back in it would be held back in the
-row, and so blank in it. -/
 theorem joinless_withHeld (g : Row) : Joinless (withHeld g) := by
   intro x
   by_cases hs : x + 2 < g.size
@@ -2150,8 +1857,6 @@ theorem joinless_withHeld (g : Row) : Joinless (withHeld g) := by
         (by
           rw [size_withHeld]; omega)
 
-/-- **A held cell has no regional indicator of two columns with no marks two columns left of it in
-`withHeld`**: the row would hold that cell back too, and `withHeld` blank it. -/
 theorem withHeld_before_held {g : Row} {x : Nat} (hx : heldBack g x = true) (h2 : 2 ≤ x)
     (hw : ((withHeld g).at (x - 2)).width = 2)
     (hr : Ref.regional ((withHeld g).at (x - 2)).base = true)

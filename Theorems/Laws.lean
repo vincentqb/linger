@@ -11,14 +11,6 @@ import all Linger.Session.Proofs.Attach
 import all Linger.Session.Proofs.Hold
 import Linger.Session.Proofs.Laws
 
-/-! # Part 8 of `Challenge.lean`, a session's holder, its worker and its clients: the proofs of the
-four laws and their kills
-
-`Challenge.lean` states them, last of the part, whose other headlines `Theorems.Workers` proves.
-Each proof cites the lemma of `Linger.Session.Laws` it restates, which holds of any holder, client
-and worker that keep to their ledgers, with linger's own parts and the component theorems that
-these do; `Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger

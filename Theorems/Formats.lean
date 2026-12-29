@@ -18,20 +18,12 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.HistoryLaid
 
-/-! # Part 4 of `Challenge.lean`, interfaces: the proofs of `formats_round_trip` and its kills
-
-`Challenge.lean` states them, last of its interfaces, whose other headlines `Theorems.Interfaces`
-proves; each proof cites the component theorems it restates, and `Theorems.Solution` gathers every
-part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
 
 open Linger.Session Linger.Target Terminal
 
-/-- A terminal a session can hold is its own fit, so what holds of every terminal whose fit a
-session can hold holds of it. -/
 private theorem live_fit {v : Vt.Vt} (h : Vt.LiveReachableVt v) : Vt.LiveReachableVt v.fit := by
   rw [Vt.fit_of_liveReachable h]
   exact h
@@ -339,8 +331,6 @@ theorem formats_round_trip_rejects_forgets_repeat :
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
   fun h => formats_round_trip_rejects_forgets_repeat_parts fun a k => (h a k).1
 
-/-- A screen of one cell holding the C1 control NEL, as an emulator that drew it wrote its record,
-which this emulator holds as a blank. -/
 private def nelScreen : Vt.Vt := { Vt.Vt.init 1 1 with grid := #[#[{ base := '\u0085' }]] }
 
 private theorem formats_round_trip_rejects_exacting_parts :
@@ -376,8 +366,6 @@ theorem formats_round_trip_rejects_exacting :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
   fun h => formats_round_trip_rejects_exacting_parts fun a k => (h a k).1
 
-/-- A screen of two rows whose record holds three, as an emulator that kept a row more wrote it,
-which this emulator lays out at its two rows and its store holds outside its bounds. -/
 private def tallScreen : Vt.Vt :=
   { Vt.Vt.init 4 2 with grid := (Vt.Vt.init 4 2).grid.push (Vt.blankRow 4 {}) }
 

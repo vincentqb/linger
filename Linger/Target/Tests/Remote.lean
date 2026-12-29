@@ -3,8 +3,6 @@ module
 import Linger.Target.CoreCode.Remote
 meta import Linger.Target.CoreCode.Remote
 
-/-! # Remote targets, host lists, the remotes file and the transport's argv -/
-
 namespace Linger.Target.Remote.Tests
 
 example : parseTarget "work@me@dev-a" == some { name := "work", host := some "me@dev-a" } := by
@@ -17,8 +15,6 @@ example :
       (fun s => (parseTarget s).isNone) := by
   native_decide
 
-/-- checkHosts: a clean list passes; a duplicate is rejected (the `-r`
-flag / remotes-file guard). -/
 example :
     (match checkHosts ["gpu2", "gpu3"] with
       | .ok l => l == ["gpu2", "gpu3"]
@@ -26,8 +22,6 @@ example :
       true := by
   native_decide
 
-/-- The first repeated host wins, even if a different duplicate completes
-earlier or a dirty host precedes it. Refusal precedence is stable. -/
 example :
     (match checkHosts ["bad\x1b", "gpu2", "gpu3", "gpu3", "gpu2", "gpu3"] with
       | .error e => e == "remote host 'gpu2' listed more than once"
@@ -35,7 +29,6 @@ example :
       true := by
   native_decide
 
-/-- A duplicate diagnostic scrubs its host just like a control-byte refusal. -/
 example :
     (match checkHosts ["ev\x1b[31mil", "ev\x1b[31mil"] with
       | .error e => e == "remote host 'ev[31mil' listed more than once"
@@ -50,10 +43,6 @@ example :
       true := by
   native_decide
 
-/-- …and a host carrying a control byte is rejected, not scrubbed: the string goes
-into `ssh` argv, so rewriting it would connect somewhere the user did not name.
-A legitimate `user@host` must still pass — `Name.sanitize` would have eaten the `@`,
-which is why `hostClean` is its own predicate. -/
 example :
     (match checkHosts ["ok", "ev\x1b[31mil"] with
       | .ok _ => false
@@ -75,7 +64,6 @@ example :
       true := by
   native_decide
 
-/-- Configured hosts obey the same control-character rule as command targets. -/
 example :
     (match checkHosts ["bad\u009bhost"] with
         | .ok _ => false
@@ -91,7 +79,6 @@ example :
       true := by
   native_decide
 
-/-- The refusal message cannot itself carry the escape it is complaining about. -/
 example :
     (match checkHosts ["ev\x1b[31mil"] with
       | .ok _ => false
@@ -99,9 +86,6 @@ example :
       true := by
   native_decide
 
-/-- The remotes file: a host alone reaches it with ssh, as such a line always did; the words after
-it are its command, every one of them, a `|` among them. Blanks separate words; a comment or an
-empty line names nothing. -/
 example :
     (match
         config
@@ -116,8 +100,6 @@ example :
       true := by
   native_decide
 
-/-- A file with no one meaning is refused, naming its host: a host listed twice, or a command word
-holding a control character. -/
 example :
     ((match config ["dev", "far ssh\x1b[31m far"] with
         | .ok _ => false
@@ -128,15 +110,12 @@ example :
       true := by
   native_decide
 
-/-- A host the file does not name is reached with ssh; one it names, with its own command. -/
 example :
     (transportFor [("box", { command := ["q"] })] "box" == { command := ["q"] } &&
         transportFor [("box", { command := ["q"] })] "dev" == ssh "dev") =
       true := by
   native_decide
 
-/-- A host's `serve` runs with its transport's command, then `linger serve`, and nothing else:
-`ssh -T`, since no far end needs a terminal. -/
 example :
     (argv (ssh "dev") == ["ssh", "-T", "--", "dev", "linger", "serve"] &&
         argv { command := ["docker", "exec", "-i", "box"] } ==

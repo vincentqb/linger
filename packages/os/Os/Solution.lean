@@ -13,11 +13,6 @@ import all Os.Proofs.Lock
 import all Os.Proofs.Listen
 import all Os.Proofs.Tool
 
-/-! The OS boundary's headline theorems, proved of the package: `lake comparator` checks that
-these are exactly the statements of `Challenge.lean`. Of what a process listens on, the package
-proves only how a report reads the system's words (`Os.Listen.mem_report`); that the words are
-exact is the world claim `Os.Listen.Reports`, which its check tests. -/
-
 public section
 
 namespace Os
@@ -48,7 +43,6 @@ theorem wait_ends_rejects_endless :
                     Os.Wait.Ends ((fun (_ _ _ : Nat) => (some 1 : Option Nat)) deadline step) after
                       now looks := by
   intro h
-  -- a clock that keeps exact time, and a wait whose deadline has already passed
   have gives := (h (fun now ms => now + ms) (fun _ _ => Nat.le_refl _) 0 1).1 0
   simp at gives
 
@@ -67,7 +61,6 @@ theorem wait_ends_rejects_floorless :
                     Os.Wait.Ends (Os.Wait.naps .floorless Os.Wait.next deadline step) after now
                       looks := by
   intro h
-  -- a step of 0, a millisecond before the deadline: with no floor, the wait naps 0 ms
   obtain ⟨ms, sleeps⟩ :=
     Option.ne_none_iff_exists'.mp (mt (Os.Wait.next_eq_none_iff 1 0 0).mp (by omega))
   exact
@@ -90,7 +83,6 @@ theorem wait_ends_rejects_to_deadline :
                     Os.Wait.Ends (Os.Wait.naps .toDeadline Os.Wait.next deadline step) after now
                       looks := by
   intro h
-  -- a step of 1 with 3 ms left: napping to the deadline naps all 3
   obtain ⟨ms, sleeps⟩ :=
     Option.ne_none_iff_exists'.mp (mt (Os.Wait.next_eq_none_iff 3 1 0).mp (by omega))
   have long :=
@@ -113,7 +105,6 @@ theorem wait_ends_rejects_past_deadline :
                     Os.Wait.Ends (Os.Wait.naps .pastDeadline Os.Wait.next deadline step) after now
                       looks := by
   intro h
-  -- a step of 2 with 1 ms left: napping the step passes the deadline by 1 ms
   obtain ⟨ms, sleeps⟩ :=
     Option.ne_none_iff_exists'.mp (mt (Os.Wait.next_eq_none_iff 1 2 0).mp (by omega))
   have past :=
@@ -145,7 +136,6 @@ theorem write_full_waits_rejects_gone :
               .write to ↔
             ∃ n, r = .wrote n ∧ 0 < n ∧ to = off + n ∧ to < size := by
   intro h
-  -- a full descriptor, which a decision that takes it for a gone reader stops the write for
   have stops := (h 1 0 .full).1
   simp [Os.Write.fullGone] at stops
 
@@ -158,7 +148,6 @@ theorem write_full_waits_rejects_zero_done :
             Os.Write.zeroDone size off r = .write to ↔
               ∃ n, r = .wrote n ∧ 0 < n ∧ to = off + n ∧ to < size := by
   intro h
-  -- an attempt that wrote nothing of one byte, after which a full write waits
   have waits := (h 1 0 (.wrote 0)).2.1
   simp [Os.Write.zeroDone] at waits
 
@@ -171,7 +160,6 @@ theorem write_full_waits_rejects_from_count :
             Os.Write.fromCount size off r = .write to ↔
               ∃ n, r = .wrote n ∧ 0 < n ∧ to = off + n ∧ to < size := by
   intro h
-  -- an attempt from offset 1 that wrote 2 of 10 bytes, after which a full write goes on from 3
   have goes := (h 10 1 (.wrote 2)).2.2.2 2
   simp [Os.Write.fromCount] at goes
 
@@ -198,7 +186,6 @@ theorem lock_named_rejects_unchecked :
                 Os.Lock.Next.of Os.Lock.attempts attempt named ∧
               1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
   intro h
-  -- a lock kept of a file the path no longer names
   cases ((h id (fun _ => rfl) 0 false).1.mp rfl)
 
 theorem lock_named_rejects_forever :
@@ -212,7 +199,6 @@ theorem lock_named_rejects_forever :
                 Os.Lock.Next.of Os.Lock.attempts attempt named ∧
               1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
   intro h
-  -- the last attempt, of a file the path no longer names
   have more := (h id (fun _ => rfl) (Os.Lock.attempts - 1) false).2.1 rfl
   omega
 
@@ -226,7 +212,6 @@ theorem lock_named_rejects_never_again :
                 Os.Lock.Next.of Os.Lock.attempts attempt named ∧
               1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
   intro h
-  -- the first attempt, of a file the path no longer names, which the specification locks again
   have same := (h id (fun _ => rfl) 0 false).2.2.1
   simp [Os.Lock.neverAgain, Os.Lock.Next.of, Os.Lock.attempts_within.1] at same
 
@@ -239,7 +224,6 @@ theorem lock_named_rejects_no_attempts :
               Os.Lock.next attempt (reads named) = Os.Lock.Next.of 0 attempt named ∧
               1 < 0 ∧ 0 ≤ Os.hangMs := by
   intro h
-  -- no attempt to lock again
   have more := (h id (fun _ => rfl) 0 false).2.2.2.1
   omega
 
@@ -252,7 +236,6 @@ theorem lock_named_rejects_spinning :
               Os.Lock.next attempt (reads named) = Os.Lock.Next.of (Os.hangMs + 1) attempt named ∧
               1 < Os.hangMs + 1 ∧ Os.hangMs + 1 ≤ Os.hangMs := by
   intro h
-  -- one attempt more than the hang bound's number
   have cap := (h id (fun _ => rfl) 0 false).2.2.2.2
   omega
 

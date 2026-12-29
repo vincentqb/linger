@@ -22,26 +22,14 @@ import all Terminal.Proofs.Vt.State
 
 public section
 
-/-! # A frame keeps the rest of the terminal it draws on and only draws
-
-A frame is a repaint of its picture (`gridAnsi`), and an update moves the cursor to each row that
-differs and paints it from the default pen. Each piece they write, a reset, a pen's SGR, a
-character, CR and LF and CUP, leaves the fields of the rest as it found them, and so does
-every stream of those pieces (`Fixes`, of `Terminal.Proofs.Render.Keeps`). Over a terminal between
-control sequences and characters, the rest is those fields, so the chooser's frames and updates
-keep it; and those pieces are tokens that only draw (`Linger.Selector.Proofs.Draws`), so the
-frames and updates only draw (`Confined`). -/
-
 namespace Linger.Selector.Picker
 
 open Terminal.Vt Terminal.Render
 
-/-- The fields of the rest among those printing leaves (`offScreen`). -/
 private def offRest (o : OffScreen) :
     Nat × Nat × Modes × Nat × Nat × String × Bool × Bool × Bool × Option (Array Row × Saved) :=
   (o.cols, o.rows, o.modes, o.top, o.bot, o.title, o.g0, o.g1, o.so, o.alt)
 
-/-- The fields of a terminal's rest. -/
 private def vtRest (w : Vt) := offRest (offScreen w)
 
 private theorem psBlind_vtRest : PsBlind vtRest := fun _ _ _ => rfl
@@ -58,8 +46,6 @@ private theorem vtRest_cup (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x4
 private theorem vtRest_cha (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x47) = vtRest w := by
   rw [frame_csiDispatch_cha]; rfl
 
-/-- Bytes that keep the fields of the rest, from a state between control sequences and
-characters to another. -/
 private abbrev KeepsRest (bs : Bytes) : Prop := Fixes vtRest bs
 
 private theorem keepsRest_penSgr (p : Pen) : KeepsRest (penSgr p) :=
@@ -139,8 +125,6 @@ private theorem keepsRest_frameRows (s : State) (snapshot : Snapshot)
   obtain ⟨row, -, rfl⟩ := List.mem_map.mp hr
   exact Fixes.append keepsRest_sgr0 (keepsRest_rowAnsi row {})
 
-/-- Bytes that keep the fields of the rest keep the rest of a terminal between control sequences
-and characters, as the toolkit's operations show it. -/
 private theorem rest_of_keepsRest (v : Vt) (hb : v.atBoundary = true) (bs : Bytes)
     (h : KeepsRest bs) : Rest Terminal.ops (Terminal.ops.feed v bs) = Rest Terminal.ops v := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
@@ -158,10 +142,6 @@ private theorem rest_of_keepsRest (v : Vt) (hb : v.atBoundary = true) (bs : Byte
   simp only [Vt.colCount, Vt.rowCount, Vt.getModes, Vt.windowTitle]
   rw [hc, hr, hm, hti]
 
-/-- **Each frame keeps the rest of the terminal it draws on and only draws.** Written over a
-terminal the chooser draws on, linger's frame of any state leaves the terminal's size, modes,
-`Sticky` fields, window title and boundary as they were and writes only what draws, and so does
-its update from any rows to that frame's rows. -/
 theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v hv
   have hrows : v.rowCount ≤ 65534 := by
@@ -184,11 +164,6 @@ theorem confined_holds : Confined Terminal.ops Linger.Selector.impl := by
           (frameRows s snapshot statusOf loaded paint savedTmux remoteAge v.colCount v.rowCount))
     exact keepsRest_updateFrom 0 before _ (keepsRest_frameRows _ _ _ _ _ _ _ _ _)
 
-/-! ## The takeover readies a terminal -/
-
-/-- What the chooser writes as it takes a terminal, from a state between control sequences and
-characters, ends between them, with mouse and focus reports and the keypad's application mode off,
-the cursor hidden and bracketed paste on, and its insert mode and autowrap as they were. -/
 private theorem mmap_enterAnsi :
     ∃ f : Modes → Modes, MMap f enterAnsi ∧ ∀ m, (f m).insert = m.insert ∧ (f m).wrap = m.wrap := by
   have alt : MMap id (modeSet 1049 true) :=
@@ -218,8 +193,6 @@ private theorem mmap_enterAnsi :
         (mmap_bracketed true),
       fun _ => ⟨rfl, rfl⟩⟩
 
-/-- DECSTBM from the first row to the last, on a screen of two rows or more, makes the whole
-screen the scroll region. -/
 private theorem stStbm_whole (s : Sticky) (h : 2 ≤ s.rows) :
     (stStbm 0 (s.rows - 1) s).top = 0 ∧ (stStbm 0 (s.rows - 1) s).bot = s.rows - 1 := by
   have h1 : 0 < s.rows - 1 := by omega
@@ -227,11 +200,6 @@ private theorem stStbm_whole (s : Sticky) (h : 2 ≤ s.rows) :
   rw [stStbm_of h1 h2]
   exact ⟨rfl, rfl⟩
 
-/-- What the chooser writes as it takes a terminal, from a state between control sequences and
-characters, switches it to the alternate screen, leaves its sticky fields as they were as it turns
-the left and right margins off and ends a hyperlink, makes the whole screen the scroll region, and
-designates ASCII in G0 and G1 and shifts G0 in: its input quiet and kitty's keyboard flags popped
-on the alternate screen write no sticky field. -/
 private theorem smap_enterAnsi :
     SMap
       (fun s =>
@@ -280,8 +248,6 @@ private theorem smap_enterAnsi :
           (by decide))).congr
     fun _ => by simp [stCharset, stSetMode]
 
-/-- An ESC leaves the modes of any terminal as they were: it abandons a sequence, holds the ESC of
-a string's possible ST, or begins a sequence, and a character it ends prints U+FFFD. -/
 private theorem modes_step_esc (v : Vt) : (v.step 0x1B).modes = v.modes := by
   cases h : v.pstate with
   | ground =>
@@ -321,9 +287,6 @@ private theorem modes_step_esc (v : Vt) : (v.step 0x1B).modes = v.modes := by
       rw [h]
     exact (modes_abortUtf8 (v.resume 0x1B) 0x1B).trans hr
 
-/-- From any terminal, the `[` after an ESC opens a fresh collector and changes nothing else: an
-ESC at a boundary or in a sequence begins one, and in an OSC or a string the `[` after its ESC
-abandons it. -/
 private theorem esc_open_csi_eq (v : Vt) :
     (v.step 0x1B).step 0x5B = { v.step 0x1B with pstate := .csi {} } := by
   obtain ⟨hz, he | ⟨acc, he⟩ | ⟨sos, he⟩⟩ := Terminal.Vt.Conform.step_esc_any v
@@ -335,8 +298,6 @@ private theorem esc_open_csi_eq (v : Vt) :
       Terminal.Vt.Conform.stepStr_esc _ _ (x := 0x5B) (by decide)]
     rfl
 
-/-- From a live terminal in any parser state, `ESC [` and what follows it read as from the
-terminal its ESC leaves, quiesced: the ESC abandons any sequence or string the terminal was in. -/
 private theorem feed_esc_csi {v : Vt} (hv : LiveReachableVt v) (rest : List UInt8) :
     v.feed (0x1B :: 0x5B :: rest) = (v.step 0x1B).quiesce.feed (0x1B :: 0x5B :: rest) := by
   have hz := (Terminal.Vt.Conform.step_esc_any v).1
@@ -359,12 +320,6 @@ private theorem feed_esc_csi {v : Vt} (hv : LiveReachableVt v) (rest : List UInt
     rfl
   simp only [feed_cons, hq]
 
-/-- **Taking a terminal readies it.** What linger's chooser writes as it takes a terminal leaves
-any terminal it takes, in whatever parser state, scroll region and character sets a program left,
-one it draws on: between control sequences and characters, its insert mode and autowrap as
-`Taken` gives them, the whole screen as its scroll region and ASCII in G0 and G1. Its first ESC
-abandons any sequence or string the program left open, so it reads as from that terminal at a
-boundary. -/
 theorem readies_holds : Readies Terminal.ops Linger.Selector.impl := by
   intro v ⟨live, hins, hwrap⟩
   have hv : LiveReachableVt v := live

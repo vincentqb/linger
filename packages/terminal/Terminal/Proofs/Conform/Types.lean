@@ -9,33 +9,14 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Conform.Screen
 
-/-! # Typing, as the reference types
-
-Printable text fed to a live terminal between sequences and characters leaves its screen as the
-reference's `Vt.Ref.Screen.type` leaves a screen the same (`types_feed`): each character is one
-print (`feed_char`), and a print types it as the reference does on every screen the terminal's is
-the same as (`step_ok`), placing a glyph (`place_rel`) or joining a mark to the glyph before it,
-which it may widen (`mark_rel`).
-
-What the reference's type does to the cursor: a glyph that joins nothing at the first column
-moves it by its columns, a regional indicator that joins the first half of a flag leaves it, and a
-mark that widens a glyph of one column lays the glyph two columns wide. The kills of the typing
-headline read these on a screen that reads as a fresh terminal of eight columns and one row. -/
-
 namespace Terminal.Vt.Conform
 
 open Terminal.Vt
 
-/-! ## The reference's mend, column by column -/
-
-/-- The cell the reference's mend leaves at column `x` of row `r` (`Ref.Screen.mend`): half of a
-glyph of two columns erased in its pen's background, another shadow the shadow of the glyph on its
-left, and else the cell itself. -/
 def refMend (r : Row) (x : Nat) : Cell :=
   if r.halfPair x = true then Cell.erased (r.at x).pen
   else if (r.at x).width = 0 then Cell.shadow (r.at (x - 1)) else r.at x
 
-/-- A column's own repair step leaves it as the reference's mend does. -/
 theorem mendAt_at_self (r : Row) {x : Nat} (hx : x < r.size) : (r.mendAt x).at x = refMend r x := by
   unfold refMend
   by_cases hp : r.halfPair x = true
@@ -49,18 +30,15 @@ theorem mendAt_at_self (r : Row) {x : Nat} (hx : x < r.size) : (r.mendAt x).at x
     · rw [ite_eq_right hw]
       exact mendAt_self_id r x hp' hw
 
-/-- The reference's mend of a column reads the column and its two neighbours. -/
 theorem refMend_congr {r r' : Row} (x : Nat) (h0 : r'.at (x - 1) = r.at (x - 1))
     (h1 : r'.at x = r.at x) (h2 : r'.at (x + 1) = r.at (x + 1)) : refMend r' x = refMend r x := by
   unfold refMend
   rw [halfPair_congr x (congrArg Cell.width h0) (congrArg Cell.width h1) (congrArg Cell.width h2),
     h0, h1]
 
-/-- A row whose pairs are whole is as the reference's mend leaves it. -/
 theorem refMend_of_pairOk {r : Row} (h : ∀ j, PairOk r j) {x : Nat} (hx : x < r.size) :
     refMend r x = r.at x := by rw [← mendAt_at_self r hx, mendAt_of_pairOk h]
 
-/-- The reference's mend of a column reads the column on its left as mended. -/
 theorem refMend_left {r r' : Row} (x : Nat) (h0 : x ≠ 0 → r'.at (x - 1) = refMend r (x - 1))
     (h1 : r'.at x = r.at x) (h2 : r'.at (x + 1) = r.at (x + 1)) : refMend r' x = refMend r x := by
   by_cases hx0 : x = 0
@@ -108,8 +86,6 @@ theorem refMend_left {r r' : Row} (x : Nat) (h0 : x ≠ 0 → r'.at (x - 1) = re
       unfold refMend
       rw [hq, h1, ite_eq_right hw, ite_eq_right hw]
 
-/-- Repairing `n` columns from `a`, left to right, leaves each as the reference's mend leaves it,
-when the column before them is as it leaves it. -/
 theorem mendSpan_at {r : Row} {a : Nat} (ha : a ≠ 0 → refMend r (a - 1) = r.at (a - 1)) :
     ∀ n j, j < r.size → a ≤ j → j < a + n → (r.mendSpan a n).at j = refMend r j
   | 0, _, _, h1, h2 => absurd h2 (by omega)
@@ -131,8 +107,6 @@ theorem mendSpan_at {r : Row} {a : Nat} (ha : a ≠ 0 → refMend r (a - 1) = r.
     · rw [mendAt_ne _ _ _ he]
       exact mendSpan_at ha n j hj h1 (by omega)
 
-/-- A row after the full repair (`Row.mend`) holds in each column what the reference's mend leaves
-there. -/
 theorem mend_at (r : Row) {j : Nat} (hj : j < r.size) : r.mend.at j = refMend r j := by
   have hm : r.mend = r.mendSpan 0 r.size := by
     unfold Row.mend Row.mendSpan
@@ -140,8 +114,6 @@ theorem mend_at (r : Row) {j : Nat} (hj : j < r.size) : r.mend.at j = refMend r 
   rw [hm]
   exact mendSpan_at (fun h => absurd rfl h) r.size j hj (Nat.zero_le _) (by omega)
 
-/-- A print's repair (`Row.mendNear`) of a row whose pairs were whole before the print wrote at
-most its columns `x` and `x + 1` leaves each column as the reference's mend does. -/
 theorem mendNear_at {r r' : Row} (h : ∀ j, PairOk r j) (hs : r'.size = r.size) {x : Nat}
     (hk : ∀ j, j ≠ x → j ≠ x + 1 → r'.at j = r.at j) {j : Nat} (hj : j < r'.size) :
     (r'.mendNear x).at j = refMend r' j := by
@@ -155,7 +127,6 @@ theorem mendNear_at {r r' : Row} (h : ∀ j, PairOk r j) (hs : r'.size = r.size)
   · exact mendSpan_at (fun _ => far _ (by omega) (by omega)) 4 j hj hw.1 hw.2
   · rw [mendSpan_ne _ _ _ _ (by omega), far j hj (by omega)]
 
-/-- The reference's mend of a row its screen holds, in its columns, as `R`. -/
 theorem mend_cell {s : Ref.Screen} {y : Nat} {R : Row} (hR : R.size = s.cols)
     (hc : ∀ j < s.cols, s.cell j y = R.at j) {j : Nat} (hj : j < s.cols) :
     (s.mend y).cell j y = refMend R j := by
@@ -177,28 +148,21 @@ theorem mend_cell {s : Ref.Screen} {y : Nat} {R : Row} (hR : R.size = s.cols)
   rw [ite_eq_left ⟨rfl, hj⟩, hhalf, hc j hj, hc (j - 1) (by omega)]
   rfl
 
-/-! ## Arrays, rows and cells -/
-
-/-- An array modified at an index it holds reads there as the modification of what it held. -/
 theorem getD_modify_self {α : Type} (g : Array α) {y : Nat} (hy : y < g.size) (f : α → α) (d : α) :
     (g.modify y f).getD y d = f (g.getD y d) := by rw [getD_modify', ite_eq_left ⟨rfl, hy⟩]
 
-/-- An array modified at one index reads as it did at any other. -/
 theorem getD_modify_ne {α : Type} (g : Array α) {y j : Nat} (h : j ≠ y) (f : α → α) (d : α) :
     (g.modify y f).getD j d = g.getD j d := by rw [getD_modify', ite_eq_right (fun h' => h h'.1)]
 
-/-- The reference's mend of a row leaves the other rows as they are. -/
 theorem mend_cell_ne (s : Ref.Screen) {y j : Nat} (h : j ≠ y) (i : Nat) :
     (s.mend y).cell i j = s.cell i j := by
   show (if j = y ∧ i < s.cols then _ else s.cell i j) = s.cell i j
   exact ite_eq_right (fun h' => h h'.1)
 
-/-- A cell of a screen the same as a terminal's is the terminal's. -/
 theorem cell_of_same {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) {j : Nat}
     (hj : j < u.rows) {k : Nat} (hk : k < u.cols) : R.cell k j = (u.getRow j).getD k default :=
   (hS.2.2.1 j hj k hk).symm
 
-/-- A row of `n` cells read as the function its cells are. -/
 theorem ofFn_eq_row {r : Row} {n : Nat} (hs : r.size = n) (f : Nat → Cell)
     (h : ∀ x < n, r.getD x default = f x) : (Array.ofFn (n := n) fun x => f x.val) = r := by
   rw [← ofFn_getD r n hs]
@@ -206,9 +170,6 @@ theorem ofFn_eq_row {r : Row} {n : Nat} (hs : r.size = n) (f : Nat → Cell)
   funext x
   exact (h x.val x.isLt).symm
 
-/-! ## The history's newest row -/
-
-/-- The newest row of a ring is the one stored at `newestAt`. -/
 theorem toList_getLast?_ring (r : Ring) (h : r.data.size ≠ 0) :
     r.toList.getLast? = some (r.data.getD r.newestAt #[]) := by
   have hk : r.newestAt < r.data.size := by
@@ -243,7 +204,6 @@ theorem toList_getLast?_ring (r : Ring) (h : r.data.size ≠ 0) :
   rw [key, Array.getElem?_eq_getElem hk]
   simp [Array.getD, hk]
 
-/-- The newest row of a ring's history is the one stored at `newestAt`. -/
 theorem historyOf_newest_fst (r : Ring) :
     ∀ p ∈ (historyOf r).getLast?, p.1 = r.data.getD r.newestAt #[] := by
   intro p hp
@@ -257,8 +217,6 @@ theorem historyOf_newest_fst (r : Ring) :
   rw [← List.getLast?_map, historyOf_fst, toList_getLast?_ring r h0] at hm
   simpa using hm.symm
 
-/-- A ring whose newest row does not end padded (`Ring.newestPadded`) has a history whose newest
-row does not. -/
 theorem historyOf_newest_not_padded {r : Ring} (h : r.newestPadded = false) :
     ∀ p ∈ (historyOf r).getLast?, p.2 ≠ .padded := by
   intro p hp
@@ -270,10 +228,6 @@ theorem historyOf_newest_not_padded {r : Ring} (h : r.newestPadded = false) :
     simpa [hsz] using h
   · simp [Array.getD]
 
-/-! ## Rule A on rows of any width -/
-
-/-- How the rows end after rule A at row `y`, whatever its head: the row above it keeps its end as
-`Ref.unpadded` keeps it, when `on` and that row keeps no pad before row `y`. -/
 theorem rowEnd_unpadAbove_of (v : Vt) (y : Nat) (on : Bool) (j : Nat) :
     (v.unpadAbove y on).rowEnd j =
       if on = true ∧ y ≠ 0 ∧ j + 1 = y ∧ Ref.padsBefore (v.getRow (y - 1)) (v.getRow y) = false then
@@ -318,9 +272,6 @@ theorem rowEnd_unpadAbove_of (v : Vt) (y : Nat) (on : Bool) (j : Nat) :
         hr]
     · exact hr
 
-/-- The history after rule A at the main screen's row 0, whatever its head: its newest row keeps
-its end as `Ref.unpadNewest` keeps it, while the main screen is shown, unless it keeps its pad
-before row 0. -/
 theorem historyOf_unpadAbove_zero (u : Vt) :
     historyOf (u.unpadAbove 0).sb =
       if
@@ -376,9 +327,6 @@ theorem historyOf_unpadAbove_zero (u : Vt) :
           rw [hp1, hp]
           rfl
 
-/-! ## Scrolls of rows of any width -/
-
-/-- A cell of a region scrolled up, its grid holding each of its rows. -/
 theorem cell_scrollUpPush_of {v : Vt} (hsz : v.grid.size = v.rows) (top bot : Nat) (a : Bool)
     (e : End) (htb : top ≤ bot) (hb : bot < v.rows) (x j : Nat) (hx : x < v.cols)
     (hj : j < v.rows) :
@@ -395,8 +343,6 @@ theorem cell_scrollUpPush_of {v : Vt} (hsz : v.grid.size = v.rows) (top bot : Na
         show top + (j - top) + 1 = j + 1 by omega]
     · rw [ite_eq_right (by omega), ite_eq_right h2, ite_eq_right h1]
 
-/-- How the rows of a region scrolled up end, whatever their widths: as `rowEnd_scrollUpPush` has
-them, but for the row above the region, which keeps its end before a glyph of two columns. -/
 theorem rowEnd_scrollUpPush_of (v : Vt) (top bot : Nat) (a : Bool) (e : End) (htb : top ≤ bot)
     (hb : bot < v.rows) (y : Nat) :
     (v.scrollUpPush top bot a e).rowEnd y =
@@ -453,8 +399,6 @@ theorem rowEnd_scrollUpPush_of (v : Vt) (top bot : Nat) (a : Bool) (e : End) (ht
       | contradiction
       | exact (endOf_of_not_lt (by omega)).symm
 
-/-- A scroll up, the evicted row ending `e`, as the reference scrolls once the region's top row
-ends `e`, the rows of any width. -/
 theorem scrollUpPush_full {u : Vt} (hsz : u.grid.size = u.rows)
     (hrow : ∀ j, (u.getRow j).size = u.cols) (htb : u.top ≤ u.bot) (hb : u.bot < u.rows)
     (hle : u.sb.data.size ≤ sbCap) (e : End) :
@@ -519,7 +463,6 @@ theorem scrollUpPush_full {u : Vt} (hsz : u.grid.size = u.rows)
         show (screenOf u).rowOf 0 = u.getRow 0 from ofFn_getD _ _ (hrow 0)]
     · rw [ite_eq_right ht, ite_eq_right ht]
 
-/-- A scroll up as the reference scrolls, the rows of any width. -/
 theorem scrollUp_full {w : Vt} (hsz : w.grid.size = w.rows) (hrow : ∀ j, (w.getRow j).size = w.cols)
     (htb : w.top ≤ w.bot) (hb : w.bot < w.rows) (hle : w.sb.data.size ≤ sbCap) :
     Ref.Same (screenOf w.scrollUp) (screenOf w).scrollUp := by
@@ -528,7 +471,6 @@ theorem scrollUp_full {w : Vt} (hsz : w.grid.size = w.rows) (hrow : ∀ j, (w.ge
       setEnd_self (screenOf w) w.top] at h
   exact h
 
-/-- LF as the reference moves down a row, the rows of any width. -/
 theorem lineFeed_full {w : Vt} (hsz : w.grid.size = w.rows) (hrow : ∀ j, (w.getRow j).size = w.cols)
     (htb : w.top ≤ w.bot) (hb : w.bot < w.rows) (hle : w.sb.data.size ≤ sbCap) :
     Ref.Same (screenOf w.lineFeed) (screenOf w).lineFeed := by
@@ -548,7 +490,6 @@ theorem lineFeed_full {w : Vt} (hsz : w.grid.size = w.rows) (hrow : ∀ j, (w.ge
     · rw [ite_eq_left hr, ite_eq_left hr]; exact same_refl _
     · rw [ite_eq_right hr, ite_eq_right hr]; exact same_refl _
 
-/-- A wrap as the reference wraps, the rows of any width. -/
 theorem wrapEnding_full {w : Vt} (hsz : w.grid.size = w.rows)
     (hrow : ∀ j, (w.getRow j).size = w.cols) (htb : w.top ≤ w.bot) (hb : w.bot < w.rows)
     (hle : w.sb.data.size ≤ sbCap) (e : End) :
@@ -589,17 +530,12 @@ theorem wrapEnding_full {w : Vt} (hsz : w.grid.size = w.rows)
     · rw [ite_eq_right hr, ite_eq_right (show ¬(screenOf w).y + 1 < (screenOf w).rows from hr)]
       exact hl
 
-/-- A wrap of a renderable terminal as the reference wraps a screen the same as its. -/
 theorem wrapEnding_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) (e : End) : Ref.Same (screenOf (u.wrapEnding e)) (R.wrapEnding e) :=
   same_trans
     (wrapEnding_full hr.main.1 (fun j => (rowOk_getRow hr j).size) hg.topLe hg.botLt hg.sbLe e)
     (same_wrapEnding hS hg.topLe hg.botLt e)
 
-/-! ## Writing a row -/
-
-/-- A terminal whose grid changes only in row `y`, to the mend `M` of the row `W`, read against a
-screen whose cells `C` are `W` in row `y` and as they were elsewhere, then mended there. -/
 theorem same_rowMend {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) {y : Nat} {W M : Row}
     {C : Ref.Grid} {G : Array Row} (hs : W.size = u.cols) (hM : ∀ i < u.cols, M.at i = refMend W i)
     (hC : ∀ i < u.cols, C i y = W.at i)
@@ -628,7 +564,6 @@ theorem same_rowMend {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) {y
   · rw [hG' j hj hjy i hi, mend_cell_ne _ hjy]
     exact (h3 j hj i hi).trans (hC' j hj hjy i hi).symm
 
-/-- A cell written in the cursor's row and the row mended, as the reference puts it and mends. -/
 theorem same_put {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (hy : u.cursor.y < u.rows) (x : Nat) (c : Cell) :
     Ref.Same (screenOf ((u.putCell x u.cursor.y c).mendRow x u.cursor.y))
@@ -668,8 +603,6 @@ theorem same_put {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : 
   · rw [getD_modify_ne _ hj, getD_modify_ne _ hj]
     rfl
 
-/-- Two cells written side by side in the cursor's row and the row mended, as the reference puts
-them and mends. -/
 theorem same_put2 {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (hy : u.cursor.y < u.rows) (x : Nat) (c c' : Cell) (hx : x + 1 < u.cols) :
     Ref.Same
@@ -738,10 +671,6 @@ theorem same_put2 {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr :
   · rw [getD_modify_ne _ hj, getD_modify_ne _ hj, getD_modify_ne _ hj]
     rfl
 
-/-! ## How rows end, and rule A -/
-
-/-- A terminal whose row ends and history alone change, read against a screen with its row ends
-and history replaced, when they agree. -/
 theorem same_endsHist {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (E : Array End)
     (S : Ring) {e : Nat → End} (he : ∀ j < u.rows, endOf E u.rows j = e j) {l : List (Row × End)}
     (hl : historyOf S = l) :
@@ -759,7 +688,6 @@ theorem same_endsHist {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
       h22, h23, he, h25, h26, hl, h28⟩
 
-/-- Rule A at a row of a terminal as the reference unpads above it, the rows of any width. -/
 theorem same_unpadAbove {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     (hrow : ∀ j, (u.getRow j).size = u.cols) {y : Nat} (hy : y < u.rows) :
     Ref.Same (screenOf (u.unpadAbove y)) (R.unpadAbove y) := by
@@ -812,16 +740,12 @@ theorem same_unpadAbove {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
       · rw [ite_eq_right (fun h => hj1 h.2.2.1), ite_eq_right (show ¬j = y - 1 by omega)]
         exact h24 j hj
 
-/-- Rule A at the cursor's row as the reference unpads above it. -/
 theorem same_unpadAbove_cur {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     (hrow : ∀ j, (u.getRow j).size = u.cols) (hy : u.cursor.y < u.rows) :
     Ref.Same (screenOf (u.unpadAbove u.cursor.y)) (R.unpadAbove R.y) := by
   rw [← (show u.cursor.y = R.y from hS.2.2.2.2.1)]
   exact same_unpadAbove hS hrow hy
 
-/-! ## Insert mode's shift -/
-
-/-- Insert mode's shift of a renderable terminal's cursor row as the reference shifts it. -/
 theorem printShift_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (hg : Good u) (w : Nat) :
     Ref.Same (screenOf (u.printShift w)) (if R.modes.insert then R.shift w else R) := by
@@ -880,16 +804,12 @@ theorem printShift_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) 
   · rw [ite_eq_right hi, ite_eq_right hi]
     exact hS
 
-/-! ## The place branch of a print -/
-
-/-- Screens the same stay the same with one character for REP to repeat. -/
 theorem same_setLast {a b : Ref.Screen} (h : Ref.Same a b) (l : Option Char) :
     Ref.Same { a with last := l } { b with last := l } := by
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, -, h18, h19, h20⟩ := h
   exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, rfl, h18, h19, h20⟩
 
-/-- A terminal and a screen the same stay the same with their cursors moved to equal columns. -/
 theorem same_moveX {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) {a b : Nat}
     (hx : a = b) :
     Ref.Same (screenOf { T with cursor := { T.cursor with x := a } }) { S with x := b } := by
@@ -897,8 +817,6 @@ theorem same_moveX {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) {a b 
     ⟨h1, h2, h3, -, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
   exact ⟨h1, h2, h3, hx, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
 
-/-- A terminal and a screen the same stay the same with their cursors held at the last column, the
-wrap armed under autowrap or where it was armed. -/
 theorem same_hold {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) :
     Ref.Same
       (screenOf
@@ -919,8 +837,6 @@ theorem same_hold {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) :
     ⟨h1, h2, h3, hx, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
       h21, h22, h23, h24, h25, h26, h27, ha⟩
 
-/-- A terminal and a screen the same stay the same with their cursors moved `w` columns right, no
-hold and no wrap armed. -/
 theorem same_step {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) (w : Nat) :
     Ref.Same
       (screenOf
@@ -939,7 +855,6 @@ theorem same_step {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) (w : N
     ⟨h1, h2, h3, hx, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
       h21, h22, h23, h24, h25, h26, h27, rfl⟩
 
-/-- A terminal and a screen the same stay the same with the same row ending `e`. -/
 theorem same_setEnd_rel {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) {y y' : Nat}
     (hyy : y = y') (hy : y + 1 < T.rows) (e : End) :
     Ref.Same (screenOf (T.setEnd y e)) (S.setEnd y' e) := by
@@ -947,7 +862,6 @@ theorem same_setEnd_rel {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) 
   rw [setEnd_ok T _ e hy]
   exact same_setEnd h _ e
 
-/-- How the cursor's row of a terminal ends is how the cursor's row of a screen the same ends. -/
 theorem rowEnd_of_same {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     (hy : u.cursor.y < u.rows) : u.rowEnd u.cursor.y = R.ends R.y := by
   obtain ⟨-, -, -, -, h5, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h24, -⟩ := id hS
@@ -955,14 +869,11 @@ theorem rowEnd_of_same {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
   rw [← h5]
   exact h24 _ hy
 
-/-- A row set to end `e` ends `e`. -/
 theorem rowEnd_setEnd_self (v : Vt) {y : Nat} (hy : y + 1 < v.rows) (e : End) :
     (v.setEnd y e).rowEnd y = e := by
   show endOf (setEndAt v.ends y e) v.rows y = e
   rw [endOf_setEndAt, ite_eq_left ⟨rfl, hy⟩]
 
-/-- A write at the cursor of a terminal, mended, is the same write at the cursor of a screen the
-same, mended. -/
 theorem same_put_cur {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (hy : u.cursor.y < u.rows) (c : Cell) :
     Ref.Same (screenOf ((u.putCell u.cursor.x u.cursor.y c).mendRow u.cursor.x u.cursor.y))
@@ -970,8 +881,6 @@ theorem same_put_cur {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (h
   rw [← (show u.cursor.x = R.x from hS.2.2.2.1)]
   exact same_put hS hr hy u.cursor.x c
 
-/-- A glyph and its shadow written at the cursor of a terminal, mended, are the same writes at the
-cursor of a screen the same, mended. -/
 theorem same_put2_cur {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (hy : u.cursor.y < u.rows) (c c' : Cell) (hx : u.cursor.x + 1 < u.cols) :
     Ref.Same
@@ -982,14 +891,12 @@ theorem same_put2_cur {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
   rw [← (show u.cursor.x = R.x from hS.2.2.2.1)]
   exact same_put2 hS hr hy u.cursor.x c c' hx
 
-/-- A wrap of a renderable terminal is the same wrap of a screen the same. -/
 theorem wrapEnding_same {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (htb : u.top ≤ u.bot) (hb : u.bot < u.rows) (hle : u.sb.data.size ≤ sbCap) (e : End) :
     Ref.Same (screenOf (u.wrapEnding e)) (R.wrapEnding e) :=
   same_trans (wrapEnding_full hr.main.1 (fun j => (rowOk_getRow hr j).size) htb hb hle e)
     (same_wrapEnding hS htb hb e)
 
-/-- An early wrap of a renderable terminal is the same early wrap of a screen the same. -/
 theorem wrapEarly_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hr : Renderable u)
     (hy : u.cursor.y < u.rows) (htb : u.top ≤ u.bot) (hb : u.bot < u.rows)
     (hle : u.sb.data.size ≤ sbCap) (p : Pen) :
@@ -1009,8 +916,6 @@ theorem wrapEarly_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
   rw [← h4]
   exact h3
 
-/-- A wrap's resolution in a terminal that keeps its invariants, unless the wrap is armed with
-autowrap off, is the reference's. -/
 theorem printWrap_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) (hn : ¬(u.cursor.armed = true ∧ u.modes.wrap = false)) :
     Ref.Same (screenOf u.printWrap)
@@ -1037,8 +942,6 @@ theorem printWrap_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
       rw [← h28]; simpa using ha
     exact same_armed_left (same_pending hS false) hRa
 
-/-- The early wrap of a wide character in a terminal that keeps its invariants is the
-reference's. -/
 theorem printWideWrap_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) (w : Nat) {p : Pen} (hp : u.pen = p) :
     Ref.Same (screenOf (u.printWideWrap w))
@@ -1068,7 +971,6 @@ theorem printWideWrap_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) 
     rw [ite_eq_right hc]
     exact hS
 
-/-- A print of two columns at the last column stores a blank in the pen. -/
 theorem printPut_blank (u : Vt) (c : Char) {w : Nat} (h : w = 2 ∧ u.cols ≤ u.cursor.x + 1) :
     u.printPut c w =
       Vt.mendRow
@@ -1078,7 +980,6 @@ theorem printPut_blank (u : Vt) (c : Char) {w : Nat} (h : w = 2 ∧ u.cols ≤ u
   dsimp only
   exact ite_eq_left (by simp [h.1, h.2])
 
-/-- A print of two columns with room for both stores the glyph and its shadow. -/
 theorem printPut_wide (u : Vt) (c : Char) {w : Nat} (hw : w = 2) (h : u.cursor.x + 1 < u.cols) :
     u.printPut c w =
       Vt.mendRow
@@ -1093,7 +994,6 @@ theorem printPut_wide (u : Vt) (c : Char) {w : Nat} (hw : w = 2) (h : u.cursor.x
         simp [hw]; omega)]
   exact ite_eq_left (by simp [hw])
 
-/-- A print of other than two columns stores the glyph. -/
 theorem printPut_narrow (u : Vt) (c : Char) {w : Nat} (hw : w ≠ 2) :
     u.printPut c w =
       Vt.mendRow
@@ -1104,8 +1004,6 @@ theorem printPut_narrow (u : Vt) (c : Char) {w : Nat} (hw : w ≠ 2) :
   rw [ite_eq_right (by simp [hw])]
   exact ite_eq_right (by simp [hw])
 
-/-- The cursor's advance past a print and the row above unpadded, from a terminal and a screen the
-same, as the reference's. -/
 theorem advance_tail_rel {U : Vt} {S : Ref.Screen} (hS : Ref.Same (screenOf U) S)
     (hrow : ∀ j, (U.getRow j).size = U.cols) (hy : U.cursor.y < U.rows)
     (hi : U.modes.insert = true → U.rowEnd U.cursor.y ≠ .padded) (w : Nat) :
@@ -1163,8 +1061,6 @@ theorem advance_tail_rel {U : Vt} {S : Ref.Screen} (hS : Ref.Same (screenOf U) S
       rw [ite_eq_right hq, ite_eq_right hc']
       exact same_unpadAbove_cur (same_step hS w) hrow hy
 
-/-- A glyph laid at the cursor of a terminal that keeps its invariants, with its advance and the
-row above unpadded, as the reference lays it on a screen the same. -/
 theorem lay_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) {D : Char} (hD : Emittable D) {k : Nat} (hk : charWidth D = k) {p : Pen}
     (hp : u.pen = p) {g : Cell} (hgc : g = { base := D, width := k, pen := p })
@@ -1214,15 +1110,12 @@ theorem lay_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : G
           (same_put_cur hS hr hg.curY { base := D, marks := [], width := k, pen := u.pen })
           (fun j => (rowOk_getRow hr4 j).size) hg.curY hi k
 
-/-- In insert mode a print into a row that ends padded ends the row soft. -/
 theorem printEnds_padded (v : Vt) (w : Nat) (hi : v.modes.insert = true)
     (hp : v.rowEnd v.cursor.y = .padded) : v.printEnds w = v.setEnd v.cursor.y .soft := by
   unfold Vt.printEnds
   rw [ite_eq_left (by simp [hi, hp])]
   rfl
 
-/-- A row set to end soft before a print in insert mode, as the print would end it, leaves the
-print's advance as it is. -/
 theorem printAdvance_soft {v : Vt} {y : Nat} (hyc : v.cursor.y = y) (hi : v.modes.insert = true)
     (hp : v.rowEnd y = .padded) (w : Nat) :
     (v.setEnd y .soft).printAdvance w = v.printAdvance w := by
@@ -1241,7 +1134,6 @@ theorem printAdvance_soft {v : Vt} {y : Nat} (hyc : v.cursor.y = y) (hi : v.mode
   rw [E1]
   rfl
 
-/-- A write commutes with a row set to end `e`. -/
 theorem printPut_setEnd (u : Vt) (y : Nat) (e : End) (c : Char) (w : Nat) :
     (u.setEnd y e).printPut c w = (u.printPut c w).setEnd y e := by
   unfold Vt.printPut Vt.setEnd
@@ -1250,8 +1142,6 @@ theorem printPut_setEnd (u : Vt) (y : Nat) (e : End) (c : Char) (w : Nat) :
   · rfl
   · split <;> rfl
 
-/-- A row of a terminal in insert mode that ends padded, set to end soft before a write, leaves the
-write's advance as it is. -/
 theorem putAdvance_soft {u : Vt} (hi : u.modes.insert = true) (hp : u.rowEnd u.cursor.y = .padded)
     (c : Char) (w : Nat) :
     ((u.setEnd u.cursor.y .soft).printPut c w).printAdvance w =
@@ -1265,8 +1155,6 @@ theorem putAdvance_soft {u : Vt} (hi : u.modes.insert = true) (hp : u.rowEnd u.c
   rw [printPut_setEnd]
   exact printAdvance_soft hyc hi' hp' w
 
-/-- Insert mode's shift and the glyph laid after it, from a terminal that keeps its invariants, as
-the reference shifts and lays it on a screen the same. -/
 theorem shift_lay_rel {u : Vt} {S : Ref.Screen} (hS : Ref.Same (screenOf u) S) (hg : Good u)
     (hr : Renderable u) {D : Char} (hD : Emittable D) {k : Nat} (hk : charWidth D = k) {p : Pen}
     (hp : u.pen = p) {g : Cell} (hgc : g = { base := D, width := k, pen := p }) :
@@ -1317,7 +1205,6 @@ theorem shift_lay_rel {u : Vt} {S : Ref.Screen} (hS : Ref.Same (screenOf u) S) (
               rw [hm3, h8] at h; exact h)
             hins)
 
-/-- The reference lays a glyph as it would with any hold. -/
 theorem lay_pending (t : Ref.Screen) (p : Bool) (g : Cell) :
     ({ t with pending := p } : Ref.Screen).lay g = t.lay g := by
   unfold Ref.Screen.lay
@@ -1328,12 +1215,9 @@ theorem lay_pending (t : Ref.Screen) (p : Bool) (g : Cell) :
     | rfl
     | (exfalso; contradiction)
 
-/-- The reference's insert shift keeps the hold. -/
 theorem shift_pending (s : Ref.Screen) (p : Bool) (n : Nat) :
     ({ s with pending := p } : Ref.Screen).shift n = { s.shift n with pending := p } := rfl
 
-/-- With autowrap off the reference places a glyph as insert mode shifts the row and the glyph is
-laid, from the screen with its hold. -/
 theorem place_nowrap {s : Ref.Screen} (hw : s.modes.wrap = false) (g : Cell) :
     s.place g =
       (if s.modes.insert then
@@ -1356,8 +1240,6 @@ theorem place_nowrap {s : Ref.Screen} (hw : s.modes.wrap = false) (g : Cell) :
     · exact lay_pending (s.shift g.width) false g
   · exact lay_pending s false g
 
-/-- A glyph placed at the cursor of a terminal that keeps its invariants, as the reference places
-it on a screen the same. -/
 theorem place_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) {D : Char} (hD : Emittable D) {k : Nat} (hk : charWidth D = k) :
     Ref.Same
@@ -1392,10 +1274,6 @@ theorem place_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg :
         (Good.printWideWrap k hg1) (renderable_printWideWrap hr1 k) hD hk ((hp2.trans hp1).trans h7)
         rfl
 
-/-! ## The mark branch of a print -/
-
-/-- The column a mark joins in a terminal that keeps its invariants is the reference's on a screen
-the same. -/
 theorem markCol_target {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u) :
     u.markCol = R.target := by
   have h4 : u.cursor.x = R.x := hS.2.2.2.1
@@ -1421,15 +1299,11 @@ theorem markCol_target {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) 
   · rw [ite_eq_left hb, ite_eq_left (by simp [hb.1, hb.2])]
   · rw [ite_eq_right hb, ite_eq_right (by simpa using hb)]
 
-/-- The glyph a mark joins in a terminal that keeps its invariants is the reference's on a screen
-the same. -/
 theorem getCell_markCol {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u) :
     u.getCell u.markCol u.cursor.y = R.cell R.target R.y := by
   rw [← markCol_target hS hg, ← (show u.cursor.y = R.y from hS.2.2.2.2.1)]
   exact (cell_of_same hS hg.curY (Good.markCol_lt hg)).symm
 
-/-- A regional indicator joins the glyph a mark joins in a terminal that keeps its invariants
-exactly when the reference joins it on a screen the same. -/
 theorem joinsFlag_iff {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (c : Char) :
     u.joinsFlag c = true ↔
@@ -1443,8 +1317,6 @@ theorem joinsFlag_iff {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
   rw [getCell_markCol hS hg, ← h4, ← h6]
   simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, List.isEmpty_iff, and_assoc]
 
-/-- A mark widens the glyph it joins in a terminal that keeps its invariants exactly when the
-reference widens it on a screen the same. -/
 theorem widens_iff {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (c : Char) :
     u.widens c = true ↔
@@ -1456,7 +1328,6 @@ theorem widens_iff {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg 
   rw [getCell_markCol hS hg]
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Nat.not_le, and_assoc]
 
-/-- A mark on a glyph that holds eight marks leaves the terminal as it is. -/
 theorem printMark_full {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (c : Char) (h : 8 ≤ (R.cell R.target R.y).marks.length) : u.printMark c = u := by
   have h' : (u.getCell u.markCol u.cursor.y).marks.length ≥ 8 := by
@@ -1466,8 +1337,6 @@ theorem printMark_full {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) 
   dsimp only
   rw [ite_eq_left h']
 
-/-- A mark on a glyph with room for it joins it, the row ending soft when the glyph is at the last
-column of a row that ends padded. -/
 theorem printMark_open (u : Vt) (c : Char)
     (h : ¬8 ≤ (u.getCell u.markCol u.cursor.y).marks.length) :
     u.printMark c =
@@ -1491,8 +1360,6 @@ theorem printMark_open (u : Vt) (c : Char)
   · rw [ite_eq_right hb, ite_eq_right (by simpa using hb)]
     rfl
 
-/-- The reference's join of the mark `m` to the glyph at column `t`, its row ending soft when that
-is the last column of a row that ends padded. -/
 theorem join_eq (s : Ref.Screen) (t : Nat) (m : Char) :
     s.join t m =
       if s.cols ≤ t + 1 ∧ s.ends s.y = .padded then
@@ -1500,15 +1367,12 @@ theorem join_eq (s : Ref.Screen) (t : Nat) (m : Char) :
           s.y .soft
       else (s.put t s.y { s.cell t s.y with marks := (s.cell t s.y).marks ++ [m] }).mend s.y := rfl
 
-/-- The reference's join leaves the character REP repeats as it is. -/
 theorem join_last (s : Ref.Screen) (t : Nat) (m : Char) (l : Option Char) :
     ({ s with last := l } : Ref.Screen).join t m = { s.join t m with last := l } := by
   rw [join_eq, join_eq]
   dsimp only
   split <;> rfl
 
-/-- A mark joined to its glyph in a terminal that keeps its invariants, as the reference joins it
-on a screen the same. -/
 theorem join_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) (c : Char) (h8 : ¬8 ≤ (R.cell R.target R.y).marks.length) :
     Ref.Same (screenOf (u.printMark c)) (R.join R.target c) := by
@@ -1545,7 +1409,6 @@ theorem join_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : 
     rw [ite_eq_right hcu, ite_eq_right hc]
     exact hP0
 
-/-- A wide glyph's lay from a cursor with no wrap armed reads no hold. -/
 theorem layWide_pending (v : Vt) (a : Nat) (b : Bool) (g : Cell) (ha : v.cursor.armed = false) :
     Vt.layWide
         { v with
@@ -1557,7 +1420,6 @@ theorem layWide_pending (v : Vt) (a : Nat) (b : Bool) (g : Cell) (ha : v.cursor.
   rw [← ha]
   rfl
 
-/-- An early wrap reads no hold and no armed wrap. -/
 theorem wrapEarly_pending (v : Vt) (a : Nat) (b e : Bool) (p : Pen) :
     Vt.wrapEarly
         { v with
@@ -1567,14 +1429,11 @@ theorem wrapEarly_pending (v : Vt) (a : Nat) (b e : Bool) (p : Pen) :
         p =
       Vt.wrapEarly { v with cursor := { v.cursor with x := a } } p := rfl
 
-/-- An early wrap keeps the screen's width. -/
 theorem cols_wrapEarly (v : Vt) (p : Pen) : (v.wrapEarly p).cols = v.cols := by
   unfold Vt.wrapEarly
   rw [frame_wrapEnding]
   rfl
 
-/-- A wide glyph laid at the cursor of a terminal, with its advance and the row above unpadded, as
-the reference advances on a screen the same as the terminal with the glyph written. -/
 theorem layWide_tail {u B : Vt} {g : Cell} {S : Ref.Screen}
     (hB :
       ((u.putCell u.cursor.x u.cursor.y g).putCell (u.cursor.x + 1) u.cursor.y
@@ -1625,8 +1484,6 @@ theorem layWide_tail {u B : Vt} {g : Cell} {S : Ref.Screen}
     rw [ite_eq_right hq, ite_eq_right hc']
     exact same_unpadAbove_cur (same_step hS 2) hrow hy
 
-/-- A wide glyph laid at the cursor of a renderable terminal, with a column after the cursor, as
-the reference lays it on a screen the same. -/
 theorem layWide_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     (hy : u.cursor.y < u.rows) (hr : Renderable u) {g : Cell} (hgok : CellOk g) (hw : g.width = 2)
     (hx : u.cursor.x + 1 < u.cols) : Ref.Same (screenOf (u.layWide g)) (R.lay g) := by
@@ -1651,8 +1508,6 @@ theorem layWide_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     layWide_tail rfl (same_put2_cur hS hr hy g (Cell.shadow g) hx)
       (fun j => (rowOk_getRow hrm j).size) hy
 
-/-- While the wrap is armed a mark widens no glyph short of the last column: the cursor holds
-there, and the glyph a mark joins is that column's or the wide one a shadow there belongs to. -/
 theorem armed_widens {u : Vt} (hg : Good u) (hr : Renderable u) (ha : u.cursor.armed = true)
     (hx : u.markCol + 1 < u.cols) (h1 : (u.getCell u.markCol u.cursor.y).width = 1) : False := by
   have hp : u.cursor.pending = true := hg.armHeld ha
@@ -1667,8 +1522,6 @@ theorem armed_widens {u : Vt} (hg : Good u) (hr : Renderable u) (ha : u.cursor.a
   · rw [ite_eq_right (by simpa using hs)] at hx
     omega
 
-/-- A mark that widens the glyph it joins in a terminal that keeps its invariants, as the
-reference widens it on a screen the same. -/
 theorem widen_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
     (hr : Renderable u) {c : Char} (hc : Emittable c) (hw : charWidth c = 0 ∨ u.joinsFlag c = true)
     (hwd : u.widens c = true) :
@@ -1749,15 +1602,9 @@ theorem widen_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg :
       rw [ite_eq_right hw2']
       exact hS
 
-/-! ## A printable character, typed -/
-
-/-- A terminal and a screen the same stay the same with one character for REP to repeat. -/
 theorem same_vtLast {u : Vt} {R : Ref.Screen} (h : Ref.Same (screenOf u) R) (l : Option Char) :
     Ref.Same (screenOf { u with last := l }) { R with last := l } := same_setLast h l
 
-/-- A mark typed into a terminal that keeps its invariants, as the reference types it on a screen
-the same: dropped on a glyph that holds eight marks, else joined to it or widening it, with the
-character REP repeats dropped after a format character. -/
 theorem mark_rel {w : Vt} {s : Ref.Screen} (hS : Ref.Same (screenOf w) s) (hg : Good w)
     (hr : Renderable w) {d : Char} (hD : Emittable d)
     (hw : charWidth d = 0 ∨ w.joinsFlag d = true) :
@@ -1811,8 +1658,6 @@ theorem mark_rel {w : Vt} {s : Ref.Screen} (hS : Ref.Same (screenOf w) s) (hg : 
         rw [ite_eq_right hnw, ite_eq_right h8, ite_eq_right hW]
         exact join_rel hS hg hr d h8
 
-/-- One printable character typed into a live terminal as the reference types it, on every screen
-the terminal's is the same as. -/
 theorem step_ok {w : Vt} (hv : LiveReachableVt w) {c : Char} (hc : Render.Printable c)
     {s : Ref.Screen} (hS : Ref.Same (screenOf w) s) :
     Ref.Same (screenOf (w.print c)) (s.type c) := by
@@ -1860,8 +1705,6 @@ theorem step_ok {w : Vt} (hv : LiveReachableVt w) {c : Char} (hc : Render.Printa
       show Ref.width (w.printChar c) = charWidth (w.printChar c) from rfl]
     exact (same_vtLast (place_rel hS hg hr hD rfl) (some c) :)
 
-/-- A printable character's UTF-8, fed to a live terminal between sequences and characters, is one
-print, which leaves it live and between sequences and characters. -/
 theorem feed_char {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {c : Char}
     (hc : Render.Printable c) :
     v.feed (String.utf8EncodeChar c) = v.print c ∧
@@ -1873,8 +1716,6 @@ theorem feed_char {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) {
   refine ⟨he, he ▸ Live.feed hv _, ?_⟩
   simp [Vt.atBoundary, ps_print, un_print, hg.1, hg.2]
 
-/-- Typing as the reference types, from a step that prints one character as it does on every
-screen the terminal's is the same as. -/
 theorem types_from
     (step :
       ∀ {w : Vt},
@@ -1902,99 +1743,80 @@ theorem types_from
     rw [List.flatMap_cons, feed_append, he, List.foldl_cons]
     exact ih hl hb' (fun d hd => hp d (List.mem_cons_of_mem c hd)) (step hv hc h)
 
-/-- Printable text fed to a live terminal between sequences and characters leaves its screen the
-same as the reference's with the text typed. -/
 theorem types_feed {v : Vt} {text : List Char} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     (hp : ∀ c ∈ text, Render.Printable c) :
     Ref.Same (screenOf (v.feed (text.flatMap String.utf8EncodeChar)))
       (text.foldl Ref.Screen.type (screenOf v)) := types_from step_ok hv hb hp (same_refl _)
 
-/-! ## What typing does to the cursor -/
-
-/-- Unpadding the row above keeps the cursor's column. -/
 theorem screen_unpadAbove_x (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).x = s.x := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps the cursor's row. -/
 theorem screen_unpadAbove_y (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).y = s.y := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps the width. -/
 theorem screen_unpadAbove_cols (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).cols = s.cols := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps a pending wrap. -/
 theorem screen_unpadAbove_pending (s : Ref.Screen) (y : Nat) :
     (s.unpadAbove y).pending = s.pending := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps every cell. -/
 theorem screen_unpadAbove_cell (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).cell = s.cell := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps Shift Out. -/
 theorem screen_unpadAbove_so (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).so = s.so := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps G0. -/
 theorem screen_unpadAbove_g0 (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).g0 = s.g0 := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- Unpadding the row above keeps G1. -/
 theorem screen_unpadAbove_g1 (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).g1 = s.g1 := by
   unfold Ref.Screen.unpadAbove
   split <;> split <;> rfl
 
-/-- The reference's line feed keeps the cursor's column. -/
 theorem screen_lineFeed_x (s : Ref.Screen) : s.lineFeed.x = s.x := by
   unfold Ref.Screen.lineFeed
   split
   · rfl
   · split <;> rfl
 
-/-- The reference's line feed keeps the width. -/
 theorem screen_lineFeed_cols (s : Ref.Screen) : s.lineFeed.cols = s.cols := by
   unfold Ref.Screen.lineFeed
   split
   · rfl
   · split <;> rfl
 
-/-- The reference's line feed keeps the modes. -/
 theorem screen_lineFeed_modes (s : Ref.Screen) : s.lineFeed.modes = s.modes := by
   unfold Ref.Screen.lineFeed
   split
   · rfl
   · split <;> rfl
 
-/-- The reference's line feed keeps Shift Out. -/
 theorem screen_lineFeed_so (s : Ref.Screen) : s.lineFeed.so = s.so := by
   unfold Ref.Screen.lineFeed
   split
   · rfl
   · split <;> rfl
 
-/-- The reference's line feed keeps G0. -/
 theorem screen_lineFeed_g0 (s : Ref.Screen) : s.lineFeed.g0 = s.g0 := by
   unfold Ref.Screen.lineFeed
   split
   · rfl
   · split <;> rfl
 
-/-- The reference's line feed keeps G1. -/
 theorem screen_lineFeed_g1 (s : Ref.Screen) : s.lineFeed.g1 = s.g1 := by
   unfold Ref.Screen.lineFeed
   split
   · rfl
   · split <;> rfl
 
-/-- A wrap leaves the cursor in the first column. -/
 theorem screen_wrapEnding_x (s : Ref.Screen) (e : End) : (s.wrapEnding e).x = 0 := by
   unfold Ref.Screen.wrapEnding
   split
@@ -2005,7 +1827,6 @@ theorem screen_wrapEnding_x (s : Ref.Screen) (e : End) : (s.wrapEnding e).x = 0 
     · simp only [Ref.Screen.setEnd, screen_lineFeed_x, Ref.Screen.cr]
     · simp only [screen_lineFeed_x, Ref.Screen.cr]
 
-/-- A wrap keeps the width. -/
 theorem screen_wrapEnding_cols (s : Ref.Screen) (e : End) : (s.wrapEnding e).cols = s.cols := by
   unfold Ref.Screen.wrapEnding
   split
@@ -2016,7 +1837,6 @@ theorem screen_wrapEnding_cols (s : Ref.Screen) (e : End) : (s.wrapEnding e).col
     · simp only [Ref.Screen.setEnd, screen_lineFeed_cols, Ref.Screen.cr]
     · simp only [screen_lineFeed_cols, Ref.Screen.cr]
 
-/-- A wrap keeps the modes. -/
 theorem screen_wrapEnding_modes (s : Ref.Screen) (e : End) : (s.wrapEnding e).modes = s.modes := by
   unfold Ref.Screen.wrapEnding
   split
@@ -2027,7 +1847,6 @@ theorem screen_wrapEnding_modes (s : Ref.Screen) (e : End) : (s.wrapEnding e).mo
     · simp only [Ref.Screen.setEnd, screen_lineFeed_modes, Ref.Screen.cr]
     · simp only [screen_lineFeed_modes, Ref.Screen.cr]
 
-/-- A wrap keeps Shift Out. -/
 theorem screen_wrapEnding_so (s : Ref.Screen) (e : End) : (s.wrapEnding e).so = s.so := by
   unfold Ref.Screen.wrapEnding
   split
@@ -2038,7 +1857,6 @@ theorem screen_wrapEnding_so (s : Ref.Screen) (e : End) : (s.wrapEnding e).so = 
     · simp only [Ref.Screen.setEnd, screen_lineFeed_so, Ref.Screen.cr]
     · simp only [screen_lineFeed_so, Ref.Screen.cr]
 
-/-- A wrap keeps G0. -/
 theorem screen_wrapEnding_g0 (s : Ref.Screen) (e : End) : (s.wrapEnding e).g0 = s.g0 := by
   unfold Ref.Screen.wrapEnding
   split
@@ -2049,7 +1867,6 @@ theorem screen_wrapEnding_g0 (s : Ref.Screen) (e : End) : (s.wrapEnding e).g0 = 
     · simp only [Ref.Screen.setEnd, screen_lineFeed_g0, Ref.Screen.cr]
     · simp only [screen_lineFeed_g0, Ref.Screen.cr]
 
-/-- A wrap keeps G1. -/
 theorem screen_wrapEnding_g1 (s : Ref.Screen) (e : End) : (s.wrapEnding e).g1 = s.g1 := by
   unfold Ref.Screen.wrapEnding
   split
@@ -2060,45 +1877,37 @@ theorem screen_wrapEnding_g1 (s : Ref.Screen) (e : End) : (s.wrapEnding e).g1 = 
     · simp only [Ref.Screen.setEnd, screen_lineFeed_g1, Ref.Screen.cr]
     · simp only [screen_lineFeed_g1, Ref.Screen.cr]
 
-/-- Where laying a glyph leaves the cursor's column: past the glyph, or in the last column. -/
 theorem screen_lay_x (s : Ref.Screen) (g : Cell) :
     (s.lay g).x = if s.cols ≤ s.x + g.width then s.cols - 1 else s.x + g.width := by
   simp only [Ref.Screen.lay, screen_unpadAbove_x, apply_ite (f := Ref.Screen.x),
     apply_ite (f := Ref.Screen.cols), Ref.Screen.mend, Ref.Screen.put, Ref.Screen.setEnd, ite_self]
 
-/-- Laying a glyph keeps the cursor's row. -/
 theorem screen_lay_y (s : Ref.Screen) (g : Cell) : (s.lay g).y = s.y := by
   simp only [Ref.Screen.lay, screen_unpadAbove_y, apply_ite (f := Ref.Screen.y), Ref.Screen.mend,
     Ref.Screen.put, Ref.Screen.setEnd, ite_self]
 
-/-- Laying a glyph keeps the width. -/
 theorem screen_lay_cols (s : Ref.Screen) (g : Cell) : (s.lay g).cols = s.cols := by
   simp only [Ref.Screen.lay, screen_unpadAbove_cols, apply_ite (f := Ref.Screen.cols),
     Ref.Screen.mend, Ref.Screen.put, Ref.Screen.setEnd, ite_self]
 
-/-- Laying a glyph keeps Shift Out. -/
 theorem screen_lay_so (s : Ref.Screen) (g : Cell) : (s.lay g).so = s.so := by
   simp only [Ref.Screen.lay, screen_unpadAbove_so, apply_ite (f := Ref.Screen.so), Ref.Screen.mend,
     Ref.Screen.put, Ref.Screen.setEnd, ite_self]
 
-/-- Laying a glyph keeps G0. -/
 theorem screen_lay_g0 (s : Ref.Screen) (g : Cell) : (s.lay g).g0 = s.g0 := by
   simp only [Ref.Screen.lay, screen_unpadAbove_g0, apply_ite (f := Ref.Screen.g0), Ref.Screen.mend,
     Ref.Screen.put, Ref.Screen.setEnd, ite_self]
 
-/-- Laying a glyph keeps G1. -/
 theorem screen_lay_g1 (s : Ref.Screen) (g : Cell) : (s.lay g).g1 = s.g1 := by
   simp only [Ref.Screen.lay, screen_unpadAbove_g1, apply_ite (f := Ref.Screen.g1), Ref.Screen.mend,
     Ref.Screen.put, Ref.Screen.setEnd, ite_self]
 
-/-- A glyph laid short of the last column leaves no wrap pending. -/
 theorem screen_lay_pending {s : Ref.Screen} {g : Cell} (h : ¬s.cols ≤ s.x + g.width) :
     (s.lay g).pending = false := by
   simp only [Ref.Screen.lay, screen_unpadAbove_pending, apply_ite (f := Ref.Screen.pending),
     apply_ite (f := Ref.Screen.cols), apply_ite (f := Ref.Screen.x), Ref.Screen.mend,
     Ref.Screen.put, Ref.Screen.setEnd, ite_self, h, ↓reduceIte]
 
-/-- A glyph of two columns laid where both fit takes the cursor's cell, its shadow the next. -/
 theorem screen_lay_wide {s : Ref.Screen} {g : Cell} (hw : g.width = 2) (hx : s.x + 1 < s.cols) :
     (s.lay g).cell s.x s.y = g ∧ (s.lay g).cell (s.x + 1) s.y = Ref.shadowOf g := by
   have h1 : ¬s.cols ≤ s.x + 1 := Nat.not_le.mpr hx
@@ -2112,7 +1921,6 @@ theorem screen_lay_wide {s : Ref.Screen} {g : Cell} (hw : g.width = 2) (hx : s.x
     Nat.reduceEqDiff, ↓reduceIte, decide_false, Bool.or_false, Bool.and_false, Bool.false_and,
     Bool.false_eq_true, Nat.add_one_sub_one]
 
-/-- A glyph of one column laid on the screen takes the cursor's cell. -/
 theorem screen_lay_narrow {s : Ref.Screen} {g : Cell} (hw : g.width = 1) (hx : s.x < s.cols) :
     (s.lay g).cell s.x s.y = g := by
   simp only [Ref.Screen.lay, screen_unpadAbove_cell, apply_ite (f := Ref.Screen.cell),
@@ -2121,8 +1929,6 @@ theorem screen_lay_narrow {s : Ref.Screen} {g : Cell} (hw : g.width = 1) (hx : s
     false_and, ↓reduceIte, Nat.reduceBEq, Nat.reduceEqDiff, Bool.or_false, Bool.false_and,
     Bool.false_eq_true]
 
-/-- At the first column, with insert mode off, on a screen of two columns or more, placing a glyph
-lays it on the screen a pending wrap leaves, which is in the first column too. -/
 theorem screen_place_lay {s : Ref.Screen} (g : Cell) (hx : s.x = 0) (hi : s.modes.insert = false)
     (h1 : ¬s.cols ≤ 1) :
     ∃ u : Ref.Screen,
@@ -2151,8 +1957,6 @@ theorem screen_place_lay {s : Ref.Screen} (g : Cell) (hx : s.x = 0) (hi : s.mode
       screen_wrapEnding_modes, hx, hi, ite_self, Nat.zero_add, h1, and_false, false_and,
       Bool.false_eq_true, ↓reduceIte]
 
-/-- A character typed in G0 and G1 as ASCII that joins nothing is placed as a glyph of its
-columns, and becomes the character REP repeats. -/
 theorem screen_type_place {s : Ref.Screen} {c : Char}
     (hd : ((s.so && s.g1) || (!s.so && s.g0)) = false)
     (hj :
@@ -2166,27 +1970,21 @@ theorem screen_type_place {s : Ref.Screen} {c : Char}
   simp only [hd, Bool.false_eq_true, ↓reduceIte]
   exact ite_eq_right hj
 
-/-- At the first column a mark joins the glyph there. -/
 theorem screen_target_zero {s : Ref.Screen} (hx : s.x = 0) : s.target = 0 := by
   simp only [Ref.Screen.target, hx, Nat.zero_sub, ite_self, ne_eq, not_true_eq_false, and_false,
     ↓reduceIte]
 
-/-- In the second column, with no wrap pending, a mark joins the glyph in the first. -/
 theorem screen_target_one {s : Ref.Screen} (hp : s.pending = false) (hx : s.x = 1) :
     s.target = 0 := by
   simp only [Ref.Screen.target, hp, hx, Bool.false_eq_true, ↓reduceIte, Nat.sub_self, ne_eq,
     not_true_eq_false, and_false]
 
-/-- Past a shadow, with no wrap pending, a mark joins the glyph of two columns the shadow is
-half of. -/
 theorem screen_target_shadow {s : Ref.Screen} {t : Nat} (hp : s.pending = false) (hx : s.x = t + 2)
     (hw : (s.cell (t + 1) s.y).width = 0) : s.target = t := by
   have h1 : s.x - 1 = t + 1 := by omega
   simp only [Ref.Screen.target, hp, h1, hw, Bool.false_eq_true, ↓reduceIte, ne_eq,
     Nat.add_one_ne_zero, not_false_eq_true, and_self, Nat.add_one_sub_one]
 
-/-- A character of one column or more typed at the first column, before a glyph that is not a
-regional indicator, joins nothing. -/
 theorem screen_not_joins {s : Ref.Screen} {c : Char} (hw : Ref.width c ≠ 0) (hx : s.x = 0)
     (hb : Ref.regional (s.cell 0 s.y).base = false) :
     ¬(Ref.width c = 0 ∨
@@ -2198,12 +1996,10 @@ theorem screen_not_joins {s : Ref.Screen} {c : Char} (hw : Ref.width c ≠ 0) (h
   · exact hw h
   · exact Bool.false_ne_true h
 
-/-- Joining a mark keeps the cursor's column. -/
 theorem screen_join_x (s : Ref.Screen) (t : Nat) (m : Char) : (s.join t m).x = s.x := by
   simp only [Ref.Screen.join, apply_ite (f := Ref.Screen.x), Ref.Screen.mend, Ref.Screen.put,
     Ref.Screen.setEnd, ite_self]
 
-/-- A glyph widened at column `t`, two columns short of the last, leaves the cursor past it. -/
 theorem screen_widen_x (s : Ref.Screen) {t : Nat} (g : Cell) (ht : t + 2 < s.cols) :
     (s.widen t g).x = t + 2 := by
   unfold Ref.Screen.widen
@@ -2211,7 +2007,6 @@ theorem screen_widen_x (s : Ref.Screen) {t : Nat} (g : Cell) (ht : t + 2 < s.col
   show (if s.cols ≤ t + 2 then s.cols - 1 else t + 2) = t + 2
   exact ite_eq_right (by omega)
 
-/-- A character that joins a glyph of other than one column keeps the cursor's column. -/
 theorem screen_type_join_x {s : Ref.Screen} {c : Char}
     (hd : ((s.so && s.g1) || (!s.so && s.g0)) = false)
     (hj :
@@ -2225,8 +2020,6 @@ theorem screen_type_join_x {s : Ref.Screen} {c : Char}
   rw [ite_eq_left hj]
   simp only [apply_ite (f := Ref.Screen.x), screen_join_x, hn, false_and, ↓reduceIte, ite_self]
 
-/-- A mark that makes a glyph of one column two columns wide leaves the cursor past the widened
-glyph, when it fits. -/
 theorem screen_type_widen_x {s : Ref.Screen} {c : Char}
     (hd : ((s.so && s.g1) || (!s.so && s.g0)) = false) (hc : Ref.width c = 0)
     (hm : ¬8 ≤ (s.cell s.target s.y).marks.length)
@@ -2239,8 +2032,6 @@ theorem screen_type_widen_x {s : Ref.Screen} {c : Char}
   rw [ite_eq_left (Or.inl hc), ite_eq_right hm, ite_eq_left hw]
   exact screen_widen_x _ _ ht
 
-/-- A regional indicator typed past the first half of a flag in the first two columns joins it,
-and the cursor stays in the third column. -/
 theorem screen_type_joins_x {w : Ref.Screen} {c : Char}
     (hd : ((w.so && w.g1) || (!w.so && w.g0)) = false) (hp : w.pending = false) (hx : w.x = 2)
     (h1 : (w.cell 1 w.y).width = 0) (hb : Ref.regional (w.cell 0 w.y).base = true)
@@ -2260,8 +2051,6 @@ theorem screen_type_joins_x {w : Ref.Screen} {c : Char}
         rw [ht]; exact hw)]
   exact hx
 
-/-- A mark typed past a glyph of one column in the first column, which it makes two columns wide,
-leaves the cursor in the third column. -/
 theorem screen_type_widens_x {w : Ref.Screen} {c : Char}
     (hd : ((w.so && w.g1) || (!w.so && w.g0)) = false) (hp : w.pending = false) (hx : w.x = 1)
     (hc : Ref.width c = 0) (hw : (w.cell 0 w.y).width = 1) (hm : (w.cell 0 w.y).marks = [])
@@ -2277,8 +2066,6 @@ theorem screen_type_widens_x {w : Ref.Screen} {c : Char}
         rw [ht]; exact hcols),
     ht]
 
-/-- What a screen that reads as a fresh terminal of eight columns and one row holds: its width,
-the cursor in the first column, insert mode off, G0 and G1 as ASCII, and a blank first cell. -/
 theorem types_init_reads {s : Ref.Screen}
     (h :
       Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
@@ -2304,8 +2091,6 @@ theorem types_init_reads {s : Ref.Screen}
           rw [hc]; decide +kernel)]
     decide +kernel
 
-/-- A character of one to seven columns typed on a screen that reads as a fresh terminal of
-eight columns and one row moves the cursor by its columns. -/
 theorem types_init_x {s : Ref.Screen} {c : Char}
     (h :
       Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
@@ -2325,8 +2110,6 @@ theorem types_init_x {s : Ref.Screen} {c : Char}
   rw [Nat.zero_add]
   exact ite_eq_right (by omega)
 
-/-- The flag of France's two regional indicators typed on a screen that reads as a fresh terminal
-of eight columns and one row leave the cursor in the third column, the second joining the first. -/
 theorem types_flag_x {s : Ref.Screen}
     (h :
       Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
@@ -2376,9 +2159,6 @@ theorem types_flag_x {s : Ref.Screen}
     show (2 : Nat) ≠ 1
     decide
 
-/-- A heavy black heart and VARIATION SELECTOR-16 typed on a screen that reads as a fresh
-terminal of eight columns and one row leave the cursor in the third column, the selector widening
-the heart. -/
 theorem types_vs16_x {s : Ref.Screen}
     (h :
       Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes

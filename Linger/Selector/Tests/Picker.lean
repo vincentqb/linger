@@ -13,8 +13,6 @@ import all Input.CoreCode
 import ExactJSON.Codec
 meta import ExactJSON.Codec
 
-/-! Concrete selector fixtures. General contracts live in `Linger.Selector.Proofs.Picker`. -/
-
 namespace Linger.Selector.Picker.Tests
 
 #guard Linger.Selector.Picker.matches "WK@DV" "work@dev"
@@ -31,22 +29,18 @@ namespace Linger.Selector.Picker.Tests
 
 #guard Linger.Selector.Picker.matches "é界" "café@世界"
 
--- Char.toLower folds ASCII capitals only; no Unicode normalization is implied.
 #guard !Linger.Selector.Picker.matches "É" "é" && Linger.Selector.Picker.matches "É" "É"
 
 #guard
   visible ["work", "wk", "a-w-k", "Work", "other", "work"] "WK" ==
     ["work", "wk", "a-w-k", "Work", "work"]
 
-/-- A listing of records whose fields are these rows' text, their JSON Lines, as `ls --porcelain`
-prints records, without cleaning their text. -/
 def listing (records : List (List (String × String))) : String :=
   Linger.Display.Listing.jsonLines
     (records.map fun record =>
       (record.foldl (fun held field => held.insertIfNew field.1 (.text field.2)) ∅ :
         Linger.Display.Listing.Record))
 
-/-- The targets a listing's text gives, or none when the chooser refuses it. -/
 def listed (text : String) : Option (List String) :=
   (parseSnapshot text).toOption.map (·.candidates)
 
@@ -57,22 +51,17 @@ def listed (text : String) : Option (List String) :=
           [("name", "work@me@dev-a")]]) ==
     some ["my work ✓", "+work", "work@me@dev-a"]
 
--- a record without a name is no target, whatever else it holds
 #guard
   listed (listing [[("unknown", "metadata")], [("names", "not-a-name")], [("name", "work@世界")]]) ==
     some ["work@世界"]
 
 #guard ["", listing [[("pid", "123"), ("state", "running")]]].all fun text => listed text == some []
 
--- a line is read as ExactJSON reads JSON, however it is spelled: with whitespace and its keys out
--- of order
 #guard
   ["{\"name\": \"work\"}\n", " {\"pid\":42 ,\"name\":\"work\"}\r\n",
         "{\"name\":\"w\\u006Frk\"}\n"].all
     fun text => listed text == some ["work"]
 
--- a line that is not a record's JSON refuses the whole listing: a blank line, text that is no JSON,
--- a key twice, a field that is no flag, count or text, and a last line without its line feed
 #guard
   ["\n", "name\twork\n", "{\"name\":\"work\",\"name\":\"other\"}\n",
         "{\"name\":\"work\",\"pid\":-5}\n", "{\"name\":\"work\",\"pid\":null}\n",
@@ -80,7 +69,6 @@ def listed (text : String) : Option (List String) :=
         "{\"name\":\"work\"}\n{\"name\":\"other\"\n", "{\"name\":\"work\"}"].all
     fun text => listed text == none
 
--- a record's flags and counts are JSON booleans and integers, which the chooser reads as text
 #guard
   match parseSnapshot "{\"name\":\"work\",\"pid\":42,\"running\":true}\n" with
   | .ok snapshot => rowOf snapshot "work" == [("name", "work"), ("pid", "42"), ("running", "true")]
@@ -102,10 +90,8 @@ def listed (text : String) : Option (List String) :=
   listed (listing [[("name", "work@host")], [("name", "work")], [("name", "work@other")]]) ==
     some ["work@host", "work", "work@other"]
 
--- A malformed later record rejects the entire listing, including its valid prefix.
 #guard listed (listing [[("name", "work")]] ++ "{\"name\":\"other\",\"x\":[]}\n") == none
 
--- the diagnostics name no text of the listing
 #guard
   [listing [[("name", "work@\x1b[2J")]], listing [[("name", "-a b")]],
         listing [[("name", "work")], [("name", "work")]], "{\"name\":\"\\u001b[2J\" }\n"].all
@@ -152,7 +138,6 @@ def listed (text : String) : Option (List String) :=
 
 #guard remoteTarget "work@host" && remoteTarget "work@me@host" && !remoteTarget "work"
 
--- A local-only listing replaces the local rows and keeps the last full listing's remote ones.
 #guard
   match
     parseSnapshot
@@ -167,7 +152,6 @@ def listed (text : String) : Option (List String) :=
       rowOf merged "work" == [("name", "work")]
   | _, _ => false
 
--- `ls -r` lists local rows first, so a full listing merged with itself is unchanged.
 #guard
   match
     parseSnapshot
@@ -195,9 +179,6 @@ def listed (text : String) : Option (List String) :=
         "+ Create work@host"
   | .error _ => false
 
--- The better consecutive alignment is emphasized in the name only, even when
--- the command and the description repeat the query; the description, which names the command,
--- hides it.
 #guard
   match
     parseSnapshot
@@ -215,7 +196,6 @@ def listed (text : String) : Option (List String) :=
       (chars.filter (·.matched)).all (fun char => char.style.isNone)
   | .error _ => false
 
--- The query finds a row by its description as by its name, and the snapshot carries each row's.
 #guard
   match
     parseSnapshot
@@ -234,13 +214,10 @@ def listed (text : String) : Option (List String) :=
   (highlightedPresentation {} {} "work" (.create "work")).all (fun char => !char.matched) &&
     (highlightedPresentation {} {} "" (.existing "work")).all (fun char => !char.matched)
 
--- Scalar positions survive wide and combining characters without byte indexing.
 #guard
   let chars := highlightedPresentation {} {} "é界" (.existing "café@世界")
   (chars.zipIdx.filterMap fun (char, index) => if char.matched then some index else none) == [7, 10]
 
--- An accent-only match underlines the base cell, even through another mark.
--- A following wide character starts its own cell and cannot carry emphasis back.
 #guard
   let chars := highlightedPresentation {} {} "\u0301" (.existing "s@e\u0300\u0301界")
   (chars.zipIdx.filterMap fun (char, index) => if char.matched then some index else none) == [8] &&
@@ -252,8 +229,6 @@ def listed (text : String) : Option (List String) :=
         fun (char, index) => if char.matched then some index else none) ==
       [9]
 
--- A match on a flag's second regional indicator underlines the flag, which its first one draws;
--- the next flag's first one starts a glyph of its own.
 #guard
   ((emphasizeCells (highlightedPresentation {} {} "🇷" (.existing "🇫🇷🇩🇪"))).zipIdx.filterMap
         fun (char, index) => if char.matched then some index else none) ==
@@ -272,7 +247,6 @@ def listed (text : String) : Option (List String) :=
 
 #guard items ["work", "other"] "work" == [.existing "work"]
 
--- Fuzzy matching folds ASCII case; creating retains the exact typed name.
 #guard items ["work", "other"] "WK" == [.existing "work", .create "WK"]
 
 #guard items ["work@host"] "work" == [.existing "work@host", .create "work"]
@@ -282,7 +256,6 @@ def listed (text : String) : Option (List String) :=
     items [] target == [.create target] &&
       step { candidates := [], query := target } .accept == .create target
 
--- Invalid creation targets remain editable; no sanitizer rewrite is hidden.
 #guard
   ["-a b", "   ", "@host", "work@", "a\tb", "work@\u009b",
         String.ofList (List.replicate 121 'a')].all
@@ -300,12 +273,10 @@ def listed (text : String) : Option (List String) :=
 
 #guard selected { candidates := ["work"], query := "unknown" } == some (.create "unknown")
 
--- Refresh preserves target identity, not its former row number.
 #guard
   refresh { candidates := ["work", "web"], query := "w", cursor := 1 } ["web", "other", "work"] ==
     { candidates := ["web", "other", "work"], query := "w", cursor := 0 }
 
--- A creation offer can become an attachment, or the reverse, without jumping.
 #guard
   selected (refresh { candidates := ["work"], query := "w", cursor := 1 } ["web", "w", "work"]) ==
     some (.existing "w")
@@ -315,7 +286,6 @@ def listed (text : String) : Option (List String) :=
       (refresh { candidates := ["web", "w", "work"], query := "w", cursor := 1 } ["web", "work"]) ==
     some (.create "w")
 
--- Missing targets clamp the old cursor; empty choices and forged cursors stay safe.
 #guard
   refresh { candidates := ["work", "web", "west"], query := "w", cursor := 2 } ["work"] ==
     { candidates := ["work"], query := "w", cursor := 1 }
@@ -342,8 +312,6 @@ def listed (text : String) : Option (List String) :=
 
 #guard step (init ["work"]) .cancel == .cancel
 
--- Ctrl-D ends the visit on an empty query and changes nothing after a typed one: the cursor sits
--- after the query, with no character under it.
 #guard step (init ["work"]) .deleteCharEof == .cancel
 
 #guard
@@ -355,16 +323,12 @@ def listed (text : String) : Option (List String) :=
   | .stay emptied => step emptied .deleteCharEof == .cancel
   | _ => false
 
--- Ctrl-L leaves the selection as it is; what it fetches and repaints is the executor's.
 #guard
   let s : State := { candidates := ["work", "web"], query := "w", cursor := 1 }
   step s .refresh == .stay s
 
-/-- A frame line's text, without its styles. -/
 def lineText (line : List (String × List (List Nat))) : String := String.join (line.map (·.1))
 
--- The header says how long ago the listing that fetched the remote rows started, in a row's age
--- format, only when the snapshot holds remote rows; the footer names Ctrl-L as the refresh key.
 #guard
   match
     parseSnapshot
@@ -388,7 +352,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
       !(lines remote (some 3)).any (fun line => (line.splitOn "^R").length > 1)
   | _, _ => false
 
--- Only the header carries the age, so a new age changes that one row of the frame.
 #guard
   match
     parseSnapshot
@@ -433,8 +396,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
   step { candidates := [], query } (.text '界') ==
     .stay { candidates := [], query := query.push '界', cursor := 0 }
 
--- The moves cycle through every row, the creation row included: up from the first row selects
--- the last, and down from the last selects the first.
 #guard step (init ["a", "b"]) .up == .stay { candidates := ["a", "b"], cursor := 2 }
 
 #guard
@@ -449,8 +410,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
 
 #guard step (init ["a", "b"]) .down == .stay { candidates := ["a", "b"], cursor := 1 }
 
--- `k` moves down from row `i` of `n` select row `(i + k) % n`, and up undoes down: three rows, a
--- query's two matches and its creation row.
 #guard
   let s : State := { candidates := ["work", "other", "web"], query := "w" }
   press step s (List.replicate 3 .down) == .stay s &&
@@ -458,14 +417,12 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
     press step s (List.replicate 4 .up) == .stay { s with cursor := 2 } &&
     press step s (List.replicate 5 .down ++ List.replicate 5 .up) == .stay s
 
--- With no row, a move changes nothing, even from a forged cursor.
 #guard
   [Linger.Selector.Key.up, .down].all fun key =>
     step (init [] false) key == .stay (init [] false) &&
       step { candidates := [], allowCreate := false, cursor := 3 } key ==
         .stay { candidates := [], allowCreate := false, cursor := 3 }
 
--- A forged cursor past the last row moves onto a row.
 #guard
   step { candidates := ["a", "b"], cursor := 7, allowCreate := false } .down ==
       .stay { candidates := ["a", "b"], cursor := 0, allowCreate := false } &&
@@ -484,7 +441,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
   step { candidates := ["a", "b", "a-b"], query := "b" } .last ==
     .stay { candidates := ["a", "b", "a-b"], query := "b", cursor := 1 }
 
--- Saved panes are existing choices only, including empty and unmatched saves.
 #guard items [] "" false == []
 
 #guard items ["work", "other"] "new-pane" false == []
@@ -499,7 +455,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
   let state : State := { candidates := ["work"], query := "new-pane", allowCreate := false }
   step state .accept == .stay state
 
--- A cursor beyond the existing rows must not reach a hidden creation offer.
 #guard
   let state : State :=
     { candidates := ["work@host"], query := "work", cursor := 1, allowCreate := false }
@@ -532,7 +487,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
     | .stay next => !next.allowCreate
     | _ => false
 
--- Global save metadata and encoded directories remain exact, inert records.
 #guard
   match
     parseSnapshot
@@ -551,7 +505,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
         "  " ++ String.singleton (Linger.Display.Status.icon .resumable) ++ " work pane command"
   | .error _ => false
 
--- A changed directory changes the snapshot even if its pane identity stays put.
 #guard
   match parseSnapshot (listing [[("name", "work"), ("directory", "\"/tmp/old\"")]]),
     parseSnapshot (listing [[("name", "work"), ("directory", "\"/tmp/new\"")]]) with
@@ -561,8 +514,6 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
       (rowOf fresh "work").lookup "directory" == some "\"/tmp/new\""
   | _, _ => false
 
-/-- The emulator, fed the frame of a query holding `a` then VS16, shows the query's line as the
-chooser's row of it states (`lineRow`): the `a` and its VS16 one glyph of two columns. -/
 example :
     (Terminal.Vt.Vt.feed (Terminal.Vt.Vt.init 10 2)
             (Selector.impl.frame { candidates := [], query := "a\uFE0F", allowCreate := false } {}
@@ -575,9 +526,6 @@ example :
           0 []) := by
   decide +kernel
 
-/-- The emulator, fed the frame of a listing of one name, a flag, shows the name's line as the
-chooser's row of it states (`lineRow`): the flag's two regional indicators one glyph of two
-columns. -/
 example :
     (Terminal.Vt.Vt.feed (Terminal.Vt.Vt.init 14 2)
             (Selector.impl.frame { candidates := ["🇫🇷"] } {} (fun _ => default) true .attributes

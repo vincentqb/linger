@@ -4,22 +4,10 @@ public import Input.CoreSpec
 
 public section
 
-/-! Incremental terminal input, independent of application bindings.
-
-There is no growing control-sequence buffer. CSI parameters have a finite
-recognizer, a mouse report counts its values without keeping them, and UTF-8
-prefixes retain at most three bytes. Completed scalars use
-Lean's UTF-8 validator on at most four bytes. Paste suppression belongs to the
-outer state so a malformed sequence cannot turn it off, and a timeout changes nothing inside a
-paste, so only its end marker ends it. -/
-
 namespace Input
 
-/-- The idle state outside paste. -/
 def init : State := {}
 
-/-- Whether a timeout would end what the decoder holds: a sequence begun outside a paste. A paste
-needs none, since waiting never implies its end marker and a flush inside one changes nothing. -/
 def pending (state : State) : Bool := !state.paste && !state.mode matches .idle
 
 private def stored (mode : Mode) : Array UInt8 :=
@@ -84,24 +72,15 @@ private def utf8Step (state : State) (byte : UInt8) : State × Option Key :=
     | _ => ({ paste := state.paste }, (decode ((stored state.mode).push byte)).map .text)
   else idle state.paste byte
 
-/-- The state once a value of a mouse report has come, `left` more after it. -/
 private def valued (paste : Bool) (left : Fin 3) : State :=
   match left with
   | ⟨0, _⟩ => { paste }
   | ⟨k + 1, h⟩ => { paste, mode := .mouse ⟨k, by omega⟩ }
 
-/-- A byte of a mouse report, `left` more values after the one it begins: ESC abandons the report
-and begins a sequence, a byte that leads a two-byte UTF-8 scalar may begin a value of two bytes
-(private mode 1005), and any other byte is a value. -/
 private def mouseStep (paste : Bool) (left : Fin 3) (byte : UInt8) : State :=
   if byte == 0x1b then { paste, mode := .escape }
   else if 0xc2 ≤ byte && byte ≤ 0xdf then { paste, mode := .mouseLead left } else valued paste left
 
-/-- A byte after the lead of a two-byte scalar in a mouse report, `left` more values after it: a
-continuation ends a value of two bytes (private mode 1005), and any other byte makes the lead a
-value of its own, and is then the next value, or ESC, which abandons the report and begins a
-sequence, as in `mouseStep`; once `left` is 0, the report is whole, and the byte is what follows
-it. -/
 private def leadStep (paste : Bool) (left : Fin 3) (byte : UInt8) : State × Option Key :=
   if 0x80 ≤ byte && byte ≤ 0xbf then (valued paste left, none)
   else
@@ -142,26 +121,17 @@ private def step (state : State) (byte : UInt8) : State × Option Key :=
   | .mouseLead left => leadStep state.paste left byte
   | _ => utf8Step state byte
 
-/-- Text excludes C0, DEL and C1 controls. -/
 def printable (char : Char) : Bool := 32 ≤ char.toNat && (char.toNat < 127 || 160 ≤ char.toNat)
 
-/-- Delivered text is printable. Paste admits only text, even when a
-decoder branch recognizes a navigation key or a control byte. -/
 private def deliver (paste : Bool) (event : Option Key) : List Key :=
   (event.filter fun
       | .text char => printable char
       | _ => !paste).toList
 
-/-- Consume one byte; return the next state and at most one delivered key. -/
 def feed (state : State) (byte : UInt8) : State × List Key :=
   let (next, event) := step state byte
   (next, deliver state.paste event)
 
-/-- The end of the wait for the rest of a sequence. Outside a paste, a lone escape emits its
-physical key and any other incomplete sequence is discarded. Inside a paste it changes nothing:
-only the end marker ends a paste, so the decoder keeps what it holds, an end marker begun among it,
-and the keys a paste yields do not depend on where its bytes were split, as readline 8.3 reads a
-paste to its end marker with no timeout (`_rl_bracketed_text`, kill.c 707-747). -/
 def flush (state : State) : State × List Key :=
   if state.paste then (state, []) else ({}, if state.mode = .escape then [.escape] else [])
 

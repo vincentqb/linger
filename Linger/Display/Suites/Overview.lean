@@ -14,36 +14,15 @@ import Linger.App.CoreCode.Recovery
 
 public section
 
-/-! # Linger.Display.Suites.Overview — explicit `linger ls` prints a list and exits
-
-The overview must be a plain, pipeable, self-terminating listing that never
-blocks on stdin. The two exit checks run through `Env.cliTimeout`: a picker that
-waited on redirected stdin would fail here, not hang the gate. `Linger.App.Suites.Manager`
-separately checks bare help in every stream mode, explicit terminal selection and
-`ls` with both streams on a terminal.
-Selector acceptance chooses either an existing target or an explicit creation
-row (`Linger/Selector/Proofs/Picker.lean`).
-
-`cmdList` in `Linger.App.Shell` writes `terminalListing paint width` of its rows straight to
-stdout, plain and without width when stdout is not a terminal, so `terminalListing .plain none []`
-**is** the empty-state line and the suite cannot drift from its wording. A row shows the session's
-present: the description an import gave it, until a rename ends it, the program in its terminal's
-foreground and that program's directory, and a shell at its prompt by its directory alone. -/
-
 namespace Linger.Display.Suites.Overview
 
 open Verify.Harness
 open Linger.Display.Listing (terminalListing)
 
-/-- The row of session `name` in a plain `linger ls` in which its daemon answered (`Env.rows`), or
-`""` when none lists it. -/
 def rowOf (e : Env) (name : String) : IO String := do
   let rows ← e.rows [name]
   return (rows.find? fun row => rowName row == name).getD ""
 
-/-- A row shows the session's present: the description an import gave it, where the program's title
-would be while the program sets none, until a rename ends it; the program in its foreground with
-that program's directory; and a shell at its prompt by its directory alone. -/
 def present (e : Env) : IO Unit :=
   IO.FS.withTempDir fun scratch => do
     let dir := (← IO.FS.realPath scratch).toString
@@ -65,8 +44,6 @@ def present (e : Env) : IO Unit :=
         (nrc == 0 && !has row "fixing" && row != "" &&
           (← e.field "renamed-now" "description").isNone)
         s!"a rename ends an import's description: {row}"
-    -- without `/proc` no row shows a program or its directory (`Os.Lack.words`): those checks
-    -- say SKIP, and the porcelain then carries neither
     let measured := !(← Os.Shell.lacks).contains .words
     e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "600"]
     let busy ←
@@ -104,10 +81,6 @@ def present (e : Env) : IO Unit :=
         s!"a shell at its prompt shows its directory but not its shell: {prompt}"
     e.killAll #["renamed-now", "sleeper", "prompt"]
 
-/-- Whether a program's terminal echoes, as the program last set it, is a machine field of its
-own: `ls NAME --porcelain` gives `echo true` for a program whose terminal echoes and `echo false`
-once it turns echo off, and no human row shows it. The program is a script file, so that its row
-names no word of what it runs. -/
 def echoes (e : Env) : IO Unit :=
   IO.FS.withTempDir fun scratch => do
     let script := scratch / "quiet.sh"
@@ -121,9 +94,7 @@ def echoes (e : Env) : IO Unit :=
       await "the record of hushed to say its terminal does not echo"
           (return (← e.info "hushed" "echo") == some "false")
     expect (on && off) "the porcelain says whether the program's terminal echoes, as it set it"
-    -- without `/proc` the row shows no program (`Os.Lack.words`), and still not the echo
     let measured := !(← Os.Shell.lacks).contains .words
-    -- the script turns echo off before it runs `sleep 600`, so the row may show the shell first
     let row ← IO.mkRef ""
     let running ←
       await "the row of hushed to show sleep 600" do
@@ -134,8 +105,6 @@ def echoes (e : Env) : IO Unit :=
         s!"no human row shows whether a terminal echoes: {row}"
     e.killAll #["hushed"]
 
-/-- The display column where `needle` starts in `row`, as the terminal's reference types the row
-(`Terminal.Vt.Ref.columns`), or none when the row lacks it. -/
 def columnOf (row needle : String) : Option Nat :=
   let cs := row.toList
   (List.range cs.length).findSome? fun i =>
@@ -143,27 +112,16 @@ def columnOf (row needle : String) : Option Nat :=
       some (Terminal.Vt.Ref.columns (cs.take i))
     else none
 
-/-- `x`, a heart, VS16 and `y`: four columns as a terminal draws them, three summed a character at
-a time. -/
 def heart : String := "x❤\uFE0Fy"
 
-/-- One field, one column: a row's program starts at the same display column in every row,
-whatever the names' lengths and however wide the characters of the captions before it, a heart
-that VS16 widens among them. -/
 def aligned (e : Env) : IO Unit :=
   IO.FS.withTempDir fun scratch => do
     let dir := (← IO.FS.realPath scratch).toString
     for (name, caption) in [("a", "漢字"), ("longer-name", "abcdefgh"), ("h", heart)] do
-      -- the caption is the title the program gives its window
       e.typeIn name
           #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
             "600"]
-    -- without `/proc` no row shows a program (`Os.Lack.words`): the captions still align, and the
-    -- check says SKIP
     let measured := !(← Os.Shell.lacks).contains .words
-    -- alignment is a property of one listing, whose columns are as wide as its widest row's, and a
-    -- daemon that answers one listing late narrows its row there: the rows come from one listing
-    -- in which every daemon answered (`Env.rows`)
     let listed ← IO.mkRef ([] : List String)
     let row := fun (name : String) => do
       return ((← listed.get).find? fun r => rowName r == name).getD ""
@@ -186,12 +144,6 @@ def aligned (e : Env) : IO Unit :=
         s!"each field starts at one display column in every row: {short} / {long} / {wide}"
     e.killAll #["a", "longer-name", "h"]
 
-/-- A row shows two facts, each in its own column: whether there is something for you, then what
-the session is (`row_pair`). A program that rang while it declares itself working lists `⚑ ⣷`, one
-that printed more lines than its screen holds `∙ ⣀`, a quiet program on the alternate screen, which
-keeps no history, a blank mark and `⣀`, and one that ended while nobody was attached `∙ ✗`. A view
-lists them by attention, then by lifecycle, then by name, and the summary counts attention alone;
-the porcelain gives each column one machine field. -/
 def columns (e : Env) : IO Unit := do
   let mark := fun (a : Linger.Display.Status.Attention) => Linger.Display.Status.mark a
   let icon := fun (st : Linger.Display.Status.State) => Linger.Display.Status.icon st
@@ -201,8 +153,6 @@ def columns (e : Env) : IO Unit := do
   let _ ← e.cli #["start", "b-printed", "sh", "-c", "seq 100; exec sleep 600"]
   let _ ← e.cli #["start", "c-rang", "sh", "-c", "printf '\\033]9;4;3;\\007\\a'; exec sleep 600"]
   let _ ← e.cli #["start", "d-ended", "sh", "-c", "seq 100; exit 3"]
-  -- without `/proc` no record names a program (`Os.Lack.words`), so a-alt has settled once its
-  -- record says that it is on the alternate screen, which it enters before it runs `sleep 600`
   let measured := !(← Os.Shell.lacks).contains .words
   let settled ←
     await "c-rang to ask, b-printed to read unread, a-alt to run sleep 600 and d-ended to end" do
@@ -228,8 +178,6 @@ def columns (e : Env) : IO Unit := do
   let order := rows.map rowName
   expect (order == ["c-rang", "b-printed", "d-ended", "a-alt"])
       s!"a view lists by attention, then by lifecycle, then by name: {order}"
-  -- a summary asks a daemon whose end record does not yet say what it saw within a reply window of
-  -- its own, which a loaded host can make it miss
   let expected := Linger.Display.Status.summary [.asked, .unread, .unread] ++ "\n"
   let summary ← IO.mkRef ""
   let counted ←
@@ -243,17 +191,6 @@ def columns (e : Env) : IO Unit := do
       s!"the porcelain gives each column one machine field: {fields}"
   e.killAll #["a-alt", "b-printed", "c-rang", "d-ended"]
 
-/-- A listing of every session sweeps the files of each session no name leads to, holding the
-names lock, which it takes at one attempt, and gives each session whose entry went and whose records
-are there its name back (`records_named`), writing its entry and its name record and telling it, a
-line on standard error (`Recovery.relinked`), only where it took the lock: a fresh ID that no entry
-leads to and none of whose records is there loses every file, its sockets too; one whose end record
-is there keeps every file, its sockets, its log and its lock files too, and takes the digits of its
-ID as its name, whether another process holds its lock, a command waits for its report or neither;
-a key whose name an entry has taken keeps its files too and takes the next free name, `older-2`;
-the session an entry leads to gets the name record of the entry's name; a key no entry has as its
-name and a file of no session keep theirs, and the listing tells none of them. Each session's files
-are as linger names them, made by hand. -/
 def sweeps (e : Env) : IO Unit := do
   let orphan := ".00000000000000f1"
   let stray := ".00000000000000f2"
@@ -270,8 +207,6 @@ def sweeps (e : Env) : IO Unit := do
       s!"logs/{waited}.start-3-4.wait", s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.keys",
       s!"{orphan}.notify", s!"logs/{orphan}.log", s!".locks/{orphan}.lock", "older.end",
       "logs/older.log"]
-  -- the re-links, by the name each gives and its session's ID, in the order a listing makes them:
-  -- a key's first, then the fresh IDs', each in order
   let relinks :=
     [("older-2", "older"), ("00000000000000d1", waited), ("00000000000000e1", locked),
       ("00000000000000f1", orphan)]
@@ -334,13 +269,6 @@ def sweeps (e : Env) : IO Unit := do
         entry and its name record and telling it (rc={rc}: {err.trimAscii}; left {left}, lost \
         {lost}, not written {wrong.map (·.1)})"
 
-/-- A listing of every session prunes the names that lead to no session (`entries_recorded`),
-holding the names lock, which it takes at one attempt, and each such session's locks, which it
-takes at one attempt each, and says nothing of it: the entry of a session that is not there, as a
-start that crashed before its first writes leaves it, goes, and every file of its ID with it; a
-name whose locks another process holds, one whose request a command waits for, one whose session
-ended and a live session's keep their entries and files. Each name's entry and files are as linger
-names them, made by hand, but the live session's, which `start` made. -/
 def prunes (e : Env) : IO Unit := do
   let dangling := ".00000000000000c1"
   let claimed := ".00000000000000c2"
@@ -386,7 +314,6 @@ def prunes (e : Env) : IO Unit := do
     if let some fd := fd then
       closeEverywhere fd
   e.killAll #[live]
-  -- the files made, and the lock files the listing's attempts made beside them
   let attempted :=
     [s!"{dangling}.lock", s!"{claimed}.lock", s!"{waited}.lock", s!".locks/{waited}.lock"]
   for file in gone ++ kept ++ attempted do
@@ -400,10 +327,6 @@ def prunes (e : Env) : IO Unit := do
       s!"a listing of every session prunes the name of each session that is not there, with every \
         file of its ID, and no other (rc={rc}: {err.trimAscii}; left {left}, lost {lost})"
 
-/-- A listing of every session ends as soon as it showed them, however many ended ones the state
-directory keeps: with 200 saved sessions and 200 a person ended, each a fresh ID with the entry, the
-name record and the end record linger writes, made by hand, one lists the saved ones and takes less
-than it would give a daemon to answer (`Inventory.listingMs`). -/
 def keepsMany (e : Env) : IO Unit := do
   let saved := (List.range 200).map fun n => (s!"saved-{n}", s!".{1000000000000000 + n}")
   let ended := (List.range 200).map fun n => (s!"ended-{n}", s!".{2000000000000000 + n}")
@@ -424,7 +347,6 @@ def keepsMany (e : Env) : IO Unit := do
   let ((rc, out, err), soon) ←
     e.quickly #[] #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
   let listed := (records out).filterMap fun kv => if kv.1 == "name" then some kv.2 else none
-  -- the files made, and the lock files the listing's looks at the saved sessions made beside them
   let locks := saved.flatMap fun (_, id) => [s!"{id}.lock", s!".locks/{id}.lock"]
   for file in files.map (·.1) ++ locks do
     discard <| (IO.FS.removeFile s!"{e.dir}/{file}").toBaseIO
@@ -433,15 +355,12 @@ def keepsMany (e : Env) : IO Unit := do
         {saved.length} saved ones and ends as soon as it showed them (rc={rc}, {listed.length} \
         listed, within {Linger.Session.Shell.Inventory.listingMs} ms {soon}: {err.trimAscii})"
 
-/-- The overview suite: explicit `linger ls` lists, exits and never reads stdin. -/
 def run : IO UInt32 :=
   Env.suite "overview" fun e => do
-    -- Without LINGER_DIR or XDG_STATE_HOME, the state is the home's, per host.
     let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
     let (vrc, vout, _) ← e.cliEnv #[("LINGER_DIR", none), ("XDG_STATE_HOME", none)] #["--version"]
     expect (vrc == 0 && has vout s!"state:   {e.home}/.local/state/linger/{host}\n")
         "the state without LINGER_DIR or XDG_STATE_HOME is the home's, namespaced by host"
-    -- empty state: the explicit listing says so and exits 0 within the deadline
     let emptyLine := terminalListing .plain none []
     match ← e.cliTimeout #["ls"] with
     | none =>
@@ -449,7 +368,6 @@ def run : IO UInt32 :=
     | some (rc, out, err) =>
       expect (rc == 0 && out.toUTF8 == ByteArray.mk emptyLine.toArray && err.isEmpty)
           "linger ls prints exactly the empty overview and exits"
-    -- two live sessions: both names survive in the explicit listing
     e.typeIn "alpha" #["true"]
     e.typeIn "beta" #["true"]
     match ← e.cliTimeout #["ls"] with
@@ -458,15 +376,12 @@ def run : IO UInt32 :=
     | some (rc, out, err) =>
       expect (rc == 0 && has out "alpha" && has out "beta" && err.isEmpty)
           "linger ls lists both live sessions"
-    -- the porcelain is what a peer's `-r` parses, so assert that it PARSES as
-    -- records rather than that the bytes appear
     let recs := records (← e.out #["ls", "--porcelain"])
     expect
         (recs.any (fun kv => kv.1 == "name" && kv.2 == "alpha") &&
           recs.any (fun kv => kv.1 == "state" && kv.2 == "live"))
         "porcelain carries name/state (the remote-parse contract)"
     e.killAll #["alpha", "beta"]
-    -- names as people read them: a number in a name counts by its value, so w2 comes before w10
     for name in ["w10", "w2", "w1"] do
       e.typeIn name #["true"]
     let names :=
@@ -477,8 +392,6 @@ def run : IO UInt32 :=
     let _ ←
       await "ls to list no session"
           (return (← e.out #["ls"]).toUTF8 == ByteArray.mk emptyLine.toArray)
-    -- Invalid filenames are ignored rather than rewritten into selectable aliases.
-    -- Control bytes must not reach the terminal, and no resumable row may appear.
     let hostile := "ev\x1b[31mil\tfake.ckpt"
     IO.FS.writeBinFile ((System.FilePath.mk e.dir) / hostile)
         ("LINGER\x01".toUTF8 ++ ByteArray.mk (List.replicate 32 (0 : UInt8)).toArray)

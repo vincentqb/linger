@@ -8,13 +8,8 @@ meta import Linger.Import.CoreCode.Resurrect
 meta import Linger.Session.CoreCode.Checkpoint
 meta import Terminal.CoreCode.Render
 
-/-! Concrete checks of the pure API. General kernel-checked contracts live in
-`Linger.Import.Proofs.Resurrect`; these fixtures exercise the actual string operations. -/
-
 namespace Linger.Import.Resurrect.Tests
 
--- A saved pane's row carries its provenance, the window's name as its description and its
--- source, and every value is printable, so none ends a porcelain field.
 #guard
   let text :=
     "pane\tdesk\t2\t1\t:*\t1\tEditor\t:/one\t1\tvi\t:vi 'draft.txt'\n" ++
@@ -36,8 +31,6 @@ namespace Linger.Import.Resurrect.Tests
       rows.map (·.lookup "tmux.saved-command") == [some "vi 'draft.txt'", some "make check?"] &&
       rows.all (·.all fun (_, value) => value.toList.all fun c => 32 ≤ c.toNat)
 
--- A pane is listed while no socket, checkpoint, end record or names entry names it, in the
--- save's order.
 #guard
   let panes : List Pane := ["a", "b", "c", "e", "d"].map fun name => { name, dir := "/", line := 1 }
   (listed { sockets := ["a"], checkpoints := ["b"], endings := ["c"], entries := ["e"] } panes).map
@@ -46,7 +39,6 @@ namespace Linger.Import.Resurrect.Tests
     (listed { sockets := [], checkpoints := [], endings := [] } panes).map (·.name) ==
       ["a", "b", "c", "e", "d"]
 
--- An attach writes nothing over a record, and a kill adds the name's end record alone.
 #guard
   let pane : Pane := { name := "a", dir := "/", line := 1 }
   (adopt { sockets := [], checkpoints := [], endings := ["a"] } pane none).isNone &&
@@ -55,7 +47,6 @@ namespace Linger.Import.Resurrect.Tests
       { sockets := ["x"], checkpoints := ["y"], endings := ["a", "z"] } &&
     dismissal == .dismissed
 
--- The reserved tmux session name carries native identity without a comment row.
 #guard
   match parseSave "" "pane\tlinger=dev~api+one\t0\t:\t1\t0\t1\t:/tmp\t1\tsh\t:" with
   | .ok panes =>
@@ -73,7 +64,6 @@ namespace Linger.Import.Resurrect.Tests
 
 #guard encodeName "dev.api+one" == "linger=dev~api+one"
 
--- A reserved prefix never falls back to a foreign projection.
 #guard
   ["linger=", "linger=~hidden", "linger=bad/name", "linger=bad=name", "linger=raw.dot",
         "linger=linger=main", "linger=" ++ String.ofList (List.replicate 81 'a')].all
@@ -88,7 +78,6 @@ namespace Linger.Import.Resurrect.Tests
     | .error error => error == "malformed native session at line 1: linger=main"
     | .ok _ => false
 
--- Duplicate detection also spans the native and ordinary foreign projections.
 #guard
   match
     parseSave ""
@@ -97,7 +86,6 @@ namespace Linger.Import.Resurrect.Tests
   | .error error => error == "duplicate projected session at line 2: desk-w1-p0"
   | .ok _ => false
 
--- The text includes real pane, window and final state records with literal cwd.
 #guard
   match renderSave [("dev.api+one", "/tmp/work space")] with
   | .ok text =>
@@ -107,7 +95,6 @@ namespace Linger.Import.Resurrect.Tests
         "state\tlinger=dev~api+one\tlinger=dev~api+one\n")
   | .error _ => false
 
--- Round trips pass through the actual serialized text and ignore the supplied home.
 #guard
   ["", "/other/home", "/home/\x00bad"].all fun home =>
     let fields := [("dev.api", "/tmp/é space"), ("main", "/"), ("plus+_-", "/tmp/:~$'\";&()]")]
@@ -154,7 +141,6 @@ namespace Linger.Import.Resurrect.Tests
     | .error error => error == s!"unrepresentable cwd in tmux save: {dir}"
     | .ok _ => false
 
--- Export the imported name/cwd view without carrying its source metadata.
 #guard
   let source :=
     "window\tdesk\t0\t:original title\r\n" ++
@@ -174,7 +160,6 @@ namespace Linger.Import.Resurrect.Tests
         | .ok panes => common panes == fields
         | .error _ => false
 
--- Import acceptance cannot bypass the serializer's directory guard.
 #guard
   let source := "pane\tdesk\t0\t1\t:*\t0\ttitle\t:/tmp/#literal\t1\tsh\t:\n"
   match parseSave "" source with
@@ -189,7 +174,6 @@ namespace Linger.Import.Resurrect.Tests
   common [{ name := "a", dir := "/one", line := 99 }, { name := "a", dir := "/one", line := 1 }] ==
     [("a", "/one"), ("a", "/one")]
 
--- Every C0, DEL and C1 code point is replaced, not just ESC and newlines.
 #guard
   diagnostic (String.ofList ((List.range 32 ++ List.range' 127 33).map Char.ofNat)) ==
     String.ofList (List.replicate 65 '?')
@@ -198,7 +182,6 @@ namespace Linger.Import.Resurrect.Tests
   ["", "/tmp/é λ😀\u00a0x !~\"\\", " \x1b[2J\u009b31m z"].map diagnostic ==
     ["", "/tmp/é λ😀\u00a0x !~\"\\", " ?[2J?31m z"]
 
--- Flags and active fields do not affect identity; titles and commands remain exact data.
 #guard
   [("d", "d-w0-p0"), ("linger=d~api", "d.api")].all fun (session, name) =>
     [("", "", "", "", "", ":"), ("1", ":*-Z", "a title", "0", "vi", ":vi 'a b'; tail x"),
@@ -219,7 +202,6 @@ namespace Linger.Import.Resurrect.Tests
       | .ok _ => false
       | .error _ => false
 
--- Retaining metadata does not hide failures in the identity or directory.
 #guard
   [("bad/name", ":/tmp", "projected session is not a valid linger name at line 1: bad/name-w0-p0"),
         ("linger=raw.dot", ":/tmp", "malformed native session at line 1: linger=raw.dot"),
@@ -231,8 +213,6 @@ namespace Linger.Import.Resurrect.Tests
     | .error before, .error after => before == expected && after == expected
     | _, _ => false
 
--- Non-pane rows are ignored, including blanks and unknown record shapes.
--- Empty and nonempty saved commands remain exact; directories are not trimmed.
 #guard
   match
     parseSave "/home/me"
@@ -249,20 +229,17 @@ namespace Linger.Import.Resurrect.Tests
   | .ok panes => common panes == [("d-w0-p0", "/home/me")] && panes.map Pane.line == [1]
   | .error _ => false
 
--- Preserve filesystem traversal spelling; there is no lexical normalization.
 #guard
   match parseSave "/home/me" "pane\td\t0\t\t\t0\t\t:~/link/../work//.\t\t\t:vi" with
   | .ok panes =>
     common panes == [("d-w0-p0", "/home/me/link/../work//.")] && panes.map Pane.line == [1]
   | .error _ => false
 
--- Only literal backslash-space is unescaped; other backslashes and ~user remain.
 #guard
   match parseSave "/home/me" "pane\td\t0\t\t\t0\t\t:~user/é\\ x\\q\t\t\t:vi é\\ x" with
   | .ok panes => common panes == [("d-w0-p0", "~user/é x\\q")] && panes.map Pane.line == [1]
   | .error _ => false
 
--- Nonexistent/empty directories are the caller's preflight responsibility.
 #guard
   match parseSave "/home/me" "pane\td\t0\t\t\t0\t\t:\t\t\t:" with
   | .ok panes => common panes == [("d-w0-p0", "")] && panes.map Pane.line == [1]
@@ -273,14 +250,12 @@ namespace Linger.Import.Resurrect.Tests
   | .error error => error == "malformed pane record at line 2"
   | .ok _ => false
 
--- Exactly eleven fields: neither a missing nor an additional tab field is accepted.
 #guard
   ["pane\td\t0\t\t\t0\t\t:/tmp\t\t:", "pane\td\t0\t\t\t0\t\t:/tmp\t\t\t:\textra"].all fun row =>
     match parseSave "" row with
     | .error error => error == "malformed pane record at line 1"
     | .ok _ => false
 
--- Each component of the projected name must be present.
 #guard
   ["pane\t\t0\t\t\t0\t\t:/tmp\t\t\t:", "pane\td\t\t\t\t0\t\t:/tmp\t\t\t:",
         "pane\td\t0\t\t\t\t\t:/tmp\t\t\t:"].all
@@ -306,7 +281,6 @@ namespace Linger.Import.Resurrect.Tests
   | .error error => error == "projected session is not a valid linger name at line 1: .hidden-w0-p0"
   | .ok _ => false
 
--- Distinct source triples can collide under the textual projection.
 #guard
   match
     parseSave ""
@@ -320,7 +294,6 @@ namespace Linger.Import.Resurrect.Tests
     | .error error => error == "no pane records in save"
     | .ok _ => false
 
--- Check after expansion: a NUL supplied through home is also rejected.
 #guard
   match parseSave "/home/\x00bad" "pane\td\t0\t\t\t0\t\t:~/work\t\t\t:" with
   | .error error => error == "malformed pane record at line 1"
@@ -333,7 +306,6 @@ namespace Linger.Import.Resurrect.Tests
     | .error error => error == "malformed pane record at line 1"
     | .ok _ => false
 
--- A later malformed command rejects the complete save.
 #guard
   match
     parseSave "/home/me"
@@ -342,7 +314,6 @@ namespace Linger.Import.Resurrect.Tests
   | .error error => error == "malformed pane record at line 2"
   | .ok _ => false
 
--- Layout leaves match numeric pane order, even when saved rows are out of order.
 #guard
   let text :=
     "pane\tdesk\t2\t1\t:*\t8\tBuild\t:/two\t0\tmake\t:make check\n" ++
@@ -372,7 +343,6 @@ namespace Linger.Import.Resurrect.Tests
   prepared.details.cols == 80 && prepared.details.rows == 24 &&
     contentMember { pane with details := { pane.details with session := "../desk" } } == none
 
--- Framing drops one final newline, preserves blank rows, Unicode and terminal attributes.
 #guard
   captureBytes "a\n\nb\n" == [97, 13, 10, 13, 10, 98] && captureBytes "a\n\n" == [97, 13, 10] &&
     captureBytes "" == []
@@ -401,7 +371,6 @@ namespace Linger.Import.Resurrect.Tests
   let saved := checkpoint pane none
   saved.vt.cols == 80 && saved.vt.rows == 24 && saved.fields.lookup "tmux.capture" == some "none"
 
--- A missing command line falls back to the name; missing metadata adds no notice.
 #guard
   let pane : Pane :=
     { name := "fallback", dir := "/one", line := 1, details := { command := "sh", rows := 3 } }
@@ -410,7 +379,6 @@ namespace Linger.Import.Resurrect.Tests
   Terminal.Render.screenText saved.vt == "\nSaved foreground command: sh\n\n".toUTF8.toList &&
     Terminal.Render.screenText unknown.vt == "\n\n\n".toUTF8.toList
 
--- A partial captured escape cannot swallow the notice. Command controls are display text.
 #guard
   let command := "vim\x1b[2J\r\nλ\u009b"
   let pane : Pane :=

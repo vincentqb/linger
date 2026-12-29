@@ -4,22 +4,10 @@ import all Terminal.CoreSpec
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
 
-/-! # The tokens the old `Stream.Token.Ok` admitted
-
-`Stream.Token.Ok` admits a control sequence written by its bytes of any length, REP and parameter
-bytes after an intermediate byte among them, and a REP written with a raised byte. The definitions
-it widened are copied here as they were (`Old`): every token the old one admitted, the new one
-admits (`ok_old`), with the verdict (`verdict_old`), the standalone (`standalone_old`), but a
-token restated (`Stream.Verdict.restates`), which they did not know, and, a stream of them fed
-from any state of any terminal that keeps for REP the character they read from the tokens before
-it (`Old.leaves`), none restated or VS16 (`Stream.Verdict.widens`), which they did not know
-either, the visible (`visible_old`) the old definitions gave it (`tokens_old`). -/
-
 namespace Terminal.Mediation
 
 open Terminal.Vt Terminal.Render
 
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -32,15 +20,11 @@ local macro "u8" : tactic =>
 
 namespace Old
 
-/-- `Stream.Token.Raisable` before it admitted REP. -/
 def Raisable : Stream.Token → Prop
   | .csi m _ f => ¬(m = none ∧ f = 0x62)
   | .esc _ | .seq _ _ _ | .escSeq _ _ => True
   | _ => False
 
-/-- `Stream.Token.Ok` before it admitted a control sequence written by its bytes that is REP, is
-longer than the scanner holds of one or has a parameter byte after an intermediate byte, REP
-written with a raised byte, and one written by its numbers with more than 16 parameters. -/
 def Ok : Stream.Token → Prop
   | .text c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
   | .control b => b < 0x20 ∧ b ≠ 0x1B ∨ b = 0x7F
@@ -59,8 +43,6 @@ def Ok : Stream.Token → Prop
   | .char c => 0x80 ≤ c.toNat
   | .stray b => 0x80 ≤ b ∧ b ≤ 0xC1 ∨ 0xF5 ≤ b
 
-/-- `Stream.Token.unowned` before it read a control sequence written by its bytes longer than the
-scanner holds of one by `Stream.longVerdict`. -/
 def unowned : Stream.Token → Stream.Verdict
   | .text c => .reads [.print c]
   | .control b => Stream.controlVerdict b
@@ -76,22 +58,16 @@ def unowned : Stream.Token → Stream.Verdict
   | .char c => Stream.charVerdict c
   | .stray _ => .rewrites [0xEF, 0xBF, 0xBD]
 
-/-- `Stream.Token.verdict` with the old `unowned`. -/
 def verdict (t : Stream.Token) : Stream.Verdict := if t.owned then .owned else unowned t
 
-/-- `Stream.Token.shown` with the old `verdict`. -/
 def shown (t : Stream.Token) : List UInt8 :=
   match verdict t with
   | .rewrites b => b
   | v => if v.written then t.bytes else []
 
-/-- `Stream.Token.Standalone` when REP was only a control sequence written by its numbers,
-unmarked, with the final byte `b`. -/
 def Standalone (t : Stream.Token) : Prop :=
   (∀ ps, t ≠ .csi none ps 0x62) ∧ (∀ c, t ≠ .char c) ∧ ∀ b, t ≠ .stray b
 
-/-- The character REP repeats after a token, from `last`, the one before it, as `Stream.visible`
-read it from the tokens before it read the terminal's. -/
 def leaves (last : Option Char) : Stream.Token → Option Char
   | .text c => some c
   | .char c =>
@@ -101,9 +77,6 @@ def leaves (last : Option Char) : Stream.Token → Option Char
   | .stray _ => some '�'
   | _ => none
 
-/-- `Stream.visible` when REP was only a control sequence written by its numbers, unmarked, with
-the final byte `b`, with the old `shown`, and with REP's character read from the tokens before it
-(`leaves`), each REP shown as `Stream.visible` shows it. -/
 def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
     (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) :
     V → Option Char → List Stream.Token → List UInt8
@@ -123,10 +96,8 @@ def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V �
 
 end Old
 
-/-- Every token the old `Stream.Token.Raisable` admitted, the new one admits. -/
 theorem raisable_old {t : Stream.Token} (h : Old.Raisable t) : t.Raisable := by cases t <;> trivial
 
-/-- Every token the old `Stream.Token.Ok` admitted, the new one admits. -/
 theorem ok_old : ∀ (t : Stream.Token), Old.Ok t → t.Ok
   | .text _, h | .control _, h | .osc _ _, h | .str _ _, h | .esc _, h | .escSeq _ _, h | .char _,
     h | .stray _, h => h
@@ -140,8 +111,6 @@ theorem ok_old : ∀ (t : Stream.Token), Old.Ok t → t.Ok
     have := (hi b hb).2
     u8
 
-/-- A token the old `Stream.Token.Ok` admitted is read as the old definitions read it: a control
-sequence written by its bytes fits what the scanner holds of one. -/
 theorem unowned_old : ∀ (t : Stream.Token), Old.Ok t → t.unowned = Old.unowned t
   | .text _, _ | .control _, _ | .csi _ _ _, _ | .osc _ _, _ | .str _ _, _ | .esc _, _ |
     .escSeq _ _, _ | .char _, _ | .stray _, _ => rfl
@@ -157,19 +126,15 @@ theorem unowned_old : ∀ (t : Stream.Token), Old.Ok t → t.unowned = Old.unown
         Stream.csiVerdict (ps ++ is) f
     rw [ite_eq_left hc]
 
-/-- …so it gets the verdict the old definitions gave it… -/
 theorem verdict_old {t : Stream.Token} (h : Old.Ok t) : t.verdict = Old.verdict t := by
   unfold Stream.Token.verdict Old.verdict
   rw [unowned_old t h]
 
-/-- …and clients are shown what the old definitions showed them of it. -/
 theorem shown_old {t : Stream.Token} (h : Old.Ok t) : t.shown = Old.shown t := by
   unfold Stream.Token.shown Old.shown
   rw [verdict_old h]
   cases Old.verdict t <;> rfl
 
-/-- A control sequence written by its bytes with an intermediate byte is no REP the terminal acts
-on. -/
 theorem shaped_inters (ps : Bytes) {is : Bytes} (hne : is ≠ [])
     (hi : ∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) : repShaped (Stream.Csi.read (ps ++ is)) = false := by
   have e :
@@ -181,15 +146,10 @@ theorem shaped_inters (ps : Bytes) {is : Bytes} (hne : is ≠ [])
   rw [e]
   simp
 
-/-- A token that is no REP, as its verdict has it, and no REP written by its numbers. -/
 theorem rep_iff_of {t : Stream.Token} (h : t.verdict ≠ .repeated)
     (hn : ∀ ps, t ≠ .csi none ps 0x62) : t.verdict = .repeated ↔ ∃ ps, t = .csi none ps 0x62 :=
   ⟨fun e => absurd e h, fun ⟨ps, e⟩ => absurd e (hn ps)⟩
 
-/-- A token the old `Stream.Token.Ok` admitted is REP, as its verdict has it, exactly when it is a
-control sequence written by its numbers, unmarked, with the final byte `b`, the one REP the old
-definitions knew: one written by its bytes that the old one admitted has an intermediate byte,
-and the old one raised no REP. -/
 theorem rep_old :
     ∀ (t : Stream.Token), Old.Ok t → (t.verdict = .repeated ↔ ∃ ps, t = .csi none ps 0x62)
   | .text _, _ => rep_iff_of (verdict_ne (by simp [Stream.Token.unowned])) (fun _ e => nomatch e)
@@ -226,8 +186,6 @@ theorem rep_old :
     · rintro ⟨_, e⟩
       cases e
 
-/-- A token the old `Stream.Token.Ok` admitted and no verdict restates is standalone exactly when
-the old definitions had it so. -/
 theorem standalone_old {t : Stream.Token} (h : Old.Ok t) (hq : ∀ r, t.verdict ≠ .restates r) :
     t.Standalone ↔ Old.Standalone t := by
   have e := rep_old t h
@@ -239,10 +197,6 @@ theorem standalone_old {t : Stream.Token} (h : Old.Ok t) (hq : ∀ r, t.verdict 
       ⟨fun hr => by
         obtain ⟨ps, hp⟩ := e.1 hr; exact h1 ps hp, hq, h3, h4⟩
 
-/-- What clients see of a stream of tokens the old `Stream.Token.Ok` admitted, none restated or
-VS16, fed from any state of a terminal that keeps for REP the character the old definitions read
-from the tokens (`Old.leaves`) and holds no regional indicator for it, whose REP clients are shown
-otherwise (`Stream.repShown`): what the old definitions had them see. -/
 theorem visible_old {V : Type} (feed : V → Bytes → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes)
     (getSlots : V → Vt.Slots) (repeats : V → Option Char)
@@ -291,15 +245,6 @@ theorem visible_old {V : Type} (feed : V → Bytes → V) (colCount rowCount : V
         shown_old ht, Old.visible.eq_4, hk v t List.mem_cons_self]
       exact fun ps e => hr ⟨ps, e⟩
 
-/-- **The widened `Stream.Token.Ok` is no weaker for the tokens the old one admitted**: it admits
-each of them, with the verdict, the standalone, but a token restated (`Stream.Verdict.restates`),
-which the old definitions did not know, and, a stream of them fed from any state of any terminal
-that keeps for REP the character the old definitions read from the tokens (`Old.leaves`) and holds
-no regional indicator for it, whose REP clients are shown otherwise (`Stream.repShown`), none
-restated or VS16 (`Stream.Verdict.widens`), which they did not know either, the visible the old
-definitions gave it. So each headline stated over the new definitions, `stream_exact`,
-`passes_listed` and `listed_passes` among them, states of every token and stream the old one
-admitted, neither restated nor VS16, what it stated over the old ones on such a terminal. -/
 theorem tokens_old :
     (∀ t : Stream.Token,
         Old.Ok t →

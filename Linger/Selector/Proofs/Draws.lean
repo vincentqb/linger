@@ -17,32 +17,16 @@ import all Terminal.Proofs.Hidden
 
 public section
 
-/-! # The chooser's frames only draw
-
-A frame and an update are made of tokens of the terminal's stream (`Terminal.Stream.Token`): SGR,
-CUP, the cursor home, CR, LF and characters, each read as sequences of the model that draw or as
-a character the model does not state, and each mark right after a character that takes a column
-or another mark, at most eight after one (`Drawing`). A cell's pen is one the picker builds
-(`Plain`), whose SGR the model reads, and its marks, at most eight, follow its character. So
-linger's frames and updates only draw. Bytes that begin with OSC 9, a mode's set or reset, BEL,
-DECSC, the underline's colour (SGR 58) or a mark do not, whatever follows, since the token that
-covers their first byte is the sequence itself; no bytes that hold OSC 9 anywhere do, since an ESC
-inside a token that only draws is the start of an ST; and no bytes that hold nine marks in a row
-do, since a byte that begins a character from U+0080 begins a token. -/
-
 namespace Linger.Selector.Picker
 
 open Terminal.Stream
 open Terminal.Vt (Cell Pen)
 open Terminal.Render (csiNum csiNum2 csiPlain csiB crlfB)
 
-/-- A token of bytes that only draw: as `Drawing` asks of each. -/
 private def DrawTok (t : Token) : Prop :=
   t.Ok ∧
     ((∃ ss, t.reads = some ss ∧ ∀ s ∈ ss, Draws s) ∨
       ∃ c, t = .char c ∧ (t.verdict = .departs .text ∨ t.verdict = .widens))
-
-/-! ## Marks with room -/
 
 private theorem marked_char (r : Nat) (c : Char) (ts : List Token) :
     Marked r (.char c :: ts) =
@@ -67,7 +51,6 @@ private theorem marked_mono {ts : List Token} :
         exact h
     all_goals exact h
 
-/-- Marks with room, then tokens with room for none: the marks those have room for. -/
 private theorem marked_append {ts us : List Token} (hu : Marked 0 us) :
     ∀ {r : Nat}, Marked r ts → Marked r (ts ++ us) := by
   induction ts with
@@ -89,8 +72,6 @@ private theorem marked_append {ts us : List Token} (hu : Marked 0 us) :
     case text c => exact ih (r := 8) h
     all_goals exact ih (r := 0) h
 
-/-- Characters, no more than there is room for marks: each takes a column, or is a mark with
-room. -/
 private theorem marked_marks :
     ∀ (ms : List Char) {r : Nat}, ms.length ≤ r → r ≤ 8 → Marked r (ms.map Token.char) := by
   intro ms
@@ -105,7 +86,6 @@ private theorem marked_marks :
     · exact ⟨by omega, ih (by omega) (by omega)⟩
     · exact ih (by omega) (Nat.le_refl 8)
 
-/-- No more marks come in a row than there is room for. -/
 private theorem marked_run {m : Char} (hw : Terminal.Vt.Ref.width m = 0) (post : List Token) :
     ∀ (k : Nat) {r : Nat}, r < k → ¬Marked r (List.replicate k (.char m) ++ post) := by
   intro k
@@ -121,7 +101,6 @@ private theorem marked_run {m : Char} (hw : Terminal.Vt.Ref.width m = 0) (post :
           have := hm.1; omega)
         hm.2
 
-/-- After any tokens, at most eight marks have room. -/
 private theorem marked_prefix {post : List Token} :
     ∀ (pre : List Token) {r : Nat}, r ≤ 8 → Marked r (pre ++ post) → ∃ s ≤ 8, Marked s post := by
   intro pre
@@ -138,8 +117,6 @@ private theorem marked_prefix {post : List Token} :
       · exact ih (Nat.le_refl 8) h
     case text c => exact ih (r := 8) (Nat.le_refl 8) h
     all_goals exact ih (r := 0) (Nat.zero_le 8) h
-
-/-! ## Bytes that only draw, joined -/
 
 private theorem drawing_nil : Drawing [] := ⟨[], rfl, by simp, trivial⟩
 
@@ -178,9 +155,6 @@ private theorem drawing_intersperse {sep : List UInt8} {xs : List (List UInt8)} 
       refine drawing_append (h x (by simp)) (drawing_append hs ?_)
       exact ih fun z hz => h z (by simp_all)
 
-/-! ## A token's verdict -/
-
-/-- XTSAVE, which the terminal reads as one save, reads no sequence that draws. -/
 private theorem saves_not {t : Token} {ss : List Terminal.Vt.Ref.Seq} (h : t.verdict = .saves ss) :
     ∃ s ∈ ss, ¬Draws s := by
   unfold Token.verdict at h
@@ -189,8 +163,6 @@ private theorem saves_not {t : Token} {ss : List Terminal.Vt.Ref.Seq} (h : t.ver
   · obtain ⟨vs, rfl⟩ := Terminal.Vt.Reads.saves_one t h
     exact ⟨_, List.mem_singleton_self _, fun h => h⟩
 
-/-- A token the terminal reads as sequences that draw is shown to clients as written: it is not
-XTSAVE, which clients are shown nothing of. -/
 private theorem reads_eq {t : Token} {ss : List Terminal.Vt.Ref.Seq} (h : t.reads = some ss)
     (hd : ∀ s ∈ ss, Draws s) : t.verdict = .reads ss := by
   unfold Token.reads at h
@@ -227,8 +199,6 @@ private theorem not_raised {t : Token} (h : DrawTok t) (u : Token) (i : Nat) : t
     cases hw
   · cases hc
 
-/-- A token whose verdict reads no sequence that draws, departs from the model for no reason a
-drawing admits and does not widen (`Verdict.widens`) does not only draw. -/
 private theorem refute {t : Token} (h : DrawTok t) {v : Verdict} (hv : t.verdict = v)
     (hr : ∀ ss, v = .reads ss → ∃ s ∈ ss, ¬Draws s) (hc : v ≠ .departs .text)
     (hwide : v ≠ .widens) : False := by
@@ -238,9 +208,6 @@ private theorem refute {t : Token} (h : DrawTok t) {v : Verdict} (hv : t.verdict
   · exact hc (hv ▸ htext)
   · exact hwide (hv ▸ hwd)
 
-/-! ## The pieces of a frame -/
-
-/-- A control sequence whose final byte ends no request the terminal answers is none of them. -/
 private theorem unlisted (body : List UInt8) {f : UInt8}
     (hf : ∀ r ∈ csiRequests, r.getLast? ≠ some f) :
     csiRequests.contains ([0x1B, 0x5B] ++ body ++ [f]) = false := by
@@ -248,9 +215,6 @@ private theorem unlisted (body : List UInt8) {f : UInt8}
     hf _ hm List.getLast?_concat
   simpa using hn
 
-/-- A control sequence its numbers write, at most 30 of at most 65535, with no private marker,
-whose final byte ends no request: the terminal does not own it, and reads it as `csiVerdict`
-reads its parameters. -/
 private theorem plain_verdict {ps : List Nat} {f : UInt8} (hl : ps.length ≤ 30)
     (hf : ∀ r ∈ csiRequests, r.getLast? ≠ some f)
     (ha : ∀ c : Csi, c.marker = none → c.inters = [] → c.asks f = false) :
@@ -274,7 +238,6 @@ private theorem asks_plain (f : UInt8) (hf : f = 0x48 ∨ f = 0x6D) (c : Csi) (h
   rw [hm, hi]
   rcases hf with rfl | rfl <;> cases c.ignored <;> rfl
 
-/-- CUP, as its numbers write it, each at most 65535, only draws. -/
 private theorem tok_cup (a b : Nat) (ha : a ≤ 65535) (hb : b ≤ 65535) :
     DrawTok (.csi none [a, b] 0x48) := by
   have hrc := Terminal.Mediation.read_csi (m := none) (ps := [a, b]) (by simp) (by simp)
@@ -289,7 +252,6 @@ private theorem tok_cup (a b : Nat) (ha : a ≤ 65535) (hb : b ≤ 65535) :
   simp only [hrc.1, hrc.2.1, hrc.2.2, hrp]
   rfl
 
-/-- `CSI row ; col H`, as the renderer writes it, is CUP's token. -/
 private theorem csiNum2_tok (a b : Nat) :
     csiNum2 a b 0x48 = (Token.csi none [a, b] 0x48).bytes := by
   simp [csiNum2, csiB, Token.bytes, Terminal.Vt.Ref.params, Terminal.Vt.Conform.dec_eq_digits]
@@ -328,8 +290,6 @@ private theorem drawing_cup (a b : Nat) (ha : a ≤ 65535) (hb : b ≤ 65535) :
   rw [csiNum2_tok]
   exact drawing_tok (tok_cup a b ha hb) trivial
 
-/-- A character from U+00A0 is a token that only draws: the model reads it as itself or as a
-format character, widens the glyph before it (VS16) or does not state how a terminal draws it. -/
 private theorem char_tok (c : Char) (hc : 0xA0 ≤ c.toNat) : DrawTok (.char c) := by
   have hok : (Token.char c).Ok := show 0x80 ≤ c.toNat by omega
   have hv : (Token.char c).verdict = charVerdict c := rfl
@@ -343,8 +303,6 @@ private theorem char_tok (c : Char) (hc : 0xA0 ≤ c.toNat) : DrawTok (.char c) 
       · exact drawTok_reads hok hv (by simp [Draws])
       · exact ⟨hok, .inr ⟨c, rfl, .inl hv⟩⟩
 
-/-- A printable character's UTF-8 is a token that only draws: printable ASCII reads as itself, and
-a character from U+00A0 is `char_tok`'s. -/
 private theorem utf8_tok (c : Char) (h : Terminal.Render.Printable c) :
     ∃ t, Terminal.Render.utf8 c = t.bytes ∧ DrawTok t ∧ (t = .text c ∨ t = .char c) := by
   obtain ⟨h0, h7, h1⟩ := h
@@ -358,7 +316,6 @@ private theorem utf8_tok (c : Char) (h : Terminal.Render.Printable c) :
     rw [Terminal.Render.utf8_eq_utf8EncodeChar]
     rfl
 
-/-- A character that takes a column leaves room for eight marks. -/
 private theorem marked_base {t : Token} {c : Char} (ht : t = .text c ∨ t = .char c)
     (hw : Terminal.Vt.Ref.width c ≠ 0) {r : Nat} {ts : List Token} (h : Marked 8 ts) :
     Marked r (t :: ts) := by
@@ -367,14 +324,12 @@ private theorem marked_base {t : Token} {c : Char} (ht : t = .text c ∨ t = .ch
   · rw [marked_char, ite_eq_right hw]
     exact h
 
-/-- A mark is a character from U+0300: every one below takes a column. -/
 private theorem mark_high {m : Char} (hw : Terminal.Vt.Ref.width m = 0) : 0x300 ≤ m.toNat := by
   unfold Terminal.Vt.Ref.width at hw
   split at hw
   · exact absurd hw (by decide)
   · omega
 
-/-- A mark, or a regional indicator, is a character from U+00A0. -/
 private theorem mark_bound {m : Char}
     (h : Terminal.Vt.charWidth m = 0 ∨ Terminal.Vt.Ref.regional m = true) : 0xA0 ≤ m.toNat := by
   rcases h with h | h
@@ -383,7 +338,6 @@ private theorem mark_bound {m : Char}
   · simp only [Terminal.Vt.Ref.regional, Bool.and_eq_true, decide_eq_true_eq] at h
     omega
 
-/-- U+FFFD takes a column, as the character it stands for does. -/
 private theorem safe_width {c : Char} (hw : Terminal.Vt.Ref.width c ≠ 0) :
     Terminal.Vt.Ref.width (Terminal.Render.safeChar c) ≠ 0 := by
   unfold Terminal.Render.safeChar
@@ -391,7 +345,6 @@ private theorem safe_width {c : Char} (hw : Terminal.Vt.Ref.width c ≠ 0) :
   · decide +kernel
   · exact hw
 
-/-- Marks' UTF-8 is their tokens: each is a character from U+00A0. -/
 private theorem utf8s_marks :
     ∀ ms : List Char,
       (∀ m ∈ ms, 0xA0 ≤ m.toNat) →
@@ -407,8 +360,6 @@ private theorem utf8s_marks :
     rw [hs, Terminal.Render.utf8_eq_utf8EncodeChar]
     rfl
 
-/-- A cell's character, which takes a column, and at most eight characters after it from U+00A0,
-marks or a flag's second regional indicator, only draw. -/
 private theorem drawing_cell (c : Char) (marks : List Char) (hw : Terminal.Vt.Ref.width c ≠ 0)
     (hm : ∀ m ∈ marks, 0xA0 ≤ m.toNat) (hl : marks.length ≤ 8) :
     Drawing (Terminal.Render.utf8 (Terminal.Render.safeChar c) ++ Terminal.Render.utf8s marks) := by
@@ -422,10 +373,6 @@ private theorem drawing_cell (c : Char) (marks : List Char) (hw : Terminal.Vt.Re
     · obtain ⟨m, hmm, rfl⟩ := List.mem_map.mp hu
       exact char_tok m (hm m hmm)
 
-/-! ### SGR -/
-
-/-- An SGR code the terminal reads alone, at most 65535, as its one entry with that code for its
-parameters, an attribute the model states. -/
 private def simpleB (n : Nat) : Bool :=
   decide (n ≤ 65535) && !(n == 38 || n == 48 || n == 58) &&
     (sgrCode n).flatMap SgrEntry.params == [(n, false)] &&
@@ -464,8 +411,6 @@ private theorem simple_le {ns : List Nat} (h : ns.all simpleB = true) : ∀ n �
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
   exact hs.1.1.1
 
-/-- An SGR its numbers write, at most 30 of at most 65535, whose entries are its parameters as
-written, each an attribute the model states: the model reads it. -/
 private theorem tok_sgr (codes : List Nat) (hne : codes ≠ []) (hl : codes.length ≤ 30)
     (hv : ∀ n ∈ codes, n ≤ 65535)
     (hes : (sgrEntries (codes.map (·, false))).flatMap SgrEntry.params = codes.map (·, false))
@@ -498,7 +443,6 @@ private theorem tok_sgr (codes : List Nat) (hne : codes ≠ []) (hl : codes.leng
   · rename_i hn
     exact absurd hattr hn
 
-/-- `CSI codes m`, as the renderer writes it, is SGR's token. -/
 private theorem sgrOf_tok (codes : List Nat) :
     Terminal.Render.sgrOf codes = (Token.csi none codes 0x6D).bytes := by
   simp [Terminal.Render.sgrOf, csiB, Token.bytes, Terminal.Vt.Conform.params_eq_joinSemi]
@@ -555,7 +499,6 @@ private theorem sgrColorSeq_eq (c : Terminal.Vt.Color) (isFg : Bool)
   | nil => exact absurd rfl h
   | cons x xs => rfl
 
-/-- A plain colour's SGR only draws: none for the default, and one of the eight's code. -/
 private theorem drawing_sgrColorSeq (c : Terminal.Vt.Color) (hc : PlainColor c) (isFg : Bool) :
     Drawing (Terminal.Render.sgrColorSeq c isFg) := by
   rcases hc with rfl | ⟨i, rfl, h8⟩
@@ -573,8 +516,6 @@ private theorem drawing_sgrColorSeq (c : Terminal.Vt.Color) (hc : PlainColor c) 
 private theorem drawing_penSgr (p : Pen) (hp : Plain p) : Drawing (Terminal.Render.penSgr p) :=
   drawing_append (drawing_append (drawing_penAttr p hp) (drawing_sgrColorSeq _ hp.2.2.1 _))
     (drawing_sgrColorSeq _ hp.2.2.2 _)
-
-/-! ## A frame and an update -/
 
 private theorem drawing_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawing acc.1)
     (hc : Fit c) (hp : Plain c.pen) : Drawing (Terminal.Render.rowSlot acc c).1 := by
@@ -617,8 +558,6 @@ private theorem drawing_rowAnsi (row : Terminal.Vt.Row) (pen : Pen) (h : ∀ c �
   simp only [Terminal.Render.rowAnsi, ← Array.foldl_toList]
   exact key row.toList _ drawing_nil h hp
 
-/-- **The chooser's frame only draws**, whatever it shows: the pen reset, the cursor home and each
-row's paint, joined by CR LF. -/
 theorem frame_drawing (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -671,8 +610,6 @@ private theorem drawing_updateFrom :
             (by omega))
           (h row List.mem_cons_self)
 
-/-- **The chooser's update to a frame only draws**, from any rows, on a terminal of at most 65534
-rows: CUP to each row that changed and that row's paint. -/
 theorem update_drawing (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -685,12 +622,6 @@ theorem update_drawing (state : State) (snapshot : Snapshot)
     picture_length state snapshot statusOf loaded paint savedTmux remoteAge cols rows]
   omega
 
-/-! ## Bytes that do not only draw
-
-A token that only draws is never raised (`not_raised`), so its first byte says what it is, and an
-ESC after its first byte begins the ST that ends an OSC or a string. -/
-
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -698,7 +629,6 @@ local macro "u8" : tactic =>
               UInt8.reduceToNat, ne_eq] at *) <;>
         omega))
 
-/-- Two byte lists that run to the first byte `p` holds agree up to it, on it and after it. -/
 private theorem split_first (p : UInt8 → Prop) :
     ∀ {body B : List UInt8} {f F : UInt8} {R X : List UInt8},
       (∀ b ∈ body, ¬p b) →
@@ -719,7 +649,6 @@ private theorem split_first (p : UInt8 → Prop) :
         (fun x hx => hB x (List.mem_cons_of_mem _ hx)) hF h2
     exact ⟨by rw [h1, e1], e2, e3⟩
 
-/-- A list that holds `x` once, between `L1` and `L2`, splits at it only there. -/
 private theorem split_once {x : UInt8} {L1 L2 A c : List UInt8} (h1 : x ∉ L1) (h2 : x ∉ L2)
     (h : L1 ++ x :: L2 = A ++ x :: c) : c = L2 := by
   rcases List.append_eq_append_iff.mp h with ⟨a', -, hx⟩ | ⟨c', hL, hx⟩
@@ -738,7 +667,6 @@ private theorem split_once {x : UInt8} {L1 L2 A c : List UInt8} (h1 : x ∉ L1) 
       subst hy
       exact absurd (hL ▸ List.mem_append_right _ List.mem_cons_self) h1
 
-/-- The bytes of a control sequence's marker and parameters are parameter bytes, `0` to `?`. -/
 private theorem body_range {m : Option UInt8} (hm : ∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) (ps : List Nat) :
     ∀ b ∈ m.toList ++ Terminal.Vt.Ref.params ps, 0x30 ≤ b ∧ b < 0x40 := by
   intro b hb
@@ -754,8 +682,6 @@ private theorem body_range {m : Option UInt8} (hm : ∀ b ∈ m, 0x3C ≤ b ∧ 
     · constructor <;> u8
     · decide
 
-/-- A token that only draws and begins with ESC is a control sequence, an OSC, a string or an
-escape sequence. -/
 private theorem esc_kinds {t : Token} (h : DrawTok t) {rest X : List UInt8}
     (hb : t.bytes ++ rest = 0x1B :: X) :
     (∃ m ps f, t = .csi m ps f) ∨
@@ -799,7 +725,6 @@ private theorem esc_kinds {t : Token} (h : DrawTok t) {rest X : List UInt8}
         (by
           unfold Token.Ok; decide)
 
-/-- An ESC after the first byte of a token that only draws begins the ST that ends it. -/
 private theorem inner_esc {t : Token} (h : DrawTok t) {A c : List UInt8}
     (hb : t.bytes = A ++ 0x1B :: c) (hA : A ≠ []) : c = [0x5C] := by
   have hok := h.1
@@ -900,7 +825,6 @@ private theorem inner_esc {t : Token} (h : DrawTok t) {A c : List UInt8}
     have hm := mem (tail (x := b0) (tl := b1 :: rs) hc)
     exact absurd (hcont _ hm).1 (by decide)
 
-/-- The first token of bytes that only draw, and the bytes after it. -/
 private theorem first_tok {P X : List UInt8} (hP : P ≠ []) (hd : Drawing (P ++ X)) :
     ∃ t rest, DrawTok t ∧ t.bytes ++ rest = P ++ X := by
   obtain ⟨ts, hts, hall, -⟩ := hd
@@ -911,8 +835,6 @@ private theorem first_tok {P X : List UInt8} (hP : P ≠ []) (hd : Drawing (P ++
   | cons t ts =>
     exact ⟨t, ts.flatMap Token.bytes, hall t List.mem_cons_self, by rw [hts, List.flatMap_cons]⟩
 
-/-- A token that only draws and covers the first byte of `CSI`, bytes below `@` and a final byte
-from `@` is that sequence, as the terminal reads it. -/
 private theorem csi_head {t : Token} (h : DrawTok t) {B : List UInt8} {F : UInt8}
     (hB : ∀ b ∈ B, b < 0x40) (hF : 0x40 ≤ F) (hl : B.length + 2 ≤ Terminal.Mediation.csiCap)
     {rest X : List UInt8} (hb : t.bytes ++ rest = 0x1B :: 0x5B :: (B ++ F :: X)) :
@@ -972,7 +894,6 @@ private theorem csi_head {t : Token} (h : DrawTok t) {B : List UInt8} {F : UInt8
     rw [hb.1] at this
     exact absurd this (by decide)
 
-/-- No token that only draws covers the first byte of a BEL. -/
 private theorem head_bel {t : Token} (h : DrawTok t) {rest X : List UInt8}
     (hb : t.bytes ++ rest = 0x07 :: X) : False := by
   have hok := h.1
@@ -1016,7 +937,6 @@ private theorem head_bel {t : Token} (h : DrawTok t) {rest X : List UInt8}
   | seq ps is f => simp [Token.bytes] at hb
   | escSeq is f => simp [Token.bytes] at hb
 
-/-- No token that only draws covers the first byte of DECSC (`ESC 7`). -/
 private theorem head_decsc {t : Token} (h : DrawTok t) {rest X : List UInt8}
     (hb : t.bytes ++ rest = 0x1B :: 0x37 :: X) : False := by
   have hok := h.1
@@ -1044,7 +964,6 @@ private theorem head_decsc {t : Token} (h : DrawTok t) {rest X : List UInt8}
     rw [hb.1] at this
     exact absurd this (by decide)
 
-/-- OSC 9's `linger`, as the bytes that follow it begin. -/
 private theorem notice_bytes (X : List UInt8) :
     (Token.osc "9;linger".toUTF8.data.toList true).bytes ++ X =
       0x1B :: 0x5D :: ([0x39, 0x3B, 0x6C, 0x69, 0x6E, 0x67, 0x65, 0x72] ++ 0x1B :: 0x5C :: X) := by
@@ -1054,8 +973,6 @@ private theorem notice_bytes (X : List UInt8) :
       by decide]
   rfl
 
-/-- No token that only draws covers the first byte of OSC 9's `linger`: the OSC that does posts a
-notification. -/
 private theorem head_notice {t : Token} (h : DrawTok t) {rest X : List UInt8}
     (hb : t.bytes ++ rest = (Token.osc "9;linger".toUTF8.data.toList true).bytes ++ X) : False := by
   have hok := h.1
@@ -1098,9 +1015,6 @@ private theorem head_notice {t : Token} (h : DrawTok t) {rest X : List UInt8}
     rw [hb.1] at this
     exact absurd this (by decide)
 
-/-- **No bytes that hold OSC 9's `linger` only draw**, wherever it falls in them: the token that
-covers its ESC begins there, since an ESC within a token that only draws begins an ST, and that
-token posts a notification. -/
 theorem not_drawing_holds_notice (A X : List UInt8) :
     ¬Drawing (A ++ ((Token.osc "9;linger".toUTF8.data.toList true).bytes ++ X)) := by
   rintro ⟨ts, hts, hall, -⟩
@@ -1134,13 +1048,10 @@ theorem not_drawing_holds_notice (A X : List UInt8) :
           injection hN' with h5
           exact absurd h5 (by decide)
 
-/-- **Bytes that begin with OSC 9's `linger` do not only draw**, whatever follows. -/
 theorem not_drawing_notified (X : List UInt8) :
     ¬Drawing ((Token.osc "9;linger".toUTF8.data.toList true).bytes ++ X) :=
   not_drawing_holds_notice [] X
 
-/-- **An update from no rows to the chooser's rows, each ending with OSC 9's `linger`, does not
-only draw**: it repaints the first row, notification and all. -/
 theorem not_drawing_rows_notified (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -1164,8 +1075,6 @@ theorem not_drawing_rows_notified (state : State) (snapshot : Snapshot)
       (updateFrom 1 [] (rs.map (· ++ (Token.osc "9;linger".toUTF8.data.toList true).bytes))) ?_
   simpa [update, updateFrom, List.append_assoc] using hd
 
-/-- **Bytes that begin by stopping the cursor's blinking (DECRST 12) do not only draw**, whatever
-follows: a mode's reset draws nothing. -/
 theorem not_drawing_unblinked (X : List UInt8) :
     ¬Drawing ((Token.csi (some 0x3F) [12] 0x6C).bytes ++ X) := by
   intro hd
@@ -1188,8 +1097,6 @@ theorem not_drawing_unblinked (X : List UInt8) :
       (by
         intro e; cases e)
 
-/-- **Bytes that begin a synchronized update (DECSET 2026) do not only draw**, whatever follows:
-a mode's set draws nothing. -/
 theorem not_drawing_synced (X : List UInt8) :
     ¬Drawing ((Terminal.Vt.Ref.Seq.set .sync true).bytes ++ X) := by
   intro hd
@@ -1215,29 +1122,16 @@ theorem not_drawing_synced (X : List UInt8) :
       (by
         intro e; cases e)
 
-/-- **Bytes that begin with BEL do not only draw**, whatever follows. -/
 theorem not_drawing_belled (X : List UInt8) : ¬Drawing (Terminal.Vt.Ref.Seq.bel.bytes ++ X) := by
   intro hd
   obtain ⟨t, rest, ht, hb⟩ := first_tok (by decide) hd
   exact head_bel ht hb
 
-/-- **Bytes that begin by saving the cursor (DECSC) do not only draw**, whatever follows. -/
 theorem not_drawing_saved (X : List UInt8) : ¬Drawing (Terminal.Vt.Ref.Seq.decsc.bytes ++ X) := by
   intro hd
   obtain ⟨t, rest, ht, hb⟩ := first_tok (by decide) hd
   exact head_decsc ht hb
 
-/-! ## Marks and the underline's colour
-
-A token that only draws and covers the first byte of a control sequence ends with its final byte
-(`csi_extent`), and one that covers the first byte of a character from U+0080 is that character
-(`char_head`): UTF-8 is a prefix code, and no byte from `C0` comes after the first byte of a token
-that only draws (`inner_high`). So a mark right after a control sequence, the ninth of a run and an
-SGR that sets the underline's colour each have a token of their own, and `Marked` or the SGR's
-verdict refutes it. -/
-
-/-- A token that only draws and covers the first byte of `CSI`, bytes below `@` and a final byte
-from `@` is a control sequence, and ends with that final byte. -/
 private theorem csi_extent {t : Token} (h : DrawTok t) {B : List UInt8} {F : UInt8}
     (hB : ∀ b ∈ B, b < 0x40) (hF : 0x40 ≤ F) {rest X : List UInt8}
     (hb : t.bytes ++ rest = 0x1B :: 0x5B :: (B ++ F :: X)) :
@@ -1286,9 +1180,6 @@ private theorem csi_extent {t : Token} (h : DrawTok t) {B : List UInt8} {F : UIn
     rw [hb.1] at this
     exact absurd this (by decide)
 
-/-- Bytes that only draw and begin with a control sequence, of bytes below `@` and a final byte
-from `@`, go on with bytes that only draw: the token that covers its first byte ends with it, and
-leaves no room for a mark. -/
 private theorem drop_csi {B : List UInt8} {F : UInt8} {X : List UInt8} (hB : ∀ b ∈ B, b < 0x40)
     (hF : 0x40 ≤ F) (hd : Drawing ((0x1B :: 0x5B :: (B ++ [F])) ++ X)) : Drawing X := by
   obtain ⟨ts, hts, hall, hm⟩ := hd
@@ -1302,8 +1193,6 @@ private theorem drop_csi {B : List UInt8} {F : UInt8} {X : List UInt8} (hB : ∀
     refine ⟨ts, hX.symm, fun u hu => hall u (List.mem_cons_of_mem _ hu), ?_⟩
     rcases hkind with ⟨m, ps, f, rfl⟩ | ⟨ps, is, f, rfl⟩ <;> exact hm
 
-/-- UTF-8 is a prefix code: a character's bytes that begin the bytes another's begin are its, as
-decoding them reads. -/
 private theorem char_prefix {c d : Char} {R X : List UInt8}
     (h : String.utf8EncodeChar c ++ R = String.utf8EncodeChar d ++ X) : c = d ∧ R = X := by
   have hc := ByteArray.utf8DecodeChar?_utf8EncodeChar_append (b := R.toByteArray) (c := c)
@@ -1313,8 +1202,6 @@ private theorem char_prefix {c d : Char} {R X : List UInt8}
   subst hcd
   exact ⟨rfl, List.append_cancel_left h⟩
 
-/-- A token that only draws and covers the first byte of a character from U+0080 is that
-character, and ends with it. -/
 private theorem char_head {t : Token} (h : DrawTok t) {c : Char} (hc : 0x80 ≤ c.toNat)
     {R X : List UInt8} (hb : t.bytes ++ R = (Token.char c).bytes ++ X) : t = .char c ∧ R = X := by
   have hok := h.1
@@ -1376,8 +1263,6 @@ private theorem char_head {t : Token} (h : DrawTok t) {c : Char} (hc : 0x80 ≤ 
   | escSeq is f =>
     exact absurd (hhi (x := 0x1B) (tl := is ++ [f]) (by simp [Token.bytes])).1 (by decide)
 
-/-- **Bytes that begin with a mark do not only draw**, whatever follows: no character comes before
-it. -/
 private theorem not_drawing_mark {c : Char} (hw : Terminal.Vt.Ref.width c = 0) (X : List UInt8) :
     ¬Drawing ((Token.char c).bytes ++ X) := by
   rintro ⟨ts, hts, hall, hm⟩
@@ -1395,7 +1280,6 @@ private theorem not_drawing_mark {c : Char} (hw : Terminal.Vt.Ref.width c = 0) (
     rw [marked_char, ite_eq_left hw] at hm
     exact absurd hm.1 (Nat.lt_irrefl 0)
 
-/-- An OSC's verdict reads no sequence that draws: a title's is the only one it reads. -/
 private theorem osc_reads (p : List UInt8) (ss : List Terminal.Vt.Ref.Seq)
     (h : oscVerdict p = .reads ss) : ∃ s ∈ ss, ¬Draws s := by
   unfold oscVerdict titleVerdict itermVerdict at h
@@ -1405,7 +1289,6 @@ private theorem osc_reads (p : List UInt8) (ss : List Terminal.Vt.Ref.Seq)
     | (cases h; exact ⟨_, List.mem_singleton_self _, fun h => h⟩)
     | cases h
 
-/-- No OSC only draws. -/
 private theorem osc_not (p : List UInt8) (st : Bool) : ¬DrawTok (.osc p st) := by
   rintro ⟨-, ⟨ss, hr, hd⟩ | ⟨c, hc, -⟩⟩
   · have hv := reads_eq hr hd
@@ -1421,7 +1304,6 @@ private theorem osc_not (p : List UInt8) (st : Bool) : ¬DrawTok (.osc p st) := 
       exact hn (hd s hs)
   · cases hc
 
-/-- No string only draws: the model reads none. -/
 private theorem str_not (i : UInt8) (d : List UInt8) : ¬DrawTok (.str i d) := by
   rintro ⟨-, ⟨ss, hr, hd⟩ | ⟨c, hc, -⟩⟩
   · have hv := reads_eq hr hd
@@ -1434,8 +1316,6 @@ private theorem str_not (i : UInt8) (d : List UInt8) : ¬DrawTok (.str i d) := b
       all_goals cases hv
   · cases hc
 
-/-- No byte from `C0`, which begins a character from U+0080 or none, comes after the first byte of
-a token that only draws. -/
 private theorem inner_high {t : Token} (h : DrawTok t) {A c : List UInt8} {b : UInt8}
     (hb : t.bytes = A ++ b :: c) (hA : A ≠ []) (hhi : 0xC0 ≤ b) : False := by
   have hok := h.1
@@ -1510,7 +1390,6 @@ private theorem inner_high {t : Token} (h : DrawTok t) {A c : List UInt8} {b : U
     have := (hcont _ hm).2
     u8
 
-/-- A byte from `C0` among bytes that only draw begins one of their tokens. -/
 private theorem find_high {b : UInt8} {Y : List UInt8} (hb : 0xC0 ≤ b) :
     ∀ (ts : List Token) (A : List UInt8),
       (∀ t ∈ ts, DrawTok t) →
@@ -1542,8 +1421,6 @@ private theorem find_high {b : UInt8} {Y : List UInt8} (hb : 0xC0 ≤ b) :
         | cons a A' =>
           exact (inner_high (hall t List.mem_cons_self) ht (List.cons_ne_nil _ _) hb).elim
 
-/-- Bytes that only draw and begin with `k` copies of a character from U+0080 begin with `k`
-tokens of it. -/
 private theorem starts_chars {c : Char} (hc : 0x80 ≤ c.toNat) :
     ∀ (k : Nat) (ts : List Token) (X : List UInt8),
       (∀ t ∈ ts, DrawTok t) →
@@ -1569,9 +1446,6 @@ private theorem starts_chars {c : Char} (hc : 0x80 ≤ c.toNat) :
       obtain ⟨post, rfl⟩ := ih ts X (fun u hu => hall u (List.mem_cons_of_mem _ hu)) hR
       exact ⟨post, rfl⟩
 
-/-- **No bytes that hold nine combining acute accents (U+0301) in a row only draw**, wherever they
-fall: a cell holds at most eight marks, and the token that covers the first accent's first byte is
-that accent. -/
 theorem not_drawing_holds_nine (A X : List UInt8) :
     ¬Drawing (A ++ ((List.replicate 9 [0xCC, 0x81]).flatten ++ X)) := by
   rintro ⟨ts, hts, hall, hm⟩
@@ -1592,7 +1466,6 @@ theorem not_drawing_holds_nine (A X : List UInt8) :
   obtain ⟨r, hr, hmr⟩ := marked_prefix pre (Nat.zero_le 8) hm
   exact marked_run hw post' 9 (by omega) hmr
 
-/-- **Bytes that hold nine combining acute accents in a row, from the `n`th, do not only draw**. -/
 theorem not_drawing_nine_at (bytes : List UInt8) (n : Nat)
     (h : (bytes.drop n).take 18 = (List.replicate 9 [0xCC, 0x81]).flatten) : ¬Drawing bytes := by
   have e : bytes = bytes.take n ++ ((bytes.drop n).take 18 ++ (bytes.drop n).drop 18) := by
@@ -1600,7 +1473,6 @@ theorem not_drawing_nine_at (bytes : List UInt8) (n : Nat)
   rw [e, h]
   exact not_drawing_holds_nine _ _
 
-/-- A frame paints one row at least. -/
 private theorem frameRows_ne_nil (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -1613,12 +1485,9 @@ private theorem frameRows_ne_nil (state : State) (snapshot : Snapshot)
     List.length_nil] at this
   omega
 
-/-- CUP to the first row's first column, as an update from no rows writes it. -/
 private theorem cup_first : csiNum2 1 1 0x48 = [0x1B, 0x5B, 0x31, 0x3B, 0x31, 0x48] := by
   decide +kernel
 
-/-- **An update from no rows to the chooser's rows, each beginning with a mark, does not only
-draw**: the first row's mark comes right after the CUP to its row. -/
 theorem not_drawing_rows_marked (c : Char) (hw : Terminal.Vt.Ref.width c = 0) (state : State)
     (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -1643,8 +1512,6 @@ theorem not_drawing_rows_marked (c : Char) (hw : Terminal.Vt.Ref.width c = 0) (s
     not_drawing_mark hw _
       (drop_csi (B := [0x31, 0x3B, 0x31]) (F := 0x48) (by decide) (by decide) hd')
 
-/-- `colourUnderline` after the pen reset that begins a row: the reset, then the underline's
-colour. -/
 private theorem cu_sgr0 (R : List UInt8) :
     colourUnderline 0 (csiNum 0 0x6D ++ R) =
       csiNum 0 0x6D ++
@@ -1652,13 +1519,10 @@ private theorem cu_sgr0 (R : List UInt8) :
   rw [show csiNum 0 0x6D = [0x1B, 0x5B, 0x30, 0x6D] by decide +kernel]
   simp [colourUnderline]
 
-/-- Whether a verdict rewrites a sequence. -/
 private def rewritten : Verdict → Bool
   | .rewrites _ => true
   | _ => false
 
-/-- **Bytes that begin by setting the underline's colour (SGR 58) with semicolons do not only
-draw**, whatever follows: the mediator rewrites it in its colon form. -/
 private theorem not_drawing_sgr58 (X : List UInt8) :
     ¬Drawing ([0x1B, 0x5B, 0x35, 0x38, 0x3B, 0x35, 0x3B, 0x31, 0x6D] ++ X) := by
   intro hd
@@ -1677,8 +1541,6 @@ private theorem not_drawing_sgr58 (X : List UInt8) :
       fun e => by
       rw [e] at hw; cases hw
 
-/-- **An update from no rows to the chooser's rows, each setting the underline's colour after each
-SGR, does not only draw**: it sets it after the first row's pen reset. -/
 theorem not_drawing_rows_coloured (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)

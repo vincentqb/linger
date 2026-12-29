@@ -4,15 +4,6 @@ import Verify.Harness
 
 public section
 
-/-! # Verify.Hygiene — source checks and pre-commit against real Git indexes
-
-Fixtures run the repository's actual script from temporary repositories. A failed
-fixture must name the offending path and check; an arbitrary subprocess error is
-not evidence that hygiene worked. Installed hooks must check the staged snapshot
-and preserve unstaged edits. The source gates run against a scratch copy of this
-repository's index and must fail when a gated path is missing from it.
--/
-
 namespace Verify.Hygiene
 
 open Verify.Harness
@@ -26,8 +17,6 @@ private def command (cwd : System.FilePath) (cmd : String) (args : Array String)
 private def git (cwd : System.FilePath) (args : Array String) : IO String :=
   command cwd "git" (#["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"] ++ args)
 
-/-- Run the script from `cwd` and judge it: success, or exit 1 naming `path` and
-`diagnostic`. `also` is read after the script runs and must hold too. -/
 private def check (script : String) (cwd : System.FilePath) (path diagnostic label : String)
     (also : IO Bool := pure true) : IO Unit := do
   let out ←
@@ -41,20 +30,15 @@ private def check (script : String) (cwd : System.FilePath) (path diagnostic lab
     IO.eprintln s!"hygiene fixture exited {out.exitCode}:\n{out.stdout}{out.stderr}"
   expect ok label
 
-/-- The stamp gate alone, as `scripts/gates.sh` runs its parts, `fail` stopping it, from a fixture
-repository, with the gates' parts under the tree at `$1`. -/
 private def stampAlone : String :=
   "set -e\nfail() { printf 'GATE FAIL: %s\\n' \"$1\" >&2; exit 1; }\n\
    . \"$1/scripts/gates/code.sh\"\n. \"$1/scripts/gates/stamp.sh\"\nprintf 'stamp OK\\n'\n"
 
-/-- A fresh Git repository in its own temporary directory. -/
 private def withRepo (body : System.FilePath → IO Unit) : IO Unit :=
   IO.FS.withTempDir fun repo => do
     let _ ← git repo #["init", "-q"]
     body repo
 
-/-- One tracked file in a repository path with spaces; the check must also leave
-the file's bytes unchanged. -/
 private def fixture (script path content : String) (executable : Bool) (diagnostic label : String) :
     IO Unit :=
   IO.FS.withTempDir fun dir => do
@@ -77,7 +61,7 @@ def run : IO UInt32 := do
   for (path, content, executable, diagnostic, label) in
     [("empty.txt", "", false, "", "hygiene accepts an empty file"),
       ("newline.txt", "\n", false, "", "hygiene accepts a single newline"),
-      ("nested/a file.lean", "def café := \"λ\"\n\n-- end\n", false, "",
+      ("nested/a file.lean", "def café := \"λ\"\n\ndef end' := café\n", false, "",
         "hygiene accepts Unicode, interior blank lines and paths with spaces"),
       ("line breaks.md", "first  \nsecond\n", false, "", "hygiene preserves Markdown hard breaks"),
       ("line breaks.Md", "first  \nsecond\n", false, "",
@@ -155,28 +139,38 @@ def run : IO UInt32 := do
          def c : List Char := ['-', '/', '\\'', '\\\\', '…', '\\x1b']\n\
          theorem t (x' : Nat) : x' = x' := sorry\n",
         false, "", "hygiene accepts comment markers inside a challenge's literals"),
-      ("NotChallenge.lean", "-- a comment\n/-! a module doc -/\n", false, "",
-        "hygiene leaves comments outside a challenge alone"),
+      ("a.lean",
+        "module -- shake: keep-all\n\nimport A -- shake: keep\n\n\
+         /-- info: 1 -/\n#guard_msgs in\n#eval 1\n\n\
+         def a (x' : Nat) := s!\"{f \"--\"} /- {x'}\" ++ r#\"\"-- \"# ++ \"\\\"/-\"\n\
+         def b := '\"'\n",
+        false, "", "hygiene accepts comment markers a tool or a literal reads"),
+      ("a.lean", "def a := 1\n\n/-- Why. -/\ndef b := a\n", false, "a.lean:3: comment",
+        "hygiene rejects a docstring"),
+      ("a.lean", "def a := 1 -- \\cite{a}\n", false, "a.lean:1: comment",
+        "hygiene rejects a comment beside code"),
+      ("a.lean", "def a :=\n  -- \\cite{a}\n  1\n", false, "a.lean:2: comment",
+        "hygiene rejects a citation inside a definition"),
+      ("a.sh", "#!/bin/sh\n# why\nexit 0\n", true, "a.sh:2: comment",
+        "hygiene rejects a comment in a script"),
+      ("a.c", "int a; /* why */\n", false, "a.c:1: comment", "hygiene rejects a comment in C"),
       ("Challenge.lean", "theorem t : True := by\n  trivial -- why\n", false,
-        "Challenge.lean:2: comment in a challenge",
-        "hygiene rejects a line comment in a challenge"),
+        "Challenge.lean:2: comment", "hygiene rejects a line comment in a challenge"),
       ("packages/p/Challenge.lean", "module\n\n/-! What is claimed -/\n", false,
-        "packages/p/Challenge.lean:3: comment in a challenge",
+        "packages/p/Challenge.lean:3: comment",
         "hygiene rejects a module doc in a package's challenge"),
       ("Challenge.lean", "/-- The hole. -/\ndef x : Nat := sorry\n", false,
-        "Challenge.lean:1: comment in a challenge", "hygiene rejects a doc comment in a challenge"),
+        "Challenge.lean:1: comment", "hygiene rejects a doc comment in a challenge"),
       ("Challenge.lean", "def x : Nat := /- a /- nested -/ one -/ sorry\n", false,
-        "Challenge.lean:1: comment in a challenge",
-        "hygiene rejects a block comment in a challenge"),
+        "Challenge.lean:1: comment", "hygiene rejects a block comment in a challenge"),
       ("Challenge.lean", "def s := \"\\\"\"\n-- after an escaped quote\n", false,
-        "Challenge.lean:2: comment in a challenge",
+        "Challenge.lean:2: comment",
         "hygiene ends a challenge's string at its closing quote, not an escaped one"),
       ("Challenge.lean", "def c := '\"'\n-- after a quote character\n", false,
-        "Challenge.lean:2: comment in a challenge",
+        "Challenge.lean:2: comment",
         "hygiene reads a challenge's quote character as a character, not a string"),
       ("Challenge.lean", "def s := r\"\\\"\n-- after a raw string\n", false,
-        "Challenge.lean:2: comment in a challenge",
-        "hygiene ends a challenge's raw string at its first quote")] do
+        "Challenge.lean:2: comment", "hygiene ends a challenge's raw string at its first quote")] do
     fixture script path content executable diagnostic label
   withRepo fun repo => do
       IO.FS.writeFile (repo / "untracked file.txt") "bad \r\n\n"
@@ -201,6 +195,15 @@ def run : IO UInt32 := do
       IO.FS.createDirAll (repo / "nested")
       check script (repo / "nested") "tracked.txt" "trailing whitespace"
           "hygiene checks working bytes and resolves the root from a subdirectory"
+  withRepo fun repo => do
+      IO.FS.writeFile (repo / "a.lean") "-- \\cite{a}\ndef a := 1\n"
+      let _ ← git repo #["add", "--", "a.lean"]
+      check script repo "refs.bib" "not both: a" "hygiene rejects a citation refs.bib lacks"
+      IO.FS.writeFile (repo / "refs.bib") "@misc{a,\n  title = {A}\n}\n"
+      let _ ← git repo #["add", "--", "refs.bib"]
+      check script repo "" "" "hygiene accepts a citation refs.bib holds"
+      IO.FS.writeFile (repo / "a.lean") "def a := 1\n"
+      check script repo "refs.bib" "not both: a" "hygiene rejects a reference nothing cites"
   withRepo fun repo => do
       IO.FS.writeFile (repo / "script.sh") "#!/bin/sh\nexit 0\n"
       Os.Shell.chmod (repo / "script.sh").toString 0o755
@@ -231,8 +234,6 @@ def run : IO UInt32 := do
       expect (out.exitCode != 0 && has out.stderr "index")
           "hygiene propagates a failed Git inventory"
   IO.FS.withTempDir fun dir => do
-      -- Stop Git's upward search at the fixture: a TMPDIR inside a work tree must not lend
-      -- it a repository.
       let ceiling := (dir.parent.getD dir).toString
       let out ←
         IO.Process.output
@@ -252,8 +253,6 @@ def run : IO UInt32 := do
           (← IO.FS.readFile s!"{root.trimAscii}/scripts/lint.sh")
       IO.FS.writeFile (repo / ".pre-commit-config.yaml")
           (← IO.FS.readFile s!"{root.trimAscii}/.pre-commit-config.yaml")
-      -- Exercise the actual configuration without recursively running gates
-      -- or linting this deliberately incomplete project.
       writeProgram (repo / "scripts" / "gates.sh")
           "#!/bin/sh\nprintf 'source-gates:%s\\n' \"$*\" >> .git/hook-trace\n\
            if [ -f .git/reject-gates ]; then\n\
@@ -343,8 +342,6 @@ def run : IO UInt32 := do
       let (deleted, calls) ← commit
       expect (deleted.exitCode == 0 && calls == expected)
           "pre-commit runs every check on a deletion-only commit"
-  -- A gate failing inside `$(...)` or a pipeline must still stop the gates. A scratch
-  -- copy of this repository's index drops one gated module; the files stay in place.
   IO.FS.withTempDir fun dir => do
       let top := root.trimAscii.toString
       let index := dir / "index"
@@ -369,17 +366,11 @@ def run : IO UInt32 := do
       unless ok do
         IO.eprintln s!"gates fixture exited {out.exitCode}:\n{out.stdout}{out.stderr}"
       expect ok "source gates fail closed when a gated path leaves the index"
-  -- The stamp gate reads whether the tree differs from HEAD without a lock on the index, which a
-  -- gate killed meanwhile would leave behind: a file touched but holding HEAD's bytes leaves the
-  -- tree as HEAD has it, and the gate compares the file's bytes without the lock, which its clean
-  -- filter would hold it under (`heldRun`).
   IO.FS.withTempDir fun repo => do
       let _ ← git repo #["init", "-q"]
       holdFilter repo "input.lean"
       for (path, content) in
         [("Linger/Session/CoreCode/Build.lean", "def stamp : String := \"linger-build:1\"\n"),
-          ("Linger/App/Remote.lean", "def Remote.floor : Nat := 1\n"),
-          ("README.md", "It works with the hosts of build 1 and later.\n"),
           ("input.lean", "def value := 1\n")] do
         IO.FS.createDirAll (repo / path).parent.get!
         IO.FS.writeFile (repo / path) content
@@ -388,7 +379,6 @@ def run : IO UInt32 := do
         git repo
             #["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c",
               "commit.gpgsign=false", "commit", "-q", "-m", "step 1: a fixture"]
-      -- A time the index does not hold for it, so that Git compares the file's bytes.
       let _ ← command repo "touch" #["-t", "200001010000", "input.lean"]
       let gate ← heldRun repo "sh" #["-c", stampAlone, "sh", root.trimAscii.toString]
       let ok :=

@@ -17,20 +17,9 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Conform.Screen
 
-/-! # How the terminal reads a token
-
-What the emulator does with whole tokens (`Stream.Token`) fed between control sequences and
-characters: the title moves only through the steps that set it, a control sequence or an OSC
-leaves the parser in ground, and a byte the terminal reads folded, raised to 8 bits, steps it as
-the byte itself does (`step_raised`). From any terminal, ESC leaves it folding (`step_esc_any`),
-and `ESC [` opens a fresh collector (`esc_open_csi`). What the mediator makes of a token is
-`Terminal.Proofs.Sent`. -/
-
 namespace Terminal.Vt.Conform
 
 open Terminal.Vt Terminal.Render
-
-/-! ## The title -/
 
 theorem tt_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ w a, (f w a).title = w.title) (l : List α)
     (v : Vt) : (l.foldl f v).title = v.title := by
@@ -126,8 +115,6 @@ theorem tt_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
     | exact tt_lineFeed v
     | exact tt_print v _
 
-/-- A CSI with a private marker, `<` to `?`, and parameters, from a quiet ground state, is one
-dispatch. -/
 theorem csi_marker_codes_feed {v : Vt} {mk : UInt8} (hm1 : 0x3C ≤ mk) (hm2 : mk ≤ 0x3F)
     (codes : List Nat) (final : UInt8) (hcap : codes.length ≤ 30) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -203,8 +190,6 @@ theorem esc_rest (w : Vt) (f : UInt8) (hu : w.u8need = 0) (h1 : 0x30 ≤ f) (h2 
   rw [ite_eq_right e1, ite_eq_left e2]
   exact ⟨rfl, rfl, hu⟩
 
-/-- A control sequence token, from a quiet ground state, is one dispatch, and clears REP's
-character. -/
 theorem csi_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (m : Option UInt8)
     (ps : List Nat) (f : UInt8) (ht : (Stream.Token.csi m ps f).Ok) :
     ∃ (t : CsiState) (p : PState),
@@ -232,33 +217,21 @@ theorem csi_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (m
         from by simp [params_eq_joinSemi]]
     exact csi_marker_codes_feed hm1 hm2 ps f hcap h1 h2 hg hu
 
-/-! ## A byte raised to 8 bits
-
-Within a sequence the terminal reads a byte from A0 to FE as the byte 0x80 below it (`fold`):
-after an ESC, alone or within an OSC or a string, and within a control sequence (`Folding`), such
-a byte steps the terminal as the byte itself does (`step_raised`). From any terminal, ESC leaves it
-folding (`step_esc_any`), and `ESC [` opens a fresh collector (`esc_open_csi`). -/
-
-/-- Where the terminal reads the byte after it folded (`fold`), with no character pending: after
-an ESC, alone or within an OSC or a string, and within a control sequence. -/
 def Folding (u : Vt) : Prop :=
   u.u8need = 0 ∧
     (u.pstate = .esc ∨
       (∃ acc, u.pstate = .osc acc true) ∨
       (∃ sos, u.pstate = .str sos true) ∨ ∃ s, u.pstate = .csi s)
 
-/-- A terminal that folds holds no C1 byte. -/
 theorem Folding.ne_c1 {u : Vt} (h : Folding u) (p : PState) : u.pstate ≠ .c1 p := by
   rcases h.2 with he | ⟨acc, he⟩ | ⟨sos, he⟩ | ⟨s, he⟩ <;> rw [he] <;> exact fun h => nomatch h
 
-/-- A byte from space to `~` raised by 0x80 lies from A0 to FE, -/
 theorem raised_toNat {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
     (b + 0x80).toNat = b.toNat + 0x80 := by
   rw [UInt8.toNat_add]
   simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat, Nat.reducePow] at h1 h2 ⊢
   omega
 
-/-- …which the terminal folds back to the byte itself (`fold`), -/
 theorem fold_raised {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) : fold (b + 0x80) = b := by
   have hn := raised_toNat h1 h2
   have h1' := UInt8.le_iff_toNat_le.mp h1
@@ -274,7 +247,6 @@ theorem fold_raised {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) : fold (b + 
             rw [hn]; simp only [UInt8.reduceToNat]; omega)⟩,
     UInt8.add_sub_cancel]
 
-/-- …and which cancels nothing. -/
 theorem raised_not_cancel {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
     ¬((b + 0x80 == 0x18 || b + 0x80 == 0x1A) = true) := by
   rw [Mediation.not_cancel_of_ge
@@ -283,19 +255,16 @@ theorem raised_not_cancel {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
           rw [raised_toNat h1 h2]; simp only [UInt8.reduceToNat]; omega))]
   exact Bool.false_ne_true
 
-/-- An OSC's ESC meets the byte after it folded, unless that byte cancels, -/
 theorem stepOsc_esc (u : Vt) (acc : Array UInt8) {x : UInt8}
     (h : ¬((x == 0x18 || x == 0x1A) = true)) : u.stepOsc acc true x = u.oscEscape acc (fold x) := by
   unfold Vt.stepOsc
   rw [ite_eq_right h, ite_eq_left rfl]
 
-/-- …and so does a string's. -/
 theorem stepStr_esc (u : Vt) (sos : Bool) {x : UInt8} (h : ¬((x == 0x18 || x == 0x1A) = true)) :
     u.stepStr sos true x = u.strEscape sos (fold x) := by
   unfold Vt.stepStr
   rw [ite_eq_right h, ite_eq_left rfl]
 
-/-- **A byte the terminal reads folded, raised to 8 bits, steps it as the byte itself does.** -/
 theorem step_raised {u : Vt} (hu : Folding u) {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
     u.step (b + 0x80) = u.step b := by
   have hr := fold_raised h1 h2
@@ -317,7 +286,6 @@ theorem step_raised {u : Vt} (hu : Folding u) {b : UInt8} (h1 : 0x20 ≤ b) (h2 
     unfold Vt.stepCsi
     rw [hr, hf]
 
-/-- ESC leaves no character pending. -/
 theorem esc_abort (v : Vt) : (v.abortUtf8 0x1B).u8need = 0 := by
   have hf : v.fits 0x1B = false := by
     unfold Vt.fits
@@ -331,8 +299,6 @@ theorem esc_abort (v : Vt) : (v.abortUtf8 0x1B).u8need = 0 := by
     simp at h
     omega
 
-/-- From any terminal, ESC leaves no character pending, and the parser after an ESC: at the start
-of a sequence, or inside the OSC or string it was in. -/
 theorem step_esc_any (v : Vt) :
     (v.step 0x1B).u8need = 0 ∧
       ((v.step 0x1B).pstate = .esc ∨
@@ -388,13 +354,10 @@ theorem step_esc_any (v : Vt) :
     rw [hs]
     exact ⟨esc_abort _, .inl rfl⟩
 
-/-- …so the terminal folds the byte after an ESC, -/
 theorem folding_esc (v : Vt) : Folding (v.step 0x1B) :=
   let ⟨hz, h⟩ := step_esc_any v
   ⟨hz, h.elim .inl fun h => .inr (h.elim .inl fun h => .inr (.inl h))⟩
 
-/-- …and **from any terminal, `ESC [` opens a fresh collector** with no character pending: an OSC
-or a string the terminal was in ends at the ESC the `[` follows. -/
 theorem esc_open_csi (v : Vt) :
     ((v.step 0x1B).step 0x5B).u8need = 0 ∧ ((v.step 0x1B).step 0x5B).pstate = .csi {} := by
   obtain ⟨hz, he | ⟨acc, he⟩ | ⟨sos, he⟩⟩ := step_esc_any v
@@ -405,8 +368,6 @@ theorem esc_open_csi (v : Vt) :
   · rw [step_of_str 0x5B he, abortUtf8_of_uz 0x5B hz, stepStr_esc _ _ (x := 0x5B) (by decide)]
     exact ⟨hz, rfl⟩
 
-/-- BEL or ST ends an OSC whose ESC is not pending, with no character pending, at one `oscFinish`,
-and clears REP's character. -/
 theorem osc_end_feed {w : Vt} {acc : Array UInt8} (hw : w.pstate = .osc acc false)
     (hwu : w.u8need = 0) (st : Bool) :
     w.feed (if st = true then [0x1B, 0x5C] else [0x07]) =
@@ -437,8 +398,6 @@ theorem osc_end_feed {w : Vt} {acc : Array UInt8} (hw : w.pstate = .osc acc fals
           rw [un_oscFinish]; exact hwu)]
     rfl
 
-/-- An OSC token, from a quiet ground state, is one `oscFinish` of its payload, and clears REP's
-character. -/
 theorem osc_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (pl : List UInt8)
     (st : Bool) (ht : (Stream.Token.osc pl st).Ok) :
     v.feed (Stream.Token.osc pl st).bytes =
@@ -455,8 +414,6 @@ theorem osc_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (p
         simp; omega)]
   exact osc_end_feed (w := { v with pstate := .osc (#[] ++ pl.toArray) false }) rfl hu st
 
-/-- A printable ASCII character takes a cell in either character set, and is then the one REP
-repeats. -/
 theorem print_last (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0x7F) :
     (w.print c).last = some c := by
   unfold Vt.print

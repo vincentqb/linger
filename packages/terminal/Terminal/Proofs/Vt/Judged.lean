@@ -11,18 +11,8 @@ import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Relaid
 import all Terminal.Proofs.Vt.Pads
 
-/-! # A live terminal's rows end as the decoder's door judges them
-
-Rows end as the door judges them (`Vt.endsJudged`) when each that does not end hard is as wide as
-the row after it, each that ends padded keeps its pad before it, and the last ends hard
-(`endsLoaded_iff`). Every state a live session holds has its ends judged
-(`judged_of_liveReachable`). -/
-
 namespace Terminal.Vt
 
-/-! ## Rows as wide as the rows after them -/
-
-/-- Each row of `L` that does not end hard is as wide as the row after it. -/
 def WidthsBefore : List (Row × End) → Prop
   | [] => True
   | [_] => True
@@ -48,8 +38,6 @@ theorem WidthsBefore.drop :
   | _ + 1, [], _ => widthsBefore_nil
   | n + 1, _ :: _, h => WidthsBefore.drop n h.tail
 
-/-- Rows side by side are as wide as the rows after them when each part is, and the first part's
-last, when it does not end hard, is as wide as the second's first. -/
 theorem widthsBefore_append :
     ∀ (A B : List (Row × End)),
       WidthsBefore (A ++ B) ↔
@@ -92,7 +80,6 @@ theorem WidthsBefore.take {L : List (Row × End)} (h : WidthsBefore L) (n : Nat)
   rw [← List.take_append_drop n L] at h
   exact ((widthsBefore_append _ _).mp h).1
 
-/-- Rows keep their widths before the rows after them once the last ends otherwise. -/
 theorem WidthsBefore.setLast {L : List (Row × End)} (h : WidthsBefore L) (f : End → End) :
     WidthsBefore (L.dropLast ++ L.getLast?.toList.map fun p => (p.1, f p.2)) := by
   rcases List.eq_nil_or_concat L with hL | ⟨L', q, hL⟩
@@ -110,8 +97,6 @@ theorem WidthsBefore.setLast {L : List (Row × End)} (h : WidthsBefore L) (f : E
 theorem WidthsBefore.unpadNewest {L : List (Row × End)} (h : WidthsBefore L) :
     WidthsBefore (Ref.unpadNewest L) := h.setLast Ref.unpadded
 
-/-- The last of rows whose last ends otherwise is as wide as `c` when it does not end hard, if the
-last was whenever its new end is not hard. -/
 theorem last_setLast {L : List (Row × End)} {c : Nat} (f : End → End)
     (h : ∀ q ∈ L.getLast?, f q.2 ≠ .hard → q.1.size = c) :
     ∀ q ∈ (L.dropLast ++ L.getLast?.toList.map fun p => (p.1, f p.2)).getLast?,
@@ -140,22 +125,17 @@ theorem mem_getLast?_of_newest {α : Type} {n : Nat} {L : List α} {q : α}
   · simp at h
   · exact h
 
-/-- Rows equal to the newest rows of rows as wide as the rows after them are so too. -/
 theorem widthsBefore_of_eq_newest {X L : List (Row × End)} {n : Nat} (hX : X = newest n L)
     (hL : WidthsBefore L) : WidthsBefore X := by
   subst hX
   unfold newest
   exact hL.drop _
 
-/-! ## Rows as the door keeps them -/
-
 theorem padsBefore_cons_cons {a b : Row × End} {l : List (Row × End)} :
     PadsBefore (a :: b :: l) ↔
       (a.2 = .padded → Ref.padsBefore a.1 b.1 = true) ∧ PadsBefore (b :: l) :=
   linked_cons_cons (R := fun a b => Ref.padsBefore a b = true)
 
-/-- The door keeps an end before a row as it is when the row, ending other than hard, is as wide
-as the row after it, and, ending padded, keeps its pad before it. -/
 theorem loadedEnd_eq_iff (row next : Row) (e : End) :
     Ref.loadedEnd row next e = e ↔
       (e ≠ .hard → row.size = next.size) ∧ (e = .padded → Ref.padsBefore row next = true) := by
@@ -172,8 +152,6 @@ theorem loadedEnd_eq_iff (row next : Row) (e : End) :
       · simp [Ref.loadedEnd, hs, hp]
     · simp [Ref.loadedEnd, hs]
 
-/-- **Rows end as the door keeps them** when each that does not end hard is as wide as the row
-after it, each that ends padded keeps its pad before it, and the last ends hard. -/
 theorem endsLoaded_iff :
     ∀ L : List (Row × End),
       endsLoaded L = true ↔ WidthsBefore L ∧ PadsBefore L ∧ ∀ q ∈ L.getLast?, q.2 = .hard
@@ -202,8 +180,6 @@ theorem endsLoaded_iff :
       ⟨fun ⟨⟨hw, hp⟩, hw', hp', hl⟩ => ⟨⟨hw, hw'⟩, ⟨hp, hp'⟩, hl⟩, fun ⟨⟨hw, hw'⟩, ⟨hp, hp'⟩, hl⟩ =>
         ⟨⟨hw, hp⟩, hw', hp', hl⟩⟩
 
-/-- The last entry of a linked list's first part, ending padded, stands in `R` to the second's
-first. -/
 theorem Linked.joint_head {R : Row → Row → Prop} {A B : List (Row × End)} (h : Linked R (A ++ B)) :
     ∀ p ∈ A.getLast?, p.2 = .padded → ∀ q ∈ B.head?, R p.1 q.1 := by
   intro p hp hpad q hq
@@ -273,10 +249,6 @@ theorem padsBefore_rowsEnded {g : Array Row} {es : Array End} {rows cols : Nat} 
     rw [hget i (by omega), hget (i + 1) hi]
     exact h i hp'
 
-/-- **The rows of a screen after a history's end as the door keeps them** when the history's rows
-are as wide as the rows after them, the newest, when it does not end hard, as wide as the screen,
-and their padded ends, the screen's and the newest's before the screen's first row, keep their
-pads. -/
 theorem endsLoaded_rowsEnded {H : List (Row × End)} {g : Array Row} {es : Array End}
     {rows cols : Nat} {p : Pen} (hg : GridOk cols rows g) (h0 : 0 < rows) :
     endsLoaded (H ++ rowsEnded g es rows cols p) = true ↔
@@ -316,7 +288,6 @@ theorem endsLoaded_rowsEnded {H : List (Row × End)} {g : Array Row} {es : Array
     rw [← Option.some.inj hs]
     exact hj q hq hpad
 
-/-- A screen's rows alone end as the door keeps them when their padded ends keep their pads. -/
 theorem endsLoaded_screen {g : Array Row} {es : Array End} {rows cols : Nat} {p : Pen}
     (hg : GridOk cols rows g) (h0 : 0 < rows) :
     endsLoaded (rowsEnded g es rows cols p) = true ↔ ChainOk rows g es := by
@@ -328,9 +299,6 @@ theorem endsLoaded_screen {g : Array Row} {es : Array End} {rows cols : Nat} {p 
       ⟨widthsBefore_nil, fun q hq => by simp at hq,
         linked_nil (fun a b => Ref.padsBefore a b = true), hc, fun q hq => by simp at hq⟩⟩
 
-/-! ## Heads of laid-out rows -/
-
-/-- A laid-out row keeps its head through a fit. -/
 theorem fitHead_of_laid {row : Row} (h : Ref.laid row = true) : FitHead row := by
   intro h2
   have h2' : (row.getD 0 default).width = 2 := h2
@@ -358,7 +326,6 @@ theorem fitHead_of_laid {row : Row} (h : Ref.laid row = true) : FitHead row := b
     subst he
     exact absurd h2' (by decide)
 
-/-- The rows of a laid-out history keep their heads through a fit. -/
 theorem heads_of_laid {r : Ring} (h : ∀ x ∈ r.toList, Ref.laid x = true) : Heads (historyOf r) := by
   intro i hi _
   have hm : (historyOf r).getD (i + 1) default ∈ historyOf r := by
@@ -369,22 +336,13 @@ theorem heads_of_laid {r : Ring} (h : ∀ x ∈ r.toList, Ref.laid x = true) : H
     exact List.mem_map_of_mem hm
   exact fitHead_of_laid (h _ hx)
 
-/-! ## The widths of a live terminal's history -/
-
-/-- The history's rows are as wide as the door keeps them before the main screen: at most
-`sbCap`, each that does not end hard as wide as the row after it, and the newest, when it does not
-end hard, as wide as the screen. -/
 structure WidthsOk (v : Vt) : Prop where
-  /-- The history holds `sbCap` rows at most. -/
   le : (historyOf v.sb).length ≤ sbCap
-  /-- Each row of the history that does not end hard is as wide as the row after it. -/
   even : WidthsBefore (historyOf v.sb)
-  /-- The history's newest row, when it does not end hard, is as wide as the screen. -/
   last : ∀ q ∈ (historyOf v.sb).getLast?, q.2 ≠ .hard → q.1.size = v.cols
 
 namespace WidthsOk
 
-/-- An operation that keeps the history and the screen's width keeps the history's widths. -/
 theorem of_sb {v w : Vt} (h : WidthsOk v) (hsb : w.sb = v.sb) (hc : w.cols = v.cols) :
     WidthsOk w := by
   refine ⟨?_, ?_, ?_⟩
@@ -395,7 +353,6 @@ theorem of_sb {v w : Vt} (h : WidthsOk v) (hsb : w.sb = v.sb) (hc : w.cols = v.c
 theorem of_dims {v w : Vt} (h : WidthsOk v) (hsb : w.sb = v.sb) (hd : dims w = dims v) :
     WidthsOk w := h.of_sb hsb (congrArg Prod.fst hd)
 
-/-- An empty history keeps its widths. -/
 theorem of_empty {w : Vt} (hsb : w.sb = {}) : WidthsOk w := by
   have hH : historyOf w.sb = [] := by
     rw [hsb]; exact historyOf_empty
@@ -404,7 +361,6 @@ theorem of_empty {w : Vt} (hsb : w.sb = {}) : WidthsOk w := by
   · rw [hH]; exact widthsBefore_nil
   · rw [hH]; intro q hq; simp at hq
 
-/-- Softening the history's newest row, when it ends padded, keeps its widths. -/
 theorem soften {v w : Vt} (h : WidthsOk v) {b : Bool} (hsb : w.sb = v.sb.softenNewest b)
     (hb : b = true → v.sb.newestPadded = true) (hc : w.cols = v.cols) : WidthsOk w := by
   cases b with
@@ -424,7 +380,6 @@ theorem soften {v w : Vt} (h : WidthsOk v) {b : Bool} (hsb : w.sb = v.sb.softenN
     · rw [hH, hc]
       exact last_setLast Ref.unpadded fun q hq hne => h.last q hq (ne_hard_of_unpadded hne)
 
-/-- Pushing a row as wide as the screen keeps the history's widths. -/
 theorem push {v w : Vt} (h : WidthsOk v) {row : Row} {e : End} (hrow : row.size = v.cols)
     (hsb : w.sb = v.sb.push row e) (hc : w.cols = v.cols) : WidthsOk w := by
   have hle : v.sb.data.size ≤ sbCap := by
@@ -447,7 +402,6 @@ theorem push {v w : Vt} (h : WidthsOk v) {row : Row} {e : End} (hrow : row.size 
     rw [← Option.some.inj hq]
     exact hrow
 
-/-- Rule A keeps the history's widths. -/
 theorem unpadAbove {v : Vt} (h : WidthsOk v) (y : Nat) (on : Bool) : WidthsOk (v.unpadAbove y on) :=
   h.soften rfl
     (fun hb => by
@@ -509,9 +463,6 @@ theorem repeatAtMost {f : Vt → Vt} (hf : ∀ w, WidthsOk w → WidthsOk (f w))
     {v : Vt} (h : WidthsOk v) : WidthsOk (v.repeatAtMost cap count f) :=
   foldl (fun w _ hw => hf w hw) _ h
 
-/-! ### The scrolls -/
-
-/-- A scroll up keeps the history's widths. -/
 theorem scrollUpPush {v : Vt} (hr : Renderable v) (h : WidthsOk v) (t b : Nat) (a : Bool)
     (e : End) : WidthsOk (v.scrollUpPush t b a e) := by
   rw [scrollUpPush_eq]
@@ -530,7 +481,6 @@ theorem scrollUpIn {v : Vt} (hr : Renderable v) (h : WidthsOk v) (t b : Nat) (a 
 theorem scrollUp {v : Vt} (hr : Renderable v) (h : WidthsOk v) : WidthsOk v.scrollUp :=
   scrollUpIn hr h _ _ _
 
-/-- DL's scroll keeps the history's widths. -/
 theorem scrollUpIn_false {v : Vt} (h : WidthsOk v) (t b : Nat) :
     WidthsOk (v.scrollUpIn t b false) := by
   show WidthsOk (v.scrollUpPush t b false (v.rowEnd t))
@@ -571,8 +521,6 @@ theorem deleteLines {v : Vt} (h : WidthsOk v) (n : Nat) : WidthsOk (v.deleteLine
   · exact h
   · exact (repeatAtMost (fun _ hw => hw.scrollUpIn_false _ _) _ _ h).carriageReturn
 
-/-! ### The erases -/
-
 theorem eraseRowSpan {v : Vt} (h : WidthsOk v) (y a b : Nat) : WidthsOk (v.eraseRowSpan y a b) := by
   unfold Vt.eraseRowSpan
   dsimp only
@@ -585,7 +533,6 @@ theorem eraseLine {v : Vt} (h : WidthsOk v) (m : Nat) : WidthsOk (v.eraseLine m)
   iterate 3 exact h.eraseRowSpan _ _ _
   exact h
 
-/-- An erase of the screen keeps the history's widths. -/
 theorem eraseScreen {v : Vt} (h : WidthsOk v) (m : Nat) : WidthsOk (v.eraseScreen m) := by
   unfold Vt.eraseScreen
   split
@@ -618,9 +565,6 @@ theorem insertChars {v : Vt} (h : WidthsOk v) (n : Nat) : WidthsOk (v.insertChar
 theorem eraseChars {v : Vt} (h : WidthsOk v) (n : Nat) : WidthsOk (v.eraseChars n) :=
   h.eraseRowSpan _ _ _
 
-/-! ### Printing -/
-
-/-- A wrap keeps the history's widths. -/
 theorem wrapEnding {v : Vt} (hr : Renderable v) (h : WidthsOk v) (e : End) :
     WidthsOk (v.wrapEnding e) := by
   have hrc := renderable_carriageReturn hr
@@ -661,12 +605,10 @@ theorem printWideWrap {v : Vt} (hr : Renderable v) (h : WidthsOk v) (w : Nat) :
     exact wrapEnding (renderable_unpadAbove hm _ _) (hw.unpadAbove _ _) _
   · exact h
 
-/-- The end of a print keeps the history's widths, whatever character it keeps for REP. -/
 theorem printEnd {u : Vt} {l : Option Char} (h : WidthsOk u) :
     WidthsOk { u.unpadAbove u.cursor.y with last := l } :=
   (h.unpadAbove u.cursor.y true).of_sb rfl rfl
 
-/-- An early wrap keeps the history's widths. -/
 theorem wrapEarly {v : Vt} (hr : Renderable v) (h : WidthsOk v) (p : Pen) :
     WidthsOk (v.wrapEarly p) := by
   have hm :
@@ -680,7 +622,6 @@ theorem wrapEarly {v : Vt} (hr : Renderable v) (h : WidthsOk v) (p : Pen) :
     h.of_sb (by rw [frame_mendRow, frame_putCell]) (by rw [frame_mendRow, frame_putCell])
   exact wrapEnding (renderable_unpadAbove hm _ _) (hw.unpadAbove _ _) _
 
-/-- Laying a glyph two columns wide keeps the history's widths. -/
 theorem layWide {v : Vt} (h : WidthsOk v) (g : Cell) : WidthsOk (v.layWide g) := by
   unfold Vt.layWide
   dsimp only
@@ -690,7 +631,6 @@ theorem layWide {v : Vt} (h : WidthsOk v) (g : Cell) : WidthsOk (v.layWide g) :=
   · refine WidthsOk.unpadAbove ?_ _ _
     exact h.of_sb rfl rfl
 
-/-- A mark that widens its glyph keeps the history's widths. -/
 theorem printWiden {v : Vt} (hr : Renderable v) (h : WidthsOk v) (c : Char) :
     WidthsOk (v.printWiden c) := by
   have hc :
@@ -715,7 +655,6 @@ theorem printWiden {v : Vt} (hr : Renderable v) (h : WidthsOk v) (c : Char) :
     · exact (wrapEarly hc hw _).layWide _
     · exact h
 
-/-- Printing keeps the history's widths. -/
 theorem print {v : Vt} (hr : Renderable v) (h : WidthsOk v) (ch : Char) :
     WidthsOk (v.print ch) := by
   have hj :
@@ -744,9 +683,6 @@ theorem acceptChar {v : Vt} (hr : Renderable v) (h : WidthsOk v) (n : Nat) :
   · exact h
   · split <;> exact print hr h _
 
-/-! ### The parser -/
-
-/-- Every dispatch keeps the history's widths. -/
 theorem csiDispatch {v : Vt} (hr : Renderable v) (h : WidthsOk v) (s : CsiState) (final : UInt8) :
     WidthsOk (v.csiDispatch s final) := by
   unfold Vt.csiDispatch Vt.repeatAtMost
@@ -868,7 +804,6 @@ theorem stepGround {v : Vt} (hr : Renderable v) (h : WidthsOk v) (b : UInt8) :
   · exact h.of_sb rfl rfl
   · exact print hr h _
 
-/-- After ESC, a byte keeps the history's widths. -/
 theorem stepEsc {v : Vt} (hr : Renderable v) (h : WidthsOk v) (b : UInt8) :
     WidthsOk (v.stepEsc b) := by
   unfold Vt.stepEsc
@@ -982,10 +917,8 @@ theorem abortUtf8 {v : Vt} (hr : Renderable v) (h : WidthsOk v) (b : UInt8) :
     · exact h.of_sb rfl rfl
   · exact h
 
-/-- Settling REP's character after a step's arm keeps the history's widths. -/
 theorem settle {w : Vt} (p : Bool) (h : WidthsOk w) : WidthsOk (Vt.settle p w) := h.of_sb rfl rfl
 
-/-- **One byte keeps the history's widths.** -/
 theorem step {v : Vt} (hr : Renderable v) (h : WidthsOk v) (b : UInt8) : WidthsOk (v.step b) := by
   have hr1 := renderable_resume hr b
   have h' : Renderable ((v.resume b).abortUtf8 b) := renderable_abortUtf8 hr1 b
@@ -1006,14 +939,11 @@ theorem step {v : Vt} (hr : Renderable v) (h : WidthsOk v) (b : UInt8) : WidthsO
       | exact stepStr h' hw' _ _ _
       | exact hw'.of_sb rfl rfl
 
-/-- …and so does output. -/
 theorem feed {v : Vt} (hr : Renderable v) (h : WidthsOk v) (bytes : List UInt8) :
     WidthsOk (v.feed bytes) := by
   induction bytes generalizing v with
   | nil => exact h
   | cons b bs ih => exact ih (renderable_step hr b) (step hr h b)
-
-/-! ### Resizing -/
 
 theorem widthsBefore_resized {X : Ring} (h : WidthsBefore (historyOf X)) (c : Nat)
     (same taken : Bool) : WidthsBefore (historyOf (X.resized c same taken)) := by
@@ -1039,8 +969,6 @@ theorem last_resized {X : Ring} {c : Nat} {same taken : Bool}
   · rw [resized_harden hC, historyOf_hardenNewest]
     exact last_setLast (fun _ => .hard) fun _ _ hne => (hne rfl).elim
 
-/-- The history a resize leaves, the newest `p` rows taken back onto the screen and the screen's
-top `k` rows pushed, keeps its widths. -/
 theorem widths_resized {sb : Ring} {g : Array Row} {es : Array End} {cols0 rows0 c k p : Nat}
     (hw : WidthsBefore (historyOf sb))
     (hl : ∀ q ∈ (historyOf sb).getLast?, q.2 ≠ .hard → q.1.size = cols0)
@@ -1115,7 +1043,6 @@ theorem widths_resized {sb : Ring} {g : Array Row} {es : Array End} {cols0 rows0
     · rw [historyOf_getLast?_fst _ q hq]
       exact ht (decide_eq_true hp0)
 
-/-- **A resize keeps the history's widths.** -/
 theorem resize {v : Vt} (hr : Renderable v) (hg : Good v) (h : WidthsOk v) (cols rows : Nat) :
     WidthsOk (v.resize cols rows) := by
   have hle : v.sb.data.size ≤ sbCap := by
@@ -1143,13 +1070,10 @@ theorem resize {v : Vt} (hr : Renderable v) (hg : Good v) (h : WidthsOk v) (cols
           (by omega) (fun _ => by omega)
       exact ⟨h1, h2, h3⟩
 
-/-- Forgetting partial parser state keeps the history's widths. -/
 theorem quiesce {v : Vt} (h : WidthsOk v) : WidthsOk v.quiesce := h.of_sb rfl rfl
 
-/-- `WidthsOk` holds of a fresh terminal. -/
 theorem init (cols rows : Nat) : WidthsOk (Vt.init cols rows) := of_empty rfl
 
-/-- `WidthsOk` holds of every state the door admits. -/
 theorem ofDecoded {v : Vt} (hd : v.Decodable) : WidthsOk v := by
   refine WidthsOk.of_sb (v := v.quiesce) ?_ rfl rfl
   obtain ⟨hd, -⟩ := hd
@@ -1174,7 +1098,6 @@ theorem ofDecoded {v : Vt} (hd : v.Decodable) : WidthsOk v := by
 
 end WidthsOk
 
-/-- **Every state a live session can hold keeps its history's widths.** -/
 theorem widthsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : WidthsOk v := by
   induction h with
   | init c r => exact WidthsOk.init c r
@@ -1184,9 +1107,6 @@ theorem widthsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : WidthsOk v 
   | quiesce _ ih => exact ih.quiesce
   | ofDecoded hd => exact WidthsOk.ofDecoded hd
 
-/-! ## Ends a live terminal holds -/
-
-/-- **Every state the decoder's door admits keeps every padded end** (`PadsOk`). -/
 theorem padsOk_of_decodable (v : Vt) (hd : Vt.Decodable v) : PadsOk v := by
   suffices h : PadsOk v.quiesce by exact ⟨h.hist, h.heads, h.shown, h.joint, h.stash, h.kept⟩
   obtain ⟨hd, -⟩ := hd
@@ -1221,8 +1141,6 @@ theorem padsOk_of_decodable (v : Vt) (hd : Vt.Decodable v) : PadsOk v := by
         exact ⟨hc, hjn⟩
       · rw [hs] at hn; exact nomatch hn
 
-/-- A terminal whose screens are as wide as it, whose padded ends keep their pads and whose
-history keeps its widths has its ends judged. -/
 theorem judged_of {v : Vt} (hr : Renderable v) (hg : Good v) (hp : PadsOk v) (hw : WidthsOk v) :
     v.endsJudged = true := by
   unfold Vt.endsJudged
@@ -1240,8 +1158,6 @@ theorem judged_of {v : Vt} (hr : Renderable v) (hg : Good v) (hp : PadsOk v) (hw
           (endsLoaded_rowsEnded (hr.alt g s hs) hg.rowsPos).mpr
             ⟨hw.even, hw.last, hp.hist, (hp.stash g s hs).1, (hp.stash g s hs).2⟩⟩
 
-/-- **Every state a live session can hold has its ends judged** as the decoder's door judges
-them. -/
 theorem judged_of_liveReachable {v : Vt} (h : LiveReachableVt v) : v.endsJudged = true :=
   judged_of (renderable_of_liveReachable h) (good_of_liveReachable h)
     (padsOk_of_liveReachable padsOk_of_decodable h) (widthsOk_of_liveReachable h)

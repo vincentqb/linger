@@ -4,15 +4,8 @@ import all Linger.Session.CoreCode.Offer
 import Terminal.CoreCode.Ops
 public import Linger.Session.CoreSpec.Offer
 
-/-! # Proofs for the command a resume offers
-
-That sh, bash, zsh and fish read the line of a program's words as those words (`words_line`), and so
-that a save holds what the spec says (`holds_holds`), and that it is never far behind what runs
-(`offer_known`). -/
-
 namespace Linger.Session.Offer
 
-/-- What a word's quoted text reads as within single quotes: its characters after those before. -/
 theorem wordsFrom_escape (word before rest : List Char) :
     wordsFrom (some before) .quoted (word.flatMap escape ++ rest) =
       wordsFrom (some (before ++ word)) .quoted rest := by
@@ -34,12 +27,10 @@ theorem wordsFrom_escape (word before rest : List Char) :
       rw [ih]
       simp
 
-/-- A plain character is no blank, no quote and no backslash. -/
 theorem plain_ne {begun : List Char} {c : Char} (h : plain begun c = true) :
     ¬c = ' ' ∧ ¬c = '\'' ∧ ¬c = '\\' := by
   refine ⟨?_, ?_, ?_⟩ <;> rintro rfl <;> simp [plain, bare] at h
 
-/-- What a word of plain characters reads as after the first ones: its characters after those. -/
 theorem wordsFrom_plain (word : List Char) (first : Char) (before rest : List Char)
     (h : word.all (plain (first :: before)) = true) :
     wordsFrom (some (first :: before)) .open (word ++ rest) =
@@ -53,7 +44,6 @@ theorem wordsFrom_plain (word : List Char) (first : Char) (before rest : List Ch
     rw [ih (before ++ [c]) h.2]
     simp
 
-/-- A quoted word reads as the word, whatever follows it. -/
 theorem wordsFrom_quote (word rest : List Char) :
     wordsFrom none .open (quote word ++ rest) = wordsFrom (some word) .open rest := by
   unfold quote
@@ -83,7 +73,6 @@ theorem wordsFrom_quote (word rest : List Char) :
     rw [step]
     simp [wordsFrom]
 
-/-- The line of words reads as those words, of one or more. -/
 theorem wordsFrom_line (ws : List (List Char)) (some' : ws ≠ []) :
     wordsFrom none .open ([' '].intercalate (ws.map quote)) = some ws := by
   induction ws with
@@ -103,7 +92,6 @@ theorem wordsFrom_line (ws : List (List Char)) (some' : ws ≠ []) :
       rw [split, wordsFrom_quote, wordsFrom, rest]
       simp
 
-/-- **sh, bash, zsh and fish read the line of a program's words as those words.** -/
 theorem words_line (ws : List String) (some' : ws ≠ []) : words (line ws) = some ws := by
   unfold words line
   have read := wordsFrom_line (ws.map String.toList) (by simpa using some')
@@ -113,7 +101,6 @@ theorem words_line (ws : List String) (some' : ws ≠ []) : words (line ws) = so
   rw [read]
   simp
 
-/-- A quoted word holds nothing but printable characters when the word does. -/
 theorem all_quote {word : List Char} (h : word.all Input.printing = true) :
     (quote word).all Input.printing = true := by
   unfold quote
@@ -137,7 +124,6 @@ theorem all_quote {word : List Char} (h : word.all Input.printing = true) :
     · simp only [List.mem_singleton] at hc
       exact hc ▸ printable
 
-/-- A quoted word holds a character. -/
 theorem quote_ne_nil (word : List Char) : quote word ≠ [] := by
   unfold quote
   split
@@ -146,7 +132,6 @@ theorem quote_ne_nil (word : List Char) : quote word ≠ [] := by
     simp [e] at h
   · simp
 
-/-- The line of a program's whole words can be typed. -/
 theorem typeable_line {ws : List String} (h : whole ws = true) : typeable (line ws) = true := by
   simp only [whole, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨first, chars⟩, -⟩ := h
@@ -198,12 +183,10 @@ theorem typeable_line {ws : List String} (h : whole ws = true) : typeable (line 
   · rw [String.toList_ofList]
     exact allOf _ quoted
 
-/-- A program's whole words are one or more. -/
 theorem ne_nil_of_whole {ws : List String} (h : whole ws = true) : ws ≠ [] := by
   rintro rfl
   simp [whole] at h
 
-/-- **A save holds the line the spec says**, at every terminal and whatever the daemon knows. -/
 theorem holds_holds (v : Terminal.Vt.Vt) (s : Seen) : Holds Terminal.ops v s (holds v s) := by
   unfold Holds holds
   split
@@ -216,7 +199,6 @@ theorem holds_holds (v : Terminal.Vt.Vt) (s : Seen) : Holds Terminal.ops v s (ho
         exact ⟨_, rfl, typeable_line h, words_line ws (ne_nil_of_whole h)⟩
       · simp [h]
 
-/-- **A save is never far behind what runs in its session**, as the spec says. -/
 theorem offer_known : Known offer := by
   refine ⟨fun wrote looked since => ?_, fun saved ran none' => ?_⟩
   · refine ⟨min (wrote + quietMs) (looked + busyMs), ?_, Nat.min_le_left .., Nat.min_le_right ..⟩
@@ -224,23 +206,18 @@ theorem offer_known : Known offer := by
     simp [looks, Nat.not_le.mpr since]
   · simpa [offer, saves] using none'
 
-/-- The files of `claudeFiles` are this agent's. -/
 theorem claudeFiles_agent : claudeFiles.agent = claude := rfl
 
-/-- The files of `kiroFiles` are this agent's. -/
 theorem kiroFiles_agent : kiroFiles.agent = kiro := rfl
 
 end Linger.Session.Offer
 
 namespace Linger.Session
 
-/-- The bundle's field is this definition: `offer.holds`. -/
 theorem offer_holds : offer.holds = Offer.holds := rfl
 
-/-- The bundle's field is this definition: `offer.looks`. -/
 theorem offer_looks : offer.looks = Offer.looks := rfl
 
-/-- The bundle's field is this definition: `offer.saves`. -/
 theorem offer_saves : offer.saves = Offer.saves := rfl
 
 end Linger.Session

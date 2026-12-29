@@ -12,14 +12,6 @@ import ExactJSON.Printable
 import ExactJSON.Solution.FramingLaws
 import ExactJSON.Solution.TypedLaws
 
-/-! # The chooser reads what `ls --porcelain` prints
-
-A listing's records (`Listing.records`), printed as `ls --porcelain` prints them, their JSON Lines
-(`Listing.porcelain`, each record's canonical text and a line feed), read back as the chooser reads
-a listing (`parseSnapshot`, `ExactJSON.ByteReader.lines`), give each record back under its name, as
-a row holds its fields (`Record.fields`), the targets in their order, when each record's name is a
-valid target no other record has. -/
-
 public section
 
 namespace Linger.Selector.Picker
@@ -105,7 +97,6 @@ private theorem mapM_ok {ε α : Type} :
     simp only [List.map_cons, List.mapM_cons, mapM_ok l]
     rfl
 
-/-- **A listing's JSON Lines read back as its records**, each as a row holds its fields. -/
 theorem listingRows_porcelain (rows : List (List (String × String))) :
     listingRows (porcelain rows) = .ok ((records rows).map Record.fields) := by
   unfold listingRows porcelain
@@ -132,16 +123,13 @@ theorem listingRows_porcelain (rows : List (List (String × String))) :
   rw [List.mapM_toArray, mapM_ok]
   rfl
 
-/-- No name is not a valid target. -/
 theorem targetValid_empty : Linger.Target.Remote.targetValid "" = false := by decide
 
-/-- A record whose key is a valid target names it, as a row holds its fields. -/
 theorem lookup_name {record : Record} (valid : Linger.Target.Remote.targetValid record.key = true) :
     record.fields.lookup "name" = some record.key :=
   name_field record fun empty => by
     rw [empty, targetValid_empty] at valid; cases valid
 
-/-- **Records whose keys are valid targets, none repeated, read as their keys, in order.** -/
 theorem targets_records :
     ∀ (rs : List Record) (seen : List String),
       (∀ r ∈ rs, Linger.Target.Remote.targetValid r.key = true) →
@@ -163,7 +151,6 @@ theorem targets_records :
       · exact (List.nodup_cons.mp distinct).1 (same ▸ List.mem_map.mpr ⟨r, member, rfl⟩)
       · exact fresh r (by simp [member]) inSeen
 
-/-- **The row a target reads is the one record that names it**, as a row holds its fields. -/
 theorem find_record :
     ∀ (rs : List Record),
       (∀ r ∈ rs, Linger.Target.Remote.targetValid r.key = true) →
@@ -186,8 +173,6 @@ theorem find_record :
         find_record rest (fun r m => valid r (by simp [m])) (List.nodup_cons.mp distinct).2 record
           inRest
 
-/-- **What `ls --porcelain` prints reads back** as its records, each under its name, as a row
-holds its fields, the targets in their order. -/
 theorem porcelain_read (rows : List (List (String × String)))
     (named : ∀ record ∈ records rows, Linger.Target.Remote.targetValid record.key = true)
     (distinct : ((records rows).map Record.key).Nodup) :

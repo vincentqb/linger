@@ -9,26 +9,11 @@ import all Terminal.CoreCode.Vt
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreSpec.Attach
 
-/-! # A session's client
-
-The proofs of `attach_goes_on`, of linger's client (`Session.attach`), and of its kills, which
-`Theorems/Workers.lean` states.
-
-* `step_keeps`: a client keeps to its ledger. What it keeps (`keeps`) becomes, at any event, what it
-  keeps of the ledger after the event, and it does what the ledger says; so over all the events
-  before (`after_keeps`), which is the headline (`goes_on`), of any wire and any parser that reads
-  bytes in parts as it reads them at once.
-* Each kill is a short history, on which its wrong client and the ledger are both run, and after
-  which they differ. -/
-
 namespace Linger.Session.Attach
 
 open Linger.Session.Wire (Msg)
 open Terminal
 
-/-! ## What the reads of a connection say, and what they show -/
-
-/-- What a decoder makes of one read more: what it made of the others, and then of that one. -/
 theorem feedAll_append {D : Type} (feed : D → List UInt8 → D × List Msg) (d : D)
     (reads : List (List UInt8)) (bytes : List UInt8) :
     Wire.feedAll feed d (reads ++ [bytes]) =
@@ -38,8 +23,6 @@ theorem feedAll_append {D : Type} (feed : D → List UInt8 → D × List Msg) (d
   | nil => simp [Wire.feedAll]
   | cons read reads ih => simp [Wire.feedAll, ih]
 
-/-- What messages show, when none of the first ones ends the attach: what those do, and then what
-the others do. -/
 theorem shown_append (told more : List Msg) (goes : ∀ m ∈ told, m.ends = false) :
     Wire.shown (told ++ more) = Wire.shown told ++ Wire.shown more := by
   induction told with
@@ -53,13 +36,10 @@ theorem shown_append (told more : List Msg) (goes : ∀ m ∈ told, m.ends = fal
       | exact ih
       | exact Bool.noConfusion (goes : true = false)
 
-/-! ## A client keeps to its ledger -/
-
 section Keeps
 
 variable {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool) (blank : P)
 
-/-- Nothing that an attach tells its person ends it. -/
 theorem tells_goes (l : Ledger) (e : Event) : ∀ m ∈ l.tells W see edge blank e, m.ends = false := by
   intro m member
   cases e with
@@ -77,7 +57,6 @@ theorem tells_goes (l : Ledger) (e : Event) : ∀ m ∈ l.tells W see edge blank
     · exact List.mem_singleton.mp member ▸ rfl
   | _ => simp [Ledger.tells] at member
 
-/-- Nothing that an attach told its person ended it. -/
 theorem after_goes (mode : Mode) (l : Ledger) (e : Event) (goes : ∀ m ∈ l.told, m.ends = false) :
     ∀ m ∈ (l.after W see edge blank mode e).told, m.ends = false := by
   intro m member
@@ -92,7 +71,6 @@ theorem after_goes (mode : Mode) (l : Ledger) (e : Event) (goes : ∀ m ∈ l.to
     · exact goes m member
     · split at member <;> exact (List.mem_append.mp member).elim (goes m) tells
 
-/-- A keyboard that takes no more is owed nothing typed, after one more event as before it. -/
 theorem after_tidy (mode : Mode) (l : Ledger) (e : Event) (tidy : l.keyless = true → l.held = 0) :
     (l.after W see edge blank mode e).keyless = true →
       (l.after W see edge blank mode e).held = 0 := by
@@ -108,9 +86,6 @@ theorem after_tidy (mode : Mode) (l : Ledger) (e : Event) (tidy : l.keyless = tr
     · exact tidy
     · split <;> intro (keyless : l.keyless = true) <;> simp [Ledger.holds, keyless]
 
-/-- How many bytes typed the session's keyboard has yet to take once an attach types what an event
-has it type, of one whose keyboard is owed nothing once it takes no more: as many as before, at an
-event that has it type nothing. -/
 theorem holds_eq (mode : Mode) (l : Ledger) (e : Event) (tidy : l.keyless = true → l.held = 0) :
     l.holds W mode e =
       if (l.types W mode e).isEmpty then l.held
@@ -118,8 +93,6 @@ theorem holds_eq (mode : Mode) (l : Ledger) (e : Event) (tidy : l.keyless = true
   unfold Ledger.holds
   cases keyless : l.keyless <;> cases l.types W mode e <;> simp [tidy, keyless]
 
-/-- What a client keeps of what its attach came to: once that is over, what it told, what it holds
-for the session's keyboard and for its person, and no more. -/
 def keeps (mode : Mode) (l : Ledger) : Client W.D P :=
   if l.over then
     { mode
@@ -151,32 +124,25 @@ def keeps (mode : Mode) (l : Ledger) : Client W.D P :=
       owed := l.owed
       spent := l.spent }
 
-/-- What a client has yet to say is what its ledger says waits. -/
 theorem keeps_waits (mode : Mode) (l : Ledger) : (keeps W see blank mode l).waits = l.waits := by
   unfold keeps
   split <;> rfl
 
-/-- What a client's parser came to is what it comes to of all that the ledger says was told. -/
 theorem keeps_seen (mode : Mode) (l : Ledger) :
     (keeps W see blank mode l).seen = see blank (Wire.shown l.told) := by
   unfold keeps
   split <;> rfl
 
-/-- What a client waits for is what its ledger says it does. -/
 theorem keeps_wants (mode : Mode) (l : Ledger) : (keeps W see blank mode l).wants = l.wants := by
   unfold keeps
   split <;> simp [Client.wants, Ledger.wants, *]
 
-/-- What a parser comes to of what an attach told and of more: what it came to of the one, and then
-of the other. -/
 theorem sees_more (pieces : ∀ p a b, see p (a ++ b) = see (see p a) b) (told more : List Msg)
     (goes : ∀ m ∈ told, m.ends = false) :
     see blank (Wire.shown (told ++ more)) =
       see (see blank (Wire.shown told)) (Wire.shown more) := by
   rw [shown_append told more goes, pieces]
 
-/-- What becomes of a client that types, in the ledger's words: one that attached to look types no
-bytes, and one that types none says nothing and holds no more. -/
 theorem types_eq {D : Type} (c : Client D P) (bytes : List UInt8) :
     c.types bytes =
       ({ c with
@@ -198,7 +164,6 @@ theorem types_eq {D : Type} (c : Client D P) (bytes : List UInt8) :
     c
   cases mode <;> cases bytes <;> cases connection <;> simp [Client.types, Client.says]
 
-/-- A client keeps to its ledger at a read of its connection. -/
 theorem hears_keeps (pieces : ∀ p a b, see p (a ++ b) = see (see p a) b) (mode : Mode) (l : Ledger)
     (reads : List (List UInt8)) (bytes : List UInt8) (goes : ∀ m ∈ l.told, m.ends = false)
     (tidy : l.keyless = true → l.held = 0) (over : l.over = false) (has : l.reads = some reads) :
@@ -255,8 +220,6 @@ theorem hears_keeps (pieces : ∀ p a b, see p (a ++ b) = see (see p a) b) (mode
       Option.map_some, reduceCtorEq]
     rfl
 
-/-- **A client keeps to its ledger**, at any event: what it keeps of its attach becomes what it
-keeps of it after the event, and it does what the ledger says. -/
 theorem step_keeps (nothing : ∀ p, see p [] = p)
     (pieces : ∀ p a b, see p (a ++ b) = see (see p a) b) (mode : Mode) (l : Ledger) (e : Event)
     (goes : ∀ m ∈ l.told, m.ends = false) (tidy : l.keyless = true → l.held = 0) :
@@ -301,8 +264,6 @@ theorem step_keeps (nothing : ∀ p, see p [] = p)
           Ledger.does, Ledger.can, Ledger.ends, Ledger.types, Ledger.tells, Ledger.says,
           Ledger.owes, holds, none, over, has]
 
-/-- A client keeps to its ledger over all that becomes of its attach, nothing that this told its
-person ended it, and its keyboard is owed nothing once it takes no more. -/
 theorem after_keeps (nothing : ∀ p, see p [] = p)
     (pieces : ∀ p a b, see p (a ++ b) = see (see p a) b) (mode : Mode) (events : List Event)
     (l : Ledger) (goes : ∀ m ∈ l.told, m.ends = false) (tidy : l.keyless = true → l.held = 0) :
@@ -319,8 +280,6 @@ theorem after_keeps (nothing : ∀ p, see p [] = p)
     exact
       ih _ (after_goes W see edge blank mode l e goes) (after_tidy W see edge blank mode l e tidy)
 
-/-- **A client goes on whatever becomes of its session's worker**, on any wire and with any parser
-that reads bytes in parts as it reads them at once. -/
 theorem goes_on (nothing : ∀ p, see p [] = p) (pieces : ∀ p a b, see p (a ++ b) = see (see p a) b) :
     GoesOn W see edge blank
       { S := Client W.D P
@@ -345,20 +304,13 @@ theorem goes_on (nothing : ∀ p, see p [] = p) (pieces : ∀ p a b, see p (a ++
 
 end Keeps
 
-/-! ## linger's client -/
-
 theorem attach_goes_on_holds :
     GoesOn wire Vt.Parser.feed Vt.Parser.atBoundary (Vt.Parser.of (Vt.Vt.init 1 1)) attach :=
   goes_on wire _ _ _ (fun _ => rfl) (fun _ _ _ => List.foldl_append)
 
-/-- A first read of linger's wire may offer a line that is not empty: the bytes of a message that
-offers one say that message. -/
 theorem offered_line : said wire [] (wire.encode (.offer [0x62])) = [.offer [0x62]] := by
   decide +kernel
 
-/-- A first read of linger's wire may say as much output as a client shows before its person takes
-any of it, and leave its decoder whole: the bytes of a message of that much output say that
-message. -/
 theorem shown_fills :
     ∃ bytes shown,
       said wire [] bytes = [.output shown] ∧
@@ -512,18 +464,12 @@ end Linger.Session.Attach
 
 namespace Linger.Session
 
-/-! ## The bundle, field by field -/
-
-/-- What linger's client has yet to say on its connection is what `Attach.Client` keeps of it. -/
 theorem attach_waits : attach.waits = Attach.Client.waits := rfl
 
-/-- What the parser of linger's client came to is what `Attach.Client` keeps of it. -/
 theorem attach_seen : attach.seen = Attach.Client.seen := rfl
 
-/-- What linger's client waits for is what `Attach.Client` says of it. -/
 theorem attach_wants : attach.wants = Attach.Client.wants := rfl
 
-/-- The leaving of linger's client may take the leaving's bound. -/
 theorem attach_patience : attach.patience = Attach.leaveMs := rfl
 
 end Linger.Session

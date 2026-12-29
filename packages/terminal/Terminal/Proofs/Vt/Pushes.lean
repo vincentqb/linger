@@ -6,51 +6,25 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Unread
 
-/-! # The rows output pushes onto the history
-
-A step of the emulator pushes rows onto the history and never reads it, so the rows it pushes depend
-only on what later output reads of the terminal (`readable`): fed to a terminal and to one `alike`
-it, which differs only in its history, title, bell, mouse mode, saved mouse protocols and history's
-counts, a step pushes the same rows onto both histories, and counts them among the first's pushes
-(`Pushes`). One byte pushes at most 4004, the most REP's screenful of prints may (`Pushes.rep`)
-after the U+FFFD that ends a character cut short, fewer than the ring holds, so a byte added rows to
-the history exactly when it pushed some, at the cap too. Each operation is shown to push its rows,
-bottom up from the record updates to `step`, as `Grows` is shown in
-`Terminal/Proofs/Vt/History.lean`; `Pushed` is opaque so that `split` takes both sides of one down
-the same branch.
-
-A terminal of one cell to which line feeds fill the history (`feed_lineFeeds_cell`) is the
-history at its cap the kill of `lines_pushed` that counts rows needs. -/
-
 namespace Terminal.Vt
 
-/-- A terminal's mouse mode and the mouse protocols XTSAVE saved, which only each other read. -/
 abbrev mice (v : Vt) : Nat × Nat × Nat := (v.modes.mouse, v.slots.mouse, v.slots.x10)
 
-/-- What XTSAVE saved, `sl`, with the mouse protocols `a` and `b` saved for 1000 to 1003 and for
-X10's mode (9). It is not reducible, so that a goal over a terminal `alike` another stays small
-enough for `split`. -/
 def withMice (sl : Slots) (a b : Nat) :
     Slots := { sl with
     mouse := a, x10 := b }
 
-/-- A terminal's counts of the rows pushed onto its history, the rows a grow took back from it and
-its erasures whole, which only `step` and a resize write and nothing reads. -/
 abbrev counts (v : Vt) : Nat × Nat × Nat := (v.pushed, v.taken, v.erased)
 
-/-- `v` with another history, title, bell, mouse mode, saved mouse protocols and history's counts: a
-terminal later output reads the same of (`eq_alike`). -/
 abbrev alike (v : Vt) (r : Ring) (t : String) (bl : Bool) (m : Nat × Nat × Nat)
     (c : Nat × Nat × Nat) : Vt :=
   { v with
     sb := r, title := t, bell := bl, modes := { v.modes with mouse := m.1 },
     slots := withMice v.slots m.2.1 m.2.2, pushed := c.1, taken := c.2.1, erased := c.2.2 }
 
-/-- A terminal alike another reads as it does. -/
 theorem readable_alike (v : Vt) (r : Ring) (t : String) (bl : Bool) (m c : Nat × Nat × Nat) :
     readable (alike v r t bl m c) = readable v := rfl
 
-/-- Two terminals later output reads the same of are alike. -/
 theorem eq_alike {x y : Vt} (h : readable x = readable y) :
     x = alike y x.sb x.title x.bell (mice x) (counts x) :=
   calc
@@ -58,42 +32,32 @@ theorem eq_alike {x y : Vt} (h : readable x = readable y) :
     _ = alike (readable y) x.sb x.title x.bell (mice x) (counts x) := by rw [h]
     _ = alike y x.sb x.title x.bell (mice x) (counts x) := rfl
 
-/-- `x` holds `v`'s history and `y` the history `r`, each with the same at most `n` rows pushed
-onto it, each ending as it did, alike them but for how the rows end (`Ring.Like`), and `x` counts
-those rows among its pushes, its takes and erasures `v`'s. -/
 def Pushed (n : Nat) (v : Vt) (r : Ring) (x y : Vt) : Prop :=
   ∃ rows : List (Row × End),
     rows.length ≤ n ∧
       x.sb.Like (v.sb.pushAll rows) ∧
       y.sb.Like (r.pushAll rows) ∧ counts x = (v.pushed + rows.length, v.taken, v.erased)
 
-/-- `f` pushes at most `n` rows onto `v`'s history, and the same rows onto the history of every
-terminal alike `v`, and counts them. -/
 abbrev Pushes (f : Vt → Vt) (n : Nat) (v : Vt) : Prop :=
   ∀ r t bl m c, Pushed n v r (f v) (f (alike v r t bl m c))
 
-/-- The counts a terminal's are, one by one. -/
 theorem counts_eq {x : Vt} {a b c : Nat} (h : counts x = (a, b, c)) :
     x.pushed = a ∧ x.taken = b ∧ x.erased = c :=
   ⟨congrArg Prod.fst h, congrArg (·.2.1) h, congrArg (·.2.2) h⟩
 
-/-- Two terminals whose histories were kept pushed nothing. -/
 theorem Pushed.none {x y : Vt} {n : Nat} {v : Vt} {r : Ring} (h1 : x.sb = v.sb) (h2 : y.sb = r)
     (h3 : counts x = counts v) : Pushed n v r x y := ⟨[], Nat.zero_le _, .of_eq h1, .of_eq h2, h3⟩
 
-/-- Two terminals whose histories kept their rows pushed nothing. -/
 theorem Pushed.like {x y : Vt} {n : Nat} {v : Vt} {r : Ring} (h1 : x.sb.Like v.sb)
     (h2 : y.sb.Like r) (h3 : counts x = counts v) : Pushed n v r x y :=
   ⟨[], Nat.zero_le _, h1, h2, h3⟩
 
 namespace Pushes
 
-/-- An operation that keeps every history and its counts pushes nothing. -/
 theorem keep {f : Vt → Vt} {n : Nat} {v : Vt} (h : ∀ w, (f w).sb = w.sb)
     (hc : ∀ w, counts (f w) = counts w) : Pushes f n v := fun _ _ _ _ _ =>
   Pushed.none (h _) (h _) (hc _)
 
-/-- An operation that keeps every history's rows and its counts pushes nothing. -/
 theorem keepLike {f : Vt → Vt} {n : Nat} {v : Vt} (h : ∀ w, (f w).sb.Like w.sb)
     (hc : ∀ w, counts (f w) = counts w) : Pushes f n v := fun _ _ _ _ _ =>
   Pushed.like (h _) (h _) (hc _)
@@ -103,7 +67,6 @@ theorem mono {f : Vt → Vt} {m n : Nat} {v : Vt} (h : Pushes f m v) (hmn : m �
   let ⟨rows, hl, e1, e2, e3⟩ := h r t bl k c
   ⟨rows, Nat.le_trans hl hmn, e1, e2, e3⟩
 
-/-- Pushes compose: what `f` leaves of two terminals alike is alike (`Respects`). -/
 theorem comp {f g : Vt → Vt} {m n : Nat} {v : Vt} (hf : Pushes f m v) (hr : Respects f)
     (hg : Pushes g n (f v)) : Pushes (fun w => g (f w)) (m + n) v := by
   intro r t bl k c
@@ -131,15 +94,10 @@ theorem comp {f g : Vt → Vt} {m n : Nat} {v : Vt} (hf : Pushes f m v) (hr : Re
   · show counts (g (f v)) = _
     rw [cg, p1, t1, e1, List.length_append, Nat.add_assoc]
 
-/-! ## Operations that keep the history -/
-
 theorem sb_foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, (f w a).sb = w.sb) :
     ∀ (l : List α) (w : Vt), (l.foldl f w).sb = w.sb
   | [], _ => rfl
   | a :: l, w => (sb_foldl hf l (f w a)).trans (hf w a)
-
-/-! The operations below a step's arms write no count but `scrollUpPush` (`counts_scrollUpPush`)
-and `ED 3` (`counts_eraseScreen`). -/
 
 theorem counts_foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, counts (f w a) = counts w) :
     ∀ (l : List α) (w : Vt), counts (l.foldl f w) = counts w
@@ -191,7 +149,6 @@ theorem counts_reverseIndex (w : Vt) : counts w.reverseIndex = counts w := by
 theorem counts_unpadAbove (w : Vt) (y : Nat) (on : Bool) : counts (w.unpadAbove y on) = counts w :=
   rfl
 
-/-- `ED` counts an erasure in mode 3 alone. -/
 theorem counts_eraseScreen (w : Vt) (m : Nat) :
     counts (w.eraseScreen m) = (w.pushed, w.taken, if m = 3 then w.erased + 1 else w.erased) := by
   rw [frame_eraseScreen]
@@ -240,7 +197,6 @@ theorem counts_resume (w : Vt) (b : UInt8) : counts (w.resume b) = counts w := b
   unfold Vt.resume
   split <;> rfl
 
-/-- A scroll up counts the row it pushes onto the history. -/
 theorem counts_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
     counts (v.scrollUpPush t b a e) =
       (if (t == 0 && v.altGrid.isNone && a) = true then v.pushed + 1 else v.pushed, v.taken,
@@ -250,19 +206,15 @@ theorem sb_setCol (w : Vt) (x : Nat) : (w.setCol x).sb = w.sb := by rw [frame_se
 
 theorem sb_moveTo (w : Vt) (x y : Nat) : (w.moveTo x y).sb = w.sb := by rw [frame_moveTo]
 
-/-- An erase in the line keeps the history's rows. -/
 theorem like_eraseLine (w : Vt) (m : Nat) : (w.eraseLine m).sb.Like w.sb := by
   rw [frame_eraseLine]; exact Ring.like_ends w.sb _
 
 theorem sb_clearPending (w : Vt) : w.clearPending.sb = w.sb := rfl
 
-/-- ECH keeps the history's rows. -/
 theorem like_eraseChars (w : Vt) (n : Nat) : (w.eraseChars n).sb.Like w.sb := ⟨rfl, rfl⟩
 
-/-- ICH keeps the history's rows. -/
 theorem like_insertChars (w : Vt) (n : Nat) : (w.insertChars n).sb.Like w.sb := ⟨rfl, rfl⟩
 
-/-- DCH keeps the history's rows. -/
 theorem like_deleteChars (w : Vt) (n : Nat) : (w.deleteChars n).sb.Like w.sb := ⟨rfl, rfl⟩
 
 theorem sb_applySgr (w : Vt) (ps : List (Nat × Bool)) : (w.applySgr ps).sb = w.sb := by
@@ -274,21 +226,17 @@ theorem sb_backTab (w : Vt) : w.backTab.sb = w.sb := by rw [frame_backTab]
 
 theorem sb_backspace (w : Vt) : w.backspace.sb = w.sb := by rw [frame_backspace]
 
-/-- SD keeps the history's rows. -/
 theorem like_scrollDown (w : Vt) : w.scrollDown.sb.Like w.sb := like_scrollDownIn w w.top w.bot
 
-/-- Operations that keep the history's rows, one after another, keep them. -/
 theorem like_foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, (f w a).sb.Like w.sb) :
     ∀ (l : List α) (w : Vt), (l.foldl f w).sb.Like w.sb
   | [], w => .refl w.sb
   | a :: l, w => (like_foldl hf l (f w a)).trans (hf w a)
 
-/-- An operation that keeps the history's rows, repeated, keeps them. -/
 theorem like_repeatAtMost (w : Vt) (cap count : Nat) {f : Vt → Vt} (hf : ∀ x, (f x).sb.Like x.sb) :
     (w.repeatAtMost cap count f).sb.Like w.sb :=
   like_foldl (f := fun x (_ : Nat) => f x) (fun x _ => hf x) _ w
 
-/-- Every erase of the screen but `ED 3` keeps the history's rows. -/
 theorem like_eraseScreen (w : Vt) (m : Nat) (hm : m ≠ 3) : (w.eraseScreen m).sb.Like w.sb := by
   rw [frame_eraseScreen, ite_eq_right hm]; exact Ring.like_ends w.sb _
 
@@ -340,15 +288,12 @@ theorem printPut (v : Vt) (ch : Char) (w : Nat) : Pushes (·.printPut ch w) 0 v 
 theorem printAdvance (v : Vt) (w : Nat) : Pushes (·.printAdvance w) 0 v :=
   keep (fun x => by rw [frame_printAdvance]) fun x => by rw [frame_printAdvance]
 
-/-- REP's character is no part of the history. -/
 theorem setLast (l : Option Char) (v : Vt) : Pushes ({ · with last := l }) 0 v :=
   keep (fun _ => rfl) fun _ => rfl
 
-/-- Rule A at the cursor's row keeps the history's rows. -/
 theorem unpadAboveCursor (v : Vt) : Pushes (fun w => w.unpadAbove w.cursor.y) 0 v :=
   keepLike (fun w => like_unpadAbove w _ _) fun w => counts_unpadAbove w _ _
 
-/-- A held C1 byte meets the byte after it, which keeps the history. -/
 theorem sb_resume (w : Vt) (b : UInt8) : (w.resume b).sb = w.sb := by
   unfold Vt.resume
   split <;> rfl
@@ -356,7 +301,6 @@ theorem sb_resume (w : Vt) (b : UInt8) : (w.resume b).sb = w.sb := by
 theorem resume (v : Vt) (b : UInt8) : Pushes (·.resume b) 0 v :=
   keep (fun w => sb_resume w b) fun w => counts_resume w b
 
-/-- …and reads only the parser, the same of a terminal alike. -/
 theorem resume_alike (v : Vt) (b : UInt8) (r : Ring) (t : String) (bl : Bool)
     (m c : Nat × Nat × Nat) : (alike v r t bl m c).resume b = alike (v.resume b) r t bl m c := by
   unfold Vt.resume
@@ -364,11 +308,9 @@ theorem resume_alike (v : Vt) (b : UInt8) (r : Ring) (t : String) (bl : Bool)
   rw [hp]
   split <;> rfl
 
-/-- A byte from 0x80 that a sequence does not fold keeps the history. -/
 theorem high (v : Vt) (p : PState) (b : UInt8) : Pushes (·.high p b) 0 v :=
   keep (fun _ => rfl) fun _ => rfl
 
-/-- What a terminal pushed depends only on its history. -/
 theorem _root_.Terminal.Vt.Pushed.of_sb {n : Nat} {v w : Vt} {r : Ring} {x y : Vt} (h : w.sb = v.sb)
     (hc : counts w = counts v) : Pushed n w r x y → Pushed n v r x y
   | ⟨rows, hl, e1, e2, e3⟩ => by
@@ -377,15 +319,10 @@ theorem _root_.Terminal.Vt.Pushed.of_sb {n : Nat} {v w : Vt} {r : Ring} {x y : V
     · rw [← h]; exact e1
     · rw [e3, p1, t1, x1]
 
-/-- REP's character, the one field a step settles after its arm, is no part of the history. -/
 theorem _root_.Terminal.Vt.Pushed.settle {n : Nat} {v : Vt} {r : Ring} {x y : Vt} (p q : Bool) :
     Pushed n v r x y → Pushed n v r (Vt.settle p x) (Vt.settle q y)
   | ⟨rows, hl, e1, e2, e3⟩ => ⟨rows, hl, e1, e2, e3⟩
 
-/-! ## Operations that push -/
-
-/-- A scroll up of a region at the main screen's top pushes its top row, ending `e`, or, when it
-may not (DL), keeps the history's rows. -/
 theorem scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
     Pushes (·.scrollUpPush t b a e) 1 v := by
   intro r ti bl m c
@@ -401,7 +338,6 @@ theorem scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
   · rw [ite_eq_right hc] at h1 h2 h3
     exact Pushed.like h1 h2 h3
 
-/-- …the top row ending as it does. -/
 theorem scrollUpIn (v : Vt) (t b : Nat) (a : Bool) : Pushes (·.scrollUpIn t b a) 1 v :=
   fun r ti bl m c => scrollUpPush v t b a (v.rowEnd t) r ti bl m c
 
@@ -421,7 +357,6 @@ theorem crlf (v : Vt) : Pushes (fun w => w.carriageReturn.lineFeed) 1 v :=
 theorem setEnd (v : Vt) (y : Nat) (e : End) : Pushes (·.setEnd y e) 0 v :=
   keep (fun _ => rfl) fun _ => rfl
 
-/-- A wrap pushes at most the row a scroll evicts. -/
 theorem wrapEnding (v : Vt) (e : End) : Pushes (·.wrapEnding e) 1 v := by
   intro r t bl m c
   unfold Vt.wrapEnding
@@ -466,7 +401,6 @@ theorem printWideWrap (v : Vt) (w : Nat) : Pushes (·.printWideWrap w) 1 v := by
         (by omega) r t bl m c
   · exact Pushed.none rfl rfl rfl
 
-/-- An early wrap pushes at most the row a scroll evicts. -/
 theorem wrapEarly (v : Vt) (p : Pen) : Pushes (·.wrapEarly p) 1 v := by
   intro r t bl m c
   exact
@@ -480,7 +414,6 @@ theorem wrapEarly (v : Vt) (p : Pen) : Pushes (·.wrapEarly p) 1 v := by
           (wrapEnding _ _)).mono
       (by omega) r t bl m c
 
-/-- Laying a glyph of two columns keeps the history's rows. -/
 theorem layWide (v : Vt) (g : Cell) : Pushes (·.layWide g) 0 v :=
   keepLike
     (fun w => by
@@ -492,8 +425,6 @@ theorem layWide (v : Vt) (g : Cell) : Pushes (·.layWide g) 0 v :=
     dsimp only
     split <;> rfl
 
-/-- A mark that widens its glyph pushes a row only when it wraps early, from the last column under
-autowrap. -/
 theorem printWiden_le (v : Vt) (c : Char) :
     Pushes (·.printWiden c)
       (if v.markCol + 1 < v.cols then 0 else if 2 ≤ v.cols && v.modes.wrap then 1 else 0) v := by
@@ -512,12 +443,9 @@ theorem printWiden_le (v : Vt) (c : Char) :
           (((wrapEarly _ _).comp (respects_wrapEarly _) (layWide _ _)) r t bl m k)
     · exact Pushed.none rfl rfl rfl
 
-/-- A mark that widens its glyph wraps at most once, early, from the glyph's column. -/
 theorem printWiden (v : Vt) (c : Char) : Pushes (·.printWiden c) 1 v :=
   (printWiden_le v c).mono (by split <;> (try split) <;> omega)
 
-/-- A print wraps at most twice: a pending wrap, then a wide character at the margin, or once, a
-mark that widens its glyph at the margin. -/
 theorem print (v : Vt) (ch : Char) : Pushes (·.print ch) 2 v := by
   intro r t bl m c
   unfold Vt.print Vt.printChar Vt.joinsFlag Vt.widens Vt.markCol Vt.getCell Vt.getRow
@@ -541,7 +469,6 @@ theorem print (v : Vt) (ch : Char) : Pushes (·.print ch) 2 v := by
                       ((unpadAboveCursor _).comp respects_unpadAboveCursor (setLast _ _)))))))
             r t bl m c
 
-/-- A decoded codepoint prints, or is ignored as a C1 control. -/
 theorem acceptChar (v : Vt) (n : Nat) : Pushes (·.acceptChar n) 2 v := by
   intro r t bl m c
   unfold Vt.acceptChar
@@ -552,7 +479,6 @@ theorem acceptChar (v : Vt) (n : Nat) : Pushes (·.acceptChar n) 2 v := by
     | exact Pushed.none rfl rfl rfl
     | exact print v _ r t bl m c
 
-/-- A C0 control pushes at most a row, as a line feed, or two, as SUB's `␦`. -/
 theorem ctl (v : Vt) (b : UInt8) : Pushes (·.ctl b) 2 v := by
   intro r t bl m c
   unfold Vt.ctl
@@ -566,13 +492,11 @@ theorem ctl (v : Vt) (b : UInt8) : Pushes (·.ctl b) 2 v := by
       | exact (lineFeed v).mono (by omega) r t bl m c
       | exact print v _ r t bl m c
 
-/-- CAN and SUB cancel the sequence, back in ground, where SUB prints `␦`. -/
 theorem cancel (v : Vt) (b : UInt8) : Pushes (·.cancel b) 2 v := by
   intro r t bl m c
   unfold Vt.cancel
   exact ((setPstate .ground v).comp (respects_setPstate _) (ctl _ b)) r t bl m c
 
-/-- A byte that does not continue the character the decoder holds prints U+FFFD. -/
 theorem abortUtf8 (v : Vt) (b : UInt8) : Pushes (·.abortUtf8 b) 2 v := by
   intro r t bl m c
   unfold Vt.abortUtf8
@@ -603,15 +527,6 @@ theorem repeatAtMost {f : Vt → Vt} (hf : ∀ w, Pushes f 1 w) (hr : Respects f
         v).mono
     (by simp)
 
-/-! ## How far REP's prints go
-
-A print wraps at most twice, but a wrap that pushes a row takes the cursor back across the row:
-how far along its row the cursor has gone (`reach`) falls by the row's width less one at least,
-for each, and a print moves it on by at most two (`print_reach`). REP's prints, at most a
-screenful, so push at most four rows for each of the screen's, and two more (`rep`). -/
-
-/-- How far along its row the cursor has gone: its column, or the row's width once a wrap is
-pending. -/
 def reach (v : Vt) : Nat := if v.cursor.pending then v.cols else v.cursor.x
 
 theorem reach_settled {v : Vt} (h : v.cursor.pending = false) : reach v = v.cursor.x := by
@@ -639,7 +554,6 @@ theorem cursor_printPut (u : Vt) (c : Char) (w : Nat) : (u.printPut c w).cursor 
 theorem cursor_printMark (u : Vt) (c : Char) : (u.printMark c).cursor = u.cursor := by
   rw [frame_printMark]
 
-/-- An armed wrap pushes a row only under autowrap, -/
 theorem printWrap_le (v : Vt) :
     Pushes Vt.printWrap (if v.cursor.armed && v.modes.wrap then 1 else 0) v := by
   intro r t bl m c
@@ -655,7 +569,6 @@ theorem printWrap_le (v : Vt) :
   · rw [ite_eq_right ha, ite_eq_right ha]
     exact Pushed.none rfl rfl rfl
 
-/-- …and so does a wide character at the margin. -/
 theorem printWideWrap_le (v : Vt) (w : Nat) :
     Pushes (·.printWideWrap w)
       (if w == 2 && 2 ≤ v.cols && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then 1 else 0) v := by
@@ -675,8 +588,6 @@ theorem printWideWrap_le (v : Vt) (w : Nat) :
         (by omega) r t bl m c
   · exact Pushed.none rfl rfl rfl
 
-/-- An armed wrap, resolved under autowrap, pushes at most one row, and only by taking the cursor
-back from the end of its row to the start of one; nothing is held after it. -/
 theorem printWrap_reach {u : Vt} (h : Good u) (hw : u.cursor.armed = true → u.modes.wrap = true) :
     ∃ p,
       Pushes Vt.printWrap p u ∧
@@ -703,8 +614,6 @@ theorem printWrap_reach {u : Vt} (h : Good u) (hw : u.cursor.armed = true → u.
     unfold reach
     split <;> omega
 
-/-- A wide character at the margin wraps early, pushing at most one row, and only by taking the
-cursor back across its row. -/
 theorem printWideWrap_reach {u : Vt} (hp : u.cursor.pending = false) (w : Nat) :
     ∃ p,
       Pushes (·.printWideWrap w) p u ∧
@@ -740,7 +649,6 @@ theorem printWideWrap_reach {u : Vt} (hp : u.cursor.pending = false) (w : Nat) :
     rw [e, ite_eq_right hc, reach_settled hp]
     exact ⟨by omega, hp⟩
 
-/-- An advance moves the cursor on by at most its width. -/
 theorem printAdvance_reach (u : Vt) (w : Nat) : reach (u.printAdvance w) ≤ u.cursor.x + w := by
   have hcol : (u.printAdvance w).cols = u.cols := congrArg OffScreen.cols (off_printAdvance u w)
   by_cases hc : u.cols ≤ u.cursor.x + w
@@ -755,8 +663,6 @@ theorem printAdvance_reach (u : Vt) (w : Nat) : reach (u.printAdvance w) ≤ u.c
     have h2 : (u.printAdvance w).cursor.x = u.cursor.x + w := congrArg Cursor.x e
     exact Nat.le_of_eq ((reach_settled h1).trans h2)
 
-/-- A print of a character that takes a cell and joins no flag (`Vt.joinsFlag`), stage by stage,
-then rule A at the cursor's row. -/
 theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidth c ≠ 0)
     (hj : u.joinsFlag c = false) :
     u.print ch =
@@ -774,8 +680,6 @@ theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidt
   dsimp only
   exact ite_eq_right (by simp [hw, hj])
 
-/-- A print of a character that takes no cell, or joins a flag, and widens no glyph
-(`Vt.widens`), moves nothing and pushes nothing. -/
 theorem print_mark {u : Vt} {ch : Char}
     (hm : (charWidth (u.printChar ch) == 0 || u.joinsFlag (u.printChar ch)) = true)
     (hwd : u.widens (u.printChar ch) = false) :
@@ -787,7 +691,6 @@ theorem print_mark {u : Vt} {ch : Char}
   · exact ⟨sb_printMark _ _, cursor_printMark _ _⟩
   · exact ⟨sb_printMark _ _, cursor_printMark _ _⟩
 
-/-- …and counts nothing. -/
 theorem counts_print_mark {u : Vt} {ch : Char}
     (hm : (charWidth (u.printChar ch) == 0 || u.joinsFlag (u.printChar ch)) = true)
     (hwd : u.widens (u.printChar ch) = false) : counts (u.print ch) = counts u := by
@@ -798,7 +701,6 @@ theorem counts_print_mark {u : Vt} {ch : Char}
   · exact counts_printMark _ _
   · exact counts_printMark _ _
 
-/-- A print of a mark that widens its glyph (`Vt.widens`) is the widening. -/
 theorem print_widen_eq {u : Vt} {ch : Char}
     (hm : (charWidth (u.printChar ch) == 0 || u.joinsFlag (u.printChar ch)) = true)
     (hwd : u.widens (u.printChar ch) = true) :
@@ -809,14 +711,12 @@ theorem print_widen_eq {u : Vt} {ch : Char}
   dsimp only
   rw [ite_eq_left hm, ite_eq_left hwd]
 
-/-- The glyph a mark joins is at the cursor's column or left of it. -/
 theorem markCol_le (u : Vt) : u.markCol ≤ u.cursor.x := by
   unfold Vt.markCol
   dsimp only
   repeat' split
   all_goals omega
 
-/-- …left of it when no wrap is pending. -/
 theorem markCol_lt {u : Vt} (hp : u.cursor.pending = false) : u.markCol ≤ u.cursor.x - 1 := by
   unfold Vt.markCol
   simp only [hp, Bool.false_eq_true, ↓reduceIte]
@@ -834,8 +734,6 @@ theorem cursor_layWide (v : Vt) (g : Cell) :
   dsimp only
   split <;> rfl
 
-/-- A glyph of two columns laid at the cursor leaves it two columns on, or at the last column with
-a wrap pending. -/
 theorem reach_layWide (v : Vt) (g : Cell) :
     reach (v.layWide g) = if v.cols ≤ v.cursor.x + 2 then v.cols else v.cursor.x + 2 := by
   have hcl : (v.layWide g).cols = v.cols := congrArg OffScreen.cols (off_layWide v g)
@@ -845,9 +743,6 @@ theorem reach_layWide (v : Vt) (g : Cell) :
   · simp [hc]
   · simp [hc]
 
-/-- A mark that widens its glyph lays it at most two columns past the cursor, or, from the last
-column with a wrap pending, wraps early, pushing at most one row, and lays it at the next row's
-start. -/
 theorem printWiden_reach {u : Vt} (h : Good u) (c : Char) :
     ∃ p,
       Pushes (·.printWiden c) p u ∧
@@ -883,9 +778,6 @@ theorem printWiden_reach {u : Vt} (h : Good u) (c : Char) :
     · rw [ite_eq_right h2, ite_eq_right h2]
       omega
 
-/-- **A print pushes at most two rows, and the cursor crosses its row back for each**: how far
-along its row the cursor has gone rises by at most two, less the row's width less one for each
-row pushed. -/
 theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
     ∃ p, Pushes (·.print ch) p v ∧ p ≤ 2 ∧ p * (v.cols - 1) + reach (v.print ch) ≤ reach v + 2 := by
   have hcol : (v.print ch).cols = v.cols := congrArg OffScreen.cols (off_print v ch)
@@ -980,8 +872,6 @@ theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
       rw [reach_pending (h.armHeld ha)]
       omega
 
-/-- Prints of one character, as many as a list holds: at most two rows pushed for each, and for
-each a row the cursor crosses, two columns a print. -/
 theorem prints (c : Char) :
     ∀ (l : List Nat) {v : Vt},
       Good v →
@@ -1000,8 +890,6 @@ theorem prints (c : Char) :
     · rw [List.length_cons, Nat.add_mul]
       omega
 
-/-- **REP pushes at most four rows for each of the screen's, and two more**: its prints, at most a
-screenful, cross at most two columns each. -/
 theorem rep {v : Vt} (h : Good v) (c : Char) (n : Nat) :
     Pushes (·.repeatAtMost (v.cols * v.rows) n (·.print c)) (4 * v.rows + 2) v := by
   obtain ⟨p, hP, hp, hr⟩ := prints c (List.range (min n (v.cols * v.rows))) h
@@ -1026,8 +914,6 @@ theorem rep {v : Vt} (h : Good v) (c : Char) (n : Nat) :
       omega
     exact Nat.le_of_mul_le_mul_right hm (by omega)
 
-/-- A dispatch pushes at most 4002 rows, as many as REP's screenful of prints may (`rep`), unless
-it is an `ED` whose first parameter is 3. -/
 theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
     (hsafe : final = 0x4A → s.ignore = false → s.arg 0 0 ≠ 3) :
     Pushes (·.csiDispatch s final) 4002 v := by
@@ -1120,7 +1006,6 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
                   (sb_foldl (fun w (p : Nat × Bool) => sb_saveMode w p.1) _ _)
                   (counts_foldl (fun w (p : Nat × Bool) => counts_saveMode w p.1) _ _)
 
-/-- A final byte dispatches the first parameter its collector held. -/
 theorem csiFinish {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
     (hsafe : final = 0x4A → ¬Grows.Dangerous s) : Pushes (·.csiFinish s final) 4002 v := by
   intro r t bl m c
@@ -1194,8 +1079,6 @@ theorem stepGround (v : Vt) (b : UInt8) : Pushes (·.stepGround b) 2 v := by
     | exact Pushed.none rfl rfl rfl
     | exact print v _ r t bl m c
 
-/-- After ESC, a byte pushes at most two rows unless it reads as the `c` of RIS, which erases the
-history. -/
 theorem stepEsc (v : Vt) (b : UInt8) (hb : fold b ≠ 0x63) : Pushes (·.stepEsc b) 2 v := by
   intro r t bl m cs
   unfold Vt.stepEsc
@@ -1259,8 +1142,6 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
       | exact csiFinish h s c hsafe r t bl m cs
       | exact (ctl v c).mono (by omega) r t bl m cs
 
-/-- An OSC's ESC meets a byte: it pushes at most two rows unless the byte reads as the `c` of
-RIS. -/
 theorem oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (hb : fold b ≠ 0x63) :
     Pushes (·.oscEscape acc b) 2 v := by
   intro r t bl m c
@@ -1294,8 +1175,6 @@ theorem stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
     | exact Pushed.none (sb_oscFinish _ _) (sb_oscFinish _ _) (counts_oscFinish _ _)
     | exact Pushed.none rfl rfl rfl
 
-/-- A string's ESC meets a byte: it pushes at most two rows unless the byte reads as the `c` of
-RIS. -/
 theorem strEscape (v : Vt) (sos : Bool) (b : UInt8) (hb : fold b ≠ 0x63) :
     Pushes (·.strEscape sos b) 2 v := by
   intro r t bl m c
@@ -1329,9 +1208,6 @@ theorem stepStr (v : Vt) (sos e : Bool) (b : UInt8) (hb : e = true → fold b �
   · exact ctl v b r t bl m c
   · exact Pushed.none rfl rfl rfl
 
-/-- **One byte pushes at most 4004 rows**, the same onto the history of every terminal alike,
-unless it reads as the `J` of a collector whose first parameter may be 3, or as the `c` of an
-`ESC c`, the ESC a string's or with a C1 byte held after it. -/
 theorem step {v : Vt} (h : Good v) (b : UInt8)
     (hsafe : ∀ s, csiOf v.pstate = some s → fold b = 0x4A → ¬Grows.Dangerous s)
     (hris : escaped v.pstate = true → fold b ≠ 0x63) : Pushes (·.step b) 4004 v := by
@@ -1380,9 +1256,6 @@ theorem step {v : Vt} (h : Good v) (b : UInt8)
 
 end Pushes
 
-/-! ## A ring at its cap -/
-
-/-- Rows pushed onto a full ring leave it full, its oldest row moved on by as many places. -/
 theorem ring_pushAll_full (r : Ring) (h : r.data.size = sbCap) :
     ∀ rows : List (Row × End),
       rows ≠ [] →
@@ -1411,7 +1284,6 @@ theorem ring_pushAll_full (r : Ring) (h : r.data.size = sbCap) :
       simp only [List.length_cons, hc]
       split <;> split <;> omega
 
-/-- A ring holds a row once one is pushed onto it, whatever it held. -/
 theorem newest_ne_nil {α : Type} (l : List α) : newest sbCap l ≠ [] ↔ l ≠ [] := by
   unfold newest
   have hc : sbCap = 10000 := rfl
@@ -1423,10 +1295,6 @@ theorem newest_ne_nil {α : Type} (l : List α) : newest sbCap l ≠ [] ↔ l �
     have : 0 < l.length := List.length_pos_iff.mpr hl
     omega
 
-/-! ## A history of blank rows -/
-
-/-- A line feed on a terminal of one cell scrolls its blank row into the history, where it ends
-hard, as the last row of a screen does, however the screen's rows ended, and counts the push. -/
 theorem step_lineFeed_cell (R : Ring) (E : Array End) (p t e : Nat) :
     ∃ E' : Array End,
       Vt.step
@@ -1437,7 +1305,6 @@ theorem step_lineFeed_cell (R : Ring) (E : Array End) (p t e : Nat) :
           sb := R.push (blankRow 1 {}) .hard, ends := E', pushed := p + 1, taken := t,
           erased := e } := ⟨_, rfl⟩
 
-/-- …so line feeds fill the history of a fresh terminal of one cell with blank rows. -/
 theorem feed_lineFeeds_cell (n : Nat) :
     ∃ E : Array End,
       (Vt.init 1 1).feed (List.replicate n 0x0A) =

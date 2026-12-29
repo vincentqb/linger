@@ -36,14 +36,6 @@ import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.Softens
 
-/-! # The witnesses of the headline theorems' hypotheses
-
-A headline whose hypotheses are about a hole has a witness in `Challenge.lean`, marked
-`@[witness headline]`: the existence of inputs that meet them, up to the last that mentions a
-hole, so that the headline is not true only because nothing meets its hypotheses. Each is
-proved here, in the order `Challenge.lean` states them, and `Terminal.Solution` gathers them
-for `lake comparator`. -/
-
 public section
 
 namespace Terminal

@@ -1,29 +1,7 @@
-# Each field of each bundle, the structure a hole of `Challenge.lean` has for its type, is stated
-# by a headline: projected, in the headline or in a declaration of a spec module it reaches by
-# name, on the hole (`Os.env.dirMode`), on a binder of the bundle's type (`M.step` of
-# `(M : Machine)`) or by the projection's name (`Machine.step M`). A dot call on the hole or on
-# such a binder reaches the definition it names (`M.screen` reaches `Machine.screen`, which reads
-# `snapshot`), and a type field (`State`) counts once the type of a counted field names it. A kill
-# or a witness states nothing, a theorem reaches only through its statement, and comments and
-# strings are no code. A name resolves in its declaration's namespaces and in those opened before
-# it, but for one the declaration binds: in a binder (`(x : T)`, `fun x`, `∀ x`, `∃ x`), as a
-# pattern or a constructor, or before a colon.
-#
-# The gate reads the text, not the elaborated terms, and errs toward naming a field that is in fact
-# stated: a projection counts only on a receiver whose bundle type it sees, so none counts on a
-# binder with no type (`∀ M, …`) or on one bound by `match` or `let`, and `{ M with … }` counts
-# none of the fields it copies. It passes a field no headline states only where a local it does
-# not see bound, or one that shadows a binder of a bundle's type, reads as a declaration or as that
-# binder. It fails, too, on a hole whose type it cannot read as a bundle: a structure that extends
-# another, or that has a line it does not read.
-# shellcheck disable=SC2046  # one tracked path per word, as in code_grep
 unstated="$(LC_ALL=C awk -v q="'" '
 function clean(s,   o, i, j, c, x, n, e) { o = ""; n = length(s)
   for (i = 1; i <= n; i++) { c = substr(s, i, 1); x = substr(s, i + 1, 1)
-    if (dp) { if (c x == "/-") { dp++; i++ } else if (c x == "-/") { dp--; i++; o = o " " }; continue }
     if (str) { if (c == "\\") i++; else if (c == "\"") { str = 0; o = o " " }; continue }
-    if (c x == "/-") { dp = 1; i++; continue }
-    if (c x == "--") break
     if (c == "\"") { str = 1; continue }
     if (c == "r" && (i == 1 || substr(s, i - 1, 1) !~ idc) && match(substr(s, i + 1), /^#*"/)) {
       e = "\"" substr(s, i + 1, RLENGTH - 1); j = index(substr(s, i + 1 + RLENGTH), e)
@@ -54,7 +32,7 @@ BEGIN { idc = "[[:alnum:]_" q ".!?]"; idp = "[[:alnum:]_" q ".]"; id1 = "[[:alph
   tok = id1 "([.]" id1 ")*"; group = "([({[]|⦃) *" id1 "( +" id1 ")* +:"
   bind = "(^|[^[:alnum:]_" q ".!?])(fun|λ|∀|∃!?)( +" id1 ")+"; alt = "(^| )[|] [^|=]*=>"
   member = "^  ([({[]|⦃)?" id1 "( |$)" }
-FNR == 1 { cur = 0; chal = FILENAME == "Challenge.lean"; sn = 0; opens = ""; pend = ""; vars = ""; dp = 0; str = 0
+FNR == 1 { cur = 0; chal = FILENAME == "Challenge.lean"; sn = 0; opens = ""; pend = ""; vars = ""; str = 0
   attr = "" }
 { line = clean($0) }
 line ~ /^[^[:space:]]/ { d = line; cur = 0; invar = 0

@@ -4,21 +4,10 @@ import all Terminal.CoreCode.Mediation
 public import Linger.Session.CoreSpec
 import Linger.Session.Proofs.Machine
 
-/-! # A connection outside the string the scanner passes
-
-A connection that attached while the scanner passed a string (`Output.passes`) reads the rest of
-the program's output as the scanner outside the string does (`Output.outside`). From the scanner
-outside a string, a step leads to the outside of the scanner's own next state (`advance_outside`):
-that state again while the string goes on, and the scanner's own once it ends. So over any bytes
-the scanner outside a string stays the outside of the scanner's own while the string goes on
-through them, and is the scanner's own from its end (`feed_outside`): the two differ after a chunk
-exactly when the string went on through all of it (`continues_ptyOut`). -/
-
 namespace Linger.Session.Outside
 
 open Terminal Terminal.Mediation Terminal.Vt
 
-/-- A scanner that passes no string is its own outside. -/
 theorem outside_self (s : Scan) (h : Output.passes s = false) : Output.outside s = s := by
   induction s with
   | c1 inner ih =>
@@ -28,7 +17,6 @@ theorem outside_self (s : Scan) (h : Output.passes s = false) : Output.outside s
   | strPass => simp [Output.passes] at h
   | _ => rfl
 
-/-- A scanner that passes a string is not its own outside. -/
 theorem outside_ne (s : Scan) (h : Output.passes s = true) : Output.outside s ≠ s := by
   induction s with
   | c1 inner ih =>
@@ -39,26 +27,21 @@ theorem outside_ne (s : Scan) (h : Output.passes s = true) : Output.outside s �
   | strPass => simp [Output.outside]
   | _ => simp [Output.passes] at h
 
-/-- The scanner outside a string passes none. -/
 theorem passes_outside (s : Scan) : Output.passes (Output.outside s) = false := by
   induction s with
   | c1 inner ih => simpa [Output.outside, Output.passes] using ih
   | _ => simp [Output.outside, Output.passes]
 
-/-- An escape's next state passes no string: it begins one at most. -/
 theorem passes_escStep (b : UInt8) : Output.passes (escStep b).scan = false := by
   unfold escStep
   repeat' split
   all_goals simp [Output.passes]
 
-/-- A byte in ground leads to no string. -/
 theorem passes_groundStep (b : UInt8) : Output.passes (groundStep b).scan = false := by
   unfold groundStep
   repeat' split
   all_goals simp [Output.passes]
 
-/-- Outside a string or within it, a byte read as it came leads to the outside of the next state of
-the scanner within it. -/
 theorem stepLow_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s = true) :
     (Scan.stepLow (Output.outside s) u v b).scan = Output.outside (Scan.stepLow s u v b).scan := by
   cases s with
@@ -81,8 +64,6 @@ theorem stepLow_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s =
   | c1 inner => rfl
   | _ => simp [Output.passes] at h
 
-/-- Outside a string or within it, a step leads to the outside of the next state of the scanner
-within it: a CAN or SUB, a C1 byte or a byte read folded as the scanner within it reads it. -/
 theorem step_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s = true) :
     (Scan.step (Output.outside s) u v b).scan = Output.outside (Scan.step s u v b).scan := by
   cases s with
@@ -124,7 +105,6 @@ theorem step_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s = tr
           exact stepLow_outside u v (fold b) (.strPass true rang) rfl
   | _ => simp [Output.passes] at h
 
-/-- A state that is no control sequence a REP could end leaves the step as it is. -/
 theorem advance_eq_step (u v : Vt) (b : UInt8) (s : Scan) (hc : ∀ rev, s.resumed b ≠ .csi rev)
     (hl : s.resumed b ≠ .csiLong) : Scan.advance s u v b = Scan.step s u v b := by
   unfold Scan.advance
@@ -135,8 +115,6 @@ theorem advance_eq_step (u v : Vt) (b : UInt8) (s : Scan) (hc : ∀ rev, s.resum
     exact absurd e hl
   · rfl
 
-/-- What a held C1 byte resumes within a string, or within the scanner outside it, is no control
-sequence. -/
 theorem resumed_not_csi (b : UInt8) (s : Scan) (h : Output.passes s = true) :
     ((∀ rev, s.resumed b ≠ .csi rev) ∧ s.resumed b ≠ .csiLong) ∧
       (∀ rev, (Output.outside s).resumed b ≠ .csi rev) ∧
@@ -150,17 +128,12 @@ theorem resumed_not_csi (b : UInt8) (s : Scan) (h : Output.passes s = true) :
   | strPass => simp [Scan.resumed, Output.outside]
   | _ => simp [Output.passes] at h
 
-/-- **A step outside a string leads to the outside of the step within it**: while the string goes
-on, the scanner outside it again, and once it ends, the scanner's own next state. -/
 theorem advance_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s = true) :
     (Scan.advance (Output.outside s) u v b).scan = Output.outside (Scan.advance s u v b).scan := by
   obtain ⟨⟨c, l⟩, ⟨c', l'⟩⟩ := resumed_not_csi b s h
   rw [advance_eq_step u v b s c l, advance_eq_step u v b _ c' l']
   exact step_outside u v b s h
 
-/-- **The scanner outside a string over bytes**: the outside of the scanner's own while the string
-goes on through them, the scanner passing a string before each byte and after the last, and the
-scanner's own from the string's end. -/
 theorem feed_outside (v : Vt) (s : Scan) (bytes : List UInt8) :
     (feed v (Output.outside s) bytes).scan =
       if
@@ -198,9 +171,6 @@ theorem feed_outside (v : Vt) (s : Scan) (bytes : List UInt8) :
           else (feed (v.step b) (Scan.advance s v (v.step b) b).scan bs).scan
       rw [advance_outside v (v.step b) b s h, ih, range]
 
-/-- **Through a chunk of output, a string goes on exactly when the scanner outside it differs from
-the scanner's own after the chunk** (`Output.continues`): the scanner outside it stays its outside
-while it goes on, which differs from it, and is the scanner's own once it ends. -/
 theorem continues_ptyOut (v : Vt) (s : Scan) (chunk : List UInt8) :
     Output.continues feed (v, s) (.ptyOut chunk) =
       ((feed v (Output.outside s) chunk).scan != (feed v s chunk).scan) := by
@@ -215,8 +185,6 @@ theorem continues_ptyOut (v : Vt) (s : Scan) (chunk : List UInt8) :
   · rename_i off
     simp [off]
 
-/-- **Once the scanner passes no string after bytes, the scanner outside a string reads them to the
-scanner's own state**: whatever string they held has ended. -/
 theorem feed_outside_quiet (v : Vt) (s : Scan) (bytes : List UInt8)
     (quiet : Output.passes (feed v s bytes).scan = false) :
     (feed v (Output.outside s) bytes).scan = (feed v s bytes).scan := by

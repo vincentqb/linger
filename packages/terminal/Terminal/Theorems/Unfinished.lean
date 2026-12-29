@@ -34,12 +34,6 @@ import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 
-/-! # Part 3 of `Challenge.lean`: output within an unfinished sequence, string or character
-
-The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
-kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
-`lake comparator`. -/
-
 public section
 
 namespace Terminal

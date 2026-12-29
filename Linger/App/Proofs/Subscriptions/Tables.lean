@@ -12,23 +12,12 @@ import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Table
 
-/-! # Subscriptions are exact: what a connection gets wrong of its tables
-
-The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
-with one way it steps a table made wrong (`Machine`): its request, its first and later looks, its
-session's parting, its flushes and its end. Each holds of a state linger's connection reaches from a
-clean handshake, `session/table` and what followed it, which the wrong connection reaches too, and
-of the event its kill gives. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
-/-! ## Runs a wrong connection steps as linger's -/
-
-/-- **Two transitions that leave one state on each event of a run reach one state over it.** -/
 theorem reach_along {σ : Type} (init : σ) {f g : σ → Event → σ × List Effect} (evs : List Event)
     (agree : ∀ s, ∀ ev ∈ evs, (f s ev).1 = (g s ev).1) : reach init f evs = reach init g evs := by
   induction evs generalizing init with
@@ -38,12 +27,10 @@ theorem reach_along {σ : Type} (init : σ) {f g : σ → Event → σ × List E
     rw [agree init ev (by simp)]
     exact ih _ fun s e mem => agree s e (by simp [mem])
 
-/-- `initialized`, a notification, is read as its method and params, with no id. -/
 theorem request?_initialized :
     ExactJSON.RPC.request? (notification "initialized" (.tableOf [])) =
       some (none, "initialized", .tableOf []) := notification_request? "initialized" []
 
-/-- **`tableAsAttach` reaches over a clean handshake the state the step it wraps reaches.** -/
 theorem tableAsAttach_handshake :
     reach State.init (tableAsAttach step) cleanHandshake =
       reach State.init step cleanHandshake := by
@@ -54,7 +41,6 @@ theorem tableAsAttach_handshake :
     rfl
   · simp only [tableAsAttach, request?_initialized]
 
-/-- `answersOn` steps every state as the step it wraps does. -/
 theorem answersOn_state {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
     (watching : σ → Id → Option Watch) (result : Api.Found → Shows → Value)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
@@ -63,7 +49,6 @@ theorem answersOn_state {σ : Type} (o : Watch.Occasion) (k : Watch.Kind)
   repeat' split
   all_goals rfl
 
-/-- `lookFlushes` steps every event but a look as the step it wraps does. -/
 theorem lookFlushes_off {σ : Type} (k : Watch.Kind) (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) (off : ev.isOn .look = false) :
     lookFlushes k watching step s ev = step s ev := by
@@ -75,7 +60,6 @@ theorem lookFlushes_off {σ : Type} (k : Watch.Kind) (watching : σ → Id → O
       simp at off
   · rfl
 
-/-- `partedToTold` steps every event but a parting as the step it wraps does. -/
 theorem partedToTold_off {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) (off : ev.isOn .parting = false) :
     partedToTold watching step s ev = step s ev := by
@@ -84,7 +68,6 @@ theorem partedToTold_off {σ : Type} (watching : σ → Id → Option Watch)
     | rfl
     | simp [Event.isOn, Event.occasion?] at off
 
-/-- `stillQuiet` steps every event but a free writer as the step it wraps does. -/
 theorem stillQuiet_off {σ : Type} (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) (off : ev.isOn .flush = false) :
     stillQuiet watching step s ev = step s ev := by
@@ -93,19 +76,12 @@ theorem stillQuiet_off {σ : Type} (watching : σ → Id → Option Watch)
     | rfl
     | simp [Event.isOn, Event.occasion?] at off
 
-/-! ## What linger's connection reaches -/
-
-/-- A grid of one row of no runs and one column, its cursor shown at its first cell, and of no
-title. -/
 def blankGrid : Table.Grid :=
   { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
 
-/-- `blankGrid` with its cursor a column on. -/
 def movedGrid : Table.Grid :=
   { rows := 1, cols := 1, lines := [[]], cursor := ⟨1, 0, true⟩, title := "" }
 
-/-- **A table's first look opens it on the grid it found**, whose subscriber holds none yet, with a
-link that awaits nothing, and queues its turn. -/
 theorem reach_tabled (grid : Table.Grid) :
     reach State.init step (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := grid }]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
@@ -120,8 +96,6 @@ theorem reach_tabled (grid : Table.Grid) :
   simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue,
     Link.fresh]
 
-/-- **A size a writable table hands its session awaits its session's answer**: its link awaits the
-one message it became. -/
 theorem reach_sizedTable :
     reach State.init step
         (cleanHandshake ++
@@ -146,8 +120,6 @@ theorem reach_sizedTable :
   rw [(sizing_asks _ protocolVersion rfl (.integer 3) (.integer 2) 1 1).2 _ _ rfl]
   rfl
 
-/-- **A free writer sends an open table's first frame**, after which its subscriber holds the
-grid, and the table's turn is taken. -/
 theorem reach_told :
     reach State.init step
         (cleanHandshake ++
@@ -165,7 +137,6 @@ theorem reach_told :
   simp [reach, step, flushed, State.phase, State.watching, State.setWatch, State.dropTurn,
     Table.Grid.held]
 
-/-- **A table's later look replaces the latest grid**, keeping what its subscriber holds. -/
 theorem reach_retabled :
     reach State.init step
         (cleanHandshake ++
@@ -186,8 +157,6 @@ theorem reach_retabled :
     reach_append, reach_told]
   simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- **A table's later look at which the history was erased waits for the next frame**, its
-subscriber holding the latest grid. -/
 theorem reach_erased :
     reach State.init step
         (cleanHandshake ++
@@ -213,8 +182,6 @@ theorem reach_erased :
   simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
   decide
 
-/-- **A writer that sends no frame of a table whose subscriber holds the latest grid reaches the
-states linger's connection reaches** over a table's first look, its first frame and a later look. -/
 theorem reach_stillQuiet (look : Table.Look) :
     reach State.init (stillQuiet State.watching step)
         (cleanHandshake ++
@@ -241,8 +208,6 @@ theorem reach_stillQuiet (look : Table.Look) :
   · rw [reach_tabled]
     rfl
 
-/-! ## The kills -/
-
 section
 
 variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCount : V → Nat}
@@ -252,8 +217,6 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {trim : List Char → List Char} {P : Table.Peer.Machine}
   {fields : Linger.Session.Ending → List (String × String)}
 
-/-- **`session/table` taken for `session/attach`** attaches to the session, where it should ask
-for its table. -/
 theorem SubscriptionsExact.rejects_tableAsAttach :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.tableAsAttach impl) json C Sc R colCount utf8s trim P fields := by
@@ -285,8 +248,6 @@ theorem SubscriptionsExact.rejects_tableAsAttach :
         rw [asked, attached]; rfl)
   cases same
 
-/-- **A table's first look that sends its first frame at once** sends more than the answer to its
-request. -/
 theorem SubscriptionsExact.rejects_lookSends_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookSends .tabling impl) json C Sc R colCount utf8s trim P fields := by
@@ -303,8 +264,6 @@ theorem SubscriptionsExact.rejects_lookSends_tabling :
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, step, tabled, flushed, State.phase,
     State.setWatch, State.queueTurn, enqueue, Table.Grid.held] at leaf
 
-/-- **A table's first look that also takes the state a flush leaves** takes the subscriber for told
-of the grid it was not sent. -/
 theorem SubscriptionsExact.rejects_lookFlushes_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookFlushes .tabling impl) json C Sc R colCount utf8s trim P fields := by
@@ -322,7 +281,6 @@ theorem SubscriptionsExact.rejects_lookFlushes_tabling :
   simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, step, tabled, flushed,
     State.phase, State.setWatch, State.queueTurn, enqueue, State.dropTurn, Table.Grid.held] at leaf
 
-/-- **A parting that carries a grid taken as a look at it** leaves the table writable. -/
 theorem SubscriptionsExact.rejects_partedLook :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.partedLook impl) json C Sc R colCount utf8s trim P fields := by
@@ -338,8 +296,6 @@ theorem SubscriptionsExact.rejects_partedLook :
   simp [partedLook, State.watching, step, tabled, State.phase, State.setWatch, State.queueTurn,
     enqueue, Link.fresh] at leaf
 
-/-- **A parting before a table's first look that answers its request** sends the answer, where it
-should send nothing. -/
 theorem SubscriptionsExact.rejects_answersOn_parting_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersOn .parting .tabling impl json.result) json C Sc R colCount utf8s
@@ -356,8 +312,6 @@ theorem SubscriptionsExact.rejects_answersOn_parting_tabling :
         rfl).2.2.2.2.1
   simp [answersOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A parting before a table's first look that keeps the state it had** leaves the table
-writable. -/
 theorem SubscriptionsExact.rejects_keepsOn_parting_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .parting .tabling impl) json C Sc R colCount utf8s trim P
@@ -375,8 +329,6 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_tabling :
         rfl).2.2.2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **The end of a table not yet opened that sends nothing** answers no request, where it should
-answer its own. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .ending .tabling impl) json C Sc R colCount utf8s trim P
@@ -393,7 +345,6 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_tabling :
         rfl).2.2.2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at sent
 
-/-- **The end of a table not yet opened that keeps the state it had** keeps the table. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_tabling :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .tabling impl) json C Sc R colCount utf8s trim P
@@ -411,8 +362,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_tabling :
         rfl).2.2.2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An open table's later look that sends its frame at once** sends something, where it should
-send nothing. -/
 theorem SubscriptionsExact.rejects_lookSends_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookSends .table impl) json C Sc R colCount utf8s trim P fields := by
@@ -429,7 +378,6 @@ theorem SubscriptionsExact.rejects_lookSends_table :
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, step, tabled, flushed, State.phase,
     State.setWatch, State.queueTurn, enqueue, Table.Grid.held] at leaf
 
-/-- **An open table's later look that keeps the state it had** keeps the grid it found before. -/
 theorem SubscriptionsExact.rejects_keepsOn_look_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .look .table impl) json C Sc R colCount utf8s trim P fields := by
@@ -455,7 +403,6 @@ theorem SubscriptionsExact.rejects_keepsOn_look_table :
         rfl).2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, blankGrid, movedGrid] at leaf
 
-/-- **An open table's parting that sends nothing** answers no control its link awaits. -/
 theorem SubscriptionsExact.rejects_mutesOn_parting_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .parting .table impl) json C Sc R colCount utf8s trim P
@@ -477,7 +424,6 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_table :
         rfl).2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Link.settle] at leaf
 
-/-- **An open table's parting that keeps the state it had** leaves the table writable. -/
 theorem SubscriptionsExact.rejects_keepsOn_parting_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .parting .table impl) json C Sc R colCount utf8s trim P
@@ -495,8 +441,6 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_table :
         rfl).2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A parting that carries no grid taken as one of the grid the subscriber holds** ends the table
-on that grid, where it should end it on the latest. -/
 theorem SubscriptionsExact.rejects_partedToTold :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.partedToTold impl) json C Sc R colCount utf8s trim P fields := by
@@ -517,8 +461,6 @@ theorem SubscriptionsExact.rejects_partedToTold :
   simp [partedToTold, State.watching, step, parted, State.phase, State.setWatch, State.queueTurn,
     enqueue, Link.drained, blankGrid, movedGrid] at leaf
 
-/-- **An open table's flush that sends nothing** sends no frame of the grid its subscriber does
-not hold. -/
 theorem SubscriptionsExact.rejects_mutesOn_flush_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .flush .table impl) json C Sc R colCount utf8s trim P fields := by
@@ -534,8 +476,6 @@ theorem SubscriptionsExact.rejects_mutesOn_flush_table :
         rfl).2.2.2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An open table's flush that keeps the state it had** keeps the subscriber holding no grid
-after its frame. -/
 theorem SubscriptionsExact.rejects_keepsOn_flush_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .flush .table impl) json C Sc R colCount utf8s trim P fields := by
@@ -552,7 +492,6 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_table :
         rfl).2.2.2.2.2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **An open table's end that sends nothing** sends no last update. -/
 theorem SubscriptionsExact.rejects_mutesOn_ending_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .ending .table impl) json C Sc R colCount utf8s trim P fields := by
@@ -568,7 +507,6 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_table :
         rfl).2.2.2.2.2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Link.settle] at sent
 
-/-- **An open table's end that keeps the state it had** keeps the table. -/
 theorem SubscriptionsExact.rejects_keepsOn_ending_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .table impl) json C Sc R colCount utf8s trim P fields := by
@@ -585,8 +523,6 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_table :
         rfl).2.2.2.2.2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind] at leaf
 
-/-- **A table's look taken as one at which nothing passed** opens the table with nothing waiting
-for its first frame, where the history's erasure at the look should wait. -/
 theorem SubscriptionsExact.rejects_passless :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.passless impl) json C Sc R colCount utf8s trim P fields := by
@@ -608,8 +544,6 @@ theorem SubscriptionsExact.rejects_passless :
     Watch.table.inj (Option.some.inj (erased.symm.trans cleared))
   exact absurd pending (by decide)
 
-/-- **A writer that sends no frame of a table whose subscriber holds the latest grid** sends no
-frame of the history's erasure at a later look. -/
 theorem SubscriptionsExact.rejects_stillQuiet :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.stillQuiet impl) json C Sc R colCount utf8s trim P fields := by

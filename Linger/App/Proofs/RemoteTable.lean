@@ -9,14 +9,6 @@ import Linger.App.Proofs.Readers
 import all Linger.Session.CoreCode.Wire
 import Linger.App.Proofs.Hosts
 
-/-! # linger takes each frame a host's table sends as it is
-
-linger reads a frame of a host's table back exactly: `Table.Frame.read?` reads params as a frame
-just when serve-table 2 admits the frame and its members, as `Table.Frame.json` writes them, are the
-params', whatever other members they hold, each part read back as the integer, the array or the
-scalar its JSON is. So what linger takes of a host's table (`Remote.tableRelay`) meets
-`Remote.Tables`, and of a given relay no other table relay does (`Remote.Tables.unique`). -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
@@ -24,9 +16,6 @@ open ExactJSON (Value)
 
 namespace Table
 
-/-! ## The parts of a frame, read back -/
-
-/-- A count reads back as the integer it is, and nothing else does. -/
 theorem count?_eq_some (v : Value) (n : Nat) : count? v = some n ↔ v = .integer n := by
   cases v with
   | integer i =>
@@ -38,10 +27,8 @@ theorem count?_eq_some (v : Value) (n : Nat) : count? v = some n ↔ v = .intege
       omega
   | _ => simp [count?]
 
-/-- A count's integer reads back as the count. -/
 theorem count?_integer (n : Nat) : count? (.integer n) = some n := (count?_eq_some _ _).mpr rfl
 
-/-- A byte reads back as the integer it is, and nothing else does. -/
 theorem byte?_eq_some (v : Value) (b : UInt8) : byte? v = some b ↔ v = .integer b.toNat := by
   unfold byte?
   constructor
@@ -61,7 +48,6 @@ theorem byte?_eq_some (v : Value) (b : UInt8) : byte? v = some b ↔ v = .intege
     rw [count?_integer]
     simp [UInt8.toNat_lt_size b]
 
-/-- A scalar reads back as the integer its number is, and nothing else does. -/
 theorem scalar?_eq_some (v : Value) (c : Char) : scalar? v = some c ↔ v = .integer c.toNat := by
   unfold scalar?
   constructor
@@ -83,8 +69,6 @@ theorem scalar?_eq_some (v : Value) (c : Char) : scalar? v = some c ↔ v = .int
     · rename_i invalid
       exact absurd c.valid invalid
 
-/-- A list read item by item, by a reader that reads exactly what `j` writes of the items `P` holds
-of, reads back as exactly the items whose writing it is and of which `P` holds. -/
 theorem mapM_eq_some {α β : Type} {r : α → Option β} {j : β → α} {P : β → Prop}
     (h : ∀ v x, r v = some x ↔ v = j x ∧ P x) :
     ∀ (l : List α) (xs : List β), l.mapM r = some xs ↔ l = xs.map j ∧ ∀ x ∈ xs, P x
@@ -102,8 +86,6 @@ theorem mapM_eq_some {α β : Type} {r : α → Option β} {j : β → α} {P : 
     · rintro ⟨⟨rfl, rfl⟩, px, pxs⟩
       exact ⟨x, (h _ _).mpr ⟨rfl, px⟩, xs, (mapM_eq_some h _ _).mpr ⟨rfl, pxs⟩, rfl, rfl⟩
 
-/-- A reader of an object whose members are by increasing key reads it as it reads the members
-in their order. -/
 theorem read_sorted {α : Type} (read : Value → Option α) (l : List (String × Value))
     (sorted : ExactJSON.Derive.keysIncrease (l.map (·.1)) = true) (a : Option α)
     (h : ∀ ms : ExactJSON.Members none, ms.toList = l → read (.table ms) = a) :
@@ -112,7 +94,6 @@ theorem read_sorted {α : Type} (read : Value → Option α) (l : List (String �
   rw [ExactJSON.Value.tableOf_sorted pairwise]
   exact h _ (ExactJSON.Members.toList_ofSorted_none pairwise)
 
-/-- Scalars read back as exactly the characters whose numbers they are. -/
 theorem scalars?_eq_some (l : List Value) (cs : List Char) :
     l.mapM scalar? = some cs ↔ l = cs.map fun ch => Value.integer ch.toNat := by
   rw [mapM_eq_some (P := fun _ => True) (j := fun ch => Value.integer ch.toNat)
@@ -120,7 +101,6 @@ theorem scalars?_eq_some (l : List Value) (cs : List Char) :
         rw [scalar?_eq_some]; simp)]
   simp
 
-/-- A colour reads back as exactly the colour whose JSON it is. -/
 theorem Color.read?_eq_some (v : Value) (c : Color) : Color.read? v = some c ↔ v = c.json := by
   constructor
   · intro h
@@ -145,7 +125,6 @@ theorem Color.read?_eq_some (v : Value) (c : Color) : Color.read? v = some c ↔
       simp [Color.json, Color.read?, (byte?_eq_some _ r).mpr rfl, (byte?_eq_some _ g).mpr rfl,
         (byte?_eq_some _ b).mpr rfl]
 
-/-- A pen reads back as exactly the pen whose JSON it is, of attributes at most 127. -/
 theorem Pen.read?_eq_some (v : Value) (p : Pen) :
     Pen.read? v = some p ↔ v = p.json ∧ p.attrs ≤ 127 := by
   constructor
@@ -163,7 +142,6 @@ theorem Pen.read?_eq_some (v : Value) (p : Pen) :
   · rintro ⟨rfl, le⟩
     simp [Pen.json, Pen.read?, (Color.read?_eq_some _ _).mpr rfl, count?_integer, le]
 
-/-- A cell reads back as exactly the cell whose JSON it is, one serve-table 2 admits. -/
 theorem Cell.read?_eq_some (v : Value) (c : Cell) :
     Cell.read? v = some c ↔ v = c.json ∧ Cell.Admitted c := by
   constructor
@@ -185,8 +163,6 @@ theorem Cell.read?_eq_some (v : Value) (c : Cell) :
     · rfl
     · contradiction
 
-/-- A run reads back as exactly the run whose JSON it is, its pen's attributes at most 127 and each
-of its cells admitted. -/
 theorem Span.read?_eq_some (v : Value) (s : Span) :
     Span.read? v = some s ↔ v = s.json ∧ s.pen.attrs ≤ 127 ∧ ∀ c ∈ s.cells, Cell.Admitted c := by
   have cells := mapM_eq_some Cell.read?_eq_some
@@ -204,8 +180,6 @@ theorem Span.read?_eq_some (v : Value) (s : Span) :
   · rintro ⟨rfl, le, adm⟩
     simp [Span.json, Span.read?, (Pen.read?_eq_some _ _).mpr ⟨rfl, le⟩, (cells _ _).mpr ⟨rfl, adm⟩]
 
-/-- A row a frame carries reads back as exactly the row whose JSON it is, each of its runs' pens'
-attributes at most 127 and each of their cells admitted. -/
 theorem rowRead?_eq_some (v : Value) (r : Nat × List Span) :
     rowRead? v = some r ↔
       v = rowJson r ∧ ∀ s ∈ r.2, s.pen.attrs ≤ 127 ∧ ∀ c ∈ s.cells, Cell.Admitted c := by
@@ -225,8 +199,6 @@ theorem rowRead?_eq_some (v : Value) (r : Nat × List Span) :
     rintro ⟨rfl, adm⟩
     simp [rowJson, rowRead?, count?_integer, (spans _ _).mpr ⟨rfl, adm⟩]
 
-/-- A row of the history a frame carries reads back as exactly the runs whose JSON it is, runs
-serve-table 2 admits. -/
 theorem lineRead?_eq_some (v : Value) (spans : List Span) :
     lineRead? v = some spans ↔
       v = Value.array (spans.map Span.json).toArray ∧ Spans.Admitted spans := by
@@ -243,8 +215,6 @@ theorem lineRead?_eq_some (v : Value) (spans : List Span) :
   · rintro ⟨rfl, adm⟩
     exact (runs _ _).mpr ⟨by simp, adm⟩
 
-/-- The modes a frame carries read back as exactly the modes whose JSON they are, modes serve-table
-2 admits. -/
 theorem Modes.read?_eq_some (v : Value) (m : Modes) :
     Modes.read? v = some m ↔
       v = m.json ∧
@@ -284,8 +254,6 @@ theorem Modes.read?_eq_some (v : Value) (m : Modes) :
     · rename_i no
       exact absurd ⟨trivial, shaped, tracked, coded⟩ no
 
-/-- What a frame carries of its session's history reads back as exactly the edit whose JSON it is,
-one serve-table 2 admits. -/
 theorem Edit.read?_eq_some (v : Value) (e : Edit) :
     Edit.read? v = some e ↔
       v =
@@ -336,8 +304,6 @@ theorem Edit.read?_eq_some (v : Value) (e : Edit) :
     · rename_i no
       exact absurd ⟨trivial, held, backed, counted, carried⟩ no
 
-/-- A clipboard write a frame carries reads back as exactly the write whose JSON it is, `null` for
-one too long to hold, a write serve-table 2 admits. -/
 theorem clipRead?_eq_some (v : Value) (c : Option Terminal.Mediation.Clip) :
     clipRead? v = some c ↔ v = c.elim .null Clip.json ∧ ∀ x, c = some x → Clip.Admitted x := by
   constructor
@@ -365,8 +331,6 @@ theorem clipRead?_eq_some (v : Value) (c : Option Terminal.Mediation.Clip) :
       · rename_i no
         exact absurd admitted no
 
-/-- The clipboard writes a frame carries read back as exactly the writes whose JSON they are, at
-most `clipCap` of them, each admitted. -/
 theorem clipsRead?_eq_some (v : Value) (l : Log (Option Terminal.Mediation.Clip)) :
     clipsRead? v = some l ↔
       v =
@@ -413,10 +377,6 @@ theorem clipsRead?_eq_some (v : Value) (l : Log (Option Terminal.Mediation.Clip)
     · rename_i no
       exact absurd ⟨trivial, kept⟩ no
 
-/-! ## A frame, read back -/
-
-/-- A frame is written in params just when each of its eight members, as `Frame.json` writes them,
-is the params'. -/
 theorem Frame.writtenIn_iff (f : Frame) (params : Value) :
     f.WrittenIn params ↔
       member? "clipboard" params =
@@ -446,7 +406,6 @@ theorem Frame.writtenIn_iff (f : Frame) (params : Value) :
         member? "version" params = some (.integer f.version) := by
   simp [Frame.WrittenIn, Frame.lead, Frame.head, Frame.tail]
 
-/-- What linger reads as a frame is one serve-table 2 admits, written in the params it read. -/
 theorem Frame.read?_sound {params : Value} {f : Frame} (h : Frame.read? params = some f) :
     Admits f ∧ f.WrittenIn params := by
   unfold Frame.read? at h
@@ -508,7 +467,6 @@ theorem Frame.read?_sound {params : Value} {f : Frame} (h : Frame.read? params =
     · simp at h
   · simp at h
 
-/-- linger reads a frame serve-table 2 admits back from any params it is written in. -/
 theorem Frame.read?_complete {params : Value} {f : Frame} (admits : Admits f)
     (written : f.WrittenIn params) : Frame.read? params = some f := by
   rw [Frame.writtenIn_iff] at written
@@ -538,39 +496,29 @@ theorem Frame.read?_complete {params : Value} {f : Frame} (admits : Admits f)
   · rfl
   · contradiction
 
-/-- **linger reads params as a frame exactly when serve-table 2 admits the frame and it is
-written in them.** -/
 theorem Frame.read?_eq_some (params : Value) (f : Frame) :
     Frame.read? params = some f ↔ Admits f ∧ f.WrittenIn params :=
   ⟨Frame.read?_sound, fun ⟨admits, written⟩ => Frame.read?_complete admits written⟩
 
-/-! ## An update of a table -/
-
-/-- An update of a table is `session/table/changed`. -/
 theorem update_method (id : Id) (f : Frame) (closed : Option Result) :
     member? "method" (notification "session/table/changed" (update id f closed)) =
       some (.string "session/table/changed") := by
   simp [notification, member?_tableOf, List.lookup]
 
-/-- An update of a table is the notification `session/table/changed`, which carries its
-params. -/
 theorem update_notification (id : Id) (f : Frame) (closed : Option Result) :
     ExactJSON.RPC.notification? (notification "session/table/changed" (update id f closed)) =
       some ("session/table/changed", update id f closed) := notification?_table _ _
 
-/-- An update's params name its subscription. -/
 theorem update_subscription (id : Id) (f : Frame) (closed : Option Result) :
     member? "subscription" (update id f closed) = some id.value := by
   cases closed <;>
     simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?_tableOf, List.lookup]
 
-/-- An update's params carry how the table ended, on its last update. -/
 theorem update_closed (id : Id) (f : Frame) (closed : Option Result) :
     member? "closed" (update id f closed) = closed.map Result.json := by
   cases closed <;>
     simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?_tableOf, List.lookup]
 
-/-- An update's frame is written in its params. -/
 theorem update_writtenIn (id : Id) (f : Frame) (closed : Option Result) :
     f.WrittenIn (update id f closed) := by
   intro m mem
@@ -581,9 +529,6 @@ theorem update_writtenIn (id : Id) (f : Frame) (closed : Option Result) :
 
 end Table
 
-/-! ## What linger takes of a host's table -/
-
-/-- A line's subscription reads as `id` exactly when its value is `id`'s. -/
 theorem subscription_of (params : Value) (id : Id) :
     (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id ↔
       member? "subscription" params = some id.value := by
@@ -597,8 +542,6 @@ theorem subscription_of (params : Value) (id : Id) :
   · intro h
     rw [h, Option.bind_some, Id.of_value]
 
-/-- What ends a remote table as an update says is, of linger's relay, the message that ends an
-attach as the update's `closed` says, when it carries one, and nothing when it does not. -/
 theorem Remote.tableEnd_relay (id : Id) (params : Value) :
     Remote.tableEnd Remote.relay id params =
       match member? "closed" params with
@@ -619,7 +562,6 @@ theorem Remote.tableEnd_relay (id : Id) (params : Value) :
       simp (config := { decide := true }) [member?_tableOf, List.lookup, Remote.outputFrames,
         Linger.Session.Wire.inputChunks, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value]
 
-/-- **linger takes each frame a host's table sends as it is** (`Remote.Tables`). -/
 theorem Remote.tables (id : Id) : Remote.Tables Remote.tableRelay Remote.relay id := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro grid message params f update named admits written
@@ -647,8 +589,6 @@ theorem Remote.tables (id : Id) : Remote.Tables Remote.tableRelay Remote.relay i
       exact absurd update (notUpdate params)
     · rfl
 
-/-- **Of a given relay, at most one table relay meets `Remote.Tables` at `id`**: its four cases
-cover every line, so that they state what it takes of each as an equation. -/
 theorem Remote.Tables.unique {relay : Id → Value → List Session.Wire.Msg} {id : Id}
     {t t' : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg}
     (h : Remote.Tables t relay id) (h' : Remote.Tables t' relay id) : t id = t' id := by

@@ -10,36 +10,15 @@ import Linger.Session.Proofs.Machine
 import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec
 
-/-! # The handoff round trip
-
-The headlines `formats_round_trip` and `upgrade_continues` (`Challenge.lean`, parts 4 and 9) rest on
-`decode_encode`, `encode_header`, `decode_unknown`, `pack_eq`, `unpack_eq`, `saveAt_isSome`,
-`saveAt_load` and `proceeds_iff` below. Each field codec inverts its writer whatever follows it
-(`RT`), as the checkpoint's do, the scanner's within a sequence too; the terminal's inverts its
-writer for every terminal a live session can hold (`rTerminal_wTerminal`): the checkpoint codec it
-goes through forgets a partial sequence, which the terminal then recalls from what follows the
-checkpoint (`Vt.recall_begun`).
-
-What a new image takes is `load`: `decode`, then a refusal of a session no daemon hands over
-(`valid`), whose checks are twins of the invariants every state a daemon runs keeps (`bounded_iff`,
-`held_iff`). A loaded session keeps them (`load_valid`, `load_wf`), so its trace does
-(`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). A daemon writes one
-only through `save`, exactly when the session has not ended (`saveAt_isSome`); the new image loads
-it as that very state (`saveAt_load`), and so goes on as the old one would on every later trace. A
-worker packs and unpacks in byte arrays what `save` and `load` say of the bytes (`pack_eq`,
-`unpack_eq`). -/
-
 namespace Linger.Session.Handoff
 
 open Terminal
 open Linger.Session.Checkpoint
 
-/-- The formats this version reads, one by one. -/
 theorem formats_eq : formats = [17] := rfl
 
 theorem rt_byte : RT wByte rByte := fun _ _ => rfl
 
-/-- Bytes read one at a time are as many of the first, when there are. -/
 theorem rListAux_rByte (n : Nat) (l : List UInt8) :
     rListAux rByte n l = if n ≤ l.length then some (l.take n, l.drop n) else none := by
   induction n generalizing l with
@@ -53,7 +32,6 @@ theorem rListAux_rByte (n : Nat) (l : List UInt8) :
         Nat.add_le_add_iff_right, List.take_succ_cons, List.drop_succ_cons]
       split <;> simp
 
-/-- Bytes read in a loop are those a list's reader reads one at a time. -/
 theorem rBytes_eq (l : List UInt8) : rBytes l = rList rByte l := by
   simp only [rBytes, rList, Option.all_none, ↓reduceIte, rListAux_rByte]
 
@@ -93,7 +71,6 @@ theorem rt_held : RT wHeld rHeld := by
   intro kind rest
   cases kind <;> rfl
 
-/-- **The scanner reads back as it was**, within any sequence and outside. -/
 theorem rt_scan : RT wScan rScan := by
   intro sc
   induction sc with
@@ -110,7 +87,6 @@ theorem rt_csi : RT wCsi rCsi := by
   simp only [wCsi, rCsi, List.append_assoc, rt_byte, rt_list (rt_pair rt_nat rt_bool), rt_nat,
     rt_bool, Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
 
-/-- A parser's state reads back as it was. -/
 theorem rt_parser : RT wParser rParser := by
   intro p
   induction p with
@@ -159,7 +135,6 @@ theorem rt_saves : RT wSaves rSaves := by
   simp only [wSaves, rSaves, List.append_assoc, rt_bool, rt_opt rt_nat, Option.bind_eq_bind,
     Option.bind_some]
 
-/-- **The terminal of a live session comes back as it was**, within a sequence and outside. -/
 theorem rTerminal_wTerminal (vt : Vt.Vt) (live : Vt.LiveReachableVt vt) (rest : List UInt8) :
     rTerminal (wTerminal vt ++ rest) = some (vt, rest) := by
   unfold rTerminal wTerminal
@@ -172,7 +147,6 @@ theorem rTerminal_wTerminal (vt : Vt.Vt) (live : Vt.LiveReachableVt vt) (rest : 
   rw [back, loadBytes_saveBytes_live { vt, cwd := "", fields := [] } live]
   simp only [Option.bind_some, rt_begun, Vt.recall_begun live]
 
-/-- Every field of a session but its terminal comes back as it was, beside that terminal. -/
 theorem rRest_wRest (s : State) (rest : List UInt8) :
     rRest s.vt (wRest s ++ rest) = some (s, rest) := by
   unfold rRest wRest
@@ -181,7 +155,6 @@ theorem rRest_wRest (s : State) (rest : List UInt8) :
     rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress, rt_opt rt_observation, rt_saves,
     Option.bind_eq_bind, Option.bind_some]
 
-/-- The state of a live session comes back as it was, every field. -/
 theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (rest : List UInt8) :
     rState (wState s ++ rest) = some (s, rest) := by
   unfold rState wState
@@ -199,12 +172,9 @@ theorem rt_world : RT wWorld rWorld := by
   simp only [wWorld, rWorld, List.append_assoc, rt_nat, rt_pair rt_nat rt_nat, rt_list rt_nat,
     rt_list rt_conn, rt_bytes, rt_bool, Option.bind_eq_bind, Option.bind_some]
 
-/-- The header of the format this version writes strips. -/
 theorem stripHeader_header (rest : List UInt8) : stripHeader (header version ++ rest) = some rest :=
   rfl
 
-/-- **Carried, not rebuilt.** The handoff of a live session decodes as that session's state and what
-its daemon kept for it, every field. -/
 theorem decode_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt) :
     decode (encode s w) = some (s, w) := by
   have world := rt_world w []
@@ -214,9 +184,6 @@ theorem decode_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt) :
   simp only [Option.bind_eq_bind, Option.bind_some, rState_wState s live, world, List.isEmpty_nil,
     ↓reduceIte]
 
-/-- The terminal a handoff holds is one a live session can hold: it goes through the checkpoint
-codec, whose terminals are, and holds of a sequence begun only what a terminal holds
-(`Vt.recall_live`); and, that forgotten, it is the terminal of the checkpoint it begins with. -/
 theorem rTerminal_live {l rest : List UInt8} {vt : Vt.Vt} (h : rTerminal l = some (vt, rest)) :
     Vt.LiveReachableVt vt ∧
       ∃ blob l',
@@ -230,7 +197,6 @@ theorem rTerminal_live {l rest : List UInt8} {vt : Vt.Vt} (h : rTerminal l = som
   rw [hc, Vt.recall_quiesce recalled, accepted.2]
   rfl
 
-/-- A state read beside a terminal has that terminal. -/
 theorem rRest_vt {vt : Vt.Vt} {l rest : List UInt8} {s : State} (h : rRest vt l = some (s, rest)) :
     s.vt = vt := by
   unfold rRest at h
@@ -239,15 +205,12 @@ theorem rRest_vt {vt : Vt.Vt} {l rest : List UInt8} {s : State} (h : rRest vt l 
   simp only [Option.some.injEq, Prod.mk.injEq] at h
   rw [← h.1]
 
-/-- The state a handoff holds has the terminal its first field holds. -/
 theorem rState_vt {l rest : List UInt8} {s : State} (h : rState l = some (s, rest)) :
     ∃ l', rTerminal l = some (s.vt, l') := by
   simp only [rState, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨⟨vt, l'⟩, read, h⟩ := h
   exact ⟨l', by rw [read, rRest_vt h]⟩
 
-/-- **Live by construction**: the terminal of every session a handoff decodes to is one a live
-session can hold. -/
 theorem decode_live {l : List UInt8} {s : State} {w : World} (h : decode l = some (s, w)) :
     Vt.LiveReachableVt s.vt := by
   simp only [decode, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -259,18 +222,15 @@ theorem decode_live {l : List UInt8} {s : State} {w : World} (h : decode l = som
     exact (rTerminal_live ht).1
   · cases h
 
-/-- The scanner check is `Mediation.Scan.Bounded`'s twin. -/
 theorem scanFits_iff (sc : Mediation.Scan) : scanFits sc = true ↔ sc.Bounded := by
   induction sc with
   | c1 inner ih => simpa [scanFits, Mediation.Scan.Bounded] using ih
   | _ => simp [scanFits, Mediation.Scan.Bounded]
 
-/-- The bounds check is `Bounded`'s twin. -/
 theorem bounded_iff (s : State) : bounded s = true ↔ Bounded s := by
   simp only [bounded, Bool.and_eq_true, decide_eq_true_eq, scanFits_iff]
   exact ⟨fun ⟨a, b⟩ => ⟨a, b⟩, fun ⟨a, b⟩ => ⟨a, b⟩⟩
 
-/-- The connections check is `Held`'s twin. -/
 theorem held_iff (s : State) : held s = true ↔ Held s := by
   simp only [held, Held, Ranked, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
   refine and_congr Iff.rfl ⟨fun h c mem => ?_, fun h c mem => ?_⟩
@@ -279,13 +239,9 @@ theorem held_iff (s : State) : held s = true ↔ Held s := by
   · have := h c mem
     cases e : c.attached <;> simp_all
 
-/-- What `load` takes is what `decode` takes, less the sessions `valid` refuses. -/
 theorem load_eq_some {l : List UInt8} {s : State} {w : World} :
     load l = some (s, w) ↔ decode l = some (s, w) ∧ valid s = true := by simp [load]
 
-/-- **A loaded session is one a daemon hands over**: within the bounds every state keeps, unended,
-holding its connections as a boot's trace holds them, and its terminal one a live session can
-hold. -/
 theorem load_valid {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
     Bounded s ∧ s.ended = none ∧ Held s ∧ Vt.LiveReachableVt s.vt := by
   obtain ⟨decoded, ok⟩ := load_eq_some.mp h
@@ -293,25 +249,18 @@ theorem load_valid {l : List UInt8} {s : State} {w : World} (h : load l = some (
   obtain ⟨⟨b, e⟩, c⟩ := ok
   exact ⟨(bounded_iff s).mp b, e, (held_iff s).mp c, decode_live decoded⟩
 
-/-- A loaded session has not ended. -/
 theorem load_unended {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
     s.ended = none := (load_valid h).2.1
 
-/-- A loaded session keeps the daemon's composite invariant. -/
 theorem load_wf {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) : WF s :=
   ⟨(load_valid h).1, Vt.good_of_liveReachable (load_valid h).2.2.2⟩
 
-/-- **Taken whole**: the handoff of a session a daemon hands over loads as that session and what
-the daemon kept for it. -/
 theorem load_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt) (bounded : Bounded s)
     (held : Held s) (unended : s.ended = none) : load (encode s w) = some (s, w) := by
   refine load_eq_some.mpr ⟨decode_encode s w live, ?_⟩
   simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none]
   exact ⟨⟨(bounded_iff s).mpr bounded, unended⟩, (held_iff s).mpr held⟩
 
-/-- The start of every trace a daemon runs keeps the bounds, the screen invariant and the
-connections a boot's trace holds, and its terminal is one a live session can hold: a boot's
-from a live terminal, or a loaded session's. -/
 theorem start_kept {o : Origin Vt.Vt} {s : State}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
     (started : o.start State.boot load = some s) : Bounded s ∧ Held s ∧ LiveVt s := by
@@ -327,9 +276,6 @@ theorem start_kept {o : Origin Vt.Vt} {s : State}
     obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
     exact ⟨(load_valid loaded).1, (load_valid loaded).2.2.1, (load_valid loaded).2.2.2⟩
 
-/-- **Every state a daemon runs keeps the bounds and the connections a boot's trace holds**, from
-a boot whose terminal a live session can hold or from a handoff it loaded, and its terminal is
-one a live session can hold. -/
 theorem reach_kept {o : Origin Vt.Vt} {pre : List Event} {s : State}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
     (reached : reach State.boot load step o pre = some s) : Bounded s ∧ Held s ∧ LiveVt s := by
@@ -341,9 +287,6 @@ theorem reach_kept {o : Origin Vt.Vt} {pre : List Event} {s : State}
     ⟨run_preserves s0 pre (fun s ev _ h => step_bounded s ev h) bounded, run_held s0 pre held,
       run_vt_live s0 pre alive⟩
 
-/-- **`load` takes every handoff a daemon writes.** A state a daemon reaches from a boot whose
-terminal a live session can hold, or from a handoff it loaded, that has not ended hands its session
-over as itself: its handoff loads as that state and what the daemon kept for it. -/
 theorem reach_load_encode {o : Origin Vt.Vt} {pre : List Event} {s : State}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
     (reached : reach State.boot load step o pre = some s) (unended : s.ended = none) (w : World) :
@@ -351,13 +294,10 @@ theorem reach_load_encode {o : Origin Vt.Vt} {pre : List Event} {s : State}
   obtain ⟨bounded, held, alive⟩ := reach_kept live reached
   exact load_encode s w alive bounded held unended
 
-/-- A daemon saves a handoff exactly when the session has not ended. -/
 theorem save_isSome (s : State) (w : World) : (save s w).isSome = s.ended.isNone := by
   unfold save
   cases s.ended.isNone <;> rfl
 
-/-- What a daemon saves is the handoff of its session and what it kept for it, of a session that has
-not ended. -/
 theorem save_eq_some {s : State} {w : World} {b : List UInt8} (h : save s w = some b) :
     b = encode s w ∧ s.ended = none := by
   unfold save at h
@@ -366,7 +306,6 @@ theorem save_eq_some {s : State} {w : World} {b : List UInt8} (h : save s w = so
     exact ⟨(Option.some.inj h).symm, Option.isNone_iff_eq_none.mp unended⟩
   · cases h
 
-/-- The state a daemon starts from has not ended: a boot's, or a loaded session's. -/
 theorem start_unended {o : Origin Vt.Vt} {s : State} (started : o.start State.boot load = some s) :
     s.ended = none := by
   cases o with
@@ -379,9 +318,6 @@ theorem start_unended {o : Origin Vt.Vt} {s : State} (started : o.start State.bo
     obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
     exact load_unended loaded
 
-/-- **A daemon saves a handoff between any two bytes its program writes**: at the state it reaches
-from a boot or a handoff, exactly when no event of the trace ended the session; from a handoff it
-refuses, never. -/
 theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
     (saveAt State.boot load step save o pre w).isSome =
       ((reach State.boot load step o pre).isSome && Trace.unended pre) := by
@@ -393,9 +329,6 @@ theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
     rw [save_isSome, trace_ended_isNone, start_unended started]
     simp only [Trace.unended, Option.isNone_none, Bool.true_and]
 
-/-- **A handoff a daemon saves loads back as the very state it saved**: from a boot whose terminal a
-live session can hold, or from a handoff, the bytes the state a trace reached saves load as that
-state and what the daemon kept for it. -/
 theorem saveAt_load {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List UInt8}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
     (saved : saveAt State.boot load step save o pre w = some b) :
@@ -405,17 +338,10 @@ theorem saveAt_load {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List 
   obtain ⟨rfl, unended⟩ := save_eq_some saves
   exact ⟨s, reached, reach_load_encode live reached unended w⟩
 
-/-- A world a daemon could hand over, each field zero or empty: the one the kills of
-`upgrade_continues` and `formats_round_trip` hand over. -/
 def someWorld : World :=
   { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
     ptyIn := [], login := false, asker := 0 }
 
-/-- **A session resumed ended tells a connection that waits**: the handoff of a session a boot
-holds with connection 1 open loads, and once its program exits, of an outcome nobody knows, a
-`wait` from that connection hears how the session ended. The witness that a new image which resumes
-a session that ended, as one taking the old image's exec for its program's exit would, breaks the
-ending protocol, though no event it stepped ended the session. -/
 theorem ended_after_load :
     ∃ (s : State) (w : World),
       load (encode s w) = some (s, w) ∧
@@ -438,17 +364,13 @@ theorem ended_after_load :
   unfold onMsg
   simp [ended, Ending.told, Effect.tells]
 
-/-- A handoff begins with the header of the format this version writes. -/
 theorem encode_header (s : State) (w : World) :
     (encode s w).take (header version).length = header version := by simp [encode]
 
-/-- A handoff this version saves begins with this version's header, as every one it encodes does
-(`encode_header`). -/
 theorem save_headed (s : State) (w : World) : (save s w).all (headed version) = true := by
   unfold save
   split <;> simp [headed, encode_header]
 
-/-- A handoff of a format this version does not read decodes as nothing, whatever follows. -/
 theorem decode_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (small : v < 256) :
     decode (header v ++ rest) = none := by
   have other : ¬UInt8.ofNat version = UInt8.ofNat v := fun same =>
@@ -459,22 +381,17 @@ theorem decode_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (
     simp [stripHeader, header, magic, List.isPrefixOf?, other]
   simp [decode, strip]
 
-/-- **A new image loads no handoff of a format this version does not read**, whatever follows its
-header: it decodes as nothing (`decode_unknown`). -/
 theorem load_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (small : v < 256) :
     load (header v ++ rest) = none := by simp [load, decode_unknown v rest unknown small]
 
-/-- **An upgrade keeps every descriptor its handoff names.** -/
 theorem fds_kept (w : World) : ∀ fd ∈ w.fds, fd ∈ kept w := fun _ h => by
   simpa [kept, World.fds] using h
 
-/-- Bytes written one at a time are those bytes. -/
 theorem flatMap_wByte (b : List UInt8) : b.flatMap wByte = b := by
   induction b with
   | nil => rfl
   | cons x b ih => simp [List.flatMap_cons, wByte, ih]
 
-/-- A handoff's count is the checkpoint codec's number. -/
 theorem count_eq_wNat (n : Nat) : count n = wNat n := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -484,18 +401,13 @@ theorem count_eq_wNat (n : Nat) : count n = wNat n := by
     · simp only [h, ↓reduceDIte]
       rw [ih (n / 128) (Nat.div_lt_self (by omega) (by omega))]
 
-/-! ## The handoff as a byte array -/
-
-/-- The bytes a worker packs its session in are the handoff's. -/
 theorem encodeB_eq (s : State) (w : World) : (encodeB s w).data.toList = encode s w := by
   simp [encodeB, encode, wState, wTerminal, wBytes, wList, natB_appends, flatMap_wByte]
 
-/-- **A worker packs what a daemon saves**: in a byte array, the same bytes. -/
 theorem pack_eq (s : State) (w : World) : (pack s w).map (·.data.toList) = save s w := by
   unfold pack save
   split <;> simp [encodeB_eq]
 
-/-- A header is read in the first five bytes alone. -/
 theorem stripHeader_take (l : List UInt8) :
     stripHeader l =
       (stripHeader (l.take 5)).bind fun r => if r.isEmpty then some (l.drop 5) else none := by
@@ -514,7 +426,6 @@ theorem stripHeader_take (l : List UInt8) :
     repeat' split
     all_goals simp_all
 
-/-- A number read at a position ends after it, within the bytes. -/
 theorem rNatB_within {b : ByteArray} {i n j : Nat} (h : rNatB b i = some (n, j)) :
     i < j ∧ j ≤ b.size := by
   rw [rNatB_eq] at h
@@ -528,7 +439,6 @@ theorem rNatB_within {b : ByteArray} {i n j : Nat} (h : rNatB b i = some (n, j))
     omega
   | case4 i hi => cases h
 
-/-- Bytes read at a position are what follows their count there, when as many do. -/
 theorem rBytes_drop (b : ByteArray) (i : Nat) :
     rBytes (b.data.toList.drop i) =
       (rNatB b i).bind fun p =>
@@ -550,8 +460,6 @@ theorem rBytes_drop (b : ByteArray) (i : Nat) :
       simp [List.take_drop, List.drop_drop]
     · rw [ite_eq_right (by omega), ite_eq_right fits]
 
-/-- What follows a handoff's checkpoint reads as the same session whether each part's reader is
-given what the one before left, or all of them are read before the session is judged (`valid`). -/
 theorem judged_last (vt : Vt.Vt) (begun : Vt.Begun) (l : List UInt8) :
     ((vt.recall begun).bind fun vt =>
         (rRest vt l).bind fun s =>
@@ -574,7 +482,6 @@ theorem judged_last (vt : Vt.Vt) (begun : Vt.Begun) (l : List UInt8) :
         simp only [Option.bind_some]
         cases w.2.isEmpty <;> cases ok : valid s.1 <;> simp [Option.filter, ok]
 
-/-- **A worker unpacks what a new image loads**: of a byte array, what `load` gives of its bytes. -/
 theorem unpack_eq (b : ByteArray) : unpack b = load b.data.toList := by
   have head : (b.extract 0 (magic.length + 1)).data.toList = b.data.toList.take 5 := by simp [magic]
   have five : magic.length + 1 = 5 := rfl
@@ -610,9 +517,6 @@ theorem unpack_eq (b : ByteArray) : unpack b = load b.data.toList := by
         · simp only [fits, ↓reduceIte]
           rfl
 
-/-- **A handoff's terminal is the checkpoint it holds first**, but for what it holds of a sequence
-begun: of a handoff of a format this version reads that loads, the bytes counted after its header
-load as a checkpoint of the loaded session's terminal with its partial parser state forgotten. -/
 theorem load_screen {v : Nat} {b rest : List UInt8} {r : State × World} (hv : v ∈ formats)
     (h : load (header v ++ count b.length ++ b ++ rest) = some r) :
     (Checkpoint.loadBytes ⟨b.toArray⟩).map (·.vt) = some r.1.vt.quiesce := by
@@ -639,33 +543,26 @@ end Linger.Session.Handoff
 
 namespace Linger.Session.Upgrade
 
-/-- A daemon hands its session over exactly when the probe named the format it writes. -/
 theorem proceeds_iff (reported : Option (List Nat)) :
     proceeds reported = true ↔ ∃ formats, reported = some formats ∧ Handoff.version ∈ formats := by
   cases reported <;> simp [proceeds]
 
-/-- **A daemon reads the text a probe printed as the probe gave it**: the UTF-8 of a text spells
-that text. -/
 theorem answerText_toUTF8 (text : String) : answerText text.toUTF8 = text := by
   have decoded : String.fromUTF8? text.toByteArray = some text := by
     simp only [String.fromUTF8?, text.isValidUTF8, dite_true]
     rfl
   simp [answerText, decoded]
 
-/-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
-spaces. -/
 theorem formatsText_eq : formatsText = "17" := by
   rw [← String.toList_inj]
   simp [formatsText, Handoff.formats_eq, toString, Nat.toDigits_of_base_le, Nat.toDigits_of_lt_base]
 
-/-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
     ((formatsText ++ "\n").split Char.isWhitespace).toStringList = ["17", ""] := by
   rw [formatsText_eq]
   simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
     List.splitOnPPrepend_cons_eq_ite]
 
-/-- The word `17` reads as its number. -/
 theorem seventeen_toNat? : "17".toNat? = some 17 := by
   have spelled : "17" = Nat.repr 17 := by
     rw [← String.toList_inj]
@@ -673,29 +570,22 @@ theorem seventeen_toNat? : "17".toNat? = some 17 := by
   rw [spelled]
   exact Nat.toNat?_repr 17
 
-/-- **A daemon reads the formats this binary prints as the formats it reads**: the line it prints
-when asked, `formatsText` and a newline, names `Handoff.formats`. -/
 theorem readFormats_formatsText :
     readFormats (formatsText ++ "\n").toUTF8 = some Handoff.formats := by
   simp only [readFormats]
   rw [answerText_toUTF8, formats_words]
   simp [Handoff.formats_eq, seventeen_toNat?]
 
-/-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
-and refuses the binary once it passes it. -/
 theorem gather_eq_some (held chunk out : ByteArray) :
     gather held chunk = some out ↔ held.size + chunk.size ≤ answerCap ∧ held ++ chunk = out := by
   unfold gather
   split <;> rename_i fits <;> simp [fits]
 
-/-- **A daemon holds no more of a probe's answer than the cap.** -/
 theorem gather_size (held chunk out : ByteArray) (h : gather held chunk = some out) :
     out.size ≤ answerCap := by
   obtain ⟨fits, rfl⟩ := (gather_eq_some held chunk out).1 h
   simpa [ByteArray.size_append] using fits
 
-/-- What a daemon reads next of an answer that fits the cap reaches a byte past it and no further,
-and is at least a byte, so that only the answer's end reads nothing. -/
 theorem room_add (held : ByteArray) (h : held.size ≤ answerCap) :
     held.size + room held = answerCap + 1 := by
   unfold room

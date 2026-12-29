@@ -23,94 +23,19 @@ import ExactJSON.Solution.Read
 
 public section
 
-/-! # `linger serve`: linger's operations as JSON-RPC 2.0 over a child's pipes
-
-A client runs `linger serve` as a child with its three streams on pipes, in the suite's namespace,
-and speaks JSON-RPC 2.0 to it, one message a line. Before the handshake a request is refused with
--32002, with no data, and starts nothing, an `initialize` that asks for a version `serve` does not
-speak is refused with -32602, its data the versions it speaks, and one whose client's name is not
-clean text, or that gives none, gets -32602 and leaves its connection to a later `initialize`;
-`initialize` then answers with the version, the methods and the server, linger at its version and
-this binary's build, and until `initialized` a request is still refused. After it, the client lists,
-starts a session, sends it input as base64, captures its screen and reads what it printed, waits for
-its program's ending and kills another, and subscribes to the sessions' table, which sends
-`sessions/changed` when a record changes, but not for a quiet session, and nothing once closed: each
-result carries the answer the command line exits with, by name and code. It watches a session's
-terminal as rows: the screen's table, whose lines it keeps in a grid of its own and finds, after
-each step of the session's program, what `capture` prints, with the cursor `info` reports, each
-update carrying only lines that changed and the last one how the session ended; and the history's
-log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them,
-though its `serve` stopped through a burst past what its daemon holds for it, or through its
-session's resizes, its rows and its columns shrunk and grown, each line it reports in its own place
-and none twice. A screen's watch outlives its session's worker, killed under it: no update closes
-it, and its grid is the screen `capture` prints once the program printed again; a history's ends
-with that worker, its last update closing it. It
-attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
-with the synchronized repaint, then carry what the session prints; it types into the session, sizes
-it, detaches, and hears the session's end in the stream's last update; an attach that sizes its
-session is sent no repaint when another attach resizes it; an attach, as a table, types the line a
-resume offers, once, unless its subscriber typed first; and an attach outlives its session's worker,
-killed under it: its stream goes on with a repaint and what the session prints. What is sent to an
-attach or a table is answered as `send` is: `done` once the program was given it, a worker that is
-stopped holding up only sizes, and else in `send`'s words, as when a program ended before its
-session took it all, which the attach is told before its end, and when the session was killed while
-`serve` held the attach back, its client not reading. A program that reads nothing holds up only
-what is typed to it past what its session keeps for it: of 64 inputs that wait none is answered, one
-more is refused at once, and another session's are answered meanwhile, as is a detach, and all of it
-reaches the program once it reads; past as many keys as may wait, sent as notifications, `serve`
-reads no more input until then; and once its own input ended, it waits for such a program no longer
-than a client's silence. A session on a host has its sizes and keys the same way, each answered with
-its own answer in whatever order the host gives them. Sends made many at once while the workers of
-their session are killed one after another are each answered `done`, and type once. A method `serve`
-lacks, params it does not take and a line that is no JSON get JSON-RPC's errors, as ExactJSON's
-JSON-RPC writes them; a request whose JSON is no canonical text, one with a space, keys out of
-order, a raw line separator or an escape in uppercase, is read as any JSON text is and served, as is
-one whose params have a member its method does not define; a request that is no JSON text gets
--32700, its data ExactJSON's message and the byte where reading stopped, and changes nothing, and
-params with `1.0` for an integer get -32602, its data why, and change nothing; a batch gets one
-array of its members' responses, in order, a subscription in a batch is refused, and a line performs
-at most `maxAsks` requests; a request's id comes back as it gave it, null, or a decimal's value;
-every line `serve` writes is canonical JSON; and `ls --porcelain` prints exactly the records
-`sessions/list` returns, one canonical JSON line each, a flag a JSON boolean and a count a JSON
-integer. A session `session/start` or a `session/attach` starts records the name the client gave as
-its `started_by`, and one the command line starts `cli`; another client's attach and detach, and a
-resume of the checkpoint a signal saved, keep it; the record names its daemon's wire level `wire`;
-and a screen watch asked for again after `sessions/unsubscribe` answers with every row. A
-connection holds one subscription to the sessions table at a time, never under a watch's id: while
-one is open, another `sessions/subscribe` is answered `notDone` and changes nothing. A client
-that reads slowly, while the session of the older of two screen watches prints without end, gets
-the younger watch's update once it is due within the writer's next turns. While a line it read has
-yet to be answered, `serve` writes `serve/pending` each time it wrote nothing for its interval,
-never more often, and none once every line was answered, which a probe whose interval is short
-shows, and `initialize` lists it among the notifications `serve` may send. Once its standard input
-ends, `serve` ends its watches and writes the response of every line it read, an attach's that
-waited on its stopped daemon among them, and the end of every watch, then exits 0, or 1 when its
-output closed first. -/
-
 namespace Linger.App.Suites.Serve
 
 open Verify.Harness
 open Os.Shell
 open Linger.App.Serve hiding Json
 
-/-- A `linger serve` child: its process, the handle of its standard input while the suite holds it
-open, the lines it wrote so far, whether its output ended, and what its reader does before it reads
-each line. -/
 structure Peer where
-  /-- The child, its standard input taken. -/
   child : IO.Process.Child { stdin := .null, stdout := .piped, stderr := .piped }
-  /-- Its standard input, until the suite closes it. -/
   input : IO.Ref (Option IO.FS.Handle)
-  /-- The lines it wrote so far. -/
   lines : IO.Ref (Array String)
-  /-- Whether its output ended, so that `lines` holds every line it wrote. -/
   ended : IO.Ref Bool
-  /-- What its reader does before it reads each line: nothing, unless a check slows it down. -/
   pace : IO.Ref (IO Unit)
 
-/-- The peer that `handle` writes to and whose lines `child` gives: the child itself, or the reader
-of what it writes elsewhere; what it writes is read on a thread of its own, at the pace a check
-sets. -/
 def Peer.of (child : IO.Process.Child { stdin := .null, stdout := .piped, stderr := .piped })
     (handle : IO.FS.Handle) : IO Peer := do
   let input ← IO.mkRef (some handle)
@@ -134,9 +59,6 @@ def Peer.of (child : IO.Process.Child { stdin := .null, stdout := .piped, stderr
         Task.Priority.dedicated
   return { child, input, lines, ended, pace }
 
-/-- Start `linger serve`, or the command `args` name, in the suite's namespace and its home with
-the variables `extra` sets, reading what it writes on a thread of its own, at the pace a check
-sets. -/
 def Peer.start (e : Env) (args : Array String := #["serve"])
     (extra : Array (String × Option String) := #[]) : IO Peer := do
   let child0 ←
@@ -146,43 +68,33 @@ def Peer.start (e : Env) (args : Array String := #["serve"])
   let (handle, child) ← child0.takeStdin
   Peer.of child handle
 
-/-- Write one line to the peer. -/
 def Peer.say (p : Peer) (line : String) : IO Unit := do
   if let some handle← p.input.get then
     handle.putStr (line ++ "\n")
     handle.flush
 
-/-- Write the lines `lines` to the peer, more than its pipe holds, on a thread of its own, since the
-handle blocks while the peer reads nothing: the thread, which ends once the peer took the last of
-them, or once the peer is gone. -/
 def Peer.pour (p : Peer) (lines : List String) : IO (Task (Except IO.Error Unit)) :=
   IO.asTask (p.say ("\n".intercalate lines)) .dedicated
 
-/-- A request, as JSON-RPC 2.0's object, in canonical text. -/
 def request (id : Nat) (method : String) (params : Json) : String :=
   Json.render
     (.obj [("jsonrpc", .str "2.0"), ("id", .int id), ("method", .str method), ("params", params)])
 
-/-- A notification, as JSON-RPC 2.0's object. -/
 def notification (method : String) : String :=
   Json.render (.obj [("jsonrpc", .str "2.0"), ("method", .str method), ("params", .obj [])])
 
-/-- The value at a path of members. -/
 def at? : Json → List String → Option Json
   | value, [] => some value
   | value, key :: rest => (value.member? key).bind (at? · rest)
 
-/-- A field's text: a string's, an integer's digits, and a boolean's `true` or `false`. -/
 def fieldText : Json → Option String
   | .int n => some (toString n)
   | .str text => some text
   | .bool b => some (if b then "true" else "false")
   | _ => none
 
-/-- The text of the integer, string or boolean at a path. -/
 def textAt? (value : Json) (path : List String) : Option String := (at? value path).bind fieldText
 
-/-- The message the peer wrote whose id is `id`, once it has written it, under the hang guard. -/
 def Peer.answer (p : Peer) (id : Nat) : IO (Option Json) := do
   let found ← IO.mkRef (none : Option Json)
   discard <|
@@ -195,28 +107,23 @@ def Peer.answer (p : Peer) (id : Nat) : IO (Option Json) := do
         return false
   found.get
 
-/-- Close the peer's standard input and give its exit status, or none if it outlived `hangMs`. -/
 def Peer.close (p : Peer) : IO (Option UInt32) := do
   p.input.set none
   waitOrKill p.child hangMs
 
-/-- The answer of a result, by name and code. -/
 def answerOf (message : Option Json) : Option (String × String) := do
   let message ← message
   let name ← textAt? message ["result", "answer"]
   let code ← textAt? message ["result", "code"]
   pure (name, code)
 
-/-- The code of an error. -/
 def errorOf (message : Option Json) : Option String := message.bind (textAt? · ["error", "code"])
 
-/-- The names of a result's records. -/
 def namesOf (message : Option Json) : List String :=
   match message.bind (at? · ["result", "records"]) with
   | some (.arr listed) => listed.filterMap (textAt? · ["name"])
   | _ => []
 
-/-- The lines an update's `closed` says its request said. -/
 def closedSaid (params : Json) : List String :=
   match at? params ["closed", "said"] with
   | some (.arr lines) =>
@@ -225,24 +132,19 @@ def closedSaid (params : Json) : List String :=
       | _ => none
   | _ => []
 
-/-- The lines a result says its request said. -/
 def resultSaid (message : Option Json) : List String :=
   match message.bind (at? · ["result", "said"]) with
   | some (.arr lines) => lines.filterMap fieldText
   | _ => []
 
-/-- The params of a request for the session `name`, with `more` members. -/
 def named (name : String) (more : List (String × Json) := []) : Json :=
   .obj (("name", .str name) :: more)
 
-/-- The screen a capture's result shows, as text. -/
 def screenOf (message : Option Json) : String :=
   match (message.bind (textAt? · ["result", "data"])).bind (Base64.decode ·.toList) with
   | some bytes => (String.fromUTF8? (ByteArray.mk bytes.toArray)).getD ""
   | none => ""
 
-/-- The handshake, a request before it, a version mismatch and a request between `initialize`
-and `initialized`, each refused and changing nothing. -/
 private def handshake (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 1 "session/start"
@@ -266,7 +168,6 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
           some (ExactJSON.Value.render unsupported.value) &&
         speaks.any (·.endsWith (String.intercalate ", " versions)))
       s!"an initialize asking for a version serve does not speak gets -32602, its data the versions serve speaks ({speaks})"
-  -- each on a connection of its own, so that one taken by mistake leaves the others as they were
   let refusedThenWelcomed (params : Json) : IO (Option Json × Bool) := do
     let q ← Peer.start e
     try
@@ -336,8 +237,6 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
   expect (rc == 127)
       s!"the requests refused before the handshake changed nothing: no session early (ls exit {rc})"
 
-/-- Capture `name`'s screen through the peer until it shows `text`, requests numbered from
-`first`; the last capture's result. -/
 private def captureUntil (p : Peer) (name text : String) (first : Nat) : IO (Option Json) := do
   let next ← IO.mkRef first
   let last ← IO.mkRef (none : Option Json)
@@ -350,19 +249,16 @@ private def captureUntil (p : Peer) (name text : String) (first : Nat) : IO (Opt
         return (screenOf captured).contains text
   last.get
 
-/-- The `sessions/changed` notifications the peer wrote so far. -/
 def Peer.changes (p : Peer) : IO (List Json) := do
   return (← p.lines.get).toList.filterMap fun line =>
       (Json.parse line).toOption.filter fun message =>
         textAt? message ["method"] == some "sessions/changed"
 
-/-- The names of the records a notification carries. -/
 def recordsOf (message : Json) : List String :=
   match at? message ["params", "records"] with
   | some (.arr listed) => listed.filterMap (textAt? · ["name"])
   | _ => []
 
-/-- The records of a notification whose field `key` reads `value`, by name. -/
 def recordsWith (message : Json) (key value : String) : List String :=
   match at? message ["params", "records"] with
   | some (.arr listed) =>
@@ -370,15 +266,6 @@ def recordsWith (message : Json) (key value : String) : List String :=
       if textAt? record [key] == some value then textAt? record ["name"] else none
   | _ => []
 
-/-- The sessions table: a subscription's result lists the sessions; starting one sends a
-`sessions/changed` that names the subscription and carries its record; once its program has
-printed and gone quiet, the session sends none for three listings, though its record's `idle`
-ticks each second and its `lastout` may read a second apart, three listings that another
-session's titles mark, each set once the subscription told the last, so that each comes in a
-listing of its own however long a loaded host takes over each; those listings leave the state
-directory as it is, a lock file of no session in it, which the listing that opened the subscription
-removed another of and the next one a client asks for removes; and once `sessions/unsubscribe`
-closes the subscription, a session's ending sends none. -/
 private def table (e : Env) (p : Peer) : IO Unit := do
   let lockOf := fun (id : String) => s!"{e.dir}/.locks/.00000000000000{id}.lock"
   let strays := fun (id : String) =>
@@ -389,14 +276,10 @@ private def table (e : Env) (p : Peer) : IO Unit := do
   p.say (notification "initialized")
   p.say (request 20 "sessions/subscribe" (.obj []))
   let opened ← p.answer 20
-  -- the listing that opened the subscription tidies once it answered, and lists the lock files
-  -- before it removes one, so once this one is gone it removes none made since
   let tidied ← strays "b1"
   IO.FS.writeFile (lockOf "b2") ""
   expect (answerOf opened == some ("done", "0") && !(namesOf opened).contains "watched")
       s!"sessions/subscribe answers done with the sessions' records ({answerOf opened})"
-  -- the program prints once, then waits for a line that never comes, so from then on only its
-  -- record's `idle` changes, each second
   p.say
       (request 21 "session/start"
         (.obj
@@ -415,7 +298,6 @@ private def table (e : Env) (p : Peer) : IO Unit := do
     (← p.changes).all fun message => textAt? message ["params", "subscription"] == some "20"
   expect (answerOf started == some ("done", "0") && told && allNamed)
       s!"a started session's record comes in a sessions/changed that names subscription 20 ({answerOf started}, {told}, {allNamed})"
-  -- the ticker sets its title to each line it reads, which its record carries
   p.say
       (request 24 "session/start"
         (.obj
@@ -427,9 +309,6 @@ private def table (e : Env) (p : Peer) : IO Unit := do
     await "a sessions/changed to carry the record of ticker" do
         return (← p.changes).any fun message => (recordsOf message).contains "ticker"
   let before := (← p.changes).length
-  -- the record of watched has its output, and only `idle` and `lastout`, which an update does not
-  -- read, read the clock, so a change would be an idle tick's: the window ends once three
-  -- listings since it began told the ticker's titles, each set once the last was told
   let mut marked := answerOf ticking == some ("done", "0") && tickerTold
   let began ← Os.Shell.monotonicMs
   for (id, title) in [(25, "tick-1"), (26, "tick-2"), (27, "tick-3")] do
@@ -451,7 +330,6 @@ private def table (e : Env) (p : Peer) : IO Unit := do
       s!"a subscription's listings leave the state directory as it is, which each listing a client asks for tidies ({tidied}, {marked}, {left}, {answerOf listed}, {swept})"
   let since := (← p.changes).drop before
   let restless := since.filter fun message => (recordsOf message).contains "watched"
-  -- the ticker goes before the checks that follow list the sessions
   p.say (request 28 "session/kill" (named "ticker"))
   let stopped ← p.answer 28
   let gone ←
@@ -467,20 +345,12 @@ private def table (e : Env) (p : Peer) : IO Unit := do
   let after := (← p.changes).length
   p.say (request 23 "session/kill" (named "watched"))
   let killed ← p.answer 23
-  -- kept as a window: a closed subscription makes no listing, so nothing it does marks the one a
-  -- subscription still open would make and tell the ending in; the window lasts as long as the
-  -- three listings that marked the last took, at least three and a half sampler periods, so a
-  -- host that slows the listings lengthens it, and load can only make it miss one
   let heard ←
     waitFor (max 3500 listingsMs) do
         return (← p.changes).length != after
   expect (answerOf closed == some ("done", "0") && answerOf killed == some ("done", "0") && !heard)
       s!"once sessions/unsubscribe closes it, a session's ending sends no sessions/changed ({answerOf closed}, {answerOf killed}, {heard})"
 
-/-- A `session/kill` waits, as `kill` does, for a program that takes its time to end
-(`kill_waits_for_program`), while serve answers what comes after it: a program that notes the
-hang-up and runs on keeps the first unanswered until a second ends it by force, and both are then
-answered `done`. -/
 private def stubbornKills (e : Env) (p : Peer) : IO Unit := do
   let heard := s!"{e.dir}/stubborn.heard"
   let runs := s!"{e.dir}/stubborn.runs"
@@ -516,7 +386,6 @@ private def stubbornKills (e : Env) (p : Peer) : IO Unit := do
         after it, and a second ends it by force, both answered done ({answerOf started}, early \
         {early}, {answerOf first}, {answerOf second}, wait exit {rc})"
 
-/-- The operations, each as a request, and the errors. -/
 private def operations (e : Env) (p : Peer) : IO Unit := do
   p.say (request 5 "sessions/list" (.obj []))
   let listed ← p.answer 5
@@ -577,10 +446,6 @@ private def operations (e : Env) (p : Peer) : IO Unit := do
   expect ((← unparsed.get).bind (at? · ["id"]) matches some .null)
       "a line that is no JSON gets -32700, with no id"
 
-/-- `sessions/list`'s answer to request `id`, and the status and text of `ls --porcelain`, both
-taken again, the list then asked with `retry` and the ids after it, until neither holds a live
-session whose daemon did not answer (`readThrough`, `recordsLate`): each listing has a deadline of
-its own, which a loaded host can make a daemon miss in one and not the other. -/
 private def listings (e : Env) (p : Peer) (id retry : Nat) : IO (Option Json × UInt32 × String) :=
   do
   let tries ← IO.mkRef 0
@@ -603,11 +468,6 @@ private def listings (e : Env) (p : Peer) (id retry : Nat) : IO (Option Json × 
         fun (listed, _, printed) => servedLate listed || recordsLate [] printed
   return got
 
-/-- The chooser and a client read the same list: the records `sessions/list` sends are, under each
-name and in order, what the chooser reads from `ls --porcelain`, as it reads the listing it runs,
-read without `idle` and `lastout`, which a second listing may read a second later, and `lastsave`
-and `savelate`, which a save that lands or runs late between the two listings changes, as the first
-save of the session the check starts lands at once. -/
 private def sameList (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 29 "session/start"
@@ -637,7 +497,6 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
   expect same
       s!"the chooser reads from ls --porcelain, under each name and in order, the records sessions/list sends ({served.map name})"
 
-/-- The `-32700` error the peer wrote since it had written `before` lines, under the hang guard. -/
 def Peer.unparsed (p : Peer) (before : Nat) : IO (Option Json) := do
   let found ← IO.mkRef (none : Option Json)
   discard <|
@@ -650,8 +509,6 @@ def Peer.unparsed (p : Peer) (before : Nat) : IO (Option Json) := do
         return false
   found.get
 
-/-- The first message the peer wrote after its first `before` lines that `pick` picks, read as
-ExactJSON reads canonical text, under the hang guard: a suite's JSON reads a decimal as `null`. -/
 def Peer.written (p : Peer) (before : Nat) (pick : ExactJSON.Value → Bool) :
     IO (Option ExactJSON.Value) := do
   let found ← IO.mkRef (none : Option ExactJSON.Value)
@@ -665,15 +522,6 @@ def Peer.written (p : Peer) (before : Nat) (pick : ExactJSON.Value → Bool) :
         return false
   found.get
 
-/-- Requests whose JSON is no canonical text, each a request that starts a session: one with a
-space after a member's colon, one whose keys are out of order, one with a line separator as itself
-and one with an escape spelled in uppercase, each read as any JSON text is, answered with its id,
-and starting its session; a request that is no JSON text, cut short, answered -32700, with no id,
-its `data` ExactJSON's message and the byte where reading stopped, and changing nothing: no session
-starts; a request whose params have `1.0` where an integer belongs, answered -32602, with its id,
-its `data` why `Method`'s codec does not read them, changing nothing either: no session is resized;
-and one whose params have a member its method does not define, read as its method's params, as
-`Method`'s codec reads them, answered with its id, and starting its session. -/
 private def refusals (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 35 "session/start"
@@ -726,7 +574,6 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
   p.say s!"\{\"id\":38,\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":{sized}}"
   let fractional ← p.answer 38
   let after ← e.info "fixed" "cols"
-  -- why `Method`'s codec does not read the params, as `serve` reads them
   let unread :=
     match (ExactJSON.Value.reader Linger.Display.Listing.depth).run sized.toUTF8 with
     | .ok params =>
@@ -747,11 +594,6 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
   for name in ["fixed", "spaced", "unsorted", "separated", "uppercase", "extra"] do
     let _ ← e.cli #["kill", name]
 
-/-- A line that is a batch, JSON-RPC's array of calls: answered with one array of its members'
-responses, in order, a member that is no request object an invalid request with no id, and none for
-a notification; a subscription in a batch refused with -32600, since each subscription is a message
-of its own; and a batch of more requests than a line performs, `maxAsks`, each answered but the
-last, which is refused with -32600, saying so. -/
 private def batches (p : Peer) : IO Unit := do
   let arrayAfter (before : Nat) : IO (Option Json) := do
     return (← p.written before (· matches .array _)).map Json.ofValue
@@ -810,8 +652,6 @@ private def batches (p : Peer) : IO Unit := do
   expect held
       s!"a line performs at most {maxAsks} requests: of a batch of {maxAsks + 1}, each is answered but the last, which is refused with -32600, saying so ({counted} responses)"
 
-/-- A request's id comes back as the request gave it: `null`, and a decimal as the value it holds,
-as ExactJSON writes that value. -/
 private def ids (p : Peer) : IO Unit := do
   let before := (← p.lines.get).size
   p.say "{\"id\":null,\"jsonrpc\":\"2.0\",\"method\":\"sessions/list\",\"params\":{}}"
@@ -827,10 +667,6 @@ private def ids (p : Peer) : IO Unit := do
   expect (answerOf (decimal.map Json.ofValue) == some ("done", "0"))
       s!"a request whose id is a decimal is answered with that id, its value as ExactJSON writes it: 2.50 as 2.5 ({decimal.map ExactJSON.Value.render})"
 
-/-- `ls --porcelain` prints exactly the records `sessions/list` returns: a line for each, in order,
-each the record's canonical JSON text, read without `idle` and `lastout`, which a second listing may
-read a second later, and `lastsave` and `savelate`, which a save that lands or runs late between the
-two listings changes. -/
 private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
   let (listed, rc, printed) ← listings e p 39 4100
   let lines := (printed.splitOn "\n").filter (!·.isEmpty)
@@ -852,8 +688,6 @@ private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
         | .error _ => false
   expect exact
       s!"ls --porcelain prints a canonical JSON line for each record sessions/list returns, in order, the same object ({lines.length} lines, {served.length} records)"
-  -- a flag is a JSON boolean and a count a JSON integer, in every line, and a live session's record
-  -- holds both
   let kinded (members : List (String × Json)) :=
     members.all fun (key, value) =>
       if Linger.Display.Listing.flagKeys.contains key then value matches .bool _
@@ -873,27 +707,18 @@ private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
   expect typed
       s!"ls --porcelain writes a flag as a JSON boolean and a count as a JSON integer ({lines.take 1})"
 
-/-- The notifications of `method` the peer wrote so far. -/
 def Peer.notes (p : Peer) (method : String) : IO (List Json) := do
   return (← p.lines.get).toList.filterMap fun line =>
       (Json.parse line).toOption.filter fun message => textAt? message ["method"] == some method
 
-/-- A screen as a client with no terminal keeps one: each line's row object under its number, the
-cursor, and how many updates it applied, of which how many carried a line it held already. -/
 structure Grid where
-  /-- Each line's row object, under its number. -/
   rows : List (Nat × Json) := []
-  /-- The cursor object. -/
   cursor : Json := .null
-  /-- How many updates it applied. -/
   applied : Nat := 0
-  /-- How many lines the updates carried that it held already, as they were. -/
   unchanged : Nat := 0
 
-/-- The line number of a row object. -/
 def lineOf (row : Json) : Option Nat := (textAt? row ["line"]).bind String.toNat?
 
-/-- A grid with the rows of `rows` set under their numbers, counting each it held already. -/
 def Grid.set (g : Grid) (rows : List Json) : Grid :=
   rows.foldl
     (fun g row =>
@@ -907,8 +732,6 @@ def Grid.set (g : Grid) (rows : List Json) : Grid :=
       | none => g)
     g
 
-/-- A grid after a `session/screen/changed`: its rows set, the lines it removes gone and its
-cursor, when it carries one. -/
 def Grid.apply (g : Grid) (note : Json) : Grid :=
   let rows :=
     match at? note ["params", "rows"] with
@@ -924,13 +747,10 @@ def Grid.apply (g : Grid) (note : Json) : Grid :=
     cursor := (at? note ["params", "cursor"]).getD g.cursor
     applied := g.applied + 1 }
 
-/-- A grid's lines as `capture` prints a screen: each line's text, top first, each with a line
-feed. -/
 def Grid.text (g : Grid) : String :=
   let ordered := (g.rows.map (·.1)).mergeSort (· ≤ ·)
   String.join (ordered.map fun y => (((g.rows.lookup y).bind (textAt? · ["text"])).getD "") ++ "\n")
 
-/-- The cursor `info` reports for the session `name`, through `sessions/list`, request `id`. -/
 private def infoCursor (p : Peer) (name : String) (id : Nat) : IO (Option (String × String)) := do
   p.say (request id "sessions/list" (.obj [("names", .arr [.str name])]))
   let listed ← p.answer id
@@ -943,10 +763,6 @@ private def infoCursor (p : Peer) (name : String) (id : Nat) : IO (Option (Strin
   | _ =>
     return none
 
-/-- The screen's table: a client that keeps the screen as rows, with no terminal of its own, holds
-after each step of the session's program the screen `capture` prints and the cursor `info`
-reports; every update carries only lines that changed, a line printed in red carries a span of
-foreground colour 1, and the last update closes the watch with how the session ended. -/
 private def screenTable (p : Peer) : IO Unit := do
   let program :=
     "printf 'one\\ntwo\\n'; read a; printf '\\033[1;4H!\\033[2;5Hmid'; read b; " ++
@@ -969,8 +785,6 @@ private def screenTable (p : Peer) : IO Unit := do
         (({ cursor := (opened.bind (at? · ["result", "cursor"])).getD .null } : Grid).set first)
   let seen ← IO.mkRef 0
   let next ← IO.mkRef 10000
-  -- apply the updates that came since the last look, then compare the grid with a capture and
-  -- the cursor with `info`, until they agree
   let agrees : IO Bool := do
     let notes ← p.notes "session/screen/changed"
     for note in notes.drop (← seen.get) do
@@ -1027,9 +841,6 @@ private def screenTable (p : Peer) : IO Unit := do
               textAt? note ["params", "closed", "code"] == some "3"
   expect closed "the watch's last update closes it with how the session ended, program 3"
 
-/-- The history's log: the lines a client of `session/history` receives, with the count of those
-it dropped, are exactly the lines that scrolled off the screen, as `capture --history` prints
-them before the screen. -/
 private def historyLog (p : Peer) : IO Unit := do
   let program :=
     "read a; i=1; while [ $i -le 40 ]; do printf 'scrolled %d\\n' $i; i=$((i+1)); done; read b"
@@ -1063,15 +874,12 @@ private def historyLog (p : Peer) : IO Unit := do
         let id ← next.modifyGet fun id => (id, id + 1)
         p.say (request id "session/capture" (named "scroll" [("history", .bool true)]))
         let captured := (screenOf (← p.answer id)).splitOn "\n"
-        -- the history is what `capture --history` prints before the screen's 24 rows
         let history := captured.take (captured.length - 25)
         wanted.set history
         return history.any (· == "scrolled 17") && lines == history && dropped == 0
   let (lines, dropped) ← got.get
   expect (answerOf opened == some ("done", "0") && found)
       s!"session/history's lines and drops are the lines that scrolled off, as capture --history prints them ({lines.length} lines, {dropped} dropped, {(← wanted.get).length} wanted)"
-  -- a burst far past what the log keeps between two looks: its lines and its counted gaps, in
-  -- order, are each line that scrolled off, every line kept in its own place
   let count := 20000
   p.say
       (request 70 "session/start"
@@ -1085,7 +893,6 @@ private def historyLog (p : Peer) : IO Unit := do
       (request 72 "session/send"
         (named "burst" [("data", .str (Base64.encode "\r".toUTF8.toList))]))
   let _ ← p.answer 72
-  -- the echo's empty line, then each number but the last 23, which the 24-row screen still shows
   let expected := "" :: (List.range (count - 23)).map fun n => toString (n + 1)
   let places ← IO.mkRef ([] : List (Option String))
   let exact ←
@@ -1107,25 +914,20 @@ private def historyLog (p : Peer) : IO Unit := do
   expect exact
       s!"a burst's history, its lines and its counted drops in order, is each line that scrolled off, every line kept in its own place ({read.length} places of {expected.length}, {(read.filter (·.isNone)).length} dropped)"
 
-/-- The `session/output` updates the peer wrote so far for the subscription `id`, each its params. -/
 def Peer.outputs (p : Peer) (id : Nat) : IO (List Json) := do
   return (← p.notes "session/output").filterMap fun note =>
       (at? note ["params"]).filter fun params =>
         textAt? params ["subscription"] == some (toString id)
 
-/-- The bytes the updates for the subscription `id` carry, each update's `data` decoded, in order. -/
 def Peer.stream (p : Peer) (id : Nat) : IO ByteArray := do
   let chunks :=
     (← p.outputs id).map fun params =>
       ((textAt? params ["data"]).bind (Base64.decode ·.toList)).getD []
   return ByteArray.mk chunks.flatten.toArray
 
-/-- The params of a conversation request on the attach `id`, with `more` members. -/
 def onAttach (id : Nat) (more : List (String × Json) := []) : Json :=
   .obj (("subscription", .int id) :: more)
 
-/-- The peer's answers so far to the requests `ids`, without waiting, each with its id, in the
-order it wrote them, each as often as it wrote one. -/
 private def Peer.answersTo (p : Peer) (ids : List Nat) : IO (List (Nat × Json)) := do
   return (← p.lines.get).toList.filterMap fun line =>
       match Json.parse line with
@@ -1134,8 +936,6 @@ private def Peer.answersTo (p : Peer) (ids : List Nat) : IO (List (Nat × Json))
           if ids.contains id then some (id, message) else none
       | .error _ => none
 
-/-- Wait, under the hang guard, for the peer to answer each of the requests `ids`, and give its
-answers to them, as `Peer.answersTo` does. -/
 private def Peer.answerAll (p : Peer) (what : String) (ids : List Nat) : IO (List (Nat × Json)) :=
   do
   discard <|
@@ -1144,40 +944,27 @@ private def Peer.answerAll (p : Peer) (what : String) (ids : List Nat) : IO (Lis
         return ids.all heard.contains
   p.answersTo ids
 
-/-- The error a message carries, in canonical text. -/
 private def errorText (message : Option Json) : Option String :=
   (message.bind (at? · ["error"])).map Json.render
 
-/-- An error, in canonical text. -/
 private def rendered (error : ExactJSON.RPC.Error) : Option String :=
   some (ExactJSON.Value.render error.value)
 
-/-- The request `id`: `session/input` of `text` on the attach or the table `on`. -/
 private def typeOn (on id : Nat) (text : String) : String :=
   request id "session/input" (onAttach on [("data", .str (Base64.encode text.toUTF8.toList))])
 
-/-- The request `id`: `session/keys` of one press of the key `key` on the attach or the table
-`on`. -/
 private def pressOn (on id : Nat) (key : String) : String :=
   request id "session/keys"
     (onAttach on [("events", .arr [.obj [("key", .obj [("name", .str key)])]])])
 
-/-- The request `id`: `session/resize` of the attach or the table `on` to `cols` by `rows`. -/
 private def sizeOn (on id cols rows : Nat) : String :=
   request id "session/resize" (onAttach on [("cols", .int cols), ("rows", .int rows)])
 
-/-- The error that answers a control that typed `total` bytes in the session `name`, of what `serve`
-heard of the session's keyboard, in canonical text: `send`'s words, and none when it is `done`. -/
 private def untyped (name : String) (total : Nat) (heard : Linger.App.Send.Heard) : Option String :=
   match Linger.App.Serve.here.answers name total heard with
   | .error error => rendered error
   | .ok _ => none
 
-/-- The byte stream of a terminal client: `session/attach` answers done and its updates carry the
-session's output as base64, the synchronized repaint first; `session/input` types into the session,
-`session/resize` sizes it, and `session/detach` ends the stream, after which no update names it and
-the session runs on with no client; and an attached session's end sends a last update that carries
-`closed` with how it ended. -/
 private def attachStream (e : Env) (p : Peer) : IO Unit := do
   p.say (request 80 "session/attach" (named "typed"))
   let opened ← p.answer 80
@@ -1231,13 +1018,6 @@ private def attachStream (e : Env) (p : Peer) : IO Unit := do
               textAt? params ["closed", "code"] == some "7"
   expect closed "an attached session's end sends a last update that carries closed, program 7"
 
-/-- Nothing sent to an attach whose session was killed while `serve` read it no further, its
-subscriber not reading, is ever answered `done`: keys are answered in `send`'s words, that there is
-no such session, and a size that no answer came. The subscriber stops reading once its keys start a
-flood, which `serve` holds back, and the session is killed, so its daemon, which drains what it owes
-for at most its drain timeout, reading nothing, goes and hangs up on the attach, whose end `serve`
-has not read. Of the keys, some are sent while the daemon drains, once its program ended, which
-writes each line it reads to a file, and some once the daemon is gone, as the size is. -/
 private def hangUpChecks (e : Env) : IO Unit := do
   let got := s!"{e.dir}/cutoff.got"
   let script :=
@@ -1259,8 +1039,6 @@ private def hangUpChecks (e : Env) : IO Unit := do
       handle.putStr (line ++ "\n")
       handle.flush
   let lines ← IO.mkRef (#[] : Array String)
-  -- the reader stops at the answer to the keys that start the flood, so serve's output fills and
-  -- the attach reads its connection no further, until the suite lets it go on
   let resume ← IO.Promise.new
   let out := child.stdout
   let reader ←
@@ -1301,8 +1079,6 @@ private def hangUpChecks (e : Env) : IO Unit := do
     let flowing ← answered 3
     let flooded ←
       await "cutoff to show flood-done" (return has (← e.out #["capture", "cutoff"]) "flood-done")
-    -- `kill` answers once the daemon ended, after its drain, so the key goes as it drains: once
-    -- its program ended, when it reads no connection
     let killing ← IO.asTask (e.cli #["kill", "cutoff"]) .dedicated
     let stopped ←
       match program with
@@ -1323,7 +1099,6 @@ private def hangUpChecks (e : Env) : IO Unit := do
         pure false
     say (typeOn 2 5 "after-cut\r")
     say (sizeOn 2 6 100 30)
-    -- a session the next line starts shows that serve stepped the three before it
     say
         (request 7 "session/start"
           (.obj
@@ -1365,10 +1140,6 @@ private def hangUpChecks (e : Env) : IO Unit := do
     catch _ =>
       pure ()
 
-/-- `session/attach` covers every session `attach` does: a saved session resumes and streams; an
-ended one's stream shows its final screen, then closes with how it ended, and the session is
-discarded; and a read-only attach of a saved one shows its screen until the subscriber detaches,
-leaving it saved. -/
 private def everySession (e : Env) (p : Peer) : IO Unit := do
   let saved (name text : String) : IO Unit :=
     IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
@@ -1387,15 +1158,10 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   let live ← await "kept to run its program" (return (← e.info "kept" "pid").isSome)
   expect (answerOf resumed == some ("done", "0") && shown && typed && live)
       s!"session/attach of a saved session resumes it, as attach does, and streams it ({answerOf resumed})"
-  -- `over` ends while the disk holds up its daemon's next end record, the one on disk saying that it
-  -- runs: from then on a client learns how it ended from `sessions/list` of its name as from
-  -- `ls --porcelain`, the row of its ending, a failure nobody saw, saved (`named_as_listed`,
-  -- `saved_listed`)
   let (startRc, _, _) ←
     e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); read x; exit 7"]
   let fifo := s!"{e.dir}/over.end.tmp"
   let held := (← awaitPath s!"{e.dir}/over.end") && (← plantFifo fifo)
-  -- pinned while its program runs, which leads to it
   let overDaemon ← e.daemon "over"
   let ended ←
     try
@@ -1416,16 +1182,12 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
                   some (Linger.Display.Status.attentionName .unread) &&
                 textAt? record ["state"] == some "resumable")
           s!"sessions/list of an ended session's name lists the row of its ending, as ls --porcelain does ({answerOf overListed}, {overRecords.length} records)"
-      -- a write that has yet to open the FIFO would open a file in its place once it is moved
-      -- aside, and the reader would wait for good
       let waits ←
         match overDaemon with
         | some daemon =>
           awaitOpen daemon.pid
         | none =>
           pure false
-      -- its daemon answers an attach until its last writes land, and what the attach says once it
-      -- ended comes too late for `closed` then, whose `ending` gives it: the attach finds the save
       let landed ← readFifo fifo fifo
       let gone ←
         await "over's daemon to be gone"
@@ -1446,8 +1208,6 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
               textAt? params ["closed", "code"] == some "7"
   let saidOver :=
     ((← p.outputs 93).filter fun params => (at? params ["closed"]).isSome).flatMap closedSaid
-  -- an agent's attach discards nothing: a person at a terminal alone sees an ending as seen
-  -- (`Recovery.visit`)
   let stillKept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
   let (_, record, _) ← e.cli #["ls", "--porcelain", "over"]
   expect
@@ -1474,7 +1234,6 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
         unstarted)
       s!"a read-only session/attach of a saved session shows its screen until the subscriber detaches, and keeps it saved ({answerOf viewing})"
 
-/-- Shake hands with the peer, giving the client's name `name`. -/
 def Peer.greet (q : Peer) (name : String) : IO Unit := do
   q.say
       (request 1 "initialize"
@@ -1484,16 +1243,11 @@ def Peer.greet (q : Peer) (name : String) : IO Unit := do
   let _ ← q.answer 1
   q.say (notification "initialized")
 
-/-- A second client of `serve` that has shaken hands, giving the client's name `name`. -/
 def Peer.ready (e : Env) (name : String) : IO Peer := do
   let q ← Peer.start e
   q.greet name
   return q
 
-/-- An attach of a resumed session whose directory is gone closes, once its program exits, with how
-it ended and what its request said by then, that the session resumed in HOME since its directory is
-gone: an attach that a read ends closes with what its request had said as of the read. In a
-directory of its own (`Env.apart`), with a `serve` of its own whose HOME is there. -/
 private def movedChecks (e : Env) : IO Unit := do
   let e ← e.apart "moved"
   let home := s!"{e.dir}/home"
@@ -1526,10 +1280,6 @@ private def movedChecks (e : Env) : IO Unit := do
     e.killAll #["moved"]
     reapOrKill q.child 1000
 
-/-- Who started a session, its record's `started_by`: the name the client of `serve` gave, for its
-`session/start` and for a `session/attach` that starts one, and `cli` for the command line. An
-attach and a detach by another client keep it, and so does a resume from the command line of the
-checkpoint a signal saved; the record names its daemon's wire level `wire`. -/
 private def starters (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 3001 "session/start"
@@ -1554,7 +1304,6 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
   let cliBy ← e.info "typed-in" "started_by"
   expect (cliRc == 0 && cliBy == some "cli")
       s!"a start from the command line records cli as the session's started_by ({cliBy})"
-  -- another client attaches to each session and leaves
   let q ← Peer.ready e "intruder"
   let mut visited := true
   try
@@ -1571,7 +1320,6 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
   let keptTyped ← e.info "typed-in" "started_by"
   expect (visited && keptBegan == some "serve-suite" && keptTyped == some "cli")
       s!"an attach and a detach by another client keep each session's started_by ({keptBegan}, {keptTyped})"
-  -- a signal to the daemon saves the session, and the command line resumes it
   let daemon ← e.withDaemon "began" (·.signal 15)
   let saved ←
     await "began to list as resumable once its daemon is signalled"
@@ -1592,8 +1340,6 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
       s!"a session's record names its daemon's wire protocol level wire, a JSON integer ({wire})"
   e.killAll #["began", "made", "typed-in"]
 
-/-- A screen watch asked for again after `sessions/unsubscribe` closed the first answers with the
-whole screen, every row, as the first did: only the updates that follow a look carry changes. -/
 private def resubscribe (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 3101 "session/start"
@@ -1623,9 +1369,6 @@ private def resubscribe (e : Env) (p : Peer) : IO Unit := do
   let _ ← p.answer 3105
   e.killAll #["again"]
 
-/-- Start the session `name`, whose program is the shell script `script`, which prints `program-up`,
-and attach to it under the id `on`: whether the attach is answered `done` and its stream shows what
-the program printed, in a whole repaint or after it. -/
 private def attachUp (e : Env) (q : Peer) (on : Nat) (name script : String) : IO Bool := do
   let (started, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
   q.say (request on "session/attach" (named name))
@@ -1636,8 +1379,6 @@ private def attachUp (e : Env) (q : Peer) (on : Nat) (name script : String) : IO
         return hasBytes bytes Terminal.Render.syncEnd && hasText bytes "program-up"
   return started == 0 && answerOf opened == some ("done", "0") && shown
 
-/-- `act` with the worker of the session `name` stopped (SIGSTOP), and whether it was stopped from
-before `act` to after it; then the worker goes on. -/
 private def withWorkerStopped {α : Type} (e : Env) (name : String) (act : IO α) : IO (Bool × α) :=
   do
   let held ←
@@ -1655,10 +1396,6 @@ private def withWorkerStopped {α : Type} (e : Env) (name : String) (act : IO α
   let some held := held | throw (IO.userError s!"no daemon answered for '{name}'")
   return held
 
-/-- An attach outlives its session's worker, as the command line's does: with the worker killed
-under it, a line its subscriber types next is answered `done` and reaches the program, and its
-stream goes on, with a repaint and then what the program prints, never saying that the attach
-closed. -/
 private def killedWorker (e : Env) : IO Unit := do
   let name := "outlasting"
   let q ← Peer.ready e "outlasting-suite"
@@ -1687,11 +1424,6 @@ private def killedWorker (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- What is typed into an attach or a table goes to its session's keyboard, so that a worker that a
-signal stopped holds up none of it: bytes and a key event of an attach, and of a table, reach the
-program, each answered `done`, while the worker is stopped. A size waits for the worker: as many as
-may wait (`awaitCap`) go unanswered, the next is refused at once, and once the worker goes on, each
-that waited is answered `done`, in order, and the session has the size of the last. -/
 private def stoppedWorker (e : Env) : IO Unit := do
   let name := "unhurried"
   let got := s!"{e.dir}/{name}.typed"
@@ -1736,13 +1468,6 @@ private def stoppedWorker (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- A client that reads nothing of what `serve` writes still has what it types typed. Its attach's
-program floods the attach (`flooding`) while the client's reader waits, until the program has
-written more than its session keeps for a client that falls behind (`stallRuns`), far more than a
-pipe holds, so that `serve`'s standard output takes nothing: a line the client types then reaches the
-program, the client having read no line meanwhile. Once the flood has ended and the client reads
-again, the line is answered `done` and the attach's stream shows the mark the program wrote after
-the flood. -/
 private def unreadOutput (e : Env) : IO Unit := do
   let name := "unread"
   let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
@@ -1784,13 +1509,8 @@ private def unreadOutput (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- How much each of `fill`'s requests types: near the most that a line of `serve`'s input
-carries. -/
 private def filling : Nat := 780000
 
-/-- Type more into the attach `on` than its session keeps for a program that has yet to read it
-(`Session.Hold.typeAhead`), in requests numbered from `first`: what they type, the number of the
-last, which waits for the program, and whether each before it was answered `done`. -/
 private def fill (q : Peer) (on first : Nat) : IO (String × Nat × Bool) := do
   let kept := Linger.Session.Hold.typeAhead / filling
   let texts := (List.range (kept + 1)).map fun i => "".pushn (Char.ofNat (97 + i)) filling
@@ -1799,9 +1519,6 @@ private def fill (q : Peer) (on first : Nat) : IO (String × Nat × Bool) := do
   return (String.join texts, first + kept,
       taken.length == kept && taken.all fun (_, m) => answerOf (some m) == some ("done", "0"))
 
-/-- A control whose program ended before its session took it whole is answered as `send` is, with
-how many of its bytes the program was given, before the attach's last update says how the session
-ended. -/
 private def endedUnread (e : Env) : IO Unit := do
   let name := "curt"
   let gate := s!"{e.dir}/{name}.gate"
@@ -1810,7 +1527,6 @@ private def endedUnread (e : Env) : IO Unit := do
     let up ←
       attachUp e q 2 name s!"stty raw -echo; echo program-up; {untilExists e.dir gate}; exit 3"
     let (_, last, filled) ← fill q 2 100
-    -- the path: the session took what it keeps of the last
     discard <| nap ((← monotonicMs) + 500) 500
     let early := (← q.answersTo [last]).isEmpty
     IO.FS.writeFile gate ""
@@ -1824,7 +1540,6 @@ private def endedUnread (e : Env) : IO Unit := do
           return (← q.notes "session/output").any closes
     let first := ((← q.lines.get).toList.filterMap (Json.parse · |>.toOption)).takeWhile (!closes ·)
     let said := (typed.bind (textAt? · ["error", "message"])).getD ""
-    -- none, when the session had yet to take any of it as the program ended
     let given := (((said.splitOn " ").filterMap String.toNat?).head?).getD 0
     let told := given < filling && errorText typed == untyped name filling (.typed given)
     expect
@@ -1837,11 +1552,6 @@ private def endedUnread (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- A program that reads nothing holds up only what is typed to it. Once its session keeps as much
-of that as it does (`fill`), as many inputs as may wait (`awaitCap`) go unanswered and the next is
-refused at once; an input to another session on the same connection is answered `done`, and so is
-the attach's detach, which answers each input that waits that no answer came; and the program, once
-it reads, reads all that was typed, in order. -/
 private def idleProgram (e : Env) : IO Unit := do
   let (name, other) := ("idle", "beside-idle")
   let (got, gate) := (s!"{e.dir}/{name}.typed", s!"{e.dir}/{name}.gate")
@@ -1888,14 +1598,6 @@ private def idleProgram (e : Env) : IO Unit := do
     e.killAll #[name, other]
     reapOrKill q.child 1000
 
-/-- A connection holds one subscription to the sessions table at a time, never under a watch's id:
-while one is open, a `sessions/subscribe` under another id or its own is answered `notDone`, and so
-is one under the id of an open screen watch, each changing nothing, so that nothing opens under the
-other id and every `sessions/changed` names the open subscription: the one that tells it a session
-started, which the check waits for before it kills the session, since a session that starts and
-ends between two of the sampler's listings changes nothing the subscriber was told, and, once the
-session is killed, the one that tells it the session went; once `sessions/unsubscribe` closed it, a
-`sessions/subscribe` under the id refused before opens. -/
 private def subscribeOnce (e : Env) (p : Peer) : IO Unit := do
   let refused := some (answerName Api.Found.refused.answer, toString Api.Found.refused.answer.code)
   let done := some ("done", "0")
@@ -1960,23 +1662,15 @@ private def subscribeOnce (e : Env) (p : Peer) : IO Unit := do
       s!"while a subscription is open, a sessions/subscribe under another id, its own or an open screen watch's is answered notDone and opens nothing, every sessions/changed naming the open one, which tells a session's start and, once it is killed, its end, and once it closed, one under the id refused opens ({answerOf opened}, {told}, {answerOf watched}, {again}, {errorText unopened}, {answerOf killed}, {gone} in {goneMs} ms, {since.length} sessions/changed, {allNamed}, {answerOf later})"
   e.killAll #["once"]
 
-/-- `serve` reads no more input while as many keys as may wait, which no request awaits, wait for a
-program that reads nothing (`maxInFlight`), and reads on once the program does: once the session
-keeps as much for its program as it does (`fill`), of a burst of keys sent as notifications, twice
-as many as may wait, with a mark among those that may, which `serve` answers once it stepped every
-line before it, a mark after them all goes unanswered while the program reads nothing; once it
-reads, every key reaches it, in order, and the mark is answered. -/
 private def roomChecks (e : Env) : IO Unit := do
   let name := "roomy"
   let (got, gate) := (s!"{e.dir}/{name}.typed", s!"{e.dir}/{name}.gate")
   let q ← Peer.ready e "room-suite"
-  -- a key of the attach 2, as a notification
   let key (text : String) : String :=
     Json.render
       (.obj
         [("jsonrpc", .str "2.0"), ("method", .str "session/input"),
           ("params", onAttach 2 [("data", .str (Base64.encode text.toUTF8.toList))])])
-  -- a method serve does not have, answered at once
   let mark (id : Nat) : String := request id "session/zoom" (.obj [])
   let keys := (List.range (2 * maxInFlight)).map fun i => s!"k{i}."
   try
@@ -1985,11 +1679,9 @@ private def roomChecks (e : Env) : IO Unit := do
           s!"stty raw -echo; echo program-up; {untilExists e.dir gate}; exec cat > {shellQuote got}"
     let (large, _, filled) ← fill q 2 100
     let expected := large ++ String.join keys
-    -- the first mark has room after the keys before it
     let (first, rest) := keys.splitAt (maxInFlight - 1)
     let pouring ← q.pour (first.map key ++ [mark 3] ++ rest.map key ++ [mark 4])
     let marked ← q.answer 3
-    -- the path: serve, which would answer the last mark at once, reads no line that far
     discard <| nap ((← monotonicMs) + 500) 500
     let held := (← q.answersTo [4]).isEmpty
     IO.FS.writeFile gate ""
@@ -2012,9 +1704,6 @@ private def roomChecks (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- Once its input ended, `serve` waits no longer than `Client.replySilenceMs` for a program that
-reads nothing: the control that waits for it is answered that no answer came, the attach's last
-update says that it closed, and `serve` exits 0, while the session runs on. -/
 private def deafProgram (e : Env) : IO Unit := do
   let name := "deaf"
   let q ← Peer.ready e "deaf-suite"
@@ -2036,12 +1725,6 @@ private def deafProgram (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- An attach to a session on a host takes each of the host's answers for the control it is of, in
-whatever order they come: a size and a line typed at once, as the host lets the attach in, both
-reach the far session, and each has its own answer, though the host gives that of the line first and
-then, for the size, an error of its own; and the attach goes on. The host is a transport that runs
-this checkout's `linger` in a directory of its own and gives the answers of the requests 3 and 4,
-the first two controls the bridge writes it, so. -/
 private def swappedAnswers (e : Env) : IO Unit := do
   let far : Env := { e with dir := s!"{e.dir}/far" }
   let (home, transport) := (s!"{e.dir}/home", s!"{e.dir}/transport")
@@ -2099,9 +1782,6 @@ private def swappedAnswers (e : Env) : IO Unit := do
     far.killAll #["wide"]
     reapOrKill q.child 1000
 
-/-- Sends made many at once while the workers of their session are killed one after another, each as
-soon as another number of them was answered: each is answered `done`, and the program reads what each
-typed once. -/
 private def sendsAcross (e : Env) : IO Unit := do
   let name := "sends"
   let typed := s!"{e.dir}/{name}.typed"
@@ -2151,31 +1831,20 @@ private def sendsAcross (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- The `session/screen/changed` notifications of the watch `id` the peer wrote after its line
-`first`. -/
 def Peer.screenUpdates (p : Peer) (id : Nat) (first : Nat) : IO (List Json) := do
   return ((← p.lines.get).toList.drop first).filterMap fun line =>
       (Json.parse line).toOption.filter fun message =>
         textAt? message ["method"] == some "session/screen/changed" &&
           textAt? message ["params", "subscription"] == some (toString id)
 
-/-- Whether an update carries a row whose text is `text`. -/
 def carries (text : String) (update : Json) : Bool :=
   match at? update ["params", "rows"] with
   | some (.arr rows) => rows.any fun row => textAt? row ["text"] == some text
   | _ => false
 
-/-- Updates in turn: a client that reads slowly, while the session of the older of two screen
-watches prints without end, so that the older watch has an update due at each of the writer's
-turns, gets the younger watch's update once it is due within the writer's next turns, behind no
-more of the older watch's updates than its pipe held. Each of the older watch's updates holds more
-bytes than one read of the client's takes from its pipe, so that the writer takes its next turn only
-once the client read most of the last. -/
 private def turnsChecks (e : Env) : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let count := (dir / "busy.count").toString
-    -- a line of 35 runs of two letters, each in colours of its own, then four lines of it each
-    -- with the count so far, and the count, then a hundredth of a second, without end
     let busy :=
       "L=$(j=0; while [ $j -lt 35 ]; do printf '\\033[38;5;%d;48;5;%dmab' $((16+j)) " ++
         "$((232+j%24)); j=$((j+1)); done); i=0; while :; do for k in 0 1 2 3; do i=$((i+1)); " ++
@@ -2197,8 +1866,6 @@ private def turnsChecks (e : Env) : IO Unit :=
       let older ← q.answer 4
       q.say (request 5 "session/screen" (named "quiet"))
       let younger ← q.answer 5
-      -- the client reads its next line only once busy printed two more runs of lines since it
-      -- last read
       let printed : IO (Option Nat) := do
         try
           return (← IO.FS.readFile count).trimAscii.toString.toNat?
@@ -2218,7 +1885,6 @@ private def turnsChecks (e : Env) : IO Unit :=
                     return false
                 | none =>
                   return false
-      -- the writer, ahead of the client, fills the client's pipe with busy's updates
       let reading := (← q.lines.get).size
       let filled ←
         await "4 of busy's updates while the client reads slowly" do
@@ -2254,16 +1920,9 @@ private def turnsChecks (e : Env) : IO Unit :=
       e.killAll #["busy", "quiet"]
       discard <| q.close
 
-/-- A history watch that falls behind its session through a burst past what its daemon holds for
-it, `outbufCap`, its `serve` stopped meanwhile, so that the daemon drops the output it owes the
-watch and repaints the session once `serve` reads again: its lines and its counted gaps, in order,
-are still each line that scrolled off, every line it reports in its own place and none twice. The
-watch is a `serve` of its own, which the check stops (SIGSTOP) before the session's program
-prints and continues (SIGCONT) once the session's screen shows the burst's last line. -/
 private def stoppedWatch (e : Env) : IO Unit := do
   let name := "stopped-watch"
   let count := 80000
-  -- each line of the burst is its number, zero-padded to 79 digits, a row of the 80-column screen
   let line (k : Nat) : String :=
     String.ofList (List.replicate (79 - (toString k).length) '0') ++ toString k
   let q ← Peer.ready e "stopped-suite"
@@ -2286,7 +1945,6 @@ private def stoppedWatch (e : Env) : IO Unit := do
     if ← halted.get then
       discard <| Os.Shell.signalChild q.child.pid Os.Shell.sigcont
       halted.set false
-    -- the echo's empty line, then each line but the last 23, which the 24-row screen still shows
     let places := count - 22
     let judged ← IO.mkRef (0, true, 0, false)
     let ended ←
@@ -2327,11 +1985,6 @@ private def stoppedWatch (e : Env) : IO Unit := do
     e.killAll #[name]
     discard <| q.close
 
-/-- A screen's watch outlives its session's worker, and a history's ends with it: with the worker
-killed under both, no update closes the screen's watch, an update after the kill carries the line
-the program prints next, and the grid its updates keep is then the screen `capture` prints; the
-history's last update closes it, not done, since a new worker's repaint does not say how many rows
-entered the history. -/
 private def killedWatches (e : Env) : IO Unit := do
   let name := "watched-on"
   let q ← Peer.ready e "watched-suite"
@@ -2381,13 +2034,6 @@ private def killedWatches (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- A history watch through its session's resizes, its rows grown, then shrunk, then its columns
-shrunk and grown, each by an attach that sizes the session, with 40 lines printed after each: its
-lines and its counted gaps, in order, are still each line that scrolled off, as `capture --history`
-prints them, every line it reports in its own place and none twice. The watch follows its session's
-terminal at its size, so that the daemon restarts it at each resize, from the counts of the output
-it was sent; the shrink pushes rows of the screen into the history that the watch was never sent as
-output, which its restart reports, and none that a look reported before. -/
 private def resizedWatch (e : Env) : IO Unit := do
   let name := "resized-watch"
   let script :=
@@ -2437,7 +2083,6 @@ private def resizedWatch (e : Env) : IO Unit := do
               List.replicate gaps none ++ kept
           places.set read
           let captured := (← e.out #["capture", "--history", name]).splitOn "\n"
-          -- the history is what `capture --history` prints before the screen's 20 rows
           let history := captured.take (captured.length - 21)
           wanted.set history
           return history.any (· == "line 120") && read.length == history.length &&
@@ -2454,10 +2099,6 @@ private def resizedWatch (e : Env) : IO Unit := do
     e.killAll #[name]
     discard <| q.close
 
-/-- An attach that sizes its session is sent no repaint when another attach resizes the session:
-no synchronized update and no erasure of the saved lines (`ED 3`), only the output that follows,
-since its own terminal lays the screen out and keeps its own history; nor is the attach whose size
-the session takes. -/
 private def sizedTypists (e : Env) : IO Unit := do
   let name := "sized-typists"
   let script := "seq -f 'row %g' 1 40; while read a; do echo \"typed $a\"; done"
@@ -2511,10 +2152,6 @@ private def sizedTypists (e : Env) : IO Unit := do
     e.killAll #[name]
     discard <| q.close
 
-/-- The line a resume offers, through `serve`, once the resumed shell comes to its prompt, for which
-it waits until the suite lets it (`Env.resumeKeeping`): an attach whose subscriber sized the session
-types it once, and so does a table, once its subscriber did, before which it is given none; and an
-attach whose subscriber typed a key first types none of it. -/
 private def offeredAttaches (e : Env) : IO Unit := do
   let line := "make -C 'a b'"
   let names := ["offered", "offered-table", "offered-typed"]
@@ -2561,9 +2198,6 @@ private def offeredAttaches (e : Env) : IO Unit := do
     e.killAll names.toArray
     discard <| q.close
 
-/-- Once its input ends, `serve` writes the response of every line it read, each once its requests
-answer, then exits: two waits on a session that ends only once the suite types a line, input ending
-while both wait, each get the session's ending, program 4, and `serve` exits 0. -/
 private def owedChecks (e : Env) : IO Unit := do
   let q ← Peer.ready e "owed-suite"
   let answered (id : Nat) : IO Bool := do
@@ -2581,7 +2215,6 @@ private def owedChecks (e : Env) : IO Unit := do
     q.say (request 3 "session/wait" (named "owed"))
     q.say (request 4 "session/wait" (named "owed"))
     q.input.set none
-    -- the path: input ended while both waits were owed
     let owed := !(← answered 3) && !(← answered 4)
     let (sent, _, _) ← e.cli #["send", "owed", "go\n"]
     let first ← q.answer 3
@@ -2597,27 +2230,14 @@ private def owedChecks (e : Env) : IO Unit := do
     e.killAll #["owed"]
     reapOrKill q.child 1000
 
-/-- How long the clock's probe writes nothing before its clock ticks (`noticeProbe`): short, so
-that a check sees the clock tick without waiting `Patience.noticeMs` for each tick. -/
 private def probeQuietMs : Nat := 200
 
-/-- The clock's probe: `serve` on the probe's standard streams, as `Shell.run` serves, in the
-namespace `dir` with the linger executable `bin`, but with a clock that ticks once the connection
-wrote nothing for `ms` (`run`'s `noticeMs`) rather than `Patience.noticeMs`; it exits with the
-code of what serving found. -/
 def noticeProbe (dir bin ms : String) : IO UInt32 := do
   let some ms := ms.toNat? | return 98
   let env : Linger.App.Api.Env :=
     { dirs := { sockets := dir, state := dir }, client := "notice-probe", exe := bin }
   return Linger.App.cli.code (Linger.App.cli.answer (← Linger.App.Serve.Shell.run env ms))
 
-/-- `serve`'s clock, in the probe whose clock ticks once its connection wrote nothing for
-`probeQuietMs` (`noticeProbe`), as the program's does for `Patience.noticeMs` (`Shell.run`): while
-the lines it read have yet to be answered, a session's start and then a wait for the session,
-which ends once the suite sends it a line, the connection writes the notice `Effect.pending`
-writes, again and again but never twice within the probe's interval, then the wait's answer
-(`pending_noticed`); once every line it read was answered it writes none, over five of the probe's
-intervals; and once its input ends it exits 0, its clock ended with it. -/
 private def noticeChecks (e : Env) : IO Unit := do
   let child0 ←
     spawnGuarded
@@ -2627,7 +2247,6 @@ private def noticeChecks (e : Env) : IO Unit := do
   let (handle, child) ← child0.takeStdin
   let q ← Peer.of child handle
   let notice := (Effect.line? Effect.pending).map ExactJSON.Value.render
-  -- the numbers of the probe's lines that are the notice, so far
   let notices : IO (List Nat) := do
     return (← q.lines.get).toList.zipIdx.filterMap fun (line, n) =>
         if some line == notice then some n else none
@@ -2658,8 +2277,6 @@ private def noticeChecks (e : Env) : IO Unit := do
           answerOf waited == some ("program", "5") &&
           before ≤ took / probeQuietMs + 1)
         s!"while a wait awaits its answer, serve writes serve/pending each time it wrote nothing for its interval, never more often, then the wait's answer ({answerOf started}, {heard}, {sent}, {answerOf waited}, {before} notices in {took} ms)"
-    -- kept as a window: once every line was answered, nothing marks the tick that would write a
-    -- notice, and the window lasts five of the probe's intervals, so load can only make it miss one
     let late ←
       waitFor (5 * probeQuietMs) do
           return (← notices).any (· > answeredAt)
@@ -2671,11 +2288,6 @@ private def noticeChecks (e : Env) : IO Unit := do
     e.killAll #["noticed"]
     reapOrKill child 1000
 
-/-- Once its input ends, `serve` ends its watches and writes the response of every line it read and
-the end of every watch, then exits. In the check, input ends while an attach waits on its stopped
-daemon for its answer, and while a screen and a history are open on another session. Once the
-daemon resumes, the attach is answered `done`; the attach, the screen and the history each send
-their last update, with `closed`; and `serve` exits 0. -/
 private def endedChecks (e : Env) : IO Unit := do
   let q ← Peer.ready e "ended-suite"
   let watched := "ended-watched"
@@ -2709,8 +2321,6 @@ private def endedChecks (e : Env) : IO Unit := do
         pure false
     q.say (request 4 "session/attach" (named asked))
     q.input.set none
-    -- the path: input ended, and `serve` runs on, while the attach waits on its daemon, which
-    -- cannot answer it stopped
     discard <| Os.Shell.nap ((← Os.Shell.monotonicMs) + 1000) 1000
     let owed := (← message? 4).isNone && (← q.child.tryWait).isNone
     if let some held← daemon.get then
@@ -2742,14 +2352,6 @@ private def endedChecks (e : Env) : IO Unit := do
     e.killAll #[watched, asked]
     reapOrKill q.child 1000
 
-/-- What a client opened on a session ends as the client closes it, and `serve` as its input ends,
-though the session's daemon answers nothing all the while, as one that a signal stopped: each wait
-of a follow on its session's daemon ends as its watch does. In the check, a screen, a history, an
-attach and a table are opened twice over on a session, its daemon is stopped (SIGSTOP), and one more
-of each is asked for, which waits for the daemon's answer; closing each of the second and the third
-four, by `sessions/unsubscribe`, is answered `done`, and so are the requests that waited; and once
-the input ends, with the first four open, each of them sends its last update, with `closed`, and
-`serve` exits 0, as it does only once nothing follows a session, the daemon stopped still. -/
 private def frozenChecks (e : Env) : IO Unit := do
   let q ← Peer.ready e "frozen-suite"
   let name := "frozen"
@@ -2757,7 +2359,6 @@ private def frozenChecks (e : Env) : IO Unit := do
   let kinds :=
     [("session/screen", "session/screen/changed"), ("session/history", "session/history/changed"),
       ("session/attach", "session/output"), ("session/table", "session/table/changed")]
-  -- the four, asked for under the ids from `first` on
   let ask (first : Nat) : IO Unit :=
     for ((method, _), i) in kinds.zipIdx do
       q.say (request (first + i) method (named name))
@@ -2778,7 +2379,6 @@ private def frozenChecks (e : Env) : IO Unit := do
               else
                 pure false
             ask late
-            -- the path: the last four wait for the answer of a daemon that gives none
             discard <| nap ((← monotonicMs) + 500) 500
             let waited :=
               (← q.lines.get).all fun line =>
@@ -2819,11 +2419,6 @@ private def frozenChecks (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- A `session/kill` of a session that a signal to its daemon ended waits, as `kill` does, for the
-program, which ignores that signal and the hang-up and runs on (`kill_waits_for_program`): it is
-unanswered once the daemon says in its log that it holds the name until the program has ended, as it
-does five seconds after the signal (`Session.Disk.lateMs`), the program running on; and once a
-second ends the program by force, both are answered `done`. -/
 private def outlivedKills (e : Env) : IO Unit := do
   let q ← Peer.ready e "outlived-suite"
   let name := "outlived"
@@ -2871,11 +2466,6 @@ private def outlivedKills (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- Once its input ends after its output closed, `serve` exits all the same, finding `refused`, as
-once writing failed. In the check, `serve` writes to a fifo, which `cat` reads for the check; a
-screen and a history are open on a session when `cat` goes, and then the input ends, so that the
-first of the two last updates fails to be written and the other waits for a writer that stopped;
-`serve` exits with the code of `refused`. -/
 private def closedChecks (e : Env) : IO Unit := do
   let watched := "closed-watched"
   IO.FS.withTempDir fun dir => do
@@ -2898,7 +2488,6 @@ private def closedChecks (e : Env) : IO Unit := do
         q.say (request 3 "session/history" (named watched))
         let screen ← q.answer 2
         let history ← q.answer 3
-        -- the path: the reader of serve's output went before its input ended
         let killed ← Os.Shell.signalChild reader.pid 9
         let gone := killed && (← waitOrKill reader hangMs).isSome
         q.input.set none
@@ -2915,21 +2504,12 @@ private def closedChecks (e : Env) : IO Unit := do
         reapOrKill server 1000
         reapOrKill reader 1000
 
-/-- `serve` reads HOME for the tmux-resurrect save its listings hold, and refuses at start one
-that is not UTF-8, which names no path linger can open, on one line that names it, having written
-nothing to its output: answering without the save would list less than there is. A shell sets the
-variable, since no Lean string holds its bytes. -/
 private def unreadableChecks (e : Env) : IO Unit := do
   let (rc, out, err) ← e.cliBytes #[] #[("HOME", "/nonexistent/\\377")] #["serve"]
   expect (rc == 1 && out.isEmpty && err == s!"linger: {Linger.Os.Env.unreadableWhy "HOME"}\n")
       s!"serve refuses a HOME that is not UTF-8 at start, writing nothing to its output \
         (rc={rc}: {err.trimAscii})"
 
-/-- `serve` whose standard input cannot be read, a directory, ends as one whose input ended does,
-finding `refused` and saying why, and waits on no read; and `serve` whose client takes nothing of
-an answer longer than a pipe holds waits for it while its input is open, cutting no client that
-reads slowly, and once its input ended gives up on its output after `Client.replySilenceMs` of
-taking nothing, finding `refused`. -/
 private def stalledChecks (e : Env) : IO Unit := do
   let refused := Linger.App.cli.code (Linger.App.cli.answer .refused)
   let unread ←
@@ -2948,7 +2528,6 @@ private def stalledChecks (e : Env) : IO Unit := do
   let (handle, slow) ← slow0.takeStdin
   let input ← IO.mkRef (some handle)
   try
-    -- a request whose answer, which carries its id, is longer than a pipe holds
     let id := "".pushn 'i' 262144
     if let some handle← input.get then
       handle.putStr s!"\{\"jsonrpc\":\"2.0\",\"id\":\"{id}\",\"method\":\"no/such\"}\n"
@@ -2964,11 +2543,6 @@ private def stalledChecks (e : Env) : IO Unit := do
     input.set none
     reapOrKill slow 1000
 
-/-- A call of `serve` for which no thread can start, as under a limit of processes (RLIMIT_NPROC)
-below what the user runs, is answered at once that linger failed, 125 (`cli.noThread`), saying
-why, and `serve` lives on: once the limit is back, the next call is answered as ever, and the end
-of its input ends it, 0. Linux's `prlimit` sets the limit of a running `serve` of the check's own;
-a host without it measures no limit and skips the check (`expectMeasured`). -/
 private def threadlessChecks (e : Env) : IO Unit := do
   let what :=
     "a call of serve for which no thread can start is answered at once that linger failed, \
@@ -3003,11 +2577,6 @@ private def threadlessChecks (e : Env) : IO Unit := do
   finally
     reapOrKill q.child 1000
 
-/-- `serve` refuses as the terminal does: its attach of a session with no keyboard, here one whose
-keyboard's file is gone, which took a line until then, is refused where it types, with the
-terminal's words (`Api.noKeyboard`) and the code of its answer, and is let in where it does not
-(`readOnly`), and shows the session. In a directory of its own (`Env.apart`), with a `serve` of its
-own. -/
 private def keylessAttach (e : Env) : IO Unit := do
   let e ← e.apart "keyless"
   let name := "keyless"
@@ -3016,7 +2585,6 @@ private def keylessAttach (e : Env) : IO Unit := do
     e.cli #["start", name, "/bin/sh", "-c", "echo KEYLESS-$((6*7)); exec sleep 600"]
   let q ← Peer.ready e "keyless-suite"
   try
-    -- the path: the file removed is the session's keyboard, which took a line until then
     let took := (← (e.line name >>= close).toBaseIO).toOption.isSome
     IO.FS.removeFile keys
     q.say (request 2 "session/attach" (named name))
@@ -3043,7 +2611,6 @@ private def keylessAttach (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
-/-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
   try
@@ -3088,14 +2655,6 @@ private def peerChecks (e : Env) : IO Unit := do
   finally
     reapOrKill p.child 1000
 
-/-- The suite: the peer's checks, and beside them (`together`) the hang-up checks, which wait out a
-daemon's drain, the checks of an input that cannot be read and an output that takes nothing
-(`stalledChecks`), which wait out a client's silence, the check of a call for which no thread can
-start (`threadlessChecks`), that of a session whose daemon answers nothing (`frozenChecks`), that of
-a kill of a session whose program outlives it (`outlivedKills`), that of a program that reads nothing
-as input ends (`deafProgram`), which waits out the silence as well, and those of a session on a host
-(`swappedAnswers`), each in a directory of their own (`Env.apart`), whose sessions no listing or
-subscription of the peer's sees. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
     let hangUp ← e.apart "hangup"

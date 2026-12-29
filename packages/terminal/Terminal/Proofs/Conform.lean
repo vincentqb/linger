@@ -16,17 +16,10 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform.Screen
 public import Terminal.CoreSpec
 
-/-! # The emulator conforms to the reference
-
-Each sequence of `Vt.Ref.Seq`, fed to a live terminal between control sequences and characters,
-changes `screenOf` of it as the reference says: `vt_conforms`, from the parser half
-(`Conform/Parse.lean`) and the screen half (`Conform/Screen.lean`). -/
-
 namespace Terminal.Vt.Conform
 
 open Terminal.Vt Terminal.Render
 
-/-- A sequence of the set that is no character. -/
 local macro "not_print" : tactic => `(tactic| (intro _ h; cases h))
 
 theorem boundary {v : Vt} (hb : v.atBoundary = true) : v.pstate = .ground ∧ v.u8need = 0 := by
@@ -51,7 +44,6 @@ theorem arg_second {t : CsiState} {a b : Nat} (h : t.params.toList = [(a, false)
 
 theorem count_eq (n : Nat) : (if n = 0 then 1 else n) = Ref.count n := rfl
 
-/-- An OSC payload without BEL, ESC, CAN or SUB, within the cap, accumulates. -/
 theorem osc_run :
     ∀ (bs : List UInt8) {v : Vt} {acc : Array UInt8},
       v.pstate = .osc acc false →
@@ -80,8 +72,6 @@ theorem osc_run :
           simp at hcap ⊢; omega)]
     simp
 
-/-- An OSC 0 or 2 payload, `0;` or `2;` and valid UTF-8 within `Ref.titleCap` bytes, sets the
-title. -/
 theorem oscFinish_text (w : Vt) (c : UInt8) (hc : c = 0x30 ∨ c = 0x32) (text : String)
     (hle : text.utf8ByteSize ≤ Ref.titleCap) :
     w.oscFinish (#[] ++ (c :: 0x3B :: text.toUTF8.data.toList).toArray) =
@@ -132,8 +122,6 @@ theorem title_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (both 
     oscFinish_text _ _ (by cases both <;> simp) text hcap, settle_false (by rfl) (by exact hu)]
   rw [← hg]
 
-/-- A one-parameter CSI from a quiet ground state: the dispatch of a collector whose first
-argument reads as the parameter. -/
 theorem csi1 {v : Vt} (n : Nat) (final : UInt8) (hn : n ≤ 65535) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
@@ -182,7 +170,6 @@ theorem sgr_le (b : Ref.Sgr) : ∀ n ∈ b.params, n ≤ 65535 := by
   | _ =>
     simp [Ref.Sgr.params] at hn; omega
 
-/-- SCOSC with a parameter dispatches to nothing. -/
 theorem scoscParams_none {v : Vt} {t : CsiState} {p : PState} (ps : List Nat) (hps : ps ≠ [])
     (hi : t.ignore = false) (hpv : t.priv = 0)
     (hpar : t.params.toList = ps.map fun n => (n, false)) :
@@ -197,15 +184,12 @@ theorem scoscParams_none {v : Vt} {t : CsiState} {p : PState} (ps : List Nat) (h
   show (if (t.priv == 0x3F) = true then _ else if t.params.isEmpty = true then _ else _) = _
   rw [ite_eq_right (by simp [hpv]), ite_eq_right (by simp [hne])]
 
-/-- SCORC dispatches to DECRC's restore, whatever its parameters. -/
 theorem scorc_restores {v : Vt} {t : CsiState} {p : PState} (hi : t.ignore = false)
     (hpv : t.priv = 0) :
     Vt.csiDispatch { v with pstate := p } t 0x75 = Vt.restoreCursor { v with pstate := p } := by
   unfold Vt.csiDispatch
   rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
   rfl
-
-/-! ## The sequences that need more than one step -/
 
 theorem sco_bare (w : Vt) :
     Vt.csiDispatch w {} 0x73 = w.saveCursor ∧ Vt.csiDispatch w {} 0x75 = w.restoreCursor :=
@@ -307,8 +291,6 @@ theorem conf_sgr {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8nee
     rw [hd]
     exact same_pen (facts_pstate hf p) _ _ rfl rfl rfl rfl
 
-/-- DECSTBM's bytes, from a quiet ground state, are one dispatch of a sequence whose parameters
-read as its top and bottom, the bare `CSI r` of a top and a bottom of 0 among them. -/
 theorem stbm_feed {v : Vt} (a b : Nat) (ha : a ≤ 65535) (hb : b ≤ 65535) (hg : v.pstate = .ground)
     (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
@@ -436,7 +418,6 @@ theorem conf_scorc {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8n
     rw [scorc_restores hi hpv]
     exact restoreCursor_ok (w := { v with pstate := p }) (facts_pstate hf p)
 
-/-- XTSAVE's dispatch of parameters `ns` saves each in turn, from the modes it leaves alone. -/
 theorem foldl_saveMode (ns : List Nat) (w : Vt) :
     (ns.map fun n => (n, false)).foldl (fun w (p : Nat × Bool) => w.saveMode p.1) w =
       { w with slots := ns.foldl (Ref.saveSlot w.modes) w.slots } := by
@@ -671,7 +652,6 @@ theorem conf_keypad {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (on :
     refine same_last (by not_print) ?_
     exact same_refl _
 
-/-- **The emulator conforms.** -/
 theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s : Ref.Seq)
     (hp : Ref.Plain Vt.colCount Vt.rowCount Vt.getRow Vt.getModes Vt.repeats v s) (hs : s.Ok)
     (hk :
@@ -796,8 +776,6 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
     exact same_refl _
   | save ns => exact conf_save hg hu ns hs
 
-/-- A terminal whose cells are one column wide, with insert mode off and printable ASCII, if any,
-for REP to repeat, is plain with every sequence. -/
 theorem plain_of_ascii {v : Vt} (s : Ref.Seq)
     (h :
       (∀ y < v.rowCount, ∀ x < v.colCount, ((v.getRow y).getD x default).width = 1) ∧
@@ -808,10 +786,6 @@ theorem plain_of_ascii {v : Vt} (s : Ref.Seq)
       have hb := h.2.2 c hc
       ⟨⟨hb.1, by omega, by omega⟩, charWidth_low c (by omega)⟩⟩
 
-/-- **`vt_conforms` is no weaker than the claim it restated**: its statement gives the old claim's
-conclusion of every terminal the old claim covered, one whose cells are one column wide, with
-insert mode off and neither G0 nor G1 DEC line drawing, and of every sequence but a REP, which the
-old set did not hold, whatever character the terminal holds for REP. -/
 theorem conforms_old
     (h :
       ∃ screen : Vt → Ref.Screen,
@@ -838,8 +812,6 @@ theorem conforms_old
             s.Ok → Ref.Same (screen (v.feed s.bytes)) (Ref.Seq.apply (screen v) s) :=
   let ⟨screen, hr, hc⟩ := h
   ⟨screen, hr, fun v s hl hb ⟨hw, hi, _⟩ hn ho => hc v s hl hb ⟨hw, hi, .inr hn⟩ ho⟩
-
-/-! ## What linger keeps and skips -/
 
 theorem str_run :
     ∀ (bs : List UInt8) {v : Vt} {sos : Bool},
@@ -970,8 +942,6 @@ theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
     simp
     exact hg.symm
 
-/-! ## The headline's parts -/
-
 theorem reads_screenOf (v : Vt) :
     Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
       Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds Vt.savedCursor
@@ -993,11 +963,9 @@ theorem keeps_all {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok)
   rw [keeps hb k hk]
   exact ⟨fun _ => rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, hb⟩
 
-/-- A cell two agreeing screens share. -/
 theorem Same.cell_at {a b : Ref.Screen} (h : Ref.Same a b) {x y : Nat} (hy : y < a.rows)
     (hx : x < a.cols) : a.cell x y = b.cell x y := h.2.2.1 y hy x hx
 
-/-- A cell a screen reads from its terminal. -/
 theorem Reads.cell_at {V : Type} {colCount rowCount : V → Nat} {getRow : V → Nat → Row}
     {rowEnd : V → Nat → End} {cursorPos : V → Nat × Nat} {getPen : V → Pen} {getModes : V → Modes}
     {getSlots : V → Slots} {stick : V → Sticky} {windowTitle : V → String}
@@ -1010,19 +978,9 @@ theorem Reads.cell_at {V : Type} {colCount rowCount : V → Nat} {getRow : V →
     {x y : Nat} (hy : y < rowCount v) (hx : x < colCount v) :
     s.cell x y = (getRow v y).getD x default := h.2.2.1 y (h.2.1 ▸ hy) x (h.1 ▸ hx)
 
-/-! ### A print, step by step
-
-`Ref.Screen.print` in three steps: the screen it draws on (`printFrom`), the cell it draws, and its
-last steps (`printTail`), the pad step and the advance, which read only the screen they act on. -/
-
-/-- The screen a print draws on: a wrap armed under autowrap wraps first, the row it leaves ending
-soft, and otherwise the hold drops. -/
 def printFrom (s : Ref.Screen) : Ref.Screen :=
   if s.armed ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
 
-/-- A print's last steps, once it has drawn: a row it ends with a pad of now ends soft, and the
-cursor advances, holding at the last column, where it arms the wrap under autowrap and keeps an
-armed one. -/
 def printTail (w : Ref.Screen) : Ref.Screen :=
   let w := if w.cols ≤ w.x + 1 ∧ w.ends w.y = .padded then w.setEnd w.y .soft else w
   if w.cols ≤ w.x + 1 then
@@ -1032,7 +990,6 @@ def printTail (w : Ref.Screen) : Ref.Screen :=
     { w with
       x := w.x + 1, armed := false }
 
-/-- A print is those steps. -/
 theorem print_eq (s : Ref.Screen) (c : Char) :
     s.print c =
       printTail
@@ -1052,8 +1009,6 @@ theorem printFrom_stay {s : Ref.Screen} (h : ¬(s.armed = true ∧ s.modes.wrap 
   unfold printFrom
   rw [ite_eq_right h]
 
-/-- A wrap moves the cursor to the first column, holds it no longer, and keeps the size, the modes,
-the pen and the region. -/
 theorem wrapEnding_keeps (t : Ref.Screen) (e : End) :
     (t.wrapEnding e).x = 0 ∧
       (t.wrapEnding e).pending = false ∧
@@ -1066,8 +1021,6 @@ theorem wrapEnding_keeps (t : Ref.Screen) (e : End) :
   repeat' split
   all_goals exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A print's last steps keep all but the cursor's column, its hold, the wrap armed and how a row
-a pad ends ends. -/
 theorem printTail_keeps (w : Ref.Screen) :
     (printTail w).cols = w.cols ∧
       (printTail w).rows = w.rows ∧
@@ -1080,26 +1033,21 @@ theorem printTail_keeps (w : Ref.Screen) :
   dsimp only [printTail]
   split <;> split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- From the last column a print's last steps hold the cursor there. -/
 theorem printTail_last (w : Ref.Screen) (h : w.cols ≤ w.x + 1) :
     (printTail w).x = w.cols - 1 ∧ (printTail w).pending = true := by
   dsimp only [printTail]
   split <;> (try split) <;> simp_all [Ref.Screen.setEnd]
 
-/-- From the last column a print's last steps arm the wrap under autowrap and keep an armed one. -/
 theorem printTail_armed (w : Ref.Screen) (h : w.cols ≤ w.x + 1) :
     (printTail w).armed = (w.modes.wrap || w.armed) := by
   dsimp only [printTail]
   split <;> (try split) <;> simp_all [Ref.Screen.setEnd]
 
-/-- Short of the last column a print's last steps move the cursor a column on and keep its hold as
-it was. -/
 theorem printTail_short (w : Ref.Screen) (h : ¬w.cols ≤ w.x + 1) :
     (printTail w).x = w.x + 1 ∧ (printTail w).pending = w.pending := by
   dsimp only [printTail]
   split <;> (try split) <;> simp_all
 
-/-- A print's last steps keep how a row ends, but for one that ends with a pad. -/
 theorem printTail_ends (w : Ref.Screen) {y : Nat} (h : w.ends y ≠ .padded) :
     (printTail w).ends y = w.ends y := by
   dsimp only [printTail]
@@ -1112,7 +1060,6 @@ theorem printTail_ends (w : Ref.Screen) {y : Nat} (h : w.ends y ≠ .padded) :
     split <;> simp [Ref.Screen.setEnd, hy]
   · split <;> rfl
 
-/-- A print keeps the size, the modes, the pen and the region. -/
 theorem print_keeps (s : Ref.Screen) (c : Char) :
     (s.print c).cols = s.cols ∧
       (s.print c).rows = s.rows ∧
@@ -1128,8 +1075,6 @@ theorem print_keeps (s : Ref.Screen) (c : Char) :
   · rw [printFrom_stay hp]
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A print one column before the right edge of a two-column screen leaves the cursor in the last
-column, whatever the screen's deferred wrap. -/
 theorem print_x (s : Ref.Screen) (c : Char) (hc : s.cols = 2) (hx : s.x = 1) :
     (s.print c).x = 1 := by
   obtain ⟨h1, -, h2, -⟩ := wrapEnding_keeps s .soft
@@ -1140,28 +1085,21 @@ theorem print_x (s : Ref.Screen) (c : Char) (hc : s.cols = 2) (hx : s.x = 1) :
   · rw [printFrom_stay hp, (printTail_last _ (by simp [Ref.Screen.put, hc, hx])).1]
     simp [Ref.Screen.put, hc]
 
-/-- A print that does not wrap first, with no wrap armed or autowrap off, keeps the cursor's row. -/
 theorem print_y (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true)) :
     (s.print c).y = s.y := by
   rw [print_eq, (printTail_keeps _).2.2.1, printFrom_stay h]
   all_goals rfl
 
-/-- A print from the last column that does not wrap first holds the cursor there, with autowrap on
-or off. -/
 theorem print_holds (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true))
     (hx : s.x + 1 = s.cols) : (s.print c).pending = true := by
   rw [print_eq, printFrom_stay h]
   exact (printTail_last _ (by simp [Ref.Screen.put, hx])).2
 
-/-- A print from the last column that does not wrap first arms the wrap there under autowrap and
-keeps an armed one. -/
 theorem print_armed (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true))
     (hx : s.x + 1 = s.cols) : (s.print c).armed = (s.modes.wrap || s.armed) := by
   rw [print_eq, printFrom_stay h]
   exact printTail_armed _ (by simp [Ref.Screen.put, hx])
 
-/-- A print with the wrap armed under autowrap, off the region's bottom and above the screen's last
-row, wraps to the next row first. -/
 theorem print_wrap_y (s : Ref.Screen) (c : Char) (hp : s.armed = true) (hw : s.modes.wrap = true)
     (hb : s.y ≠ s.bot) (hr : s.y + 1 < s.rows) : (s.print c).y = s.y + 1 := by
   have hl : (s.wrapEnding .soft).y = s.y + 1 := by
@@ -1171,8 +1109,6 @@ theorem print_wrap_y (s : Ref.Screen) (c : Char) (hp : s.armed = true) (hw : s.m
   rw [print_eq, (printTail_keeps _).2.2.1, printFrom_wrap ⟨hp, hw⟩]
   simpa [Ref.Screen.put] using hl
 
-/-- A print with the wrap armed under autowrap, off the region's bottom and above the screen's last
-row, ends the row it leaves soft: its line runs on into the next. -/
 theorem print_wrap_end (s : Ref.Screen) (c : Char) {y : Nat} (hp : s.armed = true)
     (hw : s.modes.wrap = true) (hy : s.y = y) (hb : y ≠ s.bot) (hr : y + 1 < s.rows) :
     (s.print c).ends y = .soft := by
@@ -1185,8 +1121,6 @@ theorem print_wrap_end (s : Ref.Screen) (c : Char) {y : Nat} (hp : s.armed = tru
   · simpa [Ref.Screen.put] using hl
   · simp [Ref.Screen.put, hl]
 
-/-- A line feed on the region's bottom, when the region's top is the main screen's row 0, pushes
-row 0 into the history with how it ends. -/
 theorem lf_history (s : Ref.Screen) (hy : s.y = s.bot) (ht : s.top = 0)
     (hm : s.main.isSome = false) :
     (Ref.Seq.apply s .lf).history = newest s.cap (s.history ++ [(s.rowOf 0, s.ends 0)]) := by
@@ -1199,14 +1133,11 @@ theorem lf_history (s : Ref.Screen) (hy : s.y = s.bot) (ht : s.top = 0)
   dsimp only
   rw [ite_eq_left (show s.top = 0 ∧ s.main.isNone = true from ⟨ht, hn⟩)]
 
-/-- IL inside the region moves the cursor to the first column. -/
 theorem il_x (s : Ref.Screen) (n : Nat) (h : ¬(s.y < s.top ∨ s.bot < s.y)) :
     (Ref.Seq.apply s (.il n)).x = 0 := by
   rw [apply_of_ne s (by not_print)]
   simp only [Ref.Seq.act, h, ↓reduceIte]
 
-/-- xterm's Erase Saved Lines (`CSI 3 J`), fed between sequences, empties the history, counts the
-erasure, leaves REP no character and leaves every other field as it was. -/
 theorem feed_eraseSaved {v : Vt} (hb : v.atBoundary = true) :
     v.feed Ref.eraseSaved =
       { v with
@@ -1221,9 +1152,6 @@ theorem feed_eraseSaved {v : Vt} (hb : v.atBoundary = true) :
     rhs; rw [hv]
   rfl
 
-/-- Later output reads a terminal that received an ED 3 between sequences as it reads the
-terminal that received a DEL: ED 3 erases only the history, which no later output reads, and
-both leave REP no character. -/
 theorem eraseSaved_reads {v : Vt} (hb : v.atBoundary = true) (later : List UInt8) :
     readable (v.feed (Ref.eraseSaved ++ later)) = readable (v.feed (0x7F :: later)) := by
   obtain ⟨hg, hu⟩ := boundary hb
@@ -1235,8 +1163,6 @@ theorem eraseSaved_reads {v : Vt} (hb : v.atBoundary = true) (later : List UInt8
         sb := {}, last := none, erased := v.erased + 1 })
       (w := { v with last := none }) rfl later
 
-/-- Without autowrap, a print short of the last column moves the cursor one column on and keeps
-the modes and the width. -/
 theorem print_nowrap (s : Ref.Screen) (c : Char) (hw : s.modes.wrap = false)
     (hx : s.x + 1 < s.cols) :
     (s.print c).x = s.x + 1 ∧ (s.print c).modes = s.modes ∧ (s.print c).cols = s.cols := by
@@ -1247,7 +1173,6 @@ theorem print_nowrap (s : Ref.Screen) (c : Char) (hw : s.modes.wrap = false)
   rw [print_eq, printFrom_stay hp, (printTail_short _ (by simpa [Ref.Screen.put] using hn)).1]
   all_goals rfl
 
-/-- …and so do `n` prints, short of the last column, `n` columns on. -/
 theorem repeat_print (c : Char) :
     ∀ (n : Nat) (s : Ref.Screen),
       s.modes.wrap = false →
@@ -1268,8 +1193,6 @@ theorem repeat_print (c : Char) :
       ⟨by
         rw [Nat.repeat, p1, h1]; omega, by rw [Nat.repeat, p2, h2], by rw [Nat.repeat, p3, h3]⟩
 
-/-- Without autowrap, REP short of the last column and of a screenful moves the cursor as many
-columns on as it repeats its character. -/
 theorem rep_x (s : Ref.Screen) {c : Char} (k : Nat) (hl : s.last = some c)
     (hw : s.modes.wrap = false) (hx : s.x + Ref.count k < s.cols)
     (hn : Ref.count k ≤ s.cols * s.rows) : (Ref.Seq.apply s (.rep k)).x = s.x + Ref.count k := by
@@ -1277,7 +1200,6 @@ theorem rep_x (s : Ref.Screen) {c : Char} (k : Nat) (hl : s.last = some c)
   simp only [Ref.Seq.act, hl, Nat.min_eq_left hn]
   exact (repeat_print c (Ref.count k) s hw hx).1
 
-/-- A print short of the last column leaves the cursor unheld, whatever the screen's. -/
 theorem print_pending (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
     (s.print c).pending = false := by
   obtain ⟨h1, h2, h3, -⟩ := wrapEnding_keeps s .soft
@@ -1294,13 +1216,11 @@ theorem print_pending (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
             simp only [Ref.Screen.put]; omega)).2]
     all_goals rfl
 
-/-- Short of the last column a print's last steps leave no wrap armed. -/
 theorem printTail_short_armed (w : Ref.Screen) (h : ¬w.cols ≤ w.x + 1) :
     (printTail w).armed = false := by
   dsimp only [printTail]
   split <;> (try split) <;> simp_all
 
-/-- A print short of the last column leaves no wrap armed, whatever the screen's. -/
 theorem print_armed_short (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
     (s.print c).armed = false := by
   obtain ⟨h1, -, h3, -⟩ := wrapEnding_keeps s .soft
@@ -1317,15 +1237,11 @@ theorem print_armed_short (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
         (by
           simp only [Ref.Screen.put]; omega)
 
-/-- A print that does not wrap first keeps the history. -/
 theorem print_history (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true)) :
     (s.print c).history = s.history := by
   rw [print_eq, (printTail_keeps _).2.2.2.2.2.2.2.2, printFrom_stay h]
   rfl
 
-/-- REP 3 on a screen of one row and two columns, from its last column with no wrap armed,
-prints its character a screenful of times, twice: the second print wraps, scrolling the row away,
-and leaves the last column blank. -/
 theorem rep_wraps (s : Ref.Screen) {c : Char} (hl : s.last = some c) (hc : s.cols = 2)
     (hr : s.rows = 1) (hx : s.x = 1) (hy : s.y = 0) (hp : s.armed = false)
     (hw : s.modes.wrap = true) (hb : s.bot = 0) :
@@ -1350,8 +1266,6 @@ theorem rep_wraps (s : Ref.Screen) {c : Char} (hl : s.last = some c) (hc : s.col
   rw [print_eq, (printTail_keeps _).2.2.2.1, printFrom_wrap h1]
   simp [Ref.Screen.put, hW0, hW]
 
-/-- A print at the top left of a screen whose region ends on its first row, of a character DEC
-Special Graphics leaves as it is, draws that character there, whatever the deferred wrap. -/
 theorem print_origin (s : Ref.Screen) (c : Char) (hg : Ref.decGraphic c = c) (hx : s.x = 0)
     (hy : s.y = 0) (hb : s.bot = 0) : ((s.print c).cell 0 0).base = c := by
   have hF : (printFrom s).x = 0 ∧ (printFrom s).y = 0 := by
@@ -1366,8 +1280,6 @@ theorem print_origin (s : Ref.Screen) (c : Char) (hg : Ref.decGraphic c = c) (hx
   rw [print_eq, (printTail_keeps _).2.2.2.1]
   simp [Ref.Screen.put, hF.1, hF.2, hg]
 
-/-- A screen agreeing with one that stashes a cursor, and stashing a screen too, stashes the same
-cursor. -/
 theorem Same.main_some {a b : Ref.Screen} (h : Ref.Same a b) (ha : a.main.isSome = true)
     (g' : Ref.Grid) (e' : Nat → End) (c' : Ref.Saved) (hb : b.main = some (g', e', c')) :
     ∃ g e, a.main = some (g, e, c') := by
@@ -1376,11 +1288,6 @@ theorem Same.main_some {a b : Ref.Screen} (h : Ref.Same a b) (ha : a.main.isSome
   rw [hb] at hm'
   cases hm'
   exact ⟨g, e, hm⟩
-
-/-! ## A wide character wraps early
-
-At the last column under autowrap a wide character wraps before it prints: the last cell becomes a
-pad, blank in the pen's background, and the row ends padded (`Ref.WrapsEarly`). -/
 
 theorem wide_high {c : Char} (h : Ref.width c = 2) : 0x300 ≤ c.toNat := by
   unfold Ref.width at h
@@ -1556,8 +1463,6 @@ theorem wrapsEarly_bot {u W : Vt} {g : Cell} {y : Nat} (hyb : y = W.bot)
   simp only [hl, hn]
   exact ⟨h1, h2, h3, h4⟩
 
-/-- A row two columns wide at least whose last cell is blank keeps its pad before a row that
-begins with a glyph of two columns. -/
 theorem padsBefore_of_wrap {row next : Row} {p : Pen} (hs : 2 ≤ row.size)
     (hl : row.getD (row.size - 1) default = Ref.blank p) (hn : (next.getD 0 default).width = 2) :
     Ref.padsBefore row next = true := by
@@ -1565,7 +1470,6 @@ theorem padsBefore_of_wrap {row next : Row} {p : Pen} (hs : 2 ≤ row.size)
   rw [hl, hn, show Ref.blank (Ref.blank p).pen = Ref.blank p from rfl]
   simp [hs]
 
-/-- Rule A at row `y` leaves a terminal as it is when the row above keeps its pad before row `y`. -/
 theorem unpadAbove_of_pads (v : Vt) {y : Nat} (on : Bool) (hy : y ≠ 0)
     (hp : Ref.padsBefore (v.getRow (y - 1)) (v.getRow y) = true) : v.unpadAbove y on = v := by
   have h1 :
@@ -1587,7 +1491,6 @@ theorem unpadAbove_of_pads (v : Vt) {y : Nat} (on : Bool) (hy : y ≠ 0)
     rw [h1, h2, Ring.softenNewest_false, ite_eq_right Bool.false_ne_true]
   exact hv
 
-/-- The stages of a print after an early wrap keep the columns and the cursor's row. -/
 theorem wide_stages (R : Vt) (c : Char) :
     (((R.printShift 2).printPut c 2).printAdvance 2).cols = R.cols ∧
       (((R.printShift 2).printPut c 2).printAdvance 2).cursor.y = R.cursor.y := by
@@ -1773,8 +1676,6 @@ theorem wide_feed (U : Vt) (c : Char) (y : Nat) (h1 : U.pstate = .ground) (h2 : 
     wide_key { U with u8acc := 0 } c y (renderable_congr hR rfl rfl rfl rfl rfl) hc hhi wide hx hy
       hp wrap room hbr below hj
 
-/-- A character joins no flag (`Vt.joinsFlag`) from the last column of row `y`, the cursor not held
-there, when each regional indicator it could join there holds a mark. -/
 theorem joinsFlag_last (u : Vt) (c : Char) (y : Nat) (hy : u.cursor.y = y)
     (hp : u.cursor.pending = false) (hx : u.cursor.x + 1 = u.cols) (room : 2 ≤ u.cols)
     (lone :
@@ -1800,8 +1701,6 @@ theorem joinsFlag_last (u : Vt) (c : Char) (y : Nat) (hy : u.cursor.y = y)
       | nil => exact absurd hmk (hm hg)
       | cons _ _ => simp
 
-/-- A wide character printed at the last column of a row under autowrap, with the cursor addressed
-there absolutely, wraps early, unless it is a regional indicator that would join a lone one. -/
 theorem wraps_early (v : Vt) (c : Char) (y : Nat) (hv : LiveReachableVt v)
     (between : v.atBoundary = true) (wide : Ref.width c = 2) (wrap : v.getModes.wrap = true)
     (absolute : v.getModes.origin = false) (room : 2 ≤ v.colCount)
@@ -1858,9 +1757,6 @@ theorem wraps_early (v : Vt) (c : Char) (y : Nat) (hv : LiveReachableVt v)
           omega)
         room' lone)
 
-/-- A glyph `g` laid two columns wide (`Vt.layWide`) writes it and its shadow at the cursor and
-repairs the row, before the row above is checked (`unpadAbove`), and keeps how every row but the
-cursor's ends. -/
 theorem layWide_split (S : Vt) (g : Cell) :
     ∃ u : Vt,
       S.layWide g = u.unpadAbove S.cursor.y ∧
@@ -1884,8 +1780,6 @@ theorem layWide_split (S : Vt) (g : Cell) :
     · rfl
   · exact ⟨_, rfl, fun _ => rfl, fun _ _ => rfl⟩
 
-/-- A glyph `g` of two columns laid at the start of row `n`, below row `l`, which ends padded with
-its last cell blank in `g`'s pen, leaves row `l` so and begins row `n` with `g` and its shadow. -/
 theorem layWide_wraps (S : Vt) (g : Cell) (l n : Nat) (hg : g.width = 2) (hRS : Renderable S)
     (hRF : Renderable (S.layWide g)) (hS0 : S.cursor.x = 0) (hSn : S.cursor.y = n) (hln : l + 1 = n)
     (hn : n < S.rows) (room : 2 ≤ S.cols) (hpad : S.rowEnd l = .padded)
@@ -1940,8 +1834,6 @@ theorem layWide_wraps (S : Vt) (g : Cell) (l n : Nat) (hg : g.width = 2) (hRS : 
   rw [hu, hSn, unpadAbove_of_pads u true (by omega) hp]
   exact ⟨hel, hcl, hc0, hc1⟩
 
-/-- A glyph `g` of two columns laid (`Vt.layWide`) after an early wrap in its pen (`Vt.wrapEarly`)
-from the last column of row `y` wraps early (`Ref.WrapsEarly`). -/
 theorem wrapEarly_layWide (V w : Vt) (g : Cell) (y : Nat) (hg : g.width = 2) (hRw : Renderable w)
     (hRF : Renderable ((w.wrapEarly g.pen).layWide g)) (hx : w.cursor.x + 1 = w.cols)
     (hy : w.cursor.y = y) (room : 2 ≤ w.cols) (hbr : w.bot < w.rows)
@@ -2037,8 +1929,6 @@ theorem wrapEarly_layWide (V w : Vt) (g : Cell) (y : Nat) (hg : g.width = 2) (hR
     rw [hRcols, hQc, hcols] at t
     exact wrapsEarly_bot (hyb.trans hbot) t.1 t.2.1 t.2.2.1 t.2.2.2
 
-/-- A character of one column printed at the last column with no wrap armed leaves its cell there
-in the pen and the cursor held at that column, the wrap armed under autowrap. -/
 theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.printChar c = c)
     (hw : charWidth c = 1) (hx : W.cursor.x + 1 = W.cols) (hp : W.cursor.armed = false)
     (hyr : W.cursor.y < W.rows) :
@@ -2117,8 +2007,6 @@ theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.print
           rw [hrs]
           omega)
 
-/-- VS16 printed with the cursor held on a glyph of one column in the last column lays the glyph,
-VS16 among its marks, two columns wide after an early wrap in its pen. -/
 theorem print_vs16_last (X : Vt) (c : Char) (p : Pen) (hx : X.cursor.x + 1 = X.cols)
     (hp : X.cursor.pending = true)
     (hcell : X.getCell X.cursor.x X.cursor.y = { base := c, marks := [], width := 1, pen := p })
@@ -2166,8 +2054,6 @@ theorem print_vs16_last (X : Vt) (c : Char) (p : Pen) (hx : X.cursor.x + 1 = X.c
     exact absurd hf (by decide +kernel)
   · exact hpw
 
-/-- A character of one column printed in the last column of row `y` with no wrap armed, then VS16,
-wraps early: the glyph, VS16 among its marks, begins the next row two columns wide. -/
 theorem vs16_key (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : Ref.width c = 1)
     (hpc : W.printChar c = c) (hx : W.cursor.x + 1 = W.cols) (hy : W.cursor.y = y)
     (hp : W.cursor.armed = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
@@ -2241,8 +2127,6 @@ theorem vs16_key (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : R
         exact below)
       (hPc.trans hcols) (hPb.trans hbot)
 
-/-- The same, the character fed as UTF-8 from a terminal between sequences
-(`Render.utf8_feed_any_acc`). -/
 theorem vs16_feed (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : Ref.width c = 1)
     (hpc : W.printChar c = c) (hx : W.cursor.x + 1 = W.cols) (hy : W.cursor.y = y)
     (hp : W.cursor.armed = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
@@ -2259,8 +2143,6 @@ theorem vs16_feed (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : 
       vs16_key V { W with u8acc := 0 } c y (renderable_congr hR rfl rfl rfl rfl rfl) narrow hpc hx
         hy hp wrap room hbr below hg hu hcols hbot hpen
 
-/-- A character of one column printed at the last column of a row under autowrap, with the cursor
-addressed there absolutely, then VS16, wraps early, the glyph two columns wide. -/
 theorem vs16_wraps_early (v : Vt) (c : Char) (y : Nat) (hv : LiveReachableVt v)
     (between : v.atBoundary = true) (printable : Render.Printable c) (narrow : Ref.width c = 1)
     (drawn :

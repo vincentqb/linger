@@ -49,12 +49,6 @@ import all Terminal.Proofs.Relayed
 import all Terminal.Proofs.Unfitted
 import all Terminal.Proofs.Erasing
 
-/-! # Part 1 of `Challenge.lean`: replay and the live terminal
-
-The proofs of its headline theorems, from the toolkit's theorems they restate, and of their
-kills. `Challenge.lean` states them, and `Terminal.Solution` gathers every part for
-`lake comparator`. -/
-
 public section
 
 namespace Terminal

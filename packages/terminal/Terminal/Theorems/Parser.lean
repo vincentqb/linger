@@ -7,11 +7,6 @@ import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Parser
 import all Terminal.Proofs.Parser
 
-/-! # Part 8 of `Challenge.lean`: the parser alone
-
-The proofs of its headline theorems, from `Vt.Parser.of_feed`, and of their kills. `Challenge.lean`
-states them, and `Terminal.Solution` gathers every part for `lake comparator`. -/
-
 public section
 
 namespace Terminal

@@ -3,100 +3,19 @@ module
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Vt
 public import Linger.Session.CoreCode.Record
--- A **permanent** friend import, and the one in the tree that needs its reason
--- written down. `rVt` forges no `Vt`: it goes through `Vt.ofDecoded`, which validates.
--- Two things the import buys, and the difference between them is the
--- whole design decision:
---
--- * **`wVt`'s 19 field reads.** The seal blocks reads as well as writes. The
---   alternative was 15 new public accessors on `Vt` (13 fields have none; `cursorPos`
---   drops `pending` and `inAlt` drops the stashed screen, so neither serves the
---   codec) — 15 permanent public defs, 15 new claims for the coverage check, and
---   read-hiding surrendered on 15 of 22 fields to buy nothing the
---   no-forge property needs. A `Vt` written *out* cannot create a bad one.
--- * **`Vt.ofDecoded`, which is `private`.** That is what makes this line the cheaper
---   trade rather than the lazier one: dropping the import would force the smart
---   constructor to be *public*, i.e. a second public door admitting any `Good` state,
---   unreachable ones included, for every module forever. The friend import confines
---   that power to this file, which is reviewed and grep-gated.
---
--- So: reads and one checked constructor, permanently. What must never come back is a
--- `Vt` structure literal here — `scripts/gates.sh` asserts this file calls `Vt.ofDecoded`
--- and that no `Vt` field is assigned anywhere in it. Do not copy the pattern to another
--- module: `Render`, `Mediation` and `Replay` are friends because they *are* the terminal
--- toolkit, and this one is a friend because it is the emulator's only serialiser.
 import all Terminal.CoreCode.Vt
-
-/-! # Linger.Session.Checkpoint — the reboot-resume codec
-
-Serializes the resumable part of a session — screen, scrollback,
-cursor, pen, modes, title, record fields, and working directory — to bytes
-and back. The parser state is reset on load.
-
-The checkpoint round trip, which recovery rests on (`formats_round_trip`, `Challenge.lean`
-part 4):
-* The default `read* ∘ write*` round-trips **unconditionally** but the cell's, which reads
-  back the cells the rule admits (`rt_cell`) — every length is encoded as an
-  arbitrary-precision little-endian `Nat`, so there is no "fits in u32" side condition
-  anywhere.
-* Readers are total by type: `R α = List UInt8 → Option (α × rest)`.
-  Invalid encodings and shapes yield `none`; accepted records satisfy
-  the decoder's invariants. Totality does not bound allocation or
-  decoding time for arbitrary length and run-count fields. `rVt` bounds screen
-  expansion using validated dimensions. History rows are held to 1000 cells, as no
-  screen is wider, and not to the current screen's width: a resize legitimately
-  preserves rows wider than it.
-
-Format: `magic "LNGR" ++ version 13 ++ payload`. Bump the version on any layout change, and on any
-change in what a record's fields mean; a linger refuses a file of any format but its own (load =
-none), and a command then starts nothing over the file and keeps it (`Linger.App.Recovery.decide`),
-so a session is never lost to a format. A checkpoint is the terminal it saves: every field the
-emulator keeps round-trips but the partial parser state, so a field the emulator gains is one the
-format gains, under a new version.
-
-The payload is when the daemon asked for the checkpoint (`wAsked`), the three counts of the
-terminal's history (`wCounts`), the terminal (`wVt`), the working directory, then the labels, the
-fields of the session's record as it last had them, so a description a record lacks is one nobody
-gave or one its user cleared; a resume restores only the record's own fields of them
-(`State.boot`, `recordField`). The time comes first, held in exactly the bytes `wNat` writes of it
-(`rAsked`), ten at most below `2 ^ 64`, so that a listing reads it from a record's first
-`askedSpan` bytes alone (`askedOf`).
-
-What few terminals hold follows a flag only where the terminal holds it, as a bit of the flag's
-byte says: the pen's concealed and doubly underlined text after struck-through text's flag
-(`wPenTail`), the character sets a saved cursor saved after its origin mode (`wOriginTail`), every
-encoding of the mouse reports but SGR's with the cursor's blinking, reverse video and an open
-synchronized update after SGR's (`wEncodingTail`), and, after the bell's (`wBellTail`), the
-character REP repeats, what XTSAVE saved of the modes (`wSlots`), the alternate screen kept while
-the main one is shown, unless it is the blank one a record without it loads with (`wKept`), and
-how the rows end, unless every one ends hard (`wEnds`).
--/
 
 namespace Linger.Session.Checkpoint
 
 open Terminal
 open Terminal.Vt
 
-/-- Readers: consume a prefix, return the value and the rest.
-
-`abbrev`, not `def`: a type-level definition has to be visible across a `module`
-boundary or the compiler cannot agree on the compiled representation of anything
-typed by it ("locally inferred compilation type differs…"). A `def` with
-`@[expose]` would say the same thing in two more lines — an alias has no
-implementation to hide, so reducible-and-exposed is simply what it is. -/
 public abbrev R (α : Type) : Type := List UInt8 → Option (α × List UInt8)
 
-/-! ## Primitive writers/readers -/
-
-/-- Arbitrary-precision Nat, LEB128: 7 bits per byte, high bit =
-"more follows". Total in both directions and round-trips with no
-side conditions — no "fits in u32" caveat anywhere in the format. -/
 public def wNat (n : Nat) : List UInt8 :=
   if h : n < 128 then [UInt8.ofNat n] else UInt8.ofNat (128 + n % 128) :: wNat (n / 128)
 decreasing_by exact Nat.div_lt_self (by omega) (by omega)
 
-/-- Inverse of `wNat` (`rt_nat`): reads bytes up to the first one below 128, and fails
-if the input ends before it. -/
 public def rNat : R Nat := fun l =>
   match l with
   | [] => none
@@ -107,19 +26,15 @@ public def rNat : R Nat := fun l =>
       | none => none
       | some (hi, rest') => some ((b.toNat - 128) + 128 * hi, rest')
 
-/-- One byte: 1 for true, 0 for false. -/
 public def wBool (b : Bool) : List UInt8 := [if b then 1 else 0]
 
-/-- Inverse of `wBool` (`rt_bool`): one byte, where any nonzero value reads as true. -/
 public def rBool : R Bool := fun l =>
   match l with
   | [] => none
   | b :: rest => some (b != 0, rest)
 
-/-- A character as its codepoint, through `wNat`. -/
 public def wChar (c : Char) : List UInt8 := wNat c.toNat
 
-/-- Inverse of `wChar` (`rt_char`); a number that is not a Unicode scalar value fails. -/
 public def rChar : R Char := fun l => do
   let (n, rest) ← rNat l
   if h : n.isValidChar then
@@ -127,11 +42,9 @@ public def rChar : R Char := fun l => do
   else
     none
 
-/-- A list as its length, then each element through `w`. -/
 public def wList {α : Type} (w : α → List UInt8) (l : List α) : List UInt8 :=
   wNat l.length ++ l.flatMap w
 
-/-- Read exactly the given number of elements with `r`, in order (`rt_listAux`). -/
 public def rListAux {α : Type} (r : R α) : Nat → R (List α)
   | 0 => fun l => some ([], l)
   | k + 1 => fun l => do
@@ -139,8 +52,6 @@ public def rListAux {α : Type} (r : R α) : Nat → R (List α)
     let (xs, rest') ← rListAux r k rest
     some (x :: xs, rest')
 
-/-- Check an optional element-count limit before invoking the element reader.
-The unbounded default keeps the format's general list roundtrip. -/
 public def rList {α : Type} (r : R α) (l : List UInt8) (maxCount : Option Nat := none) :
     Option (List α × List UInt8) := do
   let (n, rest) ← rNat l
@@ -149,30 +60,24 @@ public def rList {α : Type} (r : R α) (l : List UInt8) (maxCount : Option Nat 
   else
     none
 
-/-- A string as its character count, then each character through `wChar`. -/
 public def wStr (s : String) : List UInt8 := wList wChar s.toList
 
-/-- Inverse of `wStr` (`rt_str`). The character count is not bounded. -/
 public def rStr : R String := fun l => do
   let (cs, rest) ← rList rChar l
   some (String.ofList cs, rest)
 
-/-- The first component's bytes, then the second's. -/
 public def wPair {α β : Type} (wa : α → List UInt8) (wb : β → List UInt8) (p : α × β) :
     List UInt8 := wa p.1 ++ wb p.2
 
-/-- Inverse of `wPair` when each component reader inverts its writer (`rt_pair`). -/
 public def rPair {α β : Type} (ra : R α) (rb : R β) : R (α × β) := fun l => do
   let (a, rest) ← ra l
   let (b, rest') ← rb rest
   some ((a, b), rest')
 
-/-- Tag 0 for `none`; tag 1, then the value. -/
 public def wOpt {α : Type} (w : α → List UInt8) : Option α → List UInt8
   | none => [0]
   | some a => 1 :: w a
 
-/-- Inverse of `wOpt` (`rt_opt`); any other tag byte fails. -/
 public def rOpt {α : Type} (r : R α) : R (Option α) := fun l =>
   match l with
   | [] => none
@@ -182,16 +87,11 @@ public def rOpt {α : Type} (r : R α) : R (Option α) := fun l =>
     some (some a, rest')
   | _ => none
 
-/-! ## Domain writers/readers -/
-
-/-- Tag 0 for the default colour, tag 1 and the palette index, or tag 2 and the red,
-green and blue bytes. -/
 def wColor : Color → List UInt8
   | .default => [0]
   | .idx i => [1, i]
   | .rgb r g b => [2, r, g, b]
 
-/-- Inverse of `wColor` (`rt_color`); an unknown tag or a missing byte fails. -/
 def rColor : R Color := fun l =>
   match l with
   | 0 :: rest => some (.default, rest)
@@ -199,16 +99,11 @@ def rColor : R Color := fun l =>
   | 2 :: r :: g :: b :: rest => some (.rgb r g b, rest)
   | _ => none
 
-/-- The flag `strike` in bit 0 of a byte, with, when `conceal` or `double` holds, bit 1 set and a
-byte after it of `conceal` in its bit 0 and `double` in its bit 1: one byte of 0 or 1, as
-`wBool` writes `strike`, when neither holds. -/
 def wPenTail (strike conceal double : Bool) : List UInt8 :=
   if conceal || double then
     [(if strike then 1 else 0) + 2, (if conceal then 1 else 0) + (if double then 2 else 0)]
   else wBool strike
 
-/-- Inverse of `wPenTail` (`rt_penTail`): bit 0 of a byte, and, when its bit 1 is set, bits 0
-and 1 of the byte after it. -/
 def rPenTail : R (Bool × Bool × Bool) := fun l =>
   match l with
   | [] => none
@@ -219,8 +114,6 @@ def rPenTail : R (Bool × Bool × Bool) := fun l =>
       | e :: rest => some ((b &&& 1 != 0, e &&& 1 != 0, e &&& 2 != 0), rest)
     else some ((b &&& 1 != 0, false, false), rest)
 
-/-- Foreground, background, then the attribute flags in field order, the last, struck-through
-text's, with concealed and doubly underlined text's after it when either holds (`wPenTail`). -/
 def wPen (p : Pen) : List UInt8 :=
   wColor p.fg ++ wColor p.bg ++ wBool p.bold ++ wBool p.dim ++ wBool p.italic ++
     wBool p.underline ++
@@ -228,7 +121,6 @@ def wPen (p : Pen) : List UInt8 :=
     wBool p.reverse ++
     wPenTail p.strike p.conceal p.doubleUnderline
 
-/-- Inverse of `wPen` (`rt_pen`). -/
 def rPen : R Pen := fun l => do
   let (fg, l) ← rColor l
   let (bg, l) ← rColor l
@@ -243,19 +135,13 @@ def rPen : R Pen := fun l => do
       ({ fg, bg, bold, dim, italic, underline, blink, reverse, strike, conceal, doubleUnderline },
         l)
 
-/-- Base character, combining marks, width, then pen. -/
 def wCell (c : Cell) : List UInt8 :=
   wChar c.base ++ wList wChar c.marks ++ wNat c.width ++ wPen c.pen
 
-/-- **The cell rule**: at most eight marks, none of them a control (C0, DEL or C1), and a width of
-0, 1 or 2, as every cell of a terminal a session holds keeps. The readers refuse any other cell as
-they read it (`rCell`, `rCellB`), and the store keeps no terminal that holds one (`within`). -/
 public def cellWithin (c : Cell) : Bool :=
   decide (c.marks.length ≤ 8) && c.marks.all (fun m => decide (Render.Printable m)) &&
     decide (c.width ≤ 2)
 
-/-- Inverse of `wCell` (`rt_cell`) on the cells the rule admits (`cellWithin`), which refuses any
-other as it reads it: the mark count before any mark is read, and the rest once the cell is. -/
 def rCell : R Cell := fun l => do
   let (base, l) ← rChar l
   let (marks, l) ← rList rChar l (some 8)
@@ -267,16 +153,6 @@ def rCell : R Cell := fun l => do
   else
     none
 
-/-! ## Run-length encoding
-
-A terminal row is mostly runs of identical cells — trailing blanks, or
-stretches of same-styled text — so storing it cell-by-cell is ~30×
-larger than it needs to be. `wRLE` collapses maximal equal runs to
-`(count, cell)` pairs. Exact fidelity (no re-render approximation), and
-the round-trip proof composes like any other combinator: see
-`rt_rle`, which rests on `expand_runs`. -/
-
-/-- Maximal runs of `DecidableEq`-equal elements, in order. -/
 def runs {α : Type} [DecidableEq α] : List α → List (Nat × α)
   | [] => []
   | a :: t =>
@@ -284,19 +160,13 @@ def runs {α : Type} [DecidableEq α] : List α → List (Nat × α)
     | (n, b) :: rest => if a = b then (n + 1, b) :: rest else (1, a) :: (n, b) :: rest
     | [] => [(1, a)]
 
-/-- Inverse of `runs`: expand each `(count, elem)` back to a flat list. -/
 def expand {α : Type} : List (Nat × α) → List α
   | [] => []
   | (n, a) :: rest => List.replicate n a ++ expand rest
 
-/-- A list as the number of its maximal runs (`runs`), then each run as a count and one
-element. -/
 def wRLE {α : Type} [DecidableEq α] (w : α → List UInt8) (l : List α) : List UInt8 :=
   wList (wPair wNat w) (runs l)
 
-/-- Sum the encoded counts before expanding any run. Bounding each run separately
-would still allow several small runs to exceed the row's width. Zero-length and
-non-maximal runs remain accepted when their total fits. -/
 def rRLE {α : Type} (r : R α) (bytes : List UInt8) (maxLength : Option Nat := none) :
     Option (List α × List UInt8) := do
   let (groups, rest) ← rList (rPair rNat r) bytes
@@ -305,47 +175,34 @@ def rRLE {α : Type} (r : R α) (bytes : List UInt8) (maxLength : Option Nat := 
   else
     none
 
-/-- A row's cells, run-length encoded. -/
 def wRow (r : Row) : List UInt8 := wRLE wCell r.toList
 
-/-- Inverse of `wRow` (`rt_row`). With `maxLength`, a row of more cells fails before any run
-is expanded. -/
 def rRow (l : List UInt8) (maxLength : Option Nat := none) : Option (Row × List UInt8) := do
   let (cs, l) ← rRLE rCell l maxLength
   some (cs.toArray, l)
 
-/-- The byte a checkpoint writes of a cursor's hold and wait: 0 for a cursor that neither holds at
-the last column nor waits to wrap, 1 for one that holds and waits, 2 for one that holds without
-waiting and 3 for one that waits without holding. -/
 def waitByte (c : Cursor) : UInt8 :=
   if c.pending then if c.armed then 1 else 2 else if c.armed then 3 else 0
 
-/-- The hold and the wait a cursor's byte says (`waitByte`); a byte past 3 says none. -/
 def waitOf (b : UInt8) : Option (Bool × Bool) :=
   if b = 0 then some (false, false)
   else
     if b = 1 then some (true, true)
     else if b = 2 then some (true, false) else if b = 3 then some (false, true) else none
 
-/-- One byte of a cursor's hold and wait (`waitOf`). -/
 def rWait : R (Bool × Bool) := fun l =>
   match l with
   | [] => none
   | b :: rest => (waitOf b).map (·, rest)
 
-/-- Column, row, then the cursor's hold and wait (`waitByte`). -/
 def wCursor (c : Cursor) : List UInt8 := wNat c.x ++ wNat c.y ++ [waitByte c]
 
-/-- Inverse of `wCursor` (`rt_cursor`). The position is not checked here; `Vt.ofDecoded` bounds it
-by the screen. -/
 def rCursor : R Cursor := fun l => do
   let (x, l) ← rNat l
   let (y, l) ← rNat l
   let ((pending, armed), l) ← rWait l
   some ({ x, y, pending, armed }, l)
 
-/-- The byte a checkpoint writes of the mouse reports' encoding: 0 for none, then 1 to 4 for
-UTF-8's, SGR's, urxvt's and SGR's in pixels. -/
 def encodingByte : Encoding → UInt8
   | .none => 0
   | .utf8 => 1
@@ -353,7 +210,6 @@ def encodingByte : Encoding → UInt8
   | .urxvt => 3
   | .pixels => 4
 
-/-- Inverse of `encodingByte` (`encodingOf_encodingByte`): a byte past 4 names no encoding. -/
 def encodingOf (b : UInt8) : Option Encoding :=
   if b = 0 then some .none
   else
@@ -362,10 +218,6 @@ def encodingOf (b : UInt8) : Option Encoding :=
       if b = 2 then some .sgr
       else if b = 3 then some .urxvt else if b = 4 then some .pixels else none
 
-/-- Whether the mouse reports' encoding is SGR's, in bit 0 of a byte, with, when it is another but
-none or the cursor blinks, the screen is reversed or a synchronized update is open, bit 1 set and a
-byte after it of the encoding (`encodingByte`) in its bits 0 to 2, the blinking in bit 3, reverse
-video in bit 4 and the update in bit 6: one byte of 0 or 1 when none of them holds. -/
 def wEncodingTail (e : Encoding) (blink reversed synced : Bool) : List UInt8 :=
   if (e == .none || e == .sgr) && !(blink || reversed || synced) then wBool (e == .sgr)
   else
@@ -373,9 +225,6 @@ def wEncodingTail (e : Encoding) (blink reversed synced : Bool) : List UInt8 :=
       encodingByte e + (if blink then 8 else 0) + (if reversed then 16 else 0) +
         (if synced then 64 else 0)]
 
-/-- Inverse of `wEncodingTail` (`rt_encodingTail`): bit 0 of a byte, SGR's encoding or none, and,
-when its bit 1 is set, the encoding in bits 0 to 2 of the byte after it, which fails past the last,
-and the three modes in its bits 3, 4 and 6. -/
 def rEncodingTail : R (Encoding × Bool × Bool × Bool) := fun l =>
   match l with
   | [] => none
@@ -388,9 +237,6 @@ def rEncodingTail : R (Encoding × Bool × Bool × Bool) := fun l =>
         some ((e, x &&& 8 != 0, x &&& 16 != 0, x &&& 64 != 0), rest)
     else some ((if b &&& 1 != 0 then .sgr else .none, false, false, false), rest)
 
-/-- Every mode in field order: a flag each, the mouse mode number through `wNat`, the encoding with
-the cursor's blinking, reverse video and a synchronized update (`wEncodingTail`), and the cursor's
-shape through `wNat`. -/
 def wModes (m : Modes) : List UInt8 :=
   wBool m.wrap ++ wBool m.origin ++ wBool m.insert ++ wBool m.cursorVisible ++ wBool m.appCursor ++
     wBool m.appKeypad ++
@@ -400,7 +246,6 @@ def wModes (m : Modes) : List UInt8 :=
     wBool m.focusEvents ++
     wNat m.cursorShape.val
 
-/-- Inverse of `wModes` (`rt_modes`). A shape past 6 fails. -/
 def rModes : R Modes := fun l => do
   let (wrap, l) ← rBool l
   let (origin, l) ← rBool l
@@ -422,18 +267,12 @@ def rModes : R Modes := fun l => do
   else
     none
 
-/-- The flag `origin` in bit 0 of a byte, with, when a saved character set is DEC Special
-Graphics or Shift Out was saved, bit 1 set and a byte after it of G0's in its bit 0, G1's in its
-bit 1 and the shift's in its bit 2: one byte of 0 or 1, as `wBool` writes `origin`, when none
-holds. -/
 def wOriginTail (origin g0 g1 so : Bool) : List UInt8 :=
   if g0 || g1 || so then
     [(if origin then 1 else 0) + 2,
       (if g0 then 1 else 0) + (if g1 then 2 else 0) + (if so then 4 else 0)]
   else wBool origin
 
-/-- Inverse of `wOriginTail` (`rt_originTail`): bit 0 of a byte, and, when its bit 1 is set,
-bits 0 to 2 of the byte after it. -/
 def rOriginTail : R (Bool × Bool × Bool × Bool) := fun l =>
   match l with
   | [] => none
@@ -444,38 +283,26 @@ def rOriginTail : R (Bool × Bool × Bool × Bool) := fun l =>
       | e :: rest => some ((b &&& 1 != 0, e &&& 1 != 0, e &&& 2 != 0, e &&& 4 != 0), rest)
     else some ((b &&& 1 != 0, false, false, false), rest)
 
-/-- The saved cursor, the saved pen, then the saved origin mode, with the saved character sets
-after it when one is not ASCII or Shift Out was saved (`wOriginTail`). -/
 def wSaved (s : Saved) : List UInt8 :=
   wCursor s.cur ++ wPen s.pen ++ wOriginTail s.origin s.g0Line s.g1Line s.shiftOut
 
-/-- Inverse of `wSaved` (`rt_saved`). -/
 def rSaved : R Saved := fun l => do
   let (cur, l) ← rCursor l
   let (pen, l) ← rPen l
   let ((origin, g0Line, g1Line, shiftOut), l) ← rOriginTail l
   some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, l)
 
-/-- The ring's start index, then its rows in storage order rather than oldest first. -/
-def wRing (r : Ring) : List UInt8 :=
-  -- verbatim geometry (data + start) so the round-trip is exact
-  wNat r.start ++ wList wRow r.data.toList
+def wRing (r : Ring) : List UInt8 := wNat r.start ++ wList wRow r.data.toList
 
-/-- Inverse of `wRing` (`rt_ring`). With `maxRows`, a larger row count fails before any row
-is read, and with `maxLength`, a row of more cells before that row is expanded. -/
 def rRing (l : List UInt8) (maxRows : Option Nat := none) (maxLength : Option Nat := none) :
     Option (Ring × List UInt8) := do
   let (start, l) ← rNat l
   let (rows, l) ← rList (fun bytes => rRow bytes maxLength) l maxRows
   some ({ data := rows.toArray, start }, l)
 
-/-- The stashed main screen, if any, behind a `wOpt` tag: its rows, then its saved cursor, pen,
-origin mode and character sets. -/
 def wAlt (alt : Option (Array Row × Saved)) : List UInt8 :=
   wOpt (fun (g, s) => wList wRow g.toList ++ wSaved s) alt
 
-/-- Inverse of `wAlt` (`rt_alt`). `maxRows` bounds the stash's row count before any row is read,
-and `maxCols` each row's cells before that row is expanded. -/
 def rAlt (l : List UInt8) (maxCols : Option Nat := none) (maxRows : Option Nat := none) :
     Option (Option (Array Row × Saved) × List UInt8) :=
   rOpt
@@ -485,18 +312,13 @@ def rAlt (l : List UInt8) (maxCols : Option Nat := none) (maxRows : Option Nat :
       some ((rows.toArray, s), l))
     l
 
-/-- The mouse reports' encoding, as its byte (`encodingByte`). -/
 def wEncoding (e : Encoding) : List UInt8 := [encodingByte e]
 
-/-- Inverse of `wEncoding` (`rt_encoding`): one byte, which fails when it names no encoding. -/
 def rEncoding : R Encoding := fun l =>
   match l with
   | [] => none
   | b :: rest => (encodingOf b).map (·, rest)
 
-/-- What XTSAVE saved of the modes: each flag's slot in the order `Slots` declares them, with a
-clear flag after the focus reports', then the mouse protocols X10's mode and 1000 to 1003 saved,
-through `wNat`, then the encoding (`encodingByte`). -/
 def wSlots (s : Slots) : List UInt8 :=
   wBool s.appCursor ++ wBool s.reverseVideo ++ wBool s.origin ++ wBool s.wrap ++
     wBool s.cursorBlink ++
@@ -509,7 +331,6 @@ def wSlots (s : Slots) : List UInt8 :=
     wNat s.mouse ++
     wEncoding s.mouseEncoding
 
-/-- Inverse of `wSlots` (`rt_slots`); a byte that names no encoding fails. -/
 def rSlots : R Slots := fun l => do
   let (appCursor, l) ← rBool l
   let (reverseVideo, l) ← rBool l
@@ -529,11 +350,6 @@ def rSlots : R Slots := fun l => do
          focusEvents, bracketedPaste, x10, mouse, mouseEncoding },
         l)
 
-/-- The flag `bell` in bit 0 of a byte, with, when the terminal holds a character for REP to
-repeat, bit 1 set and the character after it, and, when XTSAVE saved any mode, bit 2 set and what
-it saved after that (`wSlots`), with bit 3 set when the kept alternate screen follows (`kept`,
-`wKept`) and bit 4 set when how the rows end follows it (`ends`, `wEnds`): one byte of 0 or 1, as
-`wBool` writes `bell`, when it holds none of them. -/
 def wBellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept ends : Bool) : List UInt8 :=
   [(if bell then 1 else 0) + (if last.isSome then 2 else 0) + (if slots == {} then 0 else 4) +
         (if kept then 8 else 0) +
@@ -543,8 +359,6 @@ def wBellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept ends : Bo
     | none => []) ++
     if slots == {} then [] else wSlots slots
 
-/-- Inverse of `wBellTail` (`rt_bellTail`): bit 0 of a byte, then, when its bit 1 is set, the
-character after it, and, when its bit 2 is set, what XTSAVE saved after that, and bits 3 and 4. -/
 def rBellTail : R (Bool × Option Char × Slots × Bool × Bool) := fun l =>
   match l with
   | [] => none
@@ -561,29 +375,17 @@ def rBellTail : R (Bool × Option Char × Slots × Bool × Bool) := fun l =>
         some ({}, rest)
     some ((b &&& 1 != 0, last, slots, b &&& 8 != 0, b &&& 16 != 0), rest)
 
-/-- The alternate screen kept while the main one is shown, and what DECSC saved for it, that a
-record holding neither loads with: with the main screen shown (`alt` none), a blank screen of
-`cols` × `rows` that saved nothing, as a terminal that never showed its alternate screen keeps
-(`Vt.init`), and with the alternate one shown, none, as the terminal keeps none while it is
-shown. -/
 def keptDefault (cols rows : Nat) (alt : Option (Array Row × Saved)) : Array Row × Saved :=
   if alt.isSome then (#[], {}) else (Array.replicate rows (blankRow cols {}), {})
 
-/-- The alternate screen a terminal keeps and what DECSC saved for it, when they are not what a
-record holding neither loads with (`keptDefault`). -/
 def keptOf (v : Vt) : Option (Array Row × Saved) :=
   if (v.altKept, v.altSaved) = keptDefault v.cols v.rows v.altGrid then none
   else some (v.altKept, v.altSaved)
 
-/-- The kept alternate screen, when a record holds it (`keptOf`): its rows, then what DECSC saved
-for it, its cursor, pen, origin mode and character sets. -/
 def wKept : Option (Array Row × Saved) → List UInt8
   | none => []
   | some (g, s) => wList wRow g.toList ++ wSaved s
 
-/-- Inverse of `wKept` (`rt_kept`), of a record whose bell's byte says that the kept screen
-follows (`follows`). `maxRows` bounds its row count before any row is read, and `maxCols` each row's
-cells before that row is expanded. -/
 def rKept (follows : Bool) (l : List UInt8) (maxCols : Option Nat := none)
     (maxRows : Option Nat := none) : Option (Option (Array Row × Saved) × List UInt8) :=
   if follows then do
@@ -592,44 +394,31 @@ def rKept (follows : Bool) (l : List UInt8) (maxCols : Option Nat := none)
     some (some (rows.toArray, s), l)
   else some (none, l)
 
-/-- The byte a checkpoint writes of how a row ends: 0 for `End.hard`, 1 for `End.soft` and 2 for
-`End.padded`. -/
 def endByte : End → UInt8
   | .hard => 0
   | .soft => 1
   | .padded => 2
 
-/-- Inverse of `endByte` (`endNamed_endByte`): a byte past 2 names no end. -/
 def endNamed (b : UInt8) : Option End :=
   if b = 0 then some .hard else if b = 1 then some .soft else if b = 2 then some .padded else none
 
-/-- How a row ends, as its byte (`endByte`). -/
 def wEnd (e : End) : List UInt8 := [endByte e]
 
-/-- Inverse of `wEnd` (`rt_end`): one byte, which fails when it names no end. -/
 def rEnd : R End := fun l =>
   match l with
   | [] => none
   | b :: rest => (endNamed b).map (·, rest)
 
-/-- How the rows of a terminal end: the shown screen's, the stashed main screen's and the kept
-alternate screen's, by row, and the history's, in storage order (`Ring.ends`), when it holds any
-end, and none when it holds none, as a record without them loads. -/
 def endsOf (v : Vt) : Option (Array End × Array End × Array End × Array End) :=
   if (v.ends, v.stashEnds, v.keptEnds, v.sb.ends) = (#[], #[], #[], #[]) then none
   else some (v.ends, v.stashEnds, v.keptEnds, v.sb.ends)
 
-/-- How the rows end, when a record holds it (`endsOf`): the shown screen's, the stashed main
-screen's, the kept alternate screen's and the history's, each a list of ends (`wEnd`). -/
 def wEnds : Option (Array End × Array End × Array End × Array End) → List UInt8
   | none => []
   | some (shown, stashed, kept, history) =>
     wList wEnd shown.toList ++ wList wEnd stashed.toList ++ wList wEnd kept.toList ++
       wList wEnd history.toList
 
-/-- Inverse of `wEnds` (`rt_ends`), of a record whose bell's byte says that they follow
-(`follows`). Each end is a byte of the record, so a list holds no more of them than the record
-holds bytes, and no count needs a bound. The ends are taken as written, in lists of any length. -/
 def rEnds (follows : Bool) (l : List UInt8) :
     Option (Option (Array End × Array End × Array End × Array End) × List UInt8) :=
   if follows then do
@@ -640,35 +429,22 @@ def rEnds (follows : Bool) (l : List UInt8) :
     some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), l)
   else some (none, l)
 
-/-- The history's counts, in front of the terminal: the rows pushed onto it (`Vt.pushes`), the rows
-a grow took back from it (`Vt.takes`) and its erasures whole (`Vt.erases`), each a `wNat`. -/
 def wCounts (v : Vt) : List UInt8 := wNat v.pushes ++ wNat v.takes ++ wNat v.erases
 
-/-- Inverse of `wCounts` (`rt_counts`). -/
 def rCounts : R (Nat × Nat × Nat) := fun l => do
   let (pushed, l) ← rNat l
   let (taken, l) ← rNat l
   let (erased, l) ← rNat l
   some ((pushed, taken, erased), l)
 
-/-- When the daemon asked for a checkpoint, in front of the history's counts: a tag of 0 for one no
-daemon dated, as a session's snapshot is, or a tag of 1 and the time, in seconds since the epoch,
-through `wNat` (`wOpt`). -/
 def wAsked (asked : Option Nat) : List UInt8 := wOpt wNat asked
 
-/-- Inverse of `wAsked` (`rt_asked`): `rOpt rNat`, but a time held in more bytes than `wNat` writes
-it in fails, so that the bytes that hold a time are those its writer gives it, ten at most below
-`2 ^ 64`. -/
 def rAsked : R (Option Nat) := fun l =>
   match rOpt rNat l with
   | some (some n, rest) =>
     if (wNat n).length + rest.length + 1 = l.length then some (some n, rest) else none
   | r => r
 
-/-- The parser state is deliberately not persisted. A poll boundary can bisect
-an escape sequence or a UTF-8 character; loading discards that partial parser
-state while retaining the screen and modes. This is a format choice, separate
-from the runtime's atomic file replacement. -/
 def wVt (v : Vt) : List UInt8 :=
   wNat v.cols ++ wNat v.rows ++ wList wRow v.grid.toList ++ wCursor v.cursor ++ wPen v.pen ++
     wModes v.modes ++
@@ -686,15 +462,9 @@ def wVt (v : Vt) : List UInt8 :=
     wKept (keptOf v) ++
     wEnds (endsOf v)
 
-/-- Whether screen `g` fits dimensions `cols` × `rows`: no more rows than `rows`, and none of more
-than `cols` cells. -/
 def screenWithin (cols rows : Nat) (g : Array Row) : Bool :=
   g.toList.all (fun row => row.size ≤ cols) && g.size ≤ rows
 
-/-- Whether a record's fields are within the resource bounds the reader holds them to before it
-reads what they count (`rVt`): the screen shown, the alternate one and the kept one each within the
-dimensions (`screenWithin`), the tab ruler no wider than the screen, and the history at most
-`sbCap` rows, none of them of more than 1000 cells, as no screen is wider. -/
 def fieldsWithin (cols rows : Nat) (grid : Array Row) (tabs : Array Bool) (sb : Ring)
     (alt kept : Option (Array Row × Saved)) : Bool :=
   screenWithin cols rows grid && decide (tabs.size ≤ cols) &&
@@ -702,52 +472,17 @@ def fieldsWithin (cols rows : Nat) (grid : Array Row) (tabs : Array Bool) (sb : 
     alt.all (fun screen => screenWithin cols rows screen.1) &&
     kept.all (fun screen => screenWithin cols rows screen.1)
 
-/-- Whether every cell of every row of `g` keeps the cell rule (`cellWithin`). -/
 def rowsWithin (g : Array Row) : Bool := g.toList.all fun row => row.toList.all cellWithin
 
-/-- Whether every cell of every row a record holds keeps the cell rule (`rowsWithin`): the screen
-shown's, the history's, the alternate screen's and the kept one's, each checked as the reader reads
-it (`rCell`). -/
 def cellsWithin (grid : Array Row) (sb : Ring) (alt kept : Option (Array Row × Saved)) : Bool :=
   rowsWithin grid && rowsWithin sb.data && alt.all (fun screen => rowsWithin screen.1) &&
     kept.all (fun screen => rowsWithin screen.1)
 
-/-- **The terminals whose checkpoints linger keeps**: its store's resource bounds, dimensions a
-terminal takes (`clampDim`) and its fields within them (`fieldsWithin`), and the cell rule kept by
-every cell it holds (`cellsWithin`). The reader refuses the record of any other terminal, checking
-each count before it reads what it counts, each row's cells before it expands them and each cell as
-it reads it (`rVt`), and the store keeps every terminal a session holds
-(`within_of_liveReachable`). -/
 public def within (v : Vt) : Bool :=
   (v.cols == clampDim v.cols && v.rows == clampDim v.rows) &&
     fieldsWithin v.cols v.rows v.grid v.tabs v.sb v.altGrid (some (v.altKept, v.altSaved)) &&
     cellsWithin v.grid v.sb v.altGrid (some (v.altKept, v.altSaved))
 
-/-- **The decoder, which forges nothing.** `rNat` accepts whatever the file says, so a `Vt`
-built field by field out of decoded bytes would let a corrupt or hostile on-disk record
-hand the emulator `cols := 0` — a state no `Vt.init`/`resize`/`feed` path can produce.
-The decoded fields go through `Vt.ofDecoded` instead.
-
-Dimensions must already be in the live range before reading any rows. The three screen
-grids use those dimensions to bound row counts and the sum of encoded cell runs
-before expansion; the tab ruler and history row count are bounded too, and each history row's
-cells by 1000, the widest a screen is (`clampDim`), rather than by the current columns, since a
-resize keeps a row at the width it was pushed at, and each cell is read under the cell rule
-(`rCell`). These are the bounds of `within`: the record of a terminal outside them reads as
-nothing (`rt_vt_outside`). The final `Vt.ofDecoded`
-(`packages/terminal/Terminal/CoreCode/Vt.lean`) lays the screens and the history out and checks
-their exact shapes. How the rows end is taken as written (`rEnds`), and a record that holds none
-of it loads with every row ending hard.
-
-`Vt.ofDecoded` is `private`, reached through this module's friend import — which is
-therefore **permanent, and for reads plus that one checked door**. What must not come
-back is the structure literal; `scripts/gates.sh` greps for it in both directions (the
-positive check that this function calls `ofDecoded`, and the negative one that no
-`Vt` field is assigned anywhere in this file). Same species of oracle as `SHIM_CAP`:
-evadeable by deliberately writing something new, not by reverting a fix.
-
-The history's counts (`pushed`, `taken`, `erased`) are the ones the record holds in front of the
-terminal (`rCounts`), and load as written. -/
 def rVt (pushed taken erased : Nat) : R Vt := fun l => do
   let (cols, l) ← rNat l
   let (rows, l) ← rNat l
@@ -780,25 +515,14 @@ def rVt (pushed taken erased : Nat) : R Vt := fun l => do
             k.1 k.2 e.1 e.2.1 e.2.2.1 pushed taken erased
       some (v, l)
 
-/-! ## The checkpoint record -/
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 13]
 
-/-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 13] -- "LNGR" v13
-
-/-- The checkpoint record: `magic`, then when the daemon asked for it (`wAsked`), the history's
-counts (`wCounts`), the terminal, the working directory and the fields. Loading the record of a live
-state returns it with its parser quiesced (`load_save_live`). -/
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
   magic ++ wAsked c.asked ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++
     wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag. A **named stage** rather than the check inlined in `load`: with the
-decision inline, `load_save`'s round-trip proof carries it through the whole parser chain, where
-naming it gives the round trip one rewrite (`stripMagic_magic`). -/
 def stripMagic (l : List UInt8) : Option (List UInt8) := magic.isPrefixOf? l
 
-/-- Total: any byte list either parses fully or is `none`. Trailing
-garbage is rejected (a torn write is not a checkpoint). -/
 def load (l : List UInt8) : Option (Ckpt Vt.Vt) := do
   let rest ← stripMagic l
   let (asked, rest) ← rAsked rest
@@ -811,75 +535,49 @@ def load (l : List UInt8) : Option (Ckpt Vt.Vt) := do
   else
     none
 
-/-- When the daemon asked for the checkpoint the bytes begin (`Store.asked`), read from its first
-bytes alone: the format's tag, then the time (`rAsked`); none for bytes that begin with another
-format's tag or none, or whose time does not read. -/
 public def askedOf (l : List UInt8) : Option Nat := do
   let rest ← stripMagic l
   let (asked, _) ← rAsked rest
   asked
 
-/-! ## Writing into a byte array
-
-`save` is the specification: the round-trip proofs read its list one byte at a time.
-Evaluated, that list costs a heap cell per byte, and a full 200-column history peaks near a
-gigabyte. `saveBytes` writes the same record into one `ByteArray`. Each accumulator writer
-mirrors the list writer of the same shape (`natB` is `wNat`; `rowB` is `wRow` over the same
-`runs`), so no screen row becomes a list of bytes; the short fields between the screens keep
-their list writers. `saveBytes_eq` proves the bytes equal `save`'s, so the format and its
-theorems are unchanged. -/
-
-/-- `wNat` into an accumulator (`natB_appends`). -/
 public def natB (acc : ByteArray) (n : Nat) : ByteArray :=
   if h : n < 128 then acc.push (UInt8.ofNat n)
   else natB (acc.push (UInt8.ofNat (128 + n % 128))) (n / 128)
 decreasing_by exact Nat.div_lt_self (by omega) (by omega)
 
-/-- `wBool` into an accumulator (`boolB_appends`). -/
 public def boolB (acc : ByteArray) (b : Bool) : ByteArray := acc.push (if b then 1 else 0)
 
-/-- `wChar` into an accumulator (`charB_appends`). -/
 def charB (acc : ByteArray) (c : Char) : ByteArray := natB acc c.toNat
 
-/-- `wList` into an accumulator. `listB` and `rleB` are specialized at each element writer:
-on a full 200-column history that took `saveBytes` from 282 to 237 ms. -/
 @[specialize]
 def listB {α : Type} (f : ByteArray → α → ByteArray) (acc : ByteArray) (l : List α) :
     ByteArray := l.foldl f (natB acc l.length)
 
-/-- `wColor` into an accumulator (`colorB_appends`). -/
 def colorB (acc : ByteArray) : Color → ByteArray
   | .default => acc.push 0
   | .idx i => (acc.push 1).push i
   | .rgb r g b => (((acc.push 2).push r).push g).push b
 
-/-- `wPenTail` into an accumulator (`penTailB_appends`). -/
 def penTailB (acc : ByteArray) (strike conceal double : Bool) : ByteArray :=
   if conceal || double then
     (acc.push ((if strike then 1 else 0) + 2)).push
       ((if conceal then 1 else 0) + (if double then 2 else 0))
   else boolB acc strike
 
-/-- `wPen` into an accumulator (`penB_appends`). -/
 def penB (acc : ByteArray) (p : Pen) : ByteArray :=
   let acc := colorB (colorB acc p.fg) p.bg
   let acc := boolB (boolB (boolB (boolB acc p.bold) p.dim) p.italic) p.underline
   penTailB (boolB (boolB acc p.blink) p.reverse) p.strike p.conceal p.doubleUnderline
 
-/-- `wCell` into an accumulator (`cellB_appends`). -/
 def cellB (acc : ByteArray) (c : Cell) : ByteArray :=
   penB (natB (listB charB (charB acc c.base) c.marks) c.width) c.pen
 
-/-- `wRLE` into an accumulator (`rleB_appends`). -/
 @[specialize]
 def rleB {α : Type} [DecidableEq α] (f : ByteArray → α → ByteArray) (acc : ByteArray) (l : List α) :
     ByteArray := listB (fun acc (n, a) => f (natB acc n) a) acc (runs l)
 
-/-- `wRow` into an accumulator (`rowB_appends`). -/
 def rowB (acc : ByteArray) (r : Row) : ByteArray := rleB cellB acc r.toList
 
-/-- `save`, written into a byte array (`saveBytes_eq`). Every screen row, including the stashed
-main screen's and the kept alternate screen's, goes through `rowB`. -/
 public def saveBytes (c : Ckpt Vt.Vt) : ByteArray :=
   let v := c.vt
   let acc := (magic ++ wAsked c.asked ++ wCounts v ++ wNat v.cols ++ wNat v.rows).toByteArray
@@ -904,21 +602,8 @@ public def saveBytes (c : Ckpt Vt.Vt) : ByteArray :=
     | some (screen, s) => listB rowB acc screen.toList ++ (wSaved s).toByteArray
   acc ++ (wEnds (endsOf v) ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields).toByteArray
 
-/-! ## Reading from a byte array
-
-`load` is the specification and reads a list. Evaluated, converting a file's bytes to that
-list costs a heap cell per byte, about 18 million for a full 200-column history. `loadBytes`
-reads the same record in place: each reader below mirrors the list reader of the same shape,
-consuming bytes from a position and returning the value with the next position. The count,
-run and dimension limits are checked at the same points as the list readers check them,
-before any element is decoded or any run expanded. `loadBytes_eq` proves that `loadBytes`
-returns what `load` returns on the array's bytes, so every theorem about `load` holds of it. -/
-
-/-- Readers over a byte array: decode from a position, returning the value and the position
-after it. -/
 public abbrev RB (α : Type) : Type := ByteArray → Nat → Option (α × Nat)
 
-/-- `rNat` at a position, for an encoding of any length. -/
 public def rNatLongB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
   if h : i < b.size then
     if b[i] < 128 then some (b[i].toNat, i + 1)
@@ -929,8 +614,6 @@ public def rNatLongB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
   else none
 termination_by b.size - i
 
-/-- `rNatLongB` unrolled once and inlined at every call. Most counts, codepoints and widths
-are one byte, so they decode at the call site; only a longer encoding calls `rNatLongB`. -/
 @[inline]
 public def rNatB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
   if h : i < b.size then
@@ -941,11 +624,9 @@ public def rNatB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
       | some (hi, j) => some ((b[i].toNat - 128) + 128 * hi, j)
   else none
 
-/-- `rBool` at a position. -/
 @[inline]
 public def rBoolB : RB Bool := fun b i => if h : i < b.size then some (b[i] != 0, i + 1) else none
 
-/-- `rChar` at a position. -/
 @[inline]
 def rCharB : RB Char := fun b i => do
   let (n, i) ← rNatB b i
@@ -954,7 +635,6 @@ def rCharB : RB Char := fun b i => do
   else
     none
 
-/-- `rListAux` at a position. -/
 @[specialize]
 def rListAuxB {α : Type} (r : RB α) : Nat → RB (List α)
   | 0 => fun _ i => some ([], i)
@@ -963,7 +643,6 @@ def rListAuxB {α : Type} (r : RB α) : Nat → RB (List α)
     let (xs, i) ← rListAuxB r k b i
     some (x :: xs, i)
 
-/-- `rList` at a position, checking the same optional count limit before reading any element. -/
 @[specialize]
 def rListB {α : Type} (r : RB α) (b : ByteArray) (i : Nat) (maxCount : Option Nat := none) :
     Option (List α × Nat) := do
@@ -973,19 +652,16 @@ def rListB {α : Type} (r : RB α) (b : ByteArray) (i : Nat) (maxCount : Option 
   else
     none
 
-/-- `rStr` at a position. -/
 def rStrB : RB String := fun b i => do
   let (cs, i) ← rListB rCharB b i
   some (String.ofList cs, i)
 
-/-- `rPair` at a position. -/
 @[specialize]
 def rPairB {α β : Type} (ra : RB α) (rb : RB β) : RB (α × β) := fun b i => do
   let (a, i) ← ra b i
   let (c, i) ← rb b i
   some ((a, c), i)
 
-/-- `rOpt` at a position. -/
 @[specialize]
 def rOptB {α : Type} (r : RB α) : RB (Option α) := fun b i =>
   if h : i < b.size then
@@ -997,7 +673,6 @@ def rOptB {α : Type} (r : RB α) : RB (Option α) := fun b i =>
       else none
   else none
 
-/-- `rColor` at a position. -/
 @[inline]
 def rColorB : RB Color := fun b i =>
   if h : i < b.size then
@@ -1010,7 +685,6 @@ def rColorB : RB Color := fun b i =>
         else none
   else none
 
-/-- `rPenTail` at a position. -/
 @[inline]
 def rPenTailB : RB (Bool × Bool × Bool) := fun b i =>
   if h : i < b.size then
@@ -1021,13 +695,9 @@ def rPenTailB : RB (Bool × Bool × Bool) := fun b i =>
     else some ((b[i] &&& 1 != 0, false, false), i + 1)
   else none
 
-/-- `p`, the program's own default pen where it is that one (`ownPen_eq`). Every cell a program
-prints refers to its terminal's pen, and one read here would be counted by each character printed:
-at the price of a count that threads share, once a save took the session to the disk's writer. -/
 @[inline]
 def ownPen (p : Pen) : Pen := if p = {} then {} else p
 
-/-- `rPen` at a position. -/
 def rPenB : RB Pen := fun b i => do
   let (fg, i) ← rColorB b i
   let (bg, i) ← rColorB b i
@@ -1044,7 +714,6 @@ def rPenB : RB Pen := fun b i => do
             doubleUnderline },
         i)
 
-/-- `rCell` at a position, which refuses what `rCell` refuses as it reads it (`cellWithin`). -/
 def rCellB : RB Cell := fun b i => do
   let (base, i) ← rCharB b i
   let (marks, i) ← rListB rCharB b i (some 8)
@@ -1056,19 +725,14 @@ def rCellB : RB Cell := fun b i => do
   else
     none
 
-/-- `acc` with the given number of copies of `a` pushed onto it. -/
 def pushRun {α : Type} (acc : Array α) (a : α) : Nat → Array α
   | 0 => acc
   | n + 1 => pushRun (acc.push a) a n
 
-/-- `expand`, pushed onto an array. -/
 def expandB {α : Type} (acc : Array α) : List (Nat × α) → Array α
   | [] => acc
   | (n, a) :: rest => expandB (pushRun acc a n) rest
 
-/-- `rRLE` at a position, summing the run counts before expanding any run. The runs expand
-straight into an array sized to their total: the row `rRow` builds from `rRLE`'s list, without
-building the list. -/
 @[specialize]
 def rRLEB {α : Type} (r : RB α) (b : ByteArray) (i : Nat) (maxLength : Option Nat := none) :
     Option (Array α × Nat) := do
@@ -1079,22 +743,18 @@ def rRLEB {α : Type} (r : RB α) (b : ByteArray) (i : Nat) (maxLength : Option 
   else
     none
 
-/-- `rRow` at a position. -/
 def rRowB (b : ByteArray) (i : Nat) (maxLength : Option Nat := none) : Option (Row × Nat) :=
   rRLEB rCellB b i maxLength
 
-/-- `rWait` at a position. -/
 def rWaitB : RB (Bool × Bool) := fun b i =>
   if h : i < b.size then (waitOf b[i]).map (·, i + 1) else none
 
-/-- `rCursor` at a position. -/
 def rCursorB : RB Cursor := fun b i => do
   let (x, i) ← rNatB b i
   let (y, i) ← rNatB b i
   let ((pending, armed), i) ← rWaitB b i
   some ({ x, y, pending, armed }, i)
 
-/-- `rEncodingTail` at a position. -/
 def rEncodingTailB : RB (Encoding × Bool × Bool × Bool) := fun b i =>
   if h : i < b.size then
     if b[i] &&& 2 != 0 then
@@ -1105,7 +765,6 @@ def rEncodingTailB : RB (Encoding × Bool × Bool × Bool) := fun b i =>
     else some ((if b[i] &&& 1 != 0 then .sgr else .none, false, false, false), i + 1)
   else none
 
-/-- `rModes` at a position. -/
 def rModesB : RB Modes := fun b i => do
   let (wrap, i) ← rBoolB b i
   let (origin, i) ← rBoolB b i
@@ -1127,7 +786,6 @@ def rModesB : RB Modes := fun b i => do
   else
     none
 
-/-- `rOriginTail` at a position. -/
 def rOriginTailB : RB (Bool × Bool × Bool × Bool) := fun b i =>
   if h : i < b.size then
     if b[i] &&& 2 != 0 then
@@ -1138,21 +796,18 @@ def rOriginTailB : RB (Bool × Bool × Bool × Bool) := fun b i =>
     else some ((b[i] &&& 1 != 0, false, false, false), i + 1)
   else none
 
-/-- `rSaved` at a position. -/
 def rSavedB : RB Saved := fun b i => do
   let (cur, i) ← rCursorB b i
   let (pen, i) ← rPenB b i
   let ((origin, g0Line, g1Line, shiftOut), i) ← rOriginTailB b i
   some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, i)
 
-/-- `rRing` at a position. -/
 def rRingB (b : ByteArray) (i : Nat) (maxRows : Option Nat := none)
     (maxLength : Option Nat := none) : Option (Ring × Nat) := do
   let (start, j) ← rNatB b i
   let (rows, j) ← rListB (fun bytes j => rRowB bytes j maxLength) b j maxRows
   some ({ data := rows.toArray, start }, j)
 
-/-- `rAlt` at a position. -/
 def rAltB (b : ByteArray) (i : Nat) (maxCols : Option Nat := none) (maxRows : Option Nat := none) :
     Option (Option (Array Row × Saved) × Nat) :=
   rOptB
@@ -1162,11 +817,9 @@ def rAltB (b : ByteArray) (i : Nat) (maxCols : Option Nat := none) (maxRows : Op
       some ((rows.toArray, s), j))
     b i
 
-/-- `rEncoding` at a position. -/
 def rEncodingB : RB Encoding := fun b i =>
   if h : i < b.size then (encodingOf b[i]).map (·, i + 1) else none
 
-/-- `rSlots` at a position. -/
 def rSlotsB : RB Slots := fun b i => do
   let (appCursor, i) ← rBoolB b i
   let (reverseVideo, i) ← rBoolB b i
@@ -1186,7 +839,6 @@ def rSlotsB : RB Slots := fun b i => do
          focusEvents, bracketedPaste, x10, mouse, mouseEncoding },
         i)
 
-/-- `rBellTail` at a position. -/
 def rBellTailB : RB (Bool × Option Char × Slots × Bool × Bool) := fun b i =>
   if h : i < b.size then do
     let (last, j) ←
@@ -1202,7 +854,6 @@ def rBellTailB : RB (Bool × Option Char × Slots × Bool × Bool) := fun b i =>
     some ((b[i] &&& 1 != 0, last, slots, b[i] &&& 8 != 0, b[i] &&& 16 != 0), j)
   else none
 
-/-- `rKept` at a position. -/
 def rKeptB (follows : Bool) (b : ByteArray) (i : Nat) (maxCols : Option Nat := none)
     (maxRows : Option Nat := none) : Option (Option (Array Row × Saved) × Nat) :=
   if follows then do
@@ -1211,10 +862,8 @@ def rKeptB (follows : Bool) (b : ByteArray) (i : Nat) (maxCols : Option Nat := n
     some (some (rows.toArray, s), j)
   else some (none, i)
 
-/-- `rEnd` at a position. -/
 def rEndB : RB End := fun b i => if h : i < b.size then (endNamed b[i]).map (·, i + 1) else none
 
-/-- `rEnds` at a position. -/
 def rEndsB (follows : Bool) (b : ByteArray) (i : Nat) :
     Option (Option (Array End × Array End × Array End × Array End) × Nat) :=
   if follows then do
@@ -1225,22 +874,18 @@ def rEndsB (follows : Bool) (b : ByteArray) (i : Nat) :
     some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), j)
   else some (none, i)
 
-/-- `rCounts` at a position. -/
 def rCountsB : RB (Nat × Nat × Nat) := fun b i => do
   let (pushed, i) ← rNatB b i
   let (taken, i) ← rNatB b i
   let (erased, i) ← rNatB b i
   some ((pushed, taken, erased), i)
 
-/-- `rAsked` at a position. -/
 def rAskedB : RB (Option Nat) := fun b i =>
   match rOptB rNatB b i with
   | some (some n, j) =>
     if (wNat n).length + (b.size - j) + 1 = b.size - i then some (some n, j) else none
   | r => r
 
-/-- `rVt` at a position: the same dimension check before reading any row, the same bounds on
-the three screens, the tab ruler and the history, and the same checked constructor. -/
 def rVtB (pushed taken erased : Nat) : RB Vt := fun b i => do
   let (cols, i) ← rNatB b i
   let (rows, i) ← rNatB b i
@@ -1273,17 +918,12 @@ def rVtB (pushed taken erased : Nat) : RB Vt := fun b i => do
             k.1 k.2 e.1 e.2.1 e.2.2.1 pushed taken erased
       some (v, i)
 
-/-- `List.isPrefixOf?` at a position: when the array's bytes from the given position start
-with the given list, the position just past it. -/
 def prefixB : List UInt8 → ByteArray → Nat → Option Nat
   | [], _, i => some i
   | x :: p, b, i => if h : i < b.size then if x == b[i] then prefixB p b (i + 1) else none else none
 
-/-- `stripMagic` on a byte array: the position after the tag. -/
 def stripMagicB (b : ByteArray) : Option Nat := prefixB magic b 0
 
-/-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
-the same refusal of unread trailing bytes. -/
 public def loadBytes (b : ByteArray) : Option (Ckpt Vt.Vt) := do
   let i ← stripMagicB b
   let (asked, i) ← rAskedB b i
@@ -1300,24 +940,9 @@ end Linger.Session.Checkpoint
 
 namespace Linger.Session
 
-/-- The field that says when the daemon of a saved session asked for its checkpoint, of the first
-bytes of that checkpoint, of which it reads the first `askedSpan` alone (`Checkpoint.askedOf`):
-`lastsave`, the second since the epoch, as a live session's record says it (`Saves.fields`), and no
-field where they say no time. -/
 public def Record.lastsave (head : List UInt8) : List (String × String) :=
   (Checkpoint.askedOf (head.take Checkpoint.askedSpan)).toList.map fun t => ("lastsave", toString t)
 
-/-- The row a listing shows a saved session with, no daemon answering for it, and the fields it
-adds, of what a read of its end record found and of the first bytes of its checkpoint (`head`):
-ended, with the status a shell reports and how its program ended (`outcomeFields`), where the
-record says that its program exited by itself; resumable, with how its program ended, where a
-signal linger did not send ended it or linger did not see how it ended (`Outcome.interrupts`), as
-an attach then resumes it; resumable, with the signal that stopped its daemon (`endingFields`),
-where a signal to its daemon saved it; resumable and no field, where there is no record, its bytes
-are no record, or it says the program had not ended or that a kill discarded what it kept; and
-unknown and no field where the read failed, which tells nothing of what is there. A resumable
-row then says when its daemon asked for its checkpoint, where the checkpoint's first bytes say so
-(`Record.lastsave`). -/
 public def Record.savedRow :
     Os.Found (List UInt8) → List UInt8 → Linger.Display.Listing.Row × List (String × String)
   | .failed _, _ => (.broken, [])
@@ -1330,11 +955,6 @@ public def Record.savedRow :
     | some (.saved signal) => (.stale, endingFields (.saved signal) ++ Record.lastsave head)
     | _ => (.stale, Record.lastsave head)
 
-/-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
-`Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, of a terminal within the bounds of
-`Checkpoint.within`, and a name's end record written by `Record.encode`, which every reader
-decodes as `Record.decode` does, read for what its daemon saw by `Record.published`, told of a
-daemon's answer by `Record.told` and listed as `Record.savedRow` says. -/
 @[expose]
 public def store : Checkpoint.Store Terminal.Vt.Vt where
   save := Checkpoint.saveBytes

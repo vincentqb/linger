@@ -4,9 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.History
 
-/-! Margin replay accepts a stale UTF-8 accumulator when no continuation is
-pending. ASCII retains it; a fresh multibyte lead overwrites it. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
@@ -54,8 +51,6 @@ theorem utf8s_feed_ground_need (cs : List Char) {v : Vt} (hg : v.pstate = .groun
     obtain ⟨hg', hu'⟩ := utf8_feed_ground_need (safeChar c) (safeChar_printable c) hg hu
     exact ih hg' hu'
 
-/-- Cell text completes every emitted codepoint, even with a stale initial
-accumulator. The decoder starts and ends in ground with no pending bytes. -/
 theorem cellText_ground_need_any_acc (w : Vt) (c : Cell) (hps : w.pstate = .ground)
     (hun : w.u8need = 0) :
     (w.feed (cellText c)).pstate = .ground ∧ (w.feed (cellText c)).u8need = 0 := by

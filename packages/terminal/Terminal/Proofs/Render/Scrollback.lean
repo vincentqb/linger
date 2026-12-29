@@ -6,58 +6,16 @@ import all Terminal.Proofs.Render.Tabs
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Rows
 
-/-! # The scrollback stage
-
-What `Render.scrollbackAnsi` sends is built from three pieces, and this file
-proves the two that are about *rows* rather than about the receiver's state: the
-fit (`cellFit`/`fitRow` produce rows a repaint can reproduce, with **no**
-hypothesis, which is what keeps the ring out of the screen theorems' statements)
-and the budget (`sbTake`/`sbLines` never count past `sbReplayBytes`, and what they
-keep is a contiguous newest run). It then shows that the rest of `restore` leaves the ring
-the stage built alone (`restore_sb_of_paint`), from which `Terminal.Proofs.Render.Shows`
-assembles the history claim for any receiver (`restore_sb_any`, `restore_sb_reachable`), which
-`replay_history` rests on.
-
-The receiver-state piece — `scrollback_entry`, that feeding the stage preserves
-every conjunct the screen paint needs — is in `packages/terminal/Terminal/Proofs/Render/Grid.lean` beside
-`paint_entry`, because it re-establishes exactly `paint_entry`'s outputs.
-
-`sbTake_budget`/`sbLines_budget` bound the *counted* cost `sbRowCost`.
-`scrollbackAnsi_le_cost` connects that cost to the complete emitted stage:
-`(scrollbackAnsi v).length ≤ Σ sbRowCost (sbLines v) + 2 * (v.rows - 1) + 21`.
-It accounts for the incoming pen, the SGR 0 a line may end in, the CR LF that ends each line,
-the screen flush and the control sequences. `scrollbackAnsi_le` then substitutes the budget.
-The bound is *sharp*: the fixture whose rows each start in the default pen and end in a
-truecolour foreground attains it with zero slack.
-This bounds the history stage; the visible screen paints remain unbudgeted. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## The cost of a row, from any incoming pen
-
-`sbRowCost` counts a row's paint seeded with the **default** pen, but the stage
-paints each row seeded with whatever pen the row above left in effect. The gap is
-at most one `SGR`, and exactly four bytes: `rowSlot`'s width-0 branch returns the
-pen accumulator untouched, so the two folds diverge only at the first non-shadow
-cell and agree from that cell on. -/
-
-/-- `rowSlot`'s non-shadow branch, from any accumulator. The shadow branch is
-`rowSlot_eq_shadow`; `rowSlot_eq_glyph` in `packages/terminal/Terminal/Proofs/Render/Row.lean`
-is this branch from an empty one. -/
 theorem rowSlot_eq_nonzero (B : Bytes) (p : Pen) (c : Cell) (hw : ¬c.width = 0) :
     rowSlot (B, p) c = ((if c.pen == p then B else B ++ penSgr c.pen) ++ cellText c, c.pen) := by
   unfold rowSlot
   dsimp only
   rw [ite_eq_right (by simp [hw] : ¬(c.width == 0))]
 
-/-- **The seed lemma.** Painting a row from pen `p` instead of pen `q` costs at
-most one `penSgr q` more, however long the row is: the excess is one optional
-`SGR` at the first non-shadow cell and never accumulates. The disjunction is the
-induction's invariant — either the two folds have converged (same pen, bounded
-byte excess) or they have not yet diverged (`p2` is still the seed `q`, equal
-lengths). -/
 theorem foldl_rowSlot_seed (q : Pen) :
     ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen),
       ((p1 = p2 ∧ B1.length ≤ B2.length + (penSgr q).length) ∨ (p2 = q ∧ B1.length = B2.length)) →
@@ -96,15 +54,12 @@ theorem foldl_rowSlot_seed (q : Pen) :
       simp only [List.length_append]
       omega
 
-/-- The array-level form of the seed lemma. -/
 theorem rowAnsi_len_seed (row : Row) (p q : Pen) :
     (rowAnsi row p).1.length ≤ (rowAnsi row q).1.length + (penSgr q).length := by
   unfold rowAnsi
   rw [foldl_rowSlot_range row ([], p), foldl_rowSlot_range row ([], q)]
   exact foldl_rowSlot_seed q _ [] [] p q (Or.inr ⟨rfl, rfl⟩)
 
-/-- A row's paint leaves in effect the same pen from any two seeds, unless no cell of the row
-paints. -/
 theorem foldl_rowSlot_pen :
     ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen),
       (cs.foldl rowSlot (B1, p1)).2 = (cs.foldl rowSlot (B2, p2)).2 ∨ ∀ c ∈ cs, c.width = 0
@@ -122,14 +77,12 @@ theorem foldl_rowSlot_pen :
     · rw [rowSlot_eq_nonzero B1 p1 c hw, rowSlot_eq_nonzero B2 p2 c hw]
       exact Or.inl ((rowSlot_fold_split cs _ c.pen).2.trans (rowSlot_fold_split cs _ c.pen).2.symm)
 
-/-- The array-level form of `foldl_rowSlot_pen`. -/
 theorem rowAnsi_pen_seed (row : Row) (p q : Pen) :
     (rowAnsi row p).2 = (rowAnsi row q).2 ∨ ∀ c ∈ row.toList, c.width = 0 := by
   unfold rowAnsi
   simp only [← Array.foldl_toList]
   exact foldl_rowSlot_pen row.toList [] [] p q
 
-/-- A row that holds no cell back writes nothing after its paint. -/
 theorem heldAnsi_of_none {row : Row} (h : ∀ x, x < row.size → heldBack row x = false) (p : Pen) :
     heldAnsi row p = ([], p) := by
   unfold heldAnsi
@@ -140,7 +93,6 @@ theorem heldAnsi_of_none {row : Row} (h : ∀ x, x < row.size → heldBack row x
       simp [h x hx]]
   rfl
 
-/-- A row holds no cell back when no cell of it with its held cells blank paints. -/
 theorem heldBack_of_blank {row : Row} (h : ∀ c ∈ (withHeld row).toList, c.width = 0) :
     ∀ x, x < row.size → heldBack row x = false := by
   intro x hx
@@ -154,9 +106,6 @@ theorem heldBack_of_blank {row : Row} (h : ∀ c ∈ (withHeld row).toList, c.wi
       show (withHeld row).getD x default = (withHeld row).at x from rfl, hat] at hmem
     exact absurd hmem Nat.one_ne_zero
 
-/-- **The seed lemma, for a painted row**: from pen `p` instead of pen `q` the paint, its held
-cells included, costs at most one `penSgr q` more. The held cells are written from the pen the row
-leaves, the same from both seeds unless no cell paints, and then none is held. -/
 theorem rowPaint_len_seed (row : Row) (p q : Pen) :
     (rowPaint row p).1.length ≤ (rowPaint row q).1.length + (penSgr q).length := by
   have hs := rowAnsi_len_seed (withHeld row) p q
@@ -168,21 +117,16 @@ theorem rowPaint_len_seed (row : Row) (p q : Pen) :
     simp only [List.length_nil]
     omega
 
-/-- A single decimal digit. `digits` is well-founded recursion, so `decide` and `rfl` get
-stuck on it and unfolding it inside `simp` loops; this is the rewrite to use instead. -/
 theorem digits_of_lt {n : Nat} (h : n < 10) : digits n = [UInt8.ofNat (0x30 + n)] := by
   rw [digits, ite_eq_left h]
 
-/-- `penSgr {}` is four bytes — the `+ 4` inside `sbRowCost`. -/
 theorem penSgr_default_len : (penSgr ({} : Pen)).length = 4 := by
   simp [penSgr, sgrColorSeq, colorCodes, penAttrCodes, sgrOf, joinSemi, csiB, digits_of_lt]
 
-/-- A row that does not end hard is written whole. -/
 theorem written_of_ne (row : Row) {e : End} (h : e ≠ .hard) : written row e = row := by
   unfold written
   rw [ite_eq_right h]
 
-/-- The cost of a row that ends soft pays for its paint from any incoming pen and a CR LF. -/
 theorem rowPaint_len_add_crlf_le_cost (row : Row) (p : Pen) :
     (rowPaint row p).1.length + 2 ≤ sbRowCost row .soft := by
   have h := rowPaint_len_seed row p ({} : Pen)
@@ -191,7 +135,6 @@ theorem rowPaint_len_add_crlf_le_cost (row : Row) (p : Pen) :
   rw [written_of_ne row (e := .soft) (by decide)]
   omega
 
-/-- Two paints of the same cells leave the same pen, or each leaves the pen it started from. -/
 theorem foldl_rowSlot_pen_or_seed :
     ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen),
       (cs.foldl rowSlot (B1, p1)).2 = (cs.foldl rowSlot (B2, p2)).2 ∨
@@ -211,14 +154,12 @@ theorem foldl_rowSlot_pen_or_seed :
       · exact Or.inl h
       · exact Or.inl (h.1.trans h.2.symm)
 
-/-- Two paints of a row leave the same pen, or each leaves the pen it started from. -/
 theorem rowAnsi_pen (row : Row) (p q : Pen) :
     (rowAnsi row p).2 = (rowAnsi row q).2 ∨ ((rowAnsi row p).2 = p ∧ (rowAnsi row q).2 = q) := by
   unfold rowAnsi
   rw [foldl_rowSlot_range row ([], p), foldl_rowSlot_range row ([], q)]
   exact foldl_rowSlot_pen_or_seed _ [] [] p q
 
-/-- Two folds of `heldStep` leave the same pen, or each leaves the pen it started from. -/
 theorem foldl_heldStep_pen (g : Row) :
     ∀ (L : List Nat) (B1 B2 : Bytes) (p1 p2 : Pen),
       (L.foldl (heldStep g) (B1, p1)).2 = (L.foldl (heldStep g) (B2, p2)).2 ∨
@@ -233,16 +174,12 @@ theorem foldl_heldStep_pen (g : Row) :
     · exact Or.inl h
     · exact Or.inl (h.1.trans h.2.symm)
 
-/-- Two paints of a row's held cells leave the same pen, or each leaves the pen it started
-from. -/
 theorem heldAnsi_pen (row : Row) (p q : Pen) :
     (heldAnsi row p).2 = (heldAnsi row q).2 ∨
       ((heldAnsi row p).2 = p ∧ (heldAnsi row q).2 = q) := by
   rw [heldAnsi_eq, heldAnsi_eq]
   exact foldl_heldStep_pen row _ [] [] p q
 
-/-- Two paints of a row, its held cells included, leave the same pen, or each leaves the pen it
-started from. -/
 theorem rowPaint_pen (row : Row) (p q : Pen) :
     (rowPaint row p).2 = (rowPaint row q).2 ∨
       ((rowPaint row p).2 = p ∧ (rowPaint row q).2 = q) := by
@@ -253,13 +190,10 @@ theorem rowPaint_pen (row : Row) (p q : Pen) :
   · rw [h1, h2]
     exact heldAnsi_pen row p q
 
-/-- The length of the SGR 0 a history line may end in. -/
 theorem sgr0_len (c : Prop) [Decidable c] :
     (if c then ([] : Bytes) else [0x1B, 0x5B, 0x30, 0x6D]).length = if c then 0 else 4 := by
   split <;> rfl
 
-/-- A history line painted from a pen with the default background, with the SGR 0 it may end
-in and its CR LF, costs no more than its row. -/
 theorem line_len_le_cost (row : Row) (e : End) (p : Pen) (hp : p.bg = .default) :
     (rowPaint (written row e) p).1.length +
         (if (rowPaint (written row e) p).2.bg = .default then 0 else 4) +
@@ -277,8 +211,6 @@ theorem line_len_le_cost (row : Row) (e : End) (p : Pen) (hp : p.bg = .default) 
   · rw [h]; omega
   · rw [h1, ite_eq_left hp]; omega
 
-/-- The history lines written from a pen with the default background cost no more than their
-rows. -/
 theorem historyLines_len_le :
     ∀ (ls : List (Row × End)) (p : Pen),
       p.bg = .default →
@@ -297,8 +229,6 @@ theorem historyLines_len_le :
       List.length_cons, List.length_nil]
     omega
 
-/-- The history lines written from the default pen leave four bytes of their rows' cost
-unused: the first line's paint starts in the pen the cost counts from. -/
 theorem historyLines_len_le_default (r : Row) (e : End) (ls : List (Row × End)) :
     (historyLines rowPaint ((r, e) :: ls) {}).length + 4 ≤
       (((r, e) :: ls).map fun l => sbRowCost l.1 l.2).sum := by
@@ -318,21 +248,6 @@ theorem historyLines_len_le_default (r : Row) (e : End) (ls : List (Row × End))
     List.length_cons, List.length_nil]
   omega
 
-/-! ## The fit — reproducible rows with no hypothesis
-
-Because `rowOk_fitRow` is
-unconditional, no theorem about the *screen* ever needs a hypothesis about
-`v.sb`. A bare `Vt.resizeRow` here would have carried
-`∀ x, CellOk (row.at x)` — a hypothesis the ring is exactly the place that cannot
-supply it (`Vt.resize` leaves the ring's rows at the widths they had, and the repaint is
-stated of every `Vt`, whose ring is arbitrary). -/
-
-/-- **The anti-vacuity receipt.** On the rows a live session actually stores the
-fit changes nothing, so comparing a receiver's replayed ring against `sbRows v`
-is not a weakened target dressed up as a claim — it is the session's own history.
-(`Vt.scrollUpIn` pushes `v.getRow 0`, and `rowOk_getRow` holds of every
-`Renderable` state; a *decoded checkpoint's* ring is the case where the fit has
-work to do.) -/
 theorem fitRow_id_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) :
     fitRow row cols = row := by
   have hcells : (Array.range cols).map (fun i => cellFit (row.at i)) = row := by
@@ -348,13 +263,6 @@ theorem fitRow_id_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) :
   rw [hcells]
   exact mend_of_pairOk h.pairs
 
-/-! ## The budget
-
-`sbTake` stops at the first row that does not fit rather than skipping it, which
-is what makes the two claims below both true: the kept rows never exceed the
-budget, and they are the **newest** contiguous run. -/
-
-/-- The counted cost of what a budget admits never exceeds that budget. -/
 theorem sbTake_budget (cols : Nat) :
     ∀ (budget : Nat) (l : List (Row × End)),
       ((sbTake cols budget l).map fun l => sbRowCost l.1 l.2).sum ≤ budget
@@ -369,10 +277,6 @@ theorem sbTake_budget (cols : Nat) :
       omega
     · simp
 
-/-- **The kept lines are a prefix of the walk**, i.e. a contiguous run of the
-newest history rows, each fitted and with how it ends — never a subsequence with holes. This is
-what licenses "the oldest lines are dropped first" in the docs, and it is the shape the
-receiver-side claim consumes. -/
 theorem sbTake_prefix (cols : Nat) :
     ∀ (budget : Nat) (l : List (Row × End)),
       sbTake cols budget l =
@@ -387,19 +291,12 @@ theorem sbTake_prefix (cols : Nat) :
       exact congrArg _ hrec
     · simp
 
-/-- What a reattaching client is sent stays inside `sbReplayBytes` of counted
-cost, for **every** `Vt` — including one whose ring was decoded from a
-checkpoint. The double reverse is invisible to a sum, which is exactly why it
-needs the order fixtures rather than this theorem. -/
 theorem sbLines_budget (v : Vt) :
     ((sbLines v).map fun l => sbRowCost l.1 l.2).sum ≤ sbReplayBytes := by
   unfold sbLines
   rw [List.map_reverse, List.sum_reverse]
   exact sbTake_budget v.cols sbReplayBytes _
 
-/-- The whole history stage fits the counted lines plus the flush of `v.rows - 1` CR LFs
-and twenty-one control bytes. No well-formedness hypothesis on the source or its
-history is needed. -/
 theorem scrollbackAnsi_le_cost (v : Vt) :
     (scrollbackAnsi v).length ≤
       ((sbLines v).map fun l => sbRowCost l.1 l.2).sum + 2 * (v.rows - 1) + 21 := by
@@ -425,21 +322,15 @@ theorem scrollbackAnsi_le_cost (v : Vt) :
         List.length_nil]
       omega
 
-/-- The complete emitted history stage is bounded independently of ring size
-and cell contents. Screen paints in `screensAnsi` are a separate term. -/
 theorem scrollbackAnsi_le (v : Vt) :
     (scrollbackAnsi v).length ≤ sbReplayBytes + 2 * (v.rows - 1) + 21 :=
   Nat.le_trans (scrollbackAnsi_le_cost v)
     (Nat.add_le_add_right (Nat.add_le_add_right (sbLines_budget v) _) _)
 
-/-- The rows of the replayed history, as a list, are the lines' rows. -/
 theorem sbRows_toList (v : Vt) : (sbRows v).toList = (sbLines v).map Prod.fst := by simp [sbRows]
 
-/-- The replayed history holds as many rows as it has lines. -/
 theorem sbRows_size (v : Vt) : (sbRows v).size = (sbLines v).length := by simp [sbRows]
 
-/-- The history the budget walks, each row with how it ends, newest first, is as long as the
-ring. -/
 theorem history_zip_length (v : Vt) :
     (v.scrollback.reverse.zip v.historyEnds.reverse).length = v.sb.size := by
   have h1 : v.scrollback.reverse.length = v.sb.size := by
@@ -450,7 +341,6 @@ theorem history_zip_length (v : Vt) :
     exact ring_endsList_length v.sb
   rw [List.length_zip, h1, h2, Nat.min_self]
 
-/-- The replayed lines are the newest lines of the history, each fitted, oldest first. -/
 theorem sbLines_take (v : Vt) :
     sbLines v =
       (((v.scrollback.reverse.zip v.historyEnds.reverse).take (sbLines v).length).map
@@ -465,34 +355,15 @@ theorem sbLines_take (v : Vt) :
   unfold sbLines
   exact congrArg List.reverse h
 
-/-- **The budget keeps a prefix, so it can never keep more lines than the ring holds.**
-
-`sbTake_budget`/`sbLines_budget` bound the byte *cost* and are silent about the line count — a
-budget that admits every line satisfies them — so this comes from `sbTake_prefix` instead: what
-is kept is a `take` of the reversed history, and a `take` is never longer than its list. -/
 theorem sbLines_length_le (v : Vt) : (sbLines v).length ≤ v.sb.size := by
   have h := congrArg List.length (sbLines_take v)
   simp only [List.length_reverse, List.length_map, List.length_take, history_zip_length] at h
   omega
 
-/-- **The replayed rows are no more than the ring holds.** This is the `v` half of the room
-`push_walk`'s `hroom` needs; `Good.sbLe` is the other. The bound is attained, so there is no
-`<` to be had: a 6×3 session fed seven lines holds four rows and the stage replays all four. -/
 theorem sbRows_size_le (v : Vt) : (sbRows v).size ≤ v.sb.size := by
   rw [sbRows_size]
   exact sbLines_length_le v
 
-/-- **When the budget kept every row and each is already the session's width, the replay list
-IS the session's history** — not a fitted copy of it. `rowOk_mem_sbRows` says the replayed rows
-are well-formed; this says they are the session's own.
-
-Neither hypothesis is decoration. `hall` is *implied by* the conclusion — equal lists have equal
-lengths — so dropping it would not weaken the claim, it would falsify it. `hrok` is false-if-
-dropped too, and cheaply: a one-row ring holding a width-0 row at `v.cols = 6` satisfies `hall`,
-`fitRow` pads that row to six cells, and the two lists then agree in length and differ in their
-rows. On a live session `hrok` costs nothing — `Vt.scrollUpIn` pushes `v.getRow 0` and
-`rowOk_getRow` holds of every `Renderable` state — which is what keeps the fitted target from
-being a weakened one. -/
 theorem sbRows_toList_eq (v : Vt) (hall : (sbRows v).size = v.sb.size)
     (hrok : ∀ r ∈ v.sb.toList, RowOk v.cols r) : (sbRows v).toList = v.sb.toList := by
   have hZ := history_zip_length v
@@ -523,7 +394,6 @@ theorem sbRows_toList_eq (v : Vt) (hall : (sbRows v).size = v.sb.size)
     List.map_reverse, List.reverse_reverse]
   exact hid
 
-/-- The replayed lines are the replayed rows, each with how the newest rows of the history end. -/
 theorem sbLines_eq (v : Vt) :
     sbLines v = (sbRows v).toList.zip (Vt.newest (sbRows v).size v.historyEnds) := by
   have hS : v.scrollback.reverse.length = v.sb.size := by
@@ -549,25 +419,6 @@ theorem sbLines_eq (v : Vt) :
     rfl
   rw [sbRows_size, sbRows_toList, ← hsnd, ← List.unzip_fst, ← List.unzip_snd, List.zip_unzip]
 
-/-! ## The ring frames for restore's control sequences
-
-The mirror of `packages/terminal/Terminal/Proofs/Render/Tabs.lean`'s ruler tail, at `π := (·.sb)`. The `Fixes`/
-`PsBlind` layer there is already field-generic, so most of this is a projection rename
-over scripts whose every leaf is `rfl` on a record update that omits `sb`.
-
-Two places it is **not** a rename, and both matter.
-
-* **`ESC H` is admitted here and excluded there.** `0x48` as an ESC final is `HTS`, which
-  sets a tab stop — so the ruler's own tail must refuse it, and `Tabs.lean` says so. It
-  writes no scrollback, so this family admits it, which is what lets `tabsAnsi` be covered
-  below. The exclusions that stay are `0x63` (`RIS`, which clears the ring outright) and
-  `0x44`/`0x45`/`0x4D` (`IND`/`NEL`/`RI`, which run `lineFeed` and may scroll).
-* **There is no total `sb_csiDispatch_any`, and there cannot be.** `0x4A` reaches `ED 3`,
-  which wipes the ring, and `0x53` (`SU`) scrolls with `allowSb := true` and pushes. The
-  per-final family is therefore mandatory rather than tidiness — which is also why
-  `gridAnsi` gets no `Fixes` lemma at all: a `CRLF` at the region bottom pushes, so its
-  invariance is conditional and lives in the paint ladder as `OffRow.sb`. -/
-
 theorem sb_moveTo (v : Vt) (x y : Nat) : (v.moveTo x y).sb = v.sb := by rw [frame_moveTo]
 
 theorem sb_toAlt (v : Vt) : v.toAlt.sb = v.sb := by rw [frame_toAlt]
@@ -584,9 +435,6 @@ theorem sb_saveCursor (v : Vt) : v.saveCursor.sb = v.sb := rfl
 
 theorem sb_restoreCursor (v : Vt) : v.restoreCursor.sb = v.sb := rfl
 
-/-- **A mode set never touches the ring**, for any mode number — including `47`/`1047`/
-`1049`, which swap the *grid*: `enterAlt`/`leaveAlt` stash and restore cells, never
-history, which is why a session's scrollback survives a full-screen program. -/
 theorem sb_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     (v.setMode priv n on).sb = v.sb := by
   unfold Vt.setMode
@@ -629,8 +477,6 @@ theorem sb_csiDispatch_stbm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x72).sb 
   · rw [frame_csiDispatch_stbm v s hp]
   · rw [frame_csiDispatch_restore v s hp]
 
-/-- `ESC x` for the singles `restore` emits, plus `0x48` (`HTS`) — see the header for why
-this family is broader than the ruler's and which bytes stay out of it. -/
 theorem fixes_sb_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E ∨ b = 0x5C ∨ b = 0x48) :
     Fixes (fun v : Vt => v.sb) (escSeq b) := by
   intro v hg hu
@@ -685,31 +531,16 @@ theorem fixes_sb_cursorAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (cursorAnsi v)
   (Fixes.streamPred _).cursorAnsi
     (fun _ _ => fixes_csiNum2 psBlind_sb _ _ 0x48 (by decide) (by decide) sb_csiDispatch_cup) v
 
-/-- **The scroll region replay leaves the ring alone.** `DECSTBM` writes `top`/`bot` and
-homes the cursor. -/
 theorem fixes_sb_regionAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (regionAnsi v) :=
   (Fixes.streamPred _).regionAnsi
     (fun _ _ => fixes_csiNum2 psBlind_sb _ _ 0x72 (by decide) (by decide) sb_csiDispatch_stbm) v
 
-/-- **The ruler replay leaves the ring alone**: `TBC 3` writes `tabs`, and each stop is a
-`CHA` (cursor column) plus an `HTS` (`ESC H`, one stop). This is the stage whose bytes the
-ruler's own tail had to refuse, which is why `fixes_sb_escSeq` admits `0x48`. -/
 theorem fixes_sb_tabsAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (tabsAnsi v) :=
   (Fixes.streamPred _).tabsAnsi
     (fixes_csiNum psBlind_sb 3 0x67 (by decide) (by decide) sb_csiDispatch_tbc)
     (fun n => fixes_csiNum psBlind_sb n 0x47 (by decide) (by decide) sb_csiDispatch_cha)
     (fixes_sb_escSeq 0x48 (by decide)) v
 
-/-! ### `CRLF` at the region bottom — the step the history walk runs once per row
-
-`packages/terminal/Terminal/Proofs/Render/Grid.lean`'s `crlf_step` is the *interior* case, where the line feed moves
-the cursor down and the grid is untouched; that is what makes the screen paint scroll-free.
-The history push is the other case on purpose: each `CRLF` at `bot` scrolls the region and
-pushes the row that was on top into the receiver's ring, which is the only way to put a line
-into a terminal's own scrollback. -/
-
-/-- **`CRLF` at the region bottom scrolls**, as a full state equation. `crlf_step`'s twin:
-the controls clear REP's character. -/
 theorem crlf_scroll_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hy : v.cursor.y = v.bot) :
     v.feed [0x0D, 0x0A] = { v.carriageReturn.scrollUp with last := none } := by
@@ -720,9 +551,6 @@ theorem crlf_scroll_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
           show v.carriageReturn.bot = v.bot from rfl, hy])]
   rfl
 
-/-- **…and what it pushes: the row that was on top of the screen, exactly once, ending as it
-did.** The hypotheses are part of the entry state `paint_entry`/`scrollback_entry` establish — a
-region from the screen's top, main screen — so a caller in the walk has them already. -/
 theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (hy : v.cursor.y = v.bot) (htop : v.top = 0) (halt : v.altGrid = none) :
     (v.feed [0x0D, 0x0A]).sb = v.sb.push (v.getRow 0) (v.rowEnd 0) := by
@@ -740,22 +568,8 @@ theorem crlf_scroll_sb {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0)
     show v.carriageReturn.rowEnd 0 = v.rowEnd 0 from by
       unfold Vt.rowEnd; rw [frame_carriageReturn]]
 
-/-! ### `ED 3` — the erase that is not a `Fixes` lemma because it is not invariance
-
-`ED 3` empties the receiver's ring, preventing a second attach from stacking another copy
-of the history. This is a state change, so it uses the exact `csi_digits_tail_eq` rather
-than the preservation-only `Fixes` contract. The same parser equation serves both. -/
-
-/-- **`ED 3` empties the ring** — the one erase that discards history. The mode-3 arm is a
-record update naming `sb` alone, so the whole claim is one `rfl` for an arbitrary `v`. Neither `dsimp only` nor `unfold` reduces the
-`match 3 with`, so reach for `rfl` (or a `show`) and not for them. -/
 theorem sb_eraseScreen_three (v : Vt) : (v.eraseScreen 3).sb = ({} : Ring) := by rfl
 
-/-- **`ED 3` at the dispatch.** Unlike its `ED 1` twin this needs `s.ignore = false`:
-`csiDispatch` opens with `if s.ignore then v`, so on the ignore branch the claim collapses to
-`v.sb = {}`, which is false for any `v` that has history. `sb_csiDispatch_ed1` closes that
-branch with `v.sb = v.sb` and can therefore quantify over every collector; this one cannot, and
-the hypothesis is where the difference is paid. -/
 theorem sb_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3)
     (hp : s.priv = 0) : (v.csiDispatch s 0x4A).sb = ({} : Ring) := by
   unfold Vt.csiDispatch
@@ -767,9 +581,6 @@ theorem sb_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha :
   rw [ha, ite_eq_right (show ¬3 ≤ 2 by decide)]
   exact sb_eraseScreen_three v
 
-/-- `CSI 3 J` empties the ring and leaves a quiescent parser. The exact collector
-state retains `ignore = false`, which distinguishes this reset from preservation
-on an ignored dispatch. No shape or content premise is imposed on the receiver. -/
 theorem ed3_empties (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     (w.feed (csiNum 3 0x4A)).sb = ({} : Ring) ∧
       (w.feed (csiNum 3 0x4A)).pstate = .ground ∧ (w.feed (csiNum 3 0x4A)).u8need = 0 := by
@@ -781,8 +592,6 @@ theorem ed3_empties (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     ⟨sb_csiDispatch_ed3 _ _ rfl rfl rfl, rfl, by
       rw [un_csiDispatch]; exact hu⟩
 
-/-- `SI` (shift in). `fixes_sb_shiftOut` is `SO` (`0x0E`), which `charsetAnsi` emits; the
-prologue emits this one. -/
 theorem fixes_sb_shiftIn : Fixes (fun v : Vt => v.sb) [0x0F] := fun v hg hu => by
   have h :
     v.feed [0x0F] =
@@ -791,9 +600,6 @@ theorem fixes_sb_shiftIn : Fixes (fun v : Vt => v.sb) [0x0F] := fun v hg hu => b
     shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
-/-- **The prologue keeps the ring.** Thirteen stages, and every byte is inside the family: no
-`J`, no `RIS` (`0x63`, which clears the ring), no `IND`/`NEL`/`RI` (`0x44`/`0x45`/`0x4D`,
-which scroll). -/
 theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAnsi v) := by
   unfold prologueAnsi
   refine Fixes.append ?_ fixes_sb_shiftIn
@@ -815,20 +621,12 @@ theorem fixes_sb_prologueAnsi (v : Vt) : Fixes (fun v : Vt => v.sb) (prologueAns
       (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide)
         [99] (by decide) (by decide))
 
-/-- **The whole clear-and-paint prefix keeps the ring's rows where they are** — the prefix
-`ascii_paint_prefix` quotes, which is what lets `restore_sb_keeps_of_empty` walk past it. -/
 theorem fixes_sb_paint_prefix (v : Vt) :
     Fixes sbPlaced (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) :=
   ((fixes_sb_prologueAnsi v).placed.append
         (fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr).placed).append
     fixes_sb_cleanAnsi
 
-/-! ### The history's counts across the stages that keep the ring
-
-The stages that keep the ring count nothing either: none pushes a row, takes one back or erases
-the history, which is what lets a replay's counts be those of its history stage alone. -/
-
-/-- A mode set counts nothing. -/
 theorem counts_csiDispatch_sm (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x68) = counts v := by
   by_cases hi : (s.ignore || !s.takes 0x68) = true
@@ -837,7 +635,6 @@ theorem counts_csiDispatch_sm (v : Vt) (s : CsiState) :
     rw [ite_eq_right hi]
     exact Pushes.counts_setModes v _ _ true
 
-/-- A mode reset counts nothing. -/
 theorem counts_csiDispatch_rm (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x6C) = counts v := by
   by_cases hi : (s.ignore || !s.takes 0x6C) = true
@@ -846,22 +643,18 @@ theorem counts_csiDispatch_rm (v : Vt) (s : CsiState) :
     rw [ite_eq_right hi]
     exact Pushes.counts_setModes v _ _ false
 
-/-- A CHA counts nothing. -/
 theorem counts_csiDispatch_cha (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x47) = counts v := by rw [frame_csiDispatch_cha]
 
-/-- A TBC counts nothing. -/
 theorem counts_csiDispatch_tbc (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x67) = counts v := by rw [frame_csiDispatch_tbc]
 
-/-- A DECSTBM, or the XTRESTORE that shares its final byte, counts nothing. -/
 theorem counts_csiDispatch_stbm (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x72) = counts v := by
   cases hp : s.priv == 0x3F
   · rw [frame_csiDispatch_stbm v s hp]
   · rw [frame_csiDispatch_restore v s hp]
 
-/-- The `ESC x` singles of `fixes_sb_escSeq` count nothing. -/
 theorem fixes_counts_escSeq (b : UInt8)
     (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x3E ∨ b = 0x5C ∨ b = 0x48) : Fixes counts (escSeq b) := by
   intro v hg hu
@@ -874,13 +667,11 @@ theorem fixes_counts_escSeq (b : UInt8)
     dsimp only <;>
     exact ⟨rfl, by simpa using hu, rfl⟩
 
-/-- A character set's designation counts nothing. -/
 theorem fixes_counts_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x)
     (hhi : x ≤ 0x7E) : Fixes counts (escCharset i x) := fun v hg hu => by
   rw [charset_feed_eq i x hi hlo hhi hg hu]
   split <;> exact ⟨hg, hu, rfl⟩
 
-/-- `SO` counts nothing. -/
 theorem fixes_counts_shiftOut : Fixes counts [0x0E] := fun v hg hu => by
   have h :
     v.feed [0x0E] =
@@ -889,7 +680,6 @@ theorem fixes_counts_shiftOut : Fixes counts [0x0E] := fun v hg hu => by
     shift_feed_eq true hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
-/-- `SI` counts nothing. -/
 theorem fixes_counts_shiftIn : Fixes counts [0x0F] := fun v hg hu => by
   have h :
     v.feed [0x0F] =
@@ -898,58 +688,49 @@ theorem fixes_counts_shiftIn : Fixes counts [0x0F] := fun v hg hu => by
     shift_feed_eq false hg hu
   rw [h]; exact ⟨hg, hu, rfl⟩
 
-/-- A private mode set or reset counts nothing, for any mode number. -/
 theorem fixes_counts_modeSet (n : Nat) (on : Bool) : Fixes counts (modeSet n on) := by
   unfold modeSet
   cases on
   · exact fixes_csiPriv psBlind_counts n 0x6C (by decide) (by decide) counts_csiDispatch_rm
   · exact fixes_csiPriv psBlind_counts n 0x68 (by decide) (by decide) counts_csiDispatch_sm
 
-/-- IRM counts nothing. -/
 theorem fixes_counts_irm (on : Bool) : Fixes counts (csiNum 4 (if on then 0x68 else 0x6C)) := by
   cases on
   · exact fixes_csiNum psBlind_counts 4 0x6C (by decide) (by decide) counts_csiDispatch_rm
   · exact fixes_csiNum psBlind_counts 4 0x68 (by decide) (by decide) counts_csiDispatch_sm
 
-/-- The modes' replay counts nothing. -/
 theorem fixes_counts_modesAnsi (v : Vt) : Fixes counts (modesAnsi v) :=
   (Fixes.streamPred _).modesAnsi v (fun n on _ => fixes_counts_modeSet n on)
     (fun _ => fixes_counts_modeSet _ _) (fixes_counts_modeSet 6 _)
     (fixes_counts_escSeq 0x3D (by decide)) (fixes_counts_escSeq 0x3E (by decide)) fixes_counts_irm
     (fixes_shapeAnsi (fun _ _ _ => rfl) _)
 
-/-- The title's replay counts nothing. -/
 theorem fixes_counts_titleAnsi (v : Vt) : Fixes counts (titleAnsi v) := by
   unfold titleAnsi
   exact fixes_osc psBlind_counts _ Pushes.counts_oscFinish
 
-/-- The character sets' replay counts nothing. -/
 theorem fixes_counts_charsetAnsi (v : Vt) : Fixes counts (charsetAnsi v) :=
   (Fixes.streamPred _).charsetAnsi
     (fun _ _ hi hx => fixes_counts_escCharset _ _ hi (by grind) (by grind)) fixes_counts_shiftOut v
 
-/-- The cursor's address counts nothing. -/
 theorem fixes_counts_cursorAnsi (v : Vt) : Fixes counts (cursorAnsi v) :=
   (Fixes.streamPred _).cursorAnsi
     (fun _ _ =>
       fixes_csiNum2 psBlind_counts _ _ 0x48 (by decide) (by decide) counts_csiDispatch_cup)
     v
 
-/-- The scroll region's replay counts nothing. -/
 theorem fixes_counts_regionAnsi (v : Vt) : Fixes counts (regionAnsi v) :=
   (Fixes.streamPred _).regionAnsi
     (fun _ _ =>
       fixes_csiNum2 psBlind_counts _ _ 0x72 (by decide) (by decide) counts_csiDispatch_stbm)
     v
 
-/-- The ruler's replay counts nothing. -/
 theorem fixes_counts_tabsAnsi (v : Vt) : Fixes counts (tabsAnsi v) :=
   (Fixes.streamPred _).tabsAnsi
     (fixes_csiNum psBlind_counts 3 0x67 (by decide) (by decide) counts_csiDispatch_tbc)
     (fun n => fixes_csiNum psBlind_counts n 0x47 (by decide) (by decide) counts_csiDispatch_cha)
     (fixes_counts_escSeq 0x48 (by decide)) v
 
-/-- **The prologue counts nothing**: its thirteen stages are those `fixes_sb_prologueAnsi` walks. -/
 theorem fixes_counts_prologueAnsi (v : Vt) : Fixes counts (prologueAnsi v) := by
   unfold prologueAnsi
   refine Fixes.append ?_ fixes_counts_shiftIn
@@ -973,25 +754,17 @@ theorem fixes_counts_prologueAnsi (v : Vt) : Fixes counts (prologueAnsi v) := by
       (Vt.Marked.fixes_marked _ (fun _ => rfl) (k := 0x3C) (final := 0x75) (by decide) (by decide)
         [99] (by decide) (by decide))
 
-/-- **The whole clear-and-paint prefix counts nothing.** -/
 theorem fixes_counts_paint_prefix (v : Vt) :
     Fixes counts (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) :=
   ((fixes_counts_prologueAnsi v).append
         (fixes_csiNum psBlind_counts 0 0x6D (by decide) (by decide) counts_csiDispatch_sgr)).append
     fixes_counts_cleanAnsi
 
-/-- The stage's mode tail counts nothing. -/
 theorem fixes_counts_sbTail : Fixes counts (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true) :=
   ((fixes_csiNum psBlind_counts 4 0x6C (by decide) (by decide) counts_csiDispatch_rm).append
         (fixes_counts_modeSet 6 false)).append
     (fixes_counts_modeSet 7 true)
 
-/-! ### The cells a line writes
-
-A history line that ends hard is written without the blank cells `{}` that end its row
-(`written`). Painted onto a row of blank cells, what it leaves is the whole row. -/
-
-/-- A row is the cells a line writes of it followed by blank cells. -/
 theorem written_split (row : Row) (e : End) :
     ∃ t : List Cell, row.toList = (written row e).toList ++ t ∧ ∀ c ∈ t, c = {} := by
   unfold written
@@ -1005,14 +778,12 @@ theorem written_split (row : Row) (e : End) :
       exact (beq_iff_eq.mp hb).trans rfl
   · exact ⟨[], (List.append_nil _).symm, fun c hc => by simp at hc⟩
 
-/-- A line writes no more cells than its row holds. -/
 theorem written_size_le (row : Row) (e : End) : (written row e).size ≤ row.size := by
   obtain ⟨t, ht, -⟩ := written_split row e
   have h := congrArg List.length ht
   simp only [Array.length_toList, List.length_append] at h
   omega
 
-/-- A cell a line writes is its row's cell. -/
 theorem written_at (row : Row) (e : End) {i : Nat} (hi : i < (written row e).size) :
     (written row e).at i = row.at i := by
   obtain ⟨t, ht, -⟩ := written_split row e
@@ -1022,7 +793,6 @@ theorem written_at (row : Row) (e : End) {i : Nat} (hi : i < (written row e).siz
   unfold Row.at
   rw [Array.getD_eq_getD_getElem?, Array.getD_eq_getD_getElem?, h1]
 
-/-- A cell of a row past the cells its line writes is blank. -/
 theorem written_rest (row : Row) (e : End) {i : Nat} (h1 : (written row e).size ≤ i)
     (h2 : i < row.size) : row.at i = {} := by
   obtain ⟨t, ht, hb⟩ := written_split row e
@@ -1037,7 +807,6 @@ theorem written_rest (row : Row) (e : End) {i : Nat} (h1 : (written row e).size 
     Option.getD_some]
   exact hb _ (List.getElem_mem hk)
 
-/-- A line that writes every cell of its row writes the row. -/
 theorem written_full (row : Row) (e : End) (h : (written row e).size = row.size) :
     written row e = row := by
   obtain ⟨t, ht, -⟩ := written_split row e
@@ -1047,7 +816,6 @@ theorem written_full (row : Row) (e : End) (h : (written row e).size = row.size)
   rw [ht0, List.append_nil] at ht
   exact Array.ext' ht.symm
 
-/-- No cell is held back within two columns of the end of the cells a line writes. -/
 theorem heldBack_written_rest (row : Row) (e : End) {x : Nat} (h : (written row e).size ≤ x + 2) :
     heldBack row x = false := by
   by_cases hx : x + 2 < row.size
@@ -1057,7 +825,6 @@ theorem heldBack_written_rest (row : Row) (e : End) {x : Nat} (h : (written row 
           rw [written_rest row e h hx]; decide)
   · exact heldBack_of_size_le (row := row) (x := x) (by omega)
 
-/-- The cells a line writes hold back the cells its row holds back. -/
 theorem heldBack_written (row : Row) (e : End) (x : Nat) :
     heldBack (written row e) x = heldBack row x := by
   by_cases hx : x + 2 < (written row e).size
@@ -1066,14 +833,11 @@ theorem heldBack_written (row : Row) (e : End) (x : Nat) :
   · rw [heldBack_of_size_le (row := written row e) (x := x) (by omega),
       heldBack_written_rest row e (x := x) (by omega)]
 
-/-- A cell a line writes, with the cells it holds back blank, is its row's so. -/
 theorem withHeld_written_at (row : Row) (e : End) {i : Nat} (hi : i < (written row e).size) :
     (withHeld (written row e)).at i = (withHeld row).at i := by
   rw [at_withHeld hi, at_withHeld (Nat.lt_of_lt_of_le hi (written_size_le row e)), heldBack_written,
     heldBack_written, written_at row e hi]
 
-/-- The paint of the cells a line writes, with the cells they hold back blank, is the fold over
-its row's first cells with its held cells blank. -/
 theorem rowAnsi_withHeld_written (row : Row) (e : End) (p : Pen) :
     rowAnsi (withHeld (written row e)) p =
       ((List.range (written row e).size).map (fun i => (withHeld row).at (0 + i))).foldl rowSlot
@@ -1086,7 +850,6 @@ theorem rowAnsi_withHeld_written (row : Row) (e : End) (p : Pen) :
   rw [Nat.zero_add]
   exact withHeld_written_at row e (List.mem_range.mp hi)
 
-/-- `heldStep`'s fold reads only the cells at the columns it writes. -/
 theorem foldl_heldStep_congr {g g' : Row} :
     ∀ (L : List Nat) (acc : Bytes × Pen),
       (∀ x ∈ L, g.at x = g'.at x) → L.foldl (heldStep g) acc = L.foldl (heldStep g') acc
@@ -1098,10 +861,6 @@ theorem foldl_heldStep_congr {g g' : Row} :
     rw [List.foldl_cons, List.foldl_cons, hx]
     exact foldl_heldStep_congr L _ fun y hy => h y (List.mem_cons_of_mem x hy)
 
-/-- **A line written onto a blank row leaves its whole row there.** The paint of the cells the
-line writes, its held cells included, ends with the cursor on the row, the decoder idle and every
-other row as it was, and the row then holds the row's every cell: those the line writes from the
-paint, the blank ones past them from the row as it was. -/
 theorem written_writes_row {w : Vt} {r : Row} {e : End} {p : Pen} {Y : Nat} (hrow : RowOk w.cols r)
     (hpos : 0 < w.cols) (hcl : w.cols < 65535)
     (hm : Matches w { x := 0, y := Y, pen := p, pending := false } r 0) (hC : Clear Y 0 w) :
@@ -1174,13 +933,11 @@ theorem written_writes_row {w : Vt} {r : Row} {e : End} {p : Pen} {Y : Nat} (hro
     rw [rowPaint_fst, rowPaint_snd, feed_append, hA]
     exact ⟨X', pd', hM2, hO.trans hO2⟩
 
-/-- A cell erased in a pen with the default background is the blank cell. -/
 theorem erased_default {p : Pen} (h : p.bg = .default) : Cell.erased p = {} := by
   unfold Cell.erased
   rw [h]
   try rfl
 
-/-- A change of pen leaves the rows of the grid. -/
 theorem getRow_pen (u : Vt) (P : Pen) {y : Nat} (hy : y < u.grid.size) :
     Vt.getRow
         { u with
@@ -1188,7 +945,6 @@ theorem getRow_pen (u : Vt) (P : Pen) {y : Nat} (hy : y < u.grid.size) :
         y =
       u.getRow y := getD_of_lt u.grid y _ _ hy
 
-/-- `SGR 0` from ground sets the default pen and changes nothing else. -/
 theorem sgr0_feed {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) :
     u.feed (csiNum 0 0x6D) =
       { u with
@@ -1222,7 +978,6 @@ structure Painted (cols rows : Nat) (L B : List Row) (off D Y : Nat) (p : Pen) (
   sbStart : u.sb.start = 0
   sbData : u.sb.data.toList = B ++ L.take off
   sum : off + D ≤ L.length
-  /-- Its counts are `c` and a push for each row the walk evicted. -/
   counted : counts u = (c.1 + off, c.2.1, c.2.2)
   fresh : ∀ y', D ≤ y' → y' < rows → Clear y' 0 u
 
@@ -1232,7 +987,6 @@ structure Pushing (cols rows : Nat) (L B : List Row) (off D Y : Nat) (p : Pen) (
   cpend : u.cursor.pending = false
   carm : u.cursor.armed = false
 
-/-- Rows a paint left alone are the same rows. -/
 theorem row_eq_of_offRow {y y' : Nat} {u u' : Vt} (hO : OffRow y u u') (hne : y' ≠ y)
     (hlt : y' < u.grid.size) : u'.getRow y' = u.getRow y' := by
   apply Array.ext
@@ -1243,9 +997,6 @@ theorem row_eq_of_offRow {y y' : Nat} {u u' : Vt} (hO : OffRow y u u') (hne : y'
       show (u.getRow y')[i] = u.getCell i y' from (getD_lt' _ i default hi2).symm]
     exact hO.cells i y' hne hlt
 
-/-- **The paint of one history line.** At the frontier (`D = Y`) the receiver paints the cells
-the line writes of `L[off + Y]` on row `Y`, which leaves that row there; the row walk's
-`OffRow`/`SMap` layers carry every other field, the ring included (`OffRow.sb`). -/
 theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
     {c : Nat × Nat × Nat} {u : Vt} {r : Row} {e : End} (hpos : 0 < cols) (hcl : cols < 65535)
     (hP : Pushing cols rows L B off Y Y p c u) (hrok : RowOk cols r)
@@ -1309,8 +1060,6 @@ theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
           rw [hP.gsz]; exact h2)]
     exact hP.fresh y' (by omega) h2 j hj
 
-/-- **The `SGR 0` a line ends in when its paint leaves a background.** It sets the default pen
-and keeps every row. -/
 theorem painted_reset {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p : Pen}
     {c : Nat × Nat × Nat} {u : Vt} (hP : Painted cols rows L B off D Y p c u) :
     Painted cols rows L B off D Y (if p.bg = .default then p else {}) c
@@ -1347,8 +1096,6 @@ theorem painted_reset {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p : Pe
               rw [hgsz]; exact h2)]
         exact hP.fresh y' h1 h2 j hj⟩
 
-/-- **The interior `CRLF`.** Above the region bottom the line feed only moves the cursor
-down, so nothing but the cursor changes — `off` and `D` are untouched. -/
 theorem painted_crlf_down {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p : Pen}
     {c : Nat × Nat × Nat} {u : Vt} (hP : Painted cols rows L B off D Y p c u) (hy : Y < rows - 1) :
     Pushing cols rows L B off D (Y + 1) p c (u.feed crlfB) := by
@@ -1374,10 +1121,6 @@ theorem painted_crlf_down {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
         hP.counted, hP.fresh⟩,
       rfl, rfl, rfl⟩
 
-/-- **The `CRLF` at the region bottom.** It scrolls: the oldest on-screen history row is
-pushed into the receiver's ring (`off + 1`), the rest shift up by one (`D - 1`), and the
-cursor stays where it is. Row `y'` becomes what row `y' + 1` was, and the row it vacates is
-blank, the pen's background being the default. -/
 theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p : Pen}
     {c : Nat × Nat × Nat} {u : Vt} (hroom : B.length + L.length ≤ sbCap)
     (hP : Painted cols rows L B off D Y p c u) (hy : Y = rows - 1) (hD : 1 ≤ D)
@@ -1508,13 +1251,6 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
   · rw [hstate]
   · rw [hstate]
 
-/-! ### The three inductions -/
-
-/-- **The line walk.** Each unit paints one history line, ends it in `SGR 0` when its paint
-leaves a background, and pushes it down by a `CRLF`; the `CRLF` either descends (`Y < bot`,
-`off` and `D` unchanged) or scrolls (`Y = bot`, one row evicted). Either way the frontier
-invariant `D = Y` comes back with a pen whose background is the default, so the two phases are
-one induction and no height is special. -/
 theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols) (hcl : cols < 65535)
     {c : Nat × Nat × Nat} (hroom : B.length + L.length ≤ sbCap) :
     ∀ (ls : List (Row × End)) (off Y : Nat) (p : Pen) (u : Vt),
@@ -1595,8 +1331,6 @@ theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols) (hcl : c
             rw [show off + Y + (i + 1) = off + 1 + Y + i from by omega] at this
             simpa using this)
 
-/-- **The flush, phase one.** From above the region bottom, a `CRLF` only walks the cursor
-down; nothing is evicted. -/
 theorem push_descend {cols rows : Nat} {L B : List Row} {c : Nat × Nat × Nat} :
     ∀ (j off D Y : Nat) (p : Pen) (u : Vt),
       Pushing cols rows L B off D Y p c u →
@@ -1615,8 +1349,6 @@ theorem push_descend {cols rows : Nat} {L B : List Row} {c : Nat × Nat × Nat} 
       feed_append]
     exact this
 
-/-- **The flush, phase two.** At the region bottom every `CRLF` evicts the oldest on-screen
-history row into the receiver's ring. -/
 theorem push_evict {cols rows : Nat} {L B : List Row} {c : Nat × Nat × Nat}
     (hroom : B.length + L.length ≤ sbCap) :
     ∀ (j off D : Nat) (p : Pen) (u : Vt),
@@ -1638,11 +1370,6 @@ theorem push_evict {cols rows : Nat} {L B : List Row} {c : Nat × Nat × Nat}
       feed_append]
     exact this
 
-/-! ### The claim -/
-
-/-- Every row the history stage paints is `RowOk` at the session's width, with **no**
-hypothesis: `sbTake` fuses `fitRow` in and `rowOk_fitRow` is unconditional. This is what
-keeps a `v.sb` hypothesis out of the walk. -/
 theorem rowOk_mem_sbRows (v : Vt) : ∀ r ∈ (sbRows v).toList, RowOk v.cols r := by
   intro r hr
   rw [sbRows_toList, sbLines_take v, List.map_reverse, List.mem_reverse, List.map_map] at hr
@@ -1650,9 +1377,6 @@ theorem rowOk_mem_sbRows (v : Vt) : ∀ r ∈ (sbRows v).toList, RowOk v.cols r 
   rw [← hq]
   exact rowOk_fitRow q.1 v.cols
 
-/-- **The walk, from the stage's entry state.** The line units push the lines' rows into the
-ring one row at a time and the `rows - 1` flush `CRLF`s drain whatever is still on screen; the
-two together evict exactly those rows, oldest first, and leave the decoder idle. -/
 theorem push_run {cols rows : Nat} {L B : List Row} {u : Vt} {ls : List (Row × End)}
     {c : Nat × Nat × Nat} (hls : ls.map Prod.fst = L) (hpos : 0 < cols) (hcl : cols < 65535)
     (hroom : B.length + L.length ≤ sbCap) (hP : Pushing cols rows L B 0 0 0 {} c u)
@@ -1694,17 +1418,6 @@ theorem push_run {cols rows : Nat} {L B : List Row} {u : Vt} {ls : List (Row × 
         List.take_of_length_le (by omega)]
   · rw [he.counted, hsum']
 
-/-- **`push_walk`.** Painting the history lines from home in the default pen and then flushing
-with `v.rows - 1` CRLFs pushes exactly the lines' rows into the receiver's ring, oldest first,
-and leaves the decoder idle.
-
-The hypotheses are the state `scrollback_entry` hands the stage — a full-screen scroll
-region on the main screen, a quiesced decoder, autowrap on, IRM and DECOM off, ASCII
-charsets, every row of the screen blank — plus the two the ring needs: the receiver never
-wrapped (`ED 3` leaves `start = 0`) and the push has room, which after `ED 3` is
-`(sbRows v).size ≤ sbCap` from `Good v` and `sbTake_prefix`. `rows = 1` is not a special case:
-at one row every `CRLF` evicts, and the walk's frontier invariant is vacuous there rather than
-absent. -/
 theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (halt : w.altGrid = none) (htop : w.top = 0)
     (hbot : w.bot = v.rows - 1) (hgr : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0)
@@ -1871,13 +1584,6 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
   · rw [h1, ring_toList_of_start_zero hstart]
   · rw [h4, Array.length_toList]
 
-/-! ### The clean slate
-
-The clean slate (`cleanAnsi`) leaves every cell of the screen blank: its `CUP` puts the cursor on
-the last cell and its `ED 1` erases from there back to the first in the default pen. The `ED 3`
-that opens the history stage keeps every cell. -/
-
-/-- `ED 3` at the dispatch empties the ring, counts the erasure and changes nothing else. -/
 theorem csiDispatch_ed3_eq (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3)
     (hp : s.priv = 0) :
     v.csiDispatch s 0x4A =
@@ -1893,12 +1599,10 @@ theorem csiDispatch_ed3_eq (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha :
   rw [ha, ite_eq_right (show ¬3 ≤ 2 by decide)]
   rfl
 
-/-- `ED 3` at the dispatch counts one erasure of the history and nothing else. -/
 theorem counts_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3)
     (hp : s.priv = 0) : counts (v.csiDispatch s 0x4A) = (v.pushed, v.taken, v.erased + 1) := by
   rw [csiDispatch_ed3_eq v s hi ha hp]
 
-/-- **`CSI 3 J` counts one erasure of the history**, and no push. -/
 theorem ed3_counts (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     counts (w.feed (csiNum 3 0x4A)) = (w.pushed, w.taken, w.erased + 1) := by
   rw [show csiNum 3 0x4A = [0x1B, 0x5B] ++ (digits 3 ++ [0x4A]) from by simp [csiNum, csiB],
@@ -1907,8 +1611,6 @@ theorem ed3_counts (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
       rfl (by decide)]
   exact counts_csiDispatch_ed3 _ _ rfl rfl rfl
 
-/-- `ED 1` at the dispatch erases from the cursor back to the first cell and drops a pending
-wrap. -/
 theorem csiDispatch_ed1_eq (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 1)
     (hp : s.priv = 0) : v.csiDispatch s 0x4A = (v.eraseScreen 1).clearPending := by
   unfold Vt.csiDispatch
@@ -1919,8 +1621,6 @@ theorem csiDispatch_ed1_eq (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha :
       (v.eraseScreen 1).clearPending
   rw [ha, ite_eq_left (show 1 ≤ 2 by decide)]
 
-/-- `CSI 3 J` from ground is the dispatch of `ED 3` on a state with the same grid, dimensions,
-pen and cursor. -/
 theorem ed3_feed_eq {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) :
     ∃ (X : Vt) (s : CsiState),
       u.feed (csiNum 3 0x4A) =
@@ -1937,8 +1637,6 @@ theorem ed3_feed_eq {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) :
       rfl (by decide)]
   exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `CSI 1 J` from ground is the dispatch of `ED 1` on a state with the same grid, dimensions,
-pen and cursor. -/
 theorem ed1_feed_eq {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) :
     ∃ (X : Vt) (s : CsiState),
       u.feed (csiNum 1 0x4A) =
@@ -1955,7 +1653,6 @@ theorem ed1_feed_eq {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) :
       rfl (by decide)]
   exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `CSI 3 J` keeps every cell. -/
 theorem ed3_cells {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) (j y : Nat) :
     (w.feed (csiNum 3 0x4A)).getCell j y = w.getCell j y := by
   obtain ⟨X, s, heq, hi, ha, hp, hgr, hc, -, hpen, -⟩ := ed3_feed_eq hg hu
@@ -1965,7 +1662,6 @@ theorem ed3_cells {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) (j y : 
       (w.grid.getD y (blankRow w.cols w.pen)).getD j default
   rw [hgr, hc, hpen]
 
-/-- An erase of a whole row of the screen leaves it the blank row of the pen. -/
 theorem getRow_eraseRowSpan_whole {v : Vt} {y b : Nat} (hsz : (v.getRow y).size = v.cols)
     (hb : v.cols ≤ b) (y' : Nat) :
     (v.eraseRowSpan y 0 b).getRow y' =
@@ -1988,15 +1684,12 @@ theorem getRow_eraseRowSpan_whole {v : Vt} {y b : Nat} (hsz : (v.getRow y).size 
       else v.grid.getD y' (blankRow v.cols v.pen)
   exact getD_setIfInBounds' _ _ _ _ _
 
-/-- An erase keeps the number of rows. -/
 theorem eraseRowSpan_gridSize (v : Vt) (y a b : Nat) :
     (v.eraseRowSpan y a b).grid.size = v.grid.size := by
   rw [eraseRowSpan_eq, grid_unpadAbove]
   show (v.grid.setIfInBounds y _).size = v.grid.size
   simp only [Array.size_setIfInBounds]
 
-/-- Erasing whole rows of the screen in a pen with the default background leaves them blank and
-keeps the rows that were blank. -/
 theorem clear_eraseRows {p : Pen} (hbg : p.bg = .default) :
     ∀ (l : List Nat) (u : Vt),
       u.pen = p →
@@ -2046,8 +1739,6 @@ theorem clear_eraseRows {p : Pen} (hbg : p.bg = .default) :
           exact h j hj
     exact clear_eraseRows hbg l _ hpen' hsz' hin' y' hor
 
-/-- `ED 1` from the last cell of the screen, in a pen with the default background, leaves every
-row of the screen blank. -/
 theorem clear_eraseScreen_one {X : Vt} (hbg : X.pen.bg = .default) (hx : X.cursor.x + 1 = X.cols)
     (hy : X.cursor.y + 1 = X.rows) (hgs : X.grid.size = X.rows)
     (hrs : ∀ y', (X.getRow y').size = X.cols) : ∀ y' < X.rows, Clear y' 0 (X.eraseScreen 1) := by
@@ -2086,8 +1777,6 @@ theorem clear_eraseScreen_one {X : Vt} (hbg : X.pen.bg = .default) (hx : X.curso
       subst h'
       exact Or.inr hlast
 
-/-- `CSI 1 J` from ground with the cursor on the last cell of the screen and a pen with the
-default background leaves every row of the screen blank. -/
 theorem ed1_clear {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) (hbg : u.pen.bg = .default)
     (hx : u.cursor.x + 1 = u.cols) (hy : u.cursor.y + 1 = u.rows) (hgs : u.grid.size = u.rows)
     (hrs : ∀ y', (u.getRow y').size = u.cols) :
@@ -2112,8 +1801,6 @@ theorem ed1_clear {u : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0) (hbg : 
         rw [hr]; exact hy')
       j hj
 
-/-- `CUP 9999;9999` without origin mode puts the cursor on the last cell of a screen of at most
-9999 columns and rows. -/
 theorem moveTo_last (u : Vt) (hc1 : 1 ≤ u.cols) (hc : u.cols ≤ 9999) (hr1 : 1 ≤ u.rows)
     (hr : u.rows ≤ 9999) (ho : u.modes.origin = false) :
     (u.moveTo (9999 - 1) (9999 - 1)).cursor.x + 1 = u.cols ∧
@@ -2129,8 +1816,6 @@ theorem moveTo_last (u : Vt) (hc1 : 1 ≤ u.cols) (hc : u.cols ≤ 9999) (hr1 : 
   rw [hx, hy, Nat.min_eq_right (by omega), Nat.min_eq_right (by omega)]
   constructor <;> omega
 
-/-- **The clean slate leaves every row of the screen blank**, from any ground state without
-origin mode of at most 1000 columns and rows. -/
 theorem slate_blank {x : Vt} (hgood : Good x) (hrx : Renderable x) (hgx : x.pstate = .ground)
     (hux : x.u8need = 0) (ho : x.modes.origin = false) :
     ∀ y' < x.rows, Clear y' 0 (x.feed (csiNum 0 0x6D ++ cleanAnsi)) := by
@@ -2197,8 +1882,6 @@ theorem slate_blank {x : Vt} (hgood : Good x) (hrx : Renderable x) (hgx : x.psta
         rw [hrows1]; exact hy')
       j hj
 
-/-- **The paint's prefix leaves every row of the screen blank**: the prologue, `SGR 0` and the
-clean slate, fed to a receiver of the session's dimensions. -/
 theorem clean_blank (v w : Vt) (hgood : Good w) (hren : Renderable w) (hrows : w.rows = v.rows)
     (hua : w.u8acc = 0) (hun : w.u8need = 0) :
     ∀ y' < v.rows, Clear y' 0 (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)) := by
@@ -2217,52 +1900,16 @@ theorem clean_blank (v w : Vt) (hgood : Good w) (hren : Renderable w) (hrows : w
       (by
         rw [← dims_snd (w.feed (prologueAnsi v)), hd, dims_snd, hrows]; exact hy')
 
-/-! ### The composition: the receiver's ring IS the session's replayed history
-
-`push_walk` ends the walk, and three things stand between it and a claim about the bytes
-`restore` actually sends. The `ED 3` in front of it has to be crossed *carrying*
-`paint_entry`'s conjuncts (`ed3_entry`) and the blank screen the clean slate left
-(`clean_blank`, `ed3_cells`); the mode tail behind it has to be shown not to write history
-(`sbTail_sb`), from the decoder the flush leaves idle, since a character pending at the tail's
-`ESC` would print a U+FFFD and could scroll; and the room the walk demands has to come from the
-**session**, not the receiver. -/
-
-/-- The stage's mode tail writes no history: `4l`, `?6l` and `?7h` are three `setMode`s and
-`sb_setMode` is blind to every mode number, the grid-swapping ones included. -/
 theorem fixes_sb_sbTail :
     Fixes (fun v : Vt => v.sb) (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true) :=
   ((fixes_csiNum psBlind_sb 4 0x6C (by decide) (by decide) sb_csiDispatch_rm).append
         (fixes_sb_modeSet 6 false)).append
     (fixes_sb_modeSet 7 true)
 
-/-- **The mode tail leaves the ring alone.** The state the tail is fed is the one the paint and
-the flush left, ground, and with no character pending, since the flush ends in a line feed. That
-is a second, independent reason the fourteen mode bytes must stay contiguous at the end of the
-stage: `Modes.lean` needs the shape for `insert`/`wrap`/`origin`, and the ring needs it here. -/
 theorem sbTail_sb {y : Vt} (hg : y.pstate = .ground) (hu : y.u8need = 0) :
     (y.feed (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true)).sb = y.sb :=
   (fixes_sb_sbTail y hg hu).2.2
 
-/-- **The walk's entry state, across the `ED 3`.** `paint_entry` stops one sequence short of
-where `push_walk` starts; this is the joint. Thirteen of the fourteen outputs restate
-`paint_entry`'s own conjuncts across one `CSI 3 J`, and twelve of those are carried by families
-that are generic in the `ED` parameter and therefore free at `n = 3`: the sticky bundle by
-`smap_id_ed` (region, both charsets, which screen), the three modes by `mmap_id_ed` (whose
-`modes_eraseScreen` is what makes an `ED` a mode no-op), the dimensions by `dims_feed`, and the
-parser plus the pending count by `ed3_empties` itself. `u8acc` is the thirteenth and the one
-re-derived rather than carried: `CSI 3 J` is four ASCII bytes, so `uaz_feed` closes it.
-
-The fourteenth output is `sb = {}`, and it is why the byte is in the emitter at all. **`ED 3`
-is load-bearing, not cosmetic.** Drop it and `push_walk`'s conclusion stays
-`w.sb.toList ++ (sbRows v).toList` — a second attach stacks a second copy of the history — and
-worse, *neither* ring hypothesis the walk needs is then available: `Good` bounds `sb.size` and
-says nothing whatever about `sb.start`, because `Ring` ties the two by no invariant and `Good`
-adds no field for it. Nothing else in the repo produces `sb.start = 0` for a receiver that is
-merely `Good`; the only other route is `Vt.init`'s default, which would restrict the claim to a
-receiver nobody has typed into yet.
-
-No `Renderable` hypothesis: `push_walk` takes that directly and derives the row shapes from its
-`.main`, so restating `grid.size`/`rlens` here would be two conjuncts nothing reads. -/
 theorem ed3_entry {u v : Vt} (hgood : Good u) (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
     (htop : u.top = 0) (hbot : u.bot = v.rows - 1) (hg : u.pstate = .ground) (hun : u.u8need = 0)
     (hua : u.u8acc = 0) (hins : u.modes.insert = false) (hwrap : u.modes.wrap = true)
@@ -2310,20 +1957,6 @@ theorem ed3_entry {u v : Vt} (hgood : Good u) (hcols : u.cols = v.cols) (hrows :
         (by
           rw [hns]; simp)
 
-/-- **The history stage, from the paint's entry state: the receiver's ring becomes the
-session's replayed history.** The ring counterpart of `scrollback_entry`, on the same entry
-hypotheses, and it answers the question that one deliberately does not: `scrollback_entry`
-proves the *screen* conjuncts survive the stage, this proves what the stage *did*.
-
-**`Good v` is the hypothesis `Good u` cannot substitute for**, because the two bound different
-rings. `push_walk`'s `hroom` is `receiver.sb.size + (sbRows v).size ≤ sbCap`; the `ED 3` makes
-the first summand zero, so what is left to bound is `(sbRows v).size` — a fact about the
-**session's** history. `sbRows_size_le` reduces it to `v.sb.size ≤ sbCap`, which is `Good.sbLe`
-at `v`. `hgood : Good u` gives `u.sb.size ≤ sbCap`, about the receiver, and the receiver's ring
-is precisely the thing the `ED 3` just emptied — it is the summand that is already zero. Only
-`.sbLe` of `Good v` is consumed here, so the honest weakest form of this hypothesis is
-`v.sb.size ≤ sbCap`; `Good v` is kept because every caller has it and reachability supplies
-it. -/
 theorem scrollback_sb {u v : Vt} (hgood : Good u) (hren : Renderable u) (hgv : Good v)
     (hcols : u.cols = v.cols) (hrows : u.rows = v.rows) (htop : u.top = 0)
     (hbot : u.bot = v.rows - 1) (hg : u.pstate = .ground) (hun : u.u8need = 0) (hua : u.u8acc = 0)
@@ -2369,11 +2002,6 @@ theorem scrollback_sb {u v : Vt} (hgood : Good u) (hren : Renderable u) (hgv : G
     rfl
   · rw [(fixes_counts_sbTail _ hzg hzu).2.2, hzc, e1, e2, e3]
 
-/-- **The guarded branch.** With nothing to replay the stage *is* the fourteen mode bytes, so the
-receiver keeps the history it arrived with. That is the user-facing half of the guard rather
-than a weaker version of `scrollback_sb`: an unconditional `ED 3` would wipe the scrollback of
-any window a session is attached in, including the common case of a session with nothing to
-put there. -/
 theorem scrollback_sb_empty {u v : Vt} (hg : u.pstate = .ground) (hu : u.u8need = 0)
     (hne : (sbRows v).isEmpty = true) : (u.feed (scrollbackAnsi v)).sb = u.sb := by
   rw [show scrollbackAnsi v = csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true from by
@@ -2382,16 +2010,6 @@ theorem scrollback_sb_empty {u v : Vt} (hg : u.pstate = .ground) (hu : u.u8need 
       simp]
   exact sbTail_sb hg hu
 
-/-- **The ring, after the establishing prefix and the history stage.** For **any**
-`Good`/`Renderable` receiver of the session's dimensions — including one that arrives with a
-history of its own, which the `ED 3` discards rather than stacks onto.
-
-**No `v.rows < 65535`.** `DECSTBM`'s parameter cap is what wants it, and wherever `Good w` and
-`hrows` are already present it is *derivable*: `Good.rowsLe` caps `w.rows` at 1000 and `hrows`
-transports that to `v.rows`. A stated binder would claim this theorem needs a bound the
-receiver's own `Good` supplies, so it is discharged inline instead. `prologue_sticky` — the one
-place the bound is actually consumed — does the same, so no theorem in the `paint_entry` chain
-states it any more. -/
 theorem restore_sb_stage (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hne : (sbRows v).isEmpty = false) :
@@ -2404,8 +2022,6 @@ theorem restore_sb_stage (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv 
     (scrollback_sb (Good.feed _ hgood) (renderable_feed hren _) hgv e1 e2 e3 e4 e5 e6 e7 e8 e9 e10
         e11 e12 e15 (clean_blank v w hgood hren hrows hua hun) hne).1
 
-/-- **The history stage counts one erasure and a push for each row it replays**, after the
-establishing prefix, which counts nothing, for a receiver fed it between sequences. -/
 theorem restore_counts_stage (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hg : w.pstate = .ground) (hne : (sbRows v).isEmpty = false) :
@@ -2419,17 +2035,6 @@ theorem restore_counts_stage (v w : Vt) (hgood : Good w) (hren : Renderable w) (
         e11 e12 e15 (clean_blank v w hgood hren hrows hua hun) hne).2,
     p1, p2, p3]
 
-/-! ### Nothing after the stage touches what it built
-
-The full tail combines control-sequence frames with the saved and active
-existing-cell reprints. `restore_grid_of_paint` carries the canonical paint
-context into those reprints; its ring counterpart does the same below. The screen
-paint establishes the grid while preserving the history built by the earlier stage. -/
-
-/-- The ring claim follows from the paint's canonical receiver and exact grid.
-The two margin reprints keep the ring's rows where they are by complete-state equations; the
-intervening control sequences preserve the ring independently of cell contents, and
-none of them pushes a row or erases the history: the counts are those the history stage left. -/
 theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hps :
@@ -2496,7 +2101,6 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
   · simpa only [restore_split, u, a, c, feed_append] using he
   · simpa only [restore_split, u, a, c, feed_append] using hec
 
-/-- A terminal two columns wide whose one history row is `A` and a blank replays that row. -/
 theorem sbRows_A (v : Vt) (e : End) (hsb : v.sb.toList = [#[{ base := 'A' }, {}]])
     (hends : v.sb.endsList = [e]) (hcols : v.cols = 2) : sbRows v = #[#[{ base := 'A' }, {}]] := by
   have hfit : fitRow #[{ base := 'A' }, {}] 2 = #[{ base := 'A' }, {}] := by
@@ -2515,19 +2119,13 @@ theorem sbRows_A (v : Vt) (e : End) (hsb : v.sb.toList = [#[{ base := 'A' }, {}]
   simp only [List.reverse_cons, List.reverse_nil, List.nil_append, List.zip_cons_cons,
     List.zip_nil_left, sbTake, hfit, hcost, ite_true, List.map_cons, List.map_nil]
 
-/-- A repaint of a fresh two-column, one-row terminal that printed `A` and a line feed carries
-the history row `A`. -/
 theorem sbRows_observed : sbRows ((Vt.init 2 1).feed [0x41, 0x0A]) = #[#[{ base := 'A' }, {}]] :=
   sbRows_A _ .hard (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
-/-- A repaint of a fresh two-column, one-row terminal that printed `A`, a space and `B` carries the
-history row `A` and the space, which wrapped. -/
 theorem sbRows_wrapped :
     sbRows ((Vt.init 2 1).feed [0x41, 0x20, 0x42]) = #[#[{ base := 'A' }, {}]] :=
   sbRows_A _ .soft (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
-/-- A repaint of a fresh two-column, one-row terminal that printed `A` and a wide character
-carries the history row `A` and the pad the wide character left. -/
 theorem sbRows_padded :
     sbRows ((Vt.init 2 1).feed [0x41, 0xE4, 0xB8, 0xAD]) = #[#[{ base := 'A' }, {}]] :=
   sbRows_A _ .padded (by decide +kernel) (by decide +kernel) (by decide +kernel)

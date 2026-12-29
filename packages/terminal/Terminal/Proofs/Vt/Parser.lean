@@ -4,24 +4,6 @@ import all Terminal.Proofs.Vt.State
 
 namespace Terminal.Vt
 
-/-! ## No half-decoded character (`u8need`) survives an operation
-
-The companion of the `pstate` layer in `packages/terminal/Terminal/Proofs/Vt/State.lean`.
-Same staged shape, same reason: the replay needs to know that a restore stream leaves the
-emulator holding no partial UTF-8 sequence, so a checkpoint taken right after a
-reattach is exact and the next byte from the application is read as
-itself.
-
-Stated as *preservation* equations (`… .u8need = v.u8need`) rather than
-as implications, so they can be used as guided `simp` rewrites — an
-`exact` against the wrong branch whnf's the print chain to death.
-`stepEsc` is the one exception: its `RIS` branch rebuilds through
-`Vt.init`, where `u8need` is zero by construction, so that one is stated
-in "stays zero" form.
--/
-
-/-- A fold of `u8need`-preserving steps preserves it. One lemma for every
-`List.range` fold in the erase/scroll/insert operations. -/
 theorem un_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ v a, (f v a).u8need = v.u8need) :
     ∀ (l : List α) (v : Vt), (l.foldl f v).u8need = v.u8need := fun l v =>
   invariant_foldl (fun w => w.u8need = v.u8need) f (fun w a hw => (hf w a).trans hw) l v rfl
@@ -95,10 +77,6 @@ theorem un_leaveAltClear (v : Vt) : v.leaveAltClear.u8need = v.u8need := by rw [
 
 theorem un_leaveAlt (v : Vt) : v.leaveAlt.u8need = v.u8need := by rw [frame_leaveAlt]
 
-/-- **`setMode` commutes with a parser-state change.** `csiFinish` dispatches on a receiver
-whose `pstate` it has already moved to `.csi s`, then forces `.ground`; the mode operation
-itself reads no parser state, so the two can be separated — which is what turns the CSI walk
-into a *state* equation rather than a field-by-field one. -/
 theorem setMode_pstate (v : Vt) (p : PState) (priv : Bool) (n : Nat) (on : Bool) :
     Vt.setMode { v with pstate := p } priv n on = { v.setMode priv n on with pstate := p } := by
   unfold Vt.setMode Vt.enterAlt Vt.leaveAltClear Vt.leaveAlt Vt.toAlt Vt.toMain Vt.cleared
@@ -204,8 +182,6 @@ theorem un_stepEscInter (v : Vt) (i b : UInt8) : (v.stepEscInter i b).u8need = v
 theorem un_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).u8need = v.u8need := by
   rw [frame_oscFinish]
 
-/-- `stepEsc` in "stays zero" form: `RIS` rebuilds through `Vt.init`,
-which has no pending sequence by construction. -/
 theorem uz_stepEsc {v : Vt} (b : UInt8) (h : v.u8need = 0) : (v.stepEsc b).u8need = 0 := by
   unfold Vt.stepEsc
   dsimp only
@@ -217,8 +193,6 @@ theorem uz_stepEsc {v : Vt} (b : UInt8) (h : v.u8need = 0) : (v.stepEsc b).u8nee
     | exact h
     | rfl
 
-/-- An OSC's ESC and the byte after it, in "stays zero" form: an escape sequence the byte begins
-may be RIS. -/
 theorem uz_oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (h : v.u8need = 0) :
     (v.oscEscape acc b).u8need = 0 := by
   unfold Vt.oscEscape
@@ -245,7 +219,6 @@ theorem uz_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : v.u8
     | exact h
     | (rw [un_oscFinish]; exact h)
 
-/-- A string's ESC and the byte after it, in "stays zero" form. -/
 theorem uz_strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : v.u8need = 0) :
     (v.strEscape sos b).u8need = 0 := by
   unfold Vt.strEscape
@@ -272,9 +245,6 @@ theorem uz_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : v.u8need = 0) :
     | exact h
     | (rw [un_ctl]; exact h)
 
-/-- `stepGround` keeps `u8need` at zero for any byte that is not a
-multi-byte UTF-8 lead (≥ 0xC0): a lead byte is exactly what *starts* a
-pending sequence. -/
 theorem uz_stepGround {v : Vt} (b : UInt8) (hb : b < 0xC0) (h : v.u8need = 0) :
     (v.stepGround b).u8need = 0 := by
   unfold Vt.stepGround
@@ -286,14 +256,6 @@ theorem uz_stepGround {v : Vt} (b : UInt8) (hb : b < 0xC0) (h : v.u8need = 0) :
       | exact h
       | rfl
       | (simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at *; omega)
-
-/-! ### The `u8acc` twin of the layer above
-
-`Matches`/`Walking` carry `u8acc = 0`, because `utf8_feed` needs it to decode a *multi-byte*
-glyph (`reset_u8`). A CSI's final byte forces `u8need = 0` but says nothing about `u8acc`:
-`abortUtf8` zeroes the accumulator only when a sequence was actually pending. So the paint's
-entry state needs its own argument, and this is it — the same shape as the `u8need` family,
-`rfl` for everything that is a record update and "stays zero" where `RIS` rebuilds. -/
 
 theorem ua_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ v a, (f v a).u8acc = v.u8acc) :
     ∀ (l : List α) (v : Vt), (l.foldl f v).u8acc = v.u8acc := fun l v =>
@@ -448,8 +410,6 @@ theorem ua_stepEscInter (v : Vt) (i b : UInt8) : (v.stepEscInter i b).u8acc = v.
 theorem ua_oscFinish (v : Vt) (acc : Array UInt8) : (v.oscFinish acc).u8acc = v.u8acc := by
   rw [frame_oscFinish]
 
-/-- `stepEsc` in "stays zero" form: `RIS` rebuilds through `Vt.init`,
-which has no pending sequence by construction. -/
 theorem uaz_stepEsc {v : Vt} (b : UInt8) (h : v.u8acc = 0) : (v.stepEsc b).u8acc = 0 := by
   unfold Vt.stepEsc
   dsimp only
@@ -461,10 +421,6 @@ theorem uaz_stepEsc {v : Vt} (b : UInt8) (h : v.u8acc = 0) : (v.stepEsc b).u8acc
     | exact h
     | rfl
 
-/-- **`stepEsc` on the decoder pair: unchanged, or both cleared.** The honest statement — the
-backwards direction is *false*, because `RIS` rebuilds through `Vt.init` and so reports zero
-whatever the receiver held. This is what `U8Ok` needs, and stating it as one disjunction is
-what lets every branch fall to a uniform script. -/
 theorem u8pair_stepEsc (v : Vt) (b : UInt8) :
     ((v.stepEsc b).u8need = v.u8need ∧ (v.stepEsc b).u8acc = v.u8acc) ∨
       ((v.stepEsc b).u8need = 0 ∧ (v.stepEsc b).u8acc = 0) := by
@@ -487,7 +443,6 @@ theorem u8pair_stepEsc (v : Vt) (b : UInt8) :
       | exact Or.inl ⟨un_high _ _ _, ua_high _ _ _⟩
       | exact Or.inl ⟨un_ctl _ _, ua_ctl _ _⟩
 
-/-- The same pair after an OSC's ESC: an escape sequence the byte begins may be RIS. -/
 theorem u8pair_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) :
     ((v.oscEscape acc b).u8need = v.u8need ∧ (v.oscEscape acc b).u8acc = v.u8acc) ∨
       ((v.oscEscape acc b).u8need = 0 ∧ (v.oscEscape acc b).u8acc = 0) := by
@@ -516,7 +471,6 @@ theorem u8pair_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8) :
     | exact Or.inl ⟨rfl, rfl⟩
     | exact Or.inl ⟨un_oscFinish _ _, ua_oscFinish _ _⟩
 
-/-- The same pair after a string's ESC. -/
 theorem u8pair_strEscape (v : Vt) (sos : Bool) (b : UInt8) :
     ((v.strEscape sos b).u8need = v.u8need ∧ (v.strEscape sos b).u8acc = v.u8acc) ∨
       ((v.strEscape sos b).u8need = 0 ∧ (v.strEscape sos b).u8acc = 0) := by
@@ -557,9 +511,6 @@ theorem uaz_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : v.u8acc = 0) :
   · rw [ha]; exact h
   · exact ha
 
-/-- `stepGround` keeps `u8acc` at zero for any byte that is not a
-multi-byte UTF-8 lead (≥ 0xC0): a lead byte is exactly what *starts* a
-pending sequence. -/
 theorem uaz_stepGround {v : Vt} (b : UInt8) (hb : b < 0x80) (h : v.u8acc = 0) :
     (v.stepGround b).u8acc = 0 := by
   unfold Vt.stepGround
@@ -567,9 +518,6 @@ theorem uaz_stepGround {v : Vt} (b : UInt8) (hb : b < 0x80) (h : v.u8acc = 0) :
   all_goals try simp only [ua_ctl, ua_acceptChar]
   all_goals with_reducible exact h
 
-/-- **One step keeps `u8acc` at zero**, in any parser state, for any byte that is not a
-UTF-8 lead byte. `abortUtf8` either zeroes the accumulator (a sequence was pending) or is
-the identity (none was, and it was already zero) — so either way it stays zero. -/
 theorem uaz_step {v : Vt} (b : UInt8) (hb : b < 0x80) (h : v.u8acc = 0) : (v.step b).u8acc = 0 := by
   have hab : ((v.resume b).abortUtf8 b).u8acc = 0 := by
     unfold Vt.abortUtf8
@@ -589,8 +537,6 @@ theorem uaz_step {v : Vt} (b : UInt8) (hb : b < 0x80) (h : v.u8acc = 0) : (v.ste
       | exact uaz_stepOsc _ _ _ hab
       | exact uaz_stepStr _ _ _ hab
 
-/-- One step keeps `u8need` at zero, in any parser state, for any byte
-that is not a UTF-8 lead byte. -/
 theorem uz_step {v : Vt} (b : UInt8) (hb : b < 0xC0) (h : v.u8need = 0) :
     (v.step b).u8need = 0 := by
   have hab : ((v.resume b).abortUtf8 b).u8need = 0 := by
@@ -617,9 +563,6 @@ theorem ascii_lt_c0 {b : UInt8} (h : b < 0x80) : b < 0xC0 := by
   rw [show ((0xC0 : UInt8)).toNat = 192 from rfl]
   omega
 
-/-- **An all-ASCII stream leaves the decoder quiesced.** Every byte the restore
-emits is ASCII except the glyphs themselves, so this is what carries `u8need = 0 ∧ u8acc = 0`
-across the prologue, the SGR reset and the clear — the entry state the paint assumes. -/
 theorem uaz_feed :
     ∀ (bs : List UInt8) {v : Vt},
       (∀ b ∈ bs, b < 0x80) →
@@ -632,8 +575,6 @@ theorem uaz_feed :
         (uz_step b (ascii_lt_c0 (hb b (List.mem_cons_self))) hn)
         (uaz_step b (hb b (List.mem_cons_self)) ha)
 
-/-- Feeding ESC from ANY state (pending UTF-8 or not) leaves none: the
-abort fires, and no ESC branch of any parser state re-arms it. -/
 theorem uz_step_esc (v : Vt) : (v.step 0x1B).u8need = 0 := by
   have hab : ((v.resume 0x1B).abortUtf8 0x1B).u8need = 0 := by
     rcases Nat.eq_zero_or_pos (v.resume 0x1B).u8need with hz | hpos
@@ -662,7 +603,6 @@ theorem uz_step_esc (v : Vt) : (v.step 0x1B).u8need = 0 := by
       | exact uz_stepOsc _ _ _ hab
       | exact uz_stepStr _ _ _ hab
 
-/-- A run of non-lead bytes keeps `u8need` at zero. -/
 theorem uz_feed :
     ∀ (bs : List UInt8) (v : Vt), (∀ b ∈ bs, b < 0xC0) → v.u8need = 0 → (v.feed bs).u8need = 0
   | [], _, _, h => h
@@ -670,22 +610,6 @@ theorem uz_feed :
     rw [feed_cons]
     exact uz_feed xs _ (fun b hm => hb b (by simp [hm])) (uz_step x (hb x (by simp)) h)
 
-/-! ## The grid keeps its dimensions
-
-The third invariance layer: every operation preserves `cols`/`rows` syntactically
-except RIS, which re-derives them via `clampDim`, the identity under `Good`. Stating it
-takes per-operation lemmas, the same staged, equation-form shape as the `pstate` and
-`u8need` layers, over the pair `dims v = (v.cols, v.rows)` so one lemma covers both fields.
-
-Needed because the replay's cursor claim goes through `moveTo`, which clamps
-against the *replayed* state's dimensions: `w.cursor = v.cursor` is only
-meaningful once `w.cols = v.cols`.
-
-`RIS` is the one conditional case (hence `dims_step` takes `Good v`):
-`Vt.init` re-clamps, and `Good` is exactly what makes that the identity.
--/
-
-/-- Grid dimensions as a pair, so one lemma per operation covers both. -/
 def dims (v : Vt) : Nat × Nat := (v.cols, v.rows)
 
 theorem dims_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ v a, dims (f v a) = dims v) :
@@ -872,10 +796,6 @@ theorem dims_abortUtf8 (v : Vt) (b : UInt8) : dims (v.abortUtf8 b) = dims v := b
 
 theorem dims_settle (p : Bool) (w : Vt) : dims (Vt.settle p w) = dims w := rfl
 
-/-- `RIS` rebuilds the state through `Vt.init`, which re-clamps the
-dimensions — the identity exactly when they are already in range, which
-is what `Good` says. This is the one place the dims layer needs a
-hypothesis. -/
 theorem dims_stepEsc {v : Vt} (b : UInt8) (h : Good v) : dims (v.stepEsc b) = dims v := by
   have hc : clampDim v.cols = v.cols := (clampDim_eq_self_iff _).2 ⟨h.colsPos, h.colsLe⟩
   have hr : clampDim v.rows = v.rows := (clampDim_eq_self_iff _).2 ⟨h.rowsPos, h.rowsLe⟩
@@ -893,7 +813,6 @@ theorem dims_stepEsc {v : Vt} (b : UInt8) (h : Good v) : dims (v.stepEsc b) = di
     | exact dims_ctl v _
     | (simp only [dims, Vt.init, hc, hr])
 
-/-- After an OSC's ESC, `Good` for the RIS an escape sequence the byte begins may be. -/
 theorem dims_oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (h : Good v) :
     dims (v.oscEscape acc b) = dims v := by
   unfold Vt.oscEscape
@@ -920,7 +839,6 @@ theorem dims_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : Go
     | rfl
     | exact dims_oscFinish _ _
 
-/-- After a string's ESC, as after an OSC's. -/
 theorem dims_strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : Good v) :
     dims (v.strEscape sos b) = dims v := by
   unfold Vt.strEscape
@@ -952,7 +870,6 @@ theorem dims_stepGround (v : Vt) (b : UInt8) : dims (v.stepGround b) = dims v :=
   all_goals try simp only [dims_ctl, dims_acceptChar, dims_print]
   all_goals rfl
 
-/-- One step keeps the dimensions, for any byte. -/
 theorem dims_step {v : Vt} (b : UInt8) (h : Good v) : dims (v.step b) = dims v := by
   have hg : Good ((v.resume b).abortUtf8 b) := Good.abortUtf8 b (Good.resume b h)
   have hd : dims ((v.resume b).abortUtf8 b) = dims v := (dims_abortUtf8 _ b).trans (dims_resume v b)
@@ -971,22 +888,11 @@ theorem dims_step {v : Vt} (b : UInt8) (h : Good v) : dims (v.step b) = dims v :
       | skip
   exact hd
 
-/-- **The dims layer's payoff.** No byte stream changes the grid
-dimensions: what a client's emulator is told to paint, it paints at the
-size it already had. -/
 theorem dims_feed : ∀ (bs : List UInt8) {v : Vt}, Good v → dims (v.feed bs) = dims v
   | [], _, _ => rfl
   | x :: xs, v, h => by
     rw [feed_cons]
     exact (dims_feed xs (Good.step x h)).trans (dims_step x h)
-
-/-! ### …and without `Good`, for streams that do not emit `RIS`
-
-`Good` is in the three lemmas above for `RIS` alone (`Vt.init` re-clamps, and
-`Good` is what makes that the identity). No linger stream emits `ESC c`, so the
-receiver-quantified restore claims can have the height fact for **any** receiver
-rather than only a structurally sane one — which matters, because "any receiver"
-is the whole point of `Render.SMap`. -/
 
 theorem dims_stepEsc_ne_ris {v : Vt} (b : UInt8) (h : fold b ≠ 0x63) :
     dims (v.stepEsc b) = dims v := by
@@ -1076,37 +982,12 @@ theorem dims_feed_ne_ris :
       (dims_feed_ne_ris xs (fun b hb => h b (by simp [hb]))).trans
         (dims_step_ne_ris x (h x (by simp)))
 
-/-! ## The ruler: the tab stops keep pace with the width
-
-Another instance of the invariance-layer recipe the `dims` section above set up, and
-the one `Render.restore_tabs_any` needs: its premise `v.tabs.size = v.cols` holds of
-every reachable state (`tabsOk_of_liveReachable`).
-
-`tabs` is written in exactly five places in the whole emulator — `Vt.init` installs
-`defaultTabs`, `Vt.resize` keeps the ruler at the same width and installs `defaultTabs` at a
-new one, `TBC 0`/`HTS` poke one stop with `setIfInBounds`, and `TBC 3` replaces the array
-with `Array.replicate v.cols` — and `cols` in exactly two, `init` and `resize`. So `tsz` is
-invariant everywhere except `TBC 3` and `RIS`, and at those two the new size is `cols` by
-construction. That is why this layer needs **no `Good`**, unlike `dims`: `RIS`
-re-clamps *both* sides through `Vt.init`, so the equation survives a clamp that
-moves the value.
--/
-
-/-- A fresh ruler is exactly `cols` long — the `hvtabs` witness for a live session,
-and the reason the hypothesis is discharged rather than assumed at every call site
-that starts from `Vt.init`. Stated here rather than in
-`packages/terminal/Terminal/Proofs/Render/Tabs.lean` because the invariant below is what
-generalises it and both `Vt.init` and `Vt.resize` need it. -/
 theorem size_defaultTabs (c : Nat) : (defaultTabs c).size = c := by
   unfold defaultTabs
   simp
 
-/-- Ruler length, as its own projection so one lemma per operation covers it. -/
 def tsz (v : Vt) : Nat := v.tabs.size
 
-/-- Transfer along the two projections: an operation that moves neither the
-ruler's length nor the width keeps them equal. Every arm of the sweep below is
-this lemma plus the pair of equations for its operation. -/
 theorem TabsOk.transfer {v w : Vt} (h : TabsOk v) (ht : tsz w = tsz v) (hc : dims w = dims v) :
     TabsOk w := by
   unfold TabsOk tsz at *
@@ -1256,12 +1137,6 @@ theorem tsz_stepGround (v : Vt) (b : UInt8) : tsz (v.stepGround b) = tsz v := by
   all_goals try simp only [tsz_ctl, tsz_acceptChar, tsz_print]
   all_goals rfl
 
-/-! ### The three writers
-
-`TBC` and `HTS` are CSI `g` and **ESC** `H`; `RIS` is ESC `c`. Everything else is
-the sweep above, so each of these gets the honest treatment and nothing else has
-to. -/
-
 theorem tsz_restoreMode (v : Vt) (n : Nat) : tsz (v.restoreMode n) = tsz v := by
   unfold Vt.restoreMode
   split <;> rfl
@@ -1290,11 +1165,6 @@ theorem tsz_csiDispatch_ne_tbc {v : Vt} (s : CsiState) (final : UInt8) (h : fina
     | exact tsz_foldl _ (fun w (p : Nat × Bool) => tsz_saveMode w p.1) _ _
     | exact absurd rfl h
 
-/-- **`TBC` keeps the ruler as wide as the screen.** `TBC 0` pokes one stop with
-`setIfInBounds`, which cannot change a length; `TBC 3` installs
-`Array.replicate v.cols`, which is the right length by construction — so this arm
-*re-establishes* the invariant rather than preserving it, and is the reason the
-layer is stated over `TabsOk` and not over `tsz` alone. -/
 theorem tabsOk_csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : TabsOk v) :
     TabsOk (v.csiDispatch s final) := by
   by_cases hg : final = 0x67
@@ -1357,10 +1227,6 @@ theorem tsz_stepEsc_ne {v : Vt} (b : UInt8) (h48 : fold b ≠ 0x48) (h63 : fold 
     | (rename_i heq; exact absurd heq h48)
     | (rename_i heq; exact absurd heq h63)
 
-/-- **`HTS` and `RIS`, the two escapes that move the ruler.** `HTS` sets a stop
-with `setIfInBounds`; `RIS` rebuilds through `Vt.init`, which installs
-`defaultTabs (clampDim v.cols)` beside `cols := clampDim v.cols` — the same clamp
-on both sides, which is why this needs no `Good` where `dims_stepEsc` does. -/
 theorem tabsOk_stepEsc {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.stepEsc b) := by
   by_cases h48 : fold b = 0x48
   · unfold Vt.stepEsc
@@ -1377,8 +1243,6 @@ theorem tabsOk_stepEsc {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.stepEsc b
     exact size_defaultTabs _
   · exact h.transfer (tsz_stepEsc_ne b h48 h63) (dims_stepEsc_ne_ris b h63)
 
-/-- An OSC's ESC keeps the ruler as wide as the screen: the byte after it may begin `HTS` or
-`RIS` (`tabsOk_stepEsc`). -/
 theorem tabsOk_oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (h : TabsOk v) :
     TabsOk (v.oscEscape acc b) := by
   unfold Vt.oscEscape
@@ -1405,7 +1269,6 @@ theorem tabsOk_stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (h : 
     | exact h
     | exact h.transfer (tsz_oscFinish _ _) (dims_oscFinish _ _)
 
-/-- A string's ESC, as an OSC's (`tabsOk_oscEscape`). -/
 theorem tabsOk_strEscape {v : Vt} (sos : Bool) (b : UInt8) (h : TabsOk v) :
     TabsOk (v.strEscape sos b) := by
   unfold Vt.strEscape
@@ -1432,12 +1295,6 @@ theorem tabsOk_stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : TabsOk v) :
     | exact h
     | exact h.transfer (tsz_ctl _ _) (dims_ctl _ _)
 
-/-! ### …and the stream
-
-`Vt.init` installs `defaultTabs` beside the clamped width, and `Vt.resize` keeps the ruler
-where the width stays and installs `defaultTabs` at a new one, so the two doors into a `Vt`
-keep the invariant and every byte preserves it. -/
-
 theorem tabsOk_init (cols rows : Nat) : TabsOk (Vt.init cols rows) := size_defaultTabs _
 
 theorem tabsOk_resize {v : Vt} (cols rows : Nat) (h : TabsOk v) : TabsOk (v.resize cols rows) := by
@@ -1457,7 +1314,6 @@ theorem tabsOk_resize {v : Vt} (cols rows : Nat) (h : TabsOk v) : TabsOk (v.resi
 
 theorem tabsOk_quiesce {v : Vt} (h : TabsOk v) : TabsOk v.quiesce := h
 
-/-- **The ruler keeps pace with the width, for any byte.** -/
 theorem tabsOk_step {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.step b) := by
   have hab : TabsOk ((v.resume b).abortUtf8 b) :=
     h.transfer ((tsz_abortUtf8 _ b).trans (tsz_resume v b))
@@ -1474,24 +1330,8 @@ theorem tabsOk_step {v : Vt} (b : UInt8) (h : TabsOk v) : TabsOk (v.step b) := b
   · exact tabsOk_stepStr _ _ _ hab
   · exact hab
 
-/-- The stream form. -/
 theorem tabsOk_feed : ∀ (bs : List UInt8) {v : Vt}, TabsOk v → TabsOk (v.feed bs) := fun bs {v} h =>
   invariant_foldl TabsOk Vt.step (fun _ b hw => tabsOk_step b hw) bs v h
-
-/-! ## Origin mode survives everything that is not a mode set, a cursor restore or a reset
-
-The rung the replay's *restore-level* cursor claim stands on: a session with
-DECOM off must replay with DECOM off, or the final `CUP` would be read
-region-relative and land somewhere else.
-
-The structural fact that makes this cheap: `origin` is only ever written
-by `setMode` and by the restores of a saved cursor, which `csiDispatch` reaches through the
-`h`/`l` finals and `CSI u`, `stepEsc` through `ESC 8` and `RIS`, and by DECSTR, which
-`csiInterEnd` reaches through `p`. So one conditional lemma
-(`org_setMode`: only *private* mode 6 and the resets of 1048 and 1049, which restore a saved
-cursor, touch `origin`) plus the usual arm sweep carries it. Fourth instance of the
-invariance-layer recipe.
--/
 
 theorem org_foldl {α : Type} (f : Vt → α → Vt) (hf : ∀ v a, (f v a).modes.origin = v.modes.origin) :
     ∀ (l : List α) (v : Vt), (l.foldl f v).modes.origin = v.modes.origin := fun l v =>
@@ -1567,15 +1407,11 @@ theorem org_toMain (v : Vt) : v.toMain.modes.origin = v.modes.origin := by rw [f
 
 theorem org_enterAlt (v : Vt) : v.enterAlt.modes.origin = v.modes.origin := by rw [frame_enterAlt]
 
-/-- Leaving the alternate screen keeps origin mode unless mode 1049 restores the one saved. -/
 theorem org_leaveAltClear (v : Vt) : v.leaveAltClear.modes.origin = v.modes.origin := by
   rw [frame_leaveAltClear]
 
 theorem org_saveCursor (v : Vt) : v.saveCursor.modes.origin = v.modes.origin := by rfl
 
-/-- **The conditional rung.** Only *private* mode 6 (DECOM) and the resets of private modes 1048
-and 1049, which restore a saved cursor and origin mode with it, write `origin`; every other mode
-number, private or not, leaves it alone. -/
 theorem org_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
     (h : ¬(priv = true ∧ (n = 6 ∨ (on = false ∧ (n = 1048 ∨ n = 1049))))) :
     (v.setMode priv n on).modes.origin = v.modes.origin := by
@@ -1603,8 +1439,6 @@ theorem org_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
   · repeat' split
     all_goals rfl
 
-/-- A mode batch preserves origin when none of its requested modes is DECOM or a cursor
-restore. -/
 theorem org_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool)
     (h : ∀ p ∈ ps, ¬(priv = true ∧ (p.1 = 6 ∨ (on = false ∧ (p.1 = 1048 ∨ p.1 = 1049))))) :
     (v.setModes priv ps on).modes.origin = v.modes.origin :=
@@ -1625,7 +1459,6 @@ theorem org_setMode_eq (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
     · exact h6 ⟨hp, h6'⟩
     · exact h ⟨hp, hr⟩
 
-/-- XTRESTORE of a mode but origin mode's keeps origin mode. -/
 theorem org_restoreMode (v : Vt) (n : Nat) (h : n ≠ 6) :
     (v.restoreMode n).modes.origin = v.modes.origin := by
   unfold Vt.restoreMode
@@ -1635,7 +1468,6 @@ theorem org_restoreMode (v : Vt) (n : Nat) (h : n ≠ 6) :
     | rfl
     | exact absurd rfl h
 
-/-- XTRESTORE of modes none of which is origin mode's keeps origin mode. -/
 theorem org_restoreModes (v : Vt) (ps : List (Nat × Bool)) (b : Bool) (hb : b = true)
     (h : ∀ p ∈ ps, ¬(b = true ∧ p.1 = 6)) :
     (ps.foldl (fun w p => w.restoreMode p.1) v).modes.origin = v.modes.origin := by
@@ -1645,12 +1477,8 @@ theorem org_restoreModes (v : Vt) (ps : List (Nat × Bool)) (b : Bool) (hb : b =
     rw [List.foldl_cons, ih _ (fun q hq => h q (by simp [hq]))]
     exact org_restoreMode v p.1 (fun h' => h p (by simp) ⟨hb, h'⟩)
 
-/-- XTSAVE keeps origin mode. -/
 theorem org_saveMode (v : Vt) (n : Nat) : (v.saveMode n).modes.origin = v.modes.origin := rfl
 
-/-- Any occurrence of private mode 6 sets origin to the batch's requested value, in a batch
-that restores no saved cursor. This covers repeated DECOM and DECOM after other modes, without
-a frame premise. -/
 theorem org_setModes_eq (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool)
     (h : ∀ p ∈ ps, ¬(priv = true ∧ on = false ∧ (p.1 = 1048 ∨ p.1 = 1049))) :
     (v.setModes priv ps on).modes.origin =
@@ -1666,9 +1494,6 @@ theorem org_setModes_eq (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : B
       by_cases ht : ps.any (fun p => p.1 == 6) = true <;>
       simp [hp, hn, ht]
 
-/-- `csiDispatch` preserves `origin` unless it restores the saved cursor (`CSI u`), a private
-sequence requests DECOM somewhere in its parameters, or a private reset (`l`) names 1048 or 1049,
-which restore a saved cursor. The first parameter alone cannot establish this. -/
 theorem org_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 0x75)
     (h6 : ∀ p ∈ s.params.toList, ¬((s.priv == 0x3F) = true ∧ p.1 = 6))
     (hr :
@@ -1711,7 +1536,6 @@ theorem priv_csiPush (s : CsiState) (sub : Bool) : (csiPush s sub).priv = s.priv
   repeat' split
   all_goals rfl
 
-/-- A collector closes keeping its private marker. -/
 theorem close_priv (s : CsiState) : s.close.priv = s.priv := by
   unfold CsiState.close
   split
@@ -1763,8 +1587,6 @@ theorem org_high (v : Vt) (p : PState) (b : UInt8) :
 theorem org_resume (v : Vt) (b : UInt8) : (v.resume b).modes.origin = v.modes.origin := by
   unfold Vt.resume; split <;> rfl
 
-/-- A sequence with an intermediate byte that does not end with `p` leaves origin mode alone: it
-sets at most the cursor's shape. DECSTR, `CSI ! p`, resets it. -/
 theorem org_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) (hr : final ≠ 0x70) :
     (v.csiInterEnd s final).modes.origin = v.modes.origin := by
   have hs : s.close.softResets final = false := by
@@ -1775,9 +1597,6 @@ theorem org_csiInterEnd (v : Vt) (s : CsiState) (final : UInt8) (hr : final ≠ 
   rw [hs]
   rfl
 
-/-- Inside a CSI, `origin` survives unless the sequence is a private
-mode-6 set/reset, a cursor restore or DECSTR — and a private-marker byte only *records* the
-marker. -/
 theorem org_stepCsi (v : Vt) (s : CsiState) (b : UInt8) (hu : fold b ≠ 0x75) (hr : fold b ≠ 0x70)
     (hp : (s.priv == 0x3F) = false) : (v.stepCsi s b).modes.origin = v.modes.origin := by
   unfold Vt.stepCsi
@@ -1806,9 +1625,6 @@ theorem org_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).modes.origin = v.mo
   · exact org_print _ _
   · rfl
 
-/-- `stepEsc` preserves `origin` except at `RIS`, which resets it to the
-default — `false`, which is what a DECOM-off session wants anyway, so the
-statement is "stays false" — and at `ESC 8`, which restores the saved origin mode. -/
 theorem org_stepEsc {v : Vt} (b : UInt8) (h8 : fold b ≠ 0x38) (h : v.modes.origin = false) :
     (v.stepEsc b).modes.origin = false := by
   unfold Vt.stepEsc
@@ -1823,7 +1639,6 @@ theorem org_stepEsc {v : Vt} (b : UInt8) (h8 : fold b ≠ 0x38) (h : v.modes.ori
     | rfl
     | (rename_i heq; exact absurd heq h8)
 
-/-- `stepEsc` keeps `origin` itself away from `ESC 8` and `RIS`. -/
 theorem org_stepEsc_eq {v : Vt} (b : UInt8) (h8 : fold b ≠ 0x38) (h63 : fold b ≠ 0x63) :
     (v.stepEsc b).modes.origin = v.modes.origin := by
   unfold Vt.stepEsc
@@ -1838,7 +1653,6 @@ theorem org_stepEsc_eq {v : Vt} (b : UInt8) (h8 : fold b ≠ 0x38) (h63 : fold b
     | (rename_i heq; exact absurd heq h8)
     | (rename_i heq; exact absurd heq h63)
 
-/-- An OSC's ESC keeps `origin` unless the byte after it begins `ESC 8` or `RIS`. -/
 theorem org_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (h8 : fold b ≠ 0x38)
     (h63 : fold b ≠ 0x63) : (v.oscEscape acc b).modes.origin = v.modes.origin := by
   unfold Vt.oscEscape
@@ -1852,8 +1666,6 @@ theorem org_oscEscape (v : Vt) (acc : Array UInt8) (b : UInt8) (h8 : fold b ≠ 
   · exact org_ctl _ _
   · exact org_stepEsc_eq _ h8 h63
 
-/-- Inside an OSC `origin` survives, unless an ESC the OSC holds is followed by the byte of
-`ESC 8` or `RIS`, which abandons it. -/
 theorem org_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
     (h : e = true → fold b ≠ 0x38 ∧ fold b ≠ 0x63) :
     (v.stepOsc acc e b).modes.origin = v.modes.origin := by
@@ -1876,20 +1688,6 @@ theorem org_stepOsc (v : Vt) (acc : Array UInt8) (e : Bool) (b : UInt8)
       | rfl
       | exact org_oscFinish _ _
 
-/-! ### The private-CSI escape hatch
-
-`org_stepCsi` above needs the private marker to be *absent*, because a
-private sequence could be DECOM. That is too coarse for the one construct
-that has a marker: `csiPriv n final` emits `CSI ? <digits> <final>`, so
-every mode replay would be excluded. When the pending parameter is known,
-"is this DECOM?" can be decided instead of assumed away — and that is
-exactly the state `Render`'s private sequences reach: no pushed parameter,
-one pending accumulator, whose value is not 6.
--/
-
-/-- With no previously pushed parameters, the pending parameter is the only
-mode `csiFinish` can request. If it is not 6, 1048 or 1049, no `h`/`l` final can be DECOM or a
-cursor restore. -/
 theorem org_csiFinish_pending (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 0x75)
     (hparams : s.params = #[]) (hhave : s.haveCur = true) (hne : min s.cur 65535 ≠ 6)
     (h48 : final = 0x6C → min s.cur 65535 ≠ 1048) (h49 : final = 0x6C → min s.cur 65535 ≠ 1049) :
@@ -1911,7 +1709,6 @@ theorem org_csiFinish_pending (v : Vt) (s : CsiState) (final : UInt8) (hu : fina
     · exact h48 hl h6
     · exact h49 hl h6
 
-/-- `stepCsi` under the same knowledge: no branch can turn `origin` on. -/
 theorem org_stepCsi_pending (v : Vt) (s : CsiState) (b : UInt8) (hu : fold b ≠ 0x75)
     (hr : fold b ≠ 0x70) (hparams : s.params = #[]) (hhave : s.haveCur = true)
     (hne : min s.cur 65535 ≠ 6) (h48 : fold b = 0x6C → min s.cur 65535 ≠ 1048)
@@ -1922,19 +1719,10 @@ theorem org_stepCsi_pending (v : Vt) (s : CsiState) (b : UInt8) (hu : fold b ≠
     org_csiFinish_pending _ _ _ hu hparams hhave hne h48 h49, org_csiInterEnd _ _ _ hr, org_ctl,
     org_cancel, org_high, ite_self]
 
-/-! ### The dispatcher: `origin` across one whole `Vt.step`
-
-The lemmas above are per parser state; a byte-stream proof composes
-`Vt.step` itself (`packages/terminal/Terminal/Proofs/Render/Quiet.lean`). `abortUtf8` runs
-first inside `step` and touches only `u8need`/`u8acc`, so each case is its branch
-lemma followed by `org_abortUtf8`. -/
-
 theorem org_step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) :
     (v.step b).modes.origin = v.modes.origin := by
   rw [step_of_ground b hg, org_stepGround, org_abortUtf8]
 
-/-- From `.esc` the claim has to be "stays false" rather than "unchanged":
-`RIS` resets `origin` to its default, which is `false`; `ESC 8` is excluded. -/
 theorem org_step_of_esc {v : Vt} (b : UInt8) (hg : v.pstate = .esc) (h8 : fold b ≠ 0x38)
     (h : v.modes.origin = false) : (v.step b).modes.origin = false := by
   rw [step_of_esc b hg]
@@ -1957,15 +1745,12 @@ theorem org_step_of_csi {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .cs
     (v.step b).modes.origin = v.modes.origin := by
   rw [step_of_csi b hg, org_stepCsi _ _ _ hu hr hp, org_abortUtf8]
 
-/-- The marker-tolerant companion of `org_step_of_csi`. -/
 theorem org_step_of_csi_pending {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hu : fold b ≠ 0x75) (hr : fold b ≠ 0x70) (hparams : s.params = #[]) (hhave : s.haveCur = true)
     (hne : min s.cur 65535 ≠ 6) (h48 : fold b = 0x6C → min s.cur 65535 ≠ 1048)
     (h49 : fold b = 0x6C → min s.cur 65535 ≠ 1049) : (v.step b).modes.origin = v.modes.origin := by
   rw [step_of_csi b hg, org_stepCsi_pending _ _ _ hu hr hparams hhave hne h48 h49, org_abortUtf8]
 
-/-- A collector after whose marker the emulator takes no final byte leaves origin mode alone as it
-closes, whatever its final byte, `u` among them: its dispatch does nothing. -/
 theorem org_csiFinish_untaken (v : Vt) (s : CsiState) (final : UInt8)
     (ht : ∀ t : CsiState, t.priv = s.priv → t.takes final = false) :
     (v.csiFinish s final).modes.origin = v.modes.origin := by
@@ -1982,8 +1767,6 @@ theorem org_csiFinish_untaken (v : Vt) (s : CsiState) (final : UInt8)
     · exact hd _ rfl
     · exact hd _ (priv_csiPush s false)
 
-/-- Inside a CSI after whose marker the emulator takes no final byte, `origin` survives every
-byte but the `p` of DECSTR. -/
 theorem org_stepCsi_untaken (v : Vt) (s : CsiState) (b : UInt8) (hr : fold b ≠ 0x70)
     (ht : ∀ t : CsiState, t.priv = s.priv → t.takes (fold b) = false) :
     (v.stepCsi s b).modes.origin = v.modes.origin := by
@@ -1991,8 +1774,6 @@ theorem org_stepCsi_untaken (v : Vt) (s : CsiState) (b : UInt8) (hr : fold b ≠
   simp only [apply_ite (fun w : Vt => w.modes.origin), org_csiFinish_untaken _ _ _ ht,
     org_csiInterEnd _ _ _ hr, org_ctl, org_cancel, org_high, ite_self]
 
-/-- The companion of `org_step_of_csi` for a marker after which the emulator takes no final byte,
-`u` among them. -/
 theorem org_step_of_csi_untaken {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hr : fold b ≠ 0x70) (ht : ∀ t : CsiState, t.priv = s.priv → t.takes (fold b) = false) :
     (v.step b).modes.origin = v.modes.origin := by

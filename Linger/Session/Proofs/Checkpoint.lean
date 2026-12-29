@@ -6,64 +6,25 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.HistoryLaid
 public import Linger.Session.CoreSpec
 
-/-! # The reboot-resume codec theorems
-
-The headline `formats_round_trip` (Challenge.lean, part 4) rests on `loadBytes_saveBytes_within`,
-`loadBytes_resave` and `loadBytes_decodable` below, the byte-array forms (see "What the runtime
-calls") of `load_save_fit`, `load_save_outside`, `load_resave` and `load_decodable`. A
-checkpoint round-trips modulo `Vt.quiesce`; the round trip is exact when the parser is
-already quiescent (`load_save_exact`), as every decoded checkpoint's is, since the codec
-deliberately forgets partial escape sequences. Totality of `load` on arbitrary bytes is by
-construction (`R α = List UInt8 → Option _`, structural recursion only), so it needs no
-theorem.
-
-Every default combinator round-trip is unconditional but the cell's: `wNat` is LEB128, so
-there is no "fits in N bits" side condition anywhere in the format, and a cell reads back when it
-keeps the cell rule (`rt_cell`), as every cell of a terminal the store keeps does.
-Optional count limits are filters on these same decoded values; `rVt_guarded` proves that the
-earlier resource guards refuse exactly the records whose fields are outside the store's bounds
-(`fieldsWithin`) and leave the complete decoder's result on every other.
-
-**The `Vt` round trip is not.** `rVt` refuses the record of a terminal the store does not keep
-(`within`, `rt_vt_outside`) and hands the decoded fields of any other to
-`Vt.ofDecoded`, which returns `none` unless they describe a `Good` **and** `Renderable`
-state with a ruler the width of the screen, so `rt_vt` and everything above it carries those
-three hypotheses and a fourth, the history the door asks of what it returns, laid out and no
-wider than a screen, with every row ending as the door judges it (`HistoryLaid`) — satisfied by
-every live session (`load_save_live`), and
-false of exactly the records the validation exists to refuse. The two directions are
-`rVt_good`/`rVt_shape` and `load_good`/`load_renderable`/`load_tabsOk` (nothing bad is ever
-decoded, for **any** byte string) and `load_save_none_of_cols_zero` (the canonical junk record is
-refused rather than clamped).
--/
-
 namespace Linger.Session.Checkpoint
 
 open Terminal
 open Terminal.Vt
 
-/-- "Reader `r` inverts writer `w`, leaving the rest untouched." -/
 abbrev RT {α : Type} (w : α → List UInt8) (r : R α) : Prop :=
   ∀ (a : α) (rest : List UInt8), r (w a ++ rest) = some (a, rest)
 
-/-- Reader `r` inverts writer `w` on the values `p` admits, leaving the rest untouched, and refuses
-the others. -/
 abbrev RTIf {α : Type} (w : α → List UInt8) (r : R α) (p : α → Bool) : Prop :=
   ∀ (a : α) (rest : List UInt8), r (w a ++ rest) = if p a then some (a, rest) else none
 
-/-- A read that succeeds when `c` holds, then the next one. -/
 theorem bind_ite {α β : Type} (c : Prop) [Decidable c] (x : α) (f : α → Option β) :
     (if c then some x else none).bind f = if c then f x else none := by split <;> rfl
 
-/-- Two checks, one after the other, are their conjunction. -/
 theorem ite_and_none {β : Type} (a b : Bool) (x : Option β) :
     (if a = true then if b = true then x else none else none) =
       if (a && b) = true then x else none := by
   cases a <;> cases b <;> rfl
 
-/-- Six checks in the reader's order, the dimensions (`d`), the cells of the shown screen, the
-history, the stash and the kept screen as it reads them (`g`, `s`, `a`, `k`) and the fields'
-bounds last (`f`), refuse what their conjunction in the store's order refuses (`within_eq`). -/
 theorem checks_nest {β : Type} (d f g s a k : Bool) {x y : Option β} (h : x = y) :
     (if d = true then none
       else
@@ -121,7 +82,6 @@ theorem rt_pair {α β : Type} {wa : α → List UInt8} {ra : R α} {wb : β →
   unfold wPair rPair
   simp only [List.append_assoc, ha, hb, Option.bind_eq_bind, Option.bind_some]
 
-/-- A pair reads back when its second component does. -/
 theorem rtIf_pair {α β : Type} {wa : α → List UInt8} {ra : R α} {wb : β → List UInt8} {rb : R β}
     {p : β → Bool} (ha : RT wa ra) (hb : RTIf wb rb p) :
     RTIf (wPair wa wb) (rPair ra rb) (fun x => p x.2) := by
@@ -138,7 +98,6 @@ theorem rt_opt {α : Type} {w : α → List UInt8} {r : R α} (h : RT w r) : RT 
     unfold wOpt rOpt
     simp only [List.cons_append, h, Option.bind_eq_bind, Option.bind_some]
 
-/-- An optional value reads back when the value it holds does. -/
 theorem rtIf_opt {α : Type} {w : α → List UInt8} {r : R α} {p : α → Bool} (h : RTIf w r p) :
     RTIf (wOpt w) (rOpt r) (fun o => o.all p) := by
   intro o rest
@@ -185,7 +144,6 @@ theorem rt_list {α : Type} {w : α → List UInt8} {r : R α} (h : RT w r) :
   simp only [List.append_assoc, rt_nat, Option.bind_eq_bind, Option.bind_some]
   exact rt_listAux h l rest
 
-/-- A list reads back when each of its elements does, and its reader refuses it otherwise. -/
 theorem rtIf_listAux {α : Type} {w : α → List UInt8} {r : R α} {p : α → Bool} (h : RTIf w r p) :
     ∀ (l : List α) (rest : List UInt8),
       rListAux r l.length (l.flatMap w ++ rest) = if l.all p then some (l, rest) else none := by
@@ -199,7 +157,6 @@ theorem rtIf_listAux {α : Type} {w : α → List UInt8} {r : R α} {p : α → 
       Option.bind_eq_bind, bind_ite, List.all_cons]
     exact ite_and_none _ _ _
 
-/-- A list written after its length reads back when each of its elements does. -/
 theorem rtIf_list {α : Type} {w : α → List UInt8} {r : R α} {p : α → Bool} (h : RTIf w r p) :
     RTIf (wList w) (rList r) (fun l => l.all p) := by
   intro l rest
@@ -207,7 +164,6 @@ theorem rtIf_list {α : Type} {w : α → List UInt8} {r : R α} {p : α → Boo
   simp only [List.append_assoc, rt_nat, Option.bind_eq_bind, Option.bind_some]
   exact rtIf_listAux h l rest
 
-/-- A successful counted read returns exactly the declared number of elements. -/
 theorem rListAux_length {α : Type} (r : R α) (n : Nat) {bytes rest : List UInt8} {xs : List α}
     (h : rListAux r n bytes = some (xs, rest)) : xs.length = n := by
   induction n generalizing bytes xs with
@@ -220,7 +176,6 @@ theorem rListAux_length {α : Type} (r : R α) (n : Nat) {bytes rest : List UInt
     cases he
     simp only [List.length_cons, ih hys]
 
-/-- The early count guard changes only acceptance, preserving values and suffixes. -/
 theorem rList_bounded {α : Type} (r : R α) (bytes : List UInt8) (limit : Nat) :
     rList r bytes (some limit) = (rList r bytes).filter (fun out => out.1.length ≤ limit) := by
   unfold rList
@@ -236,8 +191,6 @@ theorem rList_bounded {α : Type} (r : R α) (bytes : List UInt8) (limit : Nat) 
       obtain ⟨xs, tail⟩ := p
       simp only [Option.filter_some, rListAux_length r n hr, decide_eq_true_eq]
 
-/-- Filtering each element reader is equivalent to filtering the decoded list;
-neither route changes the decoded values or unread suffix. -/
 theorem rListAux_filter {α : Type} (r : R α) (p : α → Bool) (n : Nat) (bytes : List UInt8) :
     rListAux (fun l => (r l).filter (fun out => p out.1)) n bytes =
       (rListAux r n bytes).filter (fun out => out.1.all p) := by
@@ -275,8 +228,6 @@ theorem rt_color : RT wColor rColor := by
   intro c rest
   cases c <;> rfl
 
-/-- The pen's last flags read back: struck-through text's alone, in one byte, when concealed and
-doubly underlined text are off, and all three, in two bytes, otherwise. -/
 theorem rt_penTail (strike conceal double : Bool) (rest : List UInt8) :
     rPenTail (wPenTail strike conceal double ++ rest) = some ((strike, conceal, double), rest) := by
   cases strike <;> cases conceal <;> cases double <;> rfl
@@ -287,8 +238,6 @@ theorem rt_pen : RT wPen rPen := by
   simp only [List.append_assoc, rt_color, rt_bool, rt_penTail, Option.bind_eq_bind,
     Option.bind_some]
 
-/-- A cell reads back when it keeps the cell rule (`cellWithin`), and its reader refuses it
-otherwise: one of more than eight marks before it reads a mark. -/
 theorem rt_cell : RTIf wCell rCell cellWithin := by
   intro c rest
   obtain ⟨base, marks, width, pen⟩ := c
@@ -301,7 +250,6 @@ theorem rt_cell : RTIf wCell rCell cellWithin := by
       simp only [cellWithin, hm, decide_false, Bool.false_and]
     simp only [hm, hc, ↓reduceIte, Bool.false_eq_true]
 
-/-- Expanding the run-length groups of a list recovers the list. -/
 theorem expand_runs {α : Type} [DecidableEq α] (l : List α) : expand (runs l) = l := by
   induction l with
   | nil => rfl
@@ -328,8 +276,6 @@ theorem rt_rle {α : Type} [DecidableEq α] {w : α → List UInt8} {r : R α} (
   simp only [rt_list (rt_pair rt_nat h), Option.bind_eq_bind, Option.bind_some, Option.all_none,
     ite_true, expand_runs]
 
-/-- The runs of a list hold its elements, each in a run of at least one, so a property holds of
-every run's element exactly when it holds of every element. -/
 theorem runs_all {α : Type} [DecidableEq α] (p : α → Bool) (l : List α) :
     (runs l).all (fun g => p g.2) = l.all p := by
   induction l with
@@ -348,7 +294,6 @@ theorem runs_all {α : Type} [DecidableEq α] (p : α → Bool) (l : List α) :
         simp only [↓reduceIte, List.all_cons, ← ih, Bool.and_self_left]
       · simp only [hab, ↓reduceIte, List.all_cons, ← ih]
 
-/-- A run-length encoded list reads back when each of its elements does. -/
 theorem rtIf_rle {α : Type} [DecidableEq α] {w : α → List UInt8} {r : R α} {p : α → Bool}
     (h : RTIf w r p) : RTIf (wRLE w) (rRLE r) (fun l => l.all p) := by
   intro l rest
@@ -356,7 +301,6 @@ theorem rtIf_rle {α : Type} [DecidableEq α] {w : α → List UInt8} {r : R α}
   simp only [rtIf_list (rtIf_pair rt_nat h), runs_all, Option.bind_eq_bind, bind_ite,
     Option.all_none, ite_true, expand_runs]
 
-/-- Encoded run counts give exactly the number of expanded elements. -/
 theorem expand_length {α : Type} (groups : List (Nat × α)) :
     (expand groups).length = (groups.map Prod.fst).sum := by
   induction groups with
@@ -365,8 +309,6 @@ theorem expand_length {α : Type} (groups : List (Nat × α)) :
     obtain ⟨n, x⟩ := pair
     simp [expand, ih]
 
-/-- The sum check precedes expansion, but accepts exactly the expansions within
-the limit, including noncanonical and zero-length runs. -/
 theorem rRLE_bounded {α : Type} (r : R α) (bytes : List UInt8) (limit : Nat) :
     rRLE r bytes (some limit) = (rRLE r bytes).filter (fun out => out.1.length ≤ limit) := by
   unfold rRLE
@@ -377,13 +319,11 @@ theorem rRLE_bounded {α : Type} (r : R α) (bytes : List UInt8) (limit : Nat) :
     simp only [Option.bind_eq_bind, Option.bind_some, Option.all_some, Option.all_none, ite_true,
       Option.filter_some, expand_length]
 
-/-- A row reads back when each of its cells keeps the cell rule. -/
 theorem rt_row : RTIf wRow rRow (fun r => r.toList.all cellWithin) := by
   intro r rest
   unfold wRow rRow
   simp only [rtIf_rle rt_cell, Option.bind_eq_bind, bind_ite]
 
-/-- A screen's rows read back when each of their cells keeps the cell rule (`rowsWithin`). -/
 theorem rt_rows (g : Array Row) (rest : List UInt8) :
     rList rRow (wList wRow g.toList ++ rest) =
       if rowsWithin g then some (g.toList, rest) else none := rtIf_list rt_row g.toList rest
@@ -398,7 +338,6 @@ theorem rRow_bounded (bytes : List UInt8) (limit : Nat) :
     obtain ⟨cs, rest⟩ := pair
     by_cases h : cs.length ≤ limit <;> simp [Option.filter_some, h]
 
-/-- Both live screen readers enforce the row count and every row's cell budget. -/
 theorem rRows_bounded (bytes : List UInt8) (cols rows : Nat) :
     rList (fun l => rRow l (some cols)) bytes (some rows) =
       (rList rRow bytes).filter
@@ -407,12 +346,10 @@ theorem rRows_bounded (bytes : List UInt8) (cols rows : Nat) :
   simp only [rRow_bounded]
   rw [rList_filter (fun l => rRow l) (fun row => row.size ≤ cols), Option.filter_filter]
 
-/-- A cursor's byte reads as the hold and the wait it writes. -/
 theorem waitOf_waitByte (c : Cursor) : waitOf (waitByte c) = some (c.pending, c.armed) := by
   obtain ⟨x, y, pending, armed⟩ := c
   cases pending <;> cases armed <;> rfl
 
-/-- A cursor's byte reads back as its hold and its wait, before what follows it. -/
 theorem rt_wait (c : Cursor) (rest : List UInt8) :
     rWait ([waitByte c] ++ rest) = some ((c.pending, c.armed), rest) := by
   simp only [List.singleton_append, rWait, waitOf_waitByte, Option.map_some]
@@ -429,9 +366,6 @@ theorem rt_encoding : RT wEncoding rEncoding := by
   intro e rest
   simp [wEncoding, rEncoding, encodingOf_encodingByte]
 
-/-- The encoding and the three modes that follow it read back: SGR's flag alone, in one byte, when
-the encoding is SGR's or none and none of the three holds, and all of them, in two bytes,
-otherwise. -/
 theorem rt_encodingTail (e : Encoding) (blink reversed synced : Bool) (rest : List UInt8) :
     rEncodingTail (wEncodingTail e blink reversed synced ++ rest) =
       some ((e, blink, reversed, synced), rest) := by
@@ -443,8 +377,6 @@ theorem rt_modes : RT wModes rModes := by
   simp only [List.append_assoc, rt_bool, rt_nat, rt_encodingTail, Option.bind_eq_bind,
     Option.bind_some, Fin.is_lt, ↓reduceDIte, Fin.eta]
 
-/-- A saved cursor's last flags read back: its origin mode alone, in one byte, when the character
-sets it saved are ASCII, G0 shifted in, and all four, in two bytes, otherwise. -/
 theorem rt_originTail (origin g0 g1 so : Bool) (rest : List UInt8) :
     rOriginTail (wOriginTail origin g0 g1 so ++ rest) = some ((origin, g0, g1, so), rest) := by
   cases origin <;> cases g0 <;> cases g1 <;> cases so <;> rfl
@@ -455,9 +387,6 @@ theorem rt_saved : RT wSaved rSaved := by
   simp only [List.append_assoc, rt_cursor, rt_pen, rt_originTail, Option.bind_eq_bind,
     Option.bind_some]
 
-/-- The history reads back with its rows and where its oldest row is, and with no ends, when each
-of its cells keeps the cell rule: how its rows end follows the screens when a record holds it
-(`wEnds`). -/
 theorem rt_ring (r : Ring) (rest : List UInt8) :
     rRing (wRing r ++ rest) =
       if rowsWithin r.data then some ({ r with ends := #[] }, rest) else none := by
@@ -465,8 +394,6 @@ theorem rt_ring (r : Ring) (rest : List UInt8) :
   simp only [List.append_assoc, rt_nat, rt_rows, Option.bind_eq_bind, Option.bind_some, bind_ite,
     Array.toArray_toList]
 
-/-- The history reader's guards change only acceptance: a history of at most `limit` rows, none of
-more than `length` cells. -/
 theorem rRing_bounded (bytes : List UInt8) (limit length : Nat) :
     rRing bytes (some limit) (some length) =
       (rRing bytes).filter
@@ -485,7 +412,6 @@ theorem rRing_bounded (bytes : List UInt8) (limit length : Nat) :
       cases h : rows.all (fun row => row.size ≤ length) <;> by_cases h2 : rows.length ≤ limit <;>
         simp [Option.filter_some, Ring.size, h, h2]
 
-/-- The stash reads back when each of its cells keeps the cell rule. -/
 theorem rt_alt :
     RTIf wAlt (fun l => rAlt l) (fun a => a.all fun screen => rowsWithin screen.1) := by
   unfold wAlt rAlt
@@ -500,10 +426,6 @@ theorem rt_slots : RT wSlots rSlots := by
   unfold wSlots rSlots
   simp only [List.append_assoc, rt_bool, rt_nat, rt_encoding, Option.bind_eq_bind, Option.bind_some]
 
-/-- The bell's flag, the character REP repeats, what XTSAVE saved and whether the kept alternate
-screen and how the rows end follow read back: the flag alone, in one byte, when the terminal holds
-no character, XTSAVE saved nothing and neither follows, and with what it holds after it
-otherwise. -/
 theorem rt_bellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept ends : Bool)
     (rest : List UInt8) :
     rBellTail (wBellTail bell last slots kept ends ++ rest) =
@@ -515,8 +437,6 @@ theorem rt_bellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept end
     cases last <;> cases bell <;> cases kept <;> cases ends <;>
       simp [wBellTail, rBellTail, rt_char, rt_slots, held]
 
-/-- The kept alternate screen reads back, after a bell's byte that says whether it follows, when
-each of its cells keeps the cell rule. -/
 theorem rt_kept (k : Option (Array Row × Saved)) (rest : List UInt8) :
     rKept k.isSome (wKept k ++ rest) =
       if k.all fun screen => rowsWithin screen.1 then some (k, rest) else none := by
@@ -527,8 +447,6 @@ theorem rt_kept (k : Option (Array Row × Saved)) (rest : List UInt8) :
     simp only [rKept, wKept, Option.isSome_some, ↓reduceIte, List.append_assoc, rt_rows, rt_saved,
       Option.bind_eq_bind, Option.bind_some, bind_ite, Option.all_some, Array.toArray_toList]
 
-/-- What a record says of the kept screen reads as the terminal's: the screen and the slot it
-holds, or, when it holds none, the default that stands for them. -/
 theorem keptOf_getD (v : Vt) :
     (keptOf v).getD (keptDefault v.cols v.rows v.altGrid) = (v.altKept, v.altSaved) := by
   unfold keptOf
@@ -543,7 +461,6 @@ theorem rt_end : RT wEnd rEnd := by
   intro e rest
   simp [wEnd, rEnd, endNamed_endByte]
 
-/-- How the rows end reads back, after a bell's byte that says whether it follows. -/
 theorem rt_ends (e : Option (Array End × Array End × Array End × Array End)) (rest : List UInt8) :
     rEnds e.isSome (wEnds e ++ rest) = some (e, rest) := by
   cases e with
@@ -553,8 +470,6 @@ theorem rt_ends (e : Option (Array End × Array End × Array End × Array End)) 
     simp only [rEnds, wEnds, Option.isSome_some, ↓reduceIte, List.append_assoc, rt_list rt_end,
       Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
 
-/-- What a record says of how the rows end reads as the terminal's: the four arrays it holds, or,
-when it holds none, the empty arrays that stand for them. -/
 theorem endsOf_getD (v : Vt) :
     (endsOf v).getD (#[], #[], #[], #[]) = (v.ends, v.stashEnds, v.keptEnds, v.sb.ends) := by
   unfold endsOf
@@ -563,7 +478,6 @@ theorem endsOf_getD (v : Vt) :
     exact h.symm
   · rfl
 
-/-- The history read back without its ends, given them back, is the history. -/
 theorem ring_ends (r : Ring) : { { r with ends := #[] } with ends := r.ends } = r := rfl
 
 theorem rAlt_bounded (bytes : List UInt8) (cols rows : Nat) :
@@ -619,7 +533,6 @@ theorem rKept_bounded (follows : Bool) (bytes : List UInt8) (cols rows : Nat) :
         simp only [Option.filter_some, Option.all_some, List.size_toArray, h, Bool.false_eq_true,
           ite_false, ite_true]
 
-/-- A kept screen within the bounds the door holds it to: the one a record holds, or none. -/
 theorem kept_all {cols rows : Nat} {kept : Option (Array Row × Saved)} {d : Array Row × Saved}
     (h :
       ((kept.getD d).1.toList.all (fun row => row.size ≤ cols) && (kept.getD d).1.size ≤ rows) =
@@ -631,7 +544,6 @@ theorem kept_all {cols rows : Nat} {kept : Option (Array Row × Saved)} {d : Arr
   | none => rfl
   | some screen => exact h
 
-/-- Shape validation already entails the cheaper pre-expansion screen budgets. -/
 theorem gridOk_bounded {cols rows : Nat} {grid : Array Row} (h : GridOk cols rows grid) :
     (grid.toList.all (fun row => row.size ≤ cols) && grid.size ≤ rows) = true := by
   simp only [Bool.and_eq_true, decide_eq_true_eq]
@@ -643,8 +555,6 @@ theorem gridOk_bounded {cols rows : Nat} {grid : Array Row} (h : GridOk cols row
   simp only [decide_eq_true_eq]
   exact Nat.le_of_eq hs
 
-/-- A cell a repaint reproduces keeps the cell rule: at most eight marks, each printable, and the
-width of its glyph, at most two, or none. -/
 theorem cellWithin_of_cellOk {c : Cell} (h : CellOk c) : cellWithin c = true := by
   unfold cellWithin
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
@@ -654,8 +564,6 @@ theorem cellWithin_of_cellOk {c : Cell} (h : CellOk c) : cellWithin c = true := 
   · rw [← h.width h0]
     exact glyphWidth_le c.base c.marks
 
-/-- Every cell of a row that holds a cell a repaint reproduces at each column keeps the cell
-rule. -/
 theorem cells_of_cellOk {row : Row} (h : ∀ x, CellOk (row.at x)) :
     row.toList.all cellWithin = true := by
   rw [List.all_eq_true]
@@ -667,7 +575,6 @@ theorem cells_of_cellOk {row : Row} (h : ∀ x, CellOk (row.at x)) :
   simp only [Array.getD, hi', ↓reduceDIte] at hx
   exact cellWithin_of_cellOk (by simpa using hx)
 
-/-- Every cell of a grid a repaint reproduces keeps the cell rule. -/
 theorem rowsWithin_of_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) :
     rowsWithin g = true := by
   unfold rowsWithin
@@ -675,7 +582,6 @@ theorem rowsWithin_of_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols 
   intro row hr
   exact cells_of_cellOk (rowOk_of_mem h hr).cells
 
-/-- Every cell of rows laid out keeps the cell rule. -/
 theorem rowsWithin_of_laid {g : Array Row} (h : ∀ r ∈ g.toList, Ref.laid r = true) :
     rowsWithin g = true := by
   unfold rowsWithin
@@ -683,7 +589,6 @@ theorem rowsWithin_of_laid {g : Array Row} (h : ∀ r ∈ g.toList, Ref.laid r =
   intro row hr
   exact cells_of_cellOk (cellOk_of_laid (h row hr))
 
-/-- The default kept screen is within the dimensions it stands for. -/
 theorem keptDefault_within (cols rows : Nat) (alt : Option (Array Row × Saved)) :
     screenWithin cols rows (keptDefault cols rows alt).1 = true := by
   unfold keptDefault
@@ -691,8 +596,6 @@ theorem keptDefault_within (cols rows : Nat) (alt : Option (Array Row × Saved))
   · simp [screenWithin]
   · exact gridOk_bounded (gridOk_replicate cols rows {})
 
-/-- What a record says of the kept screen is within the dimensions exactly when the terminal's is:
-the screen it holds, or the default that stands for it, which is. -/
 theorem keptOf_within (v : Vt) :
     (keptOf v).all (fun screen => screenWithin v.cols v.rows screen.1) =
       (some (v.altKept, v.altSaved)).all (fun screen => screenWithin v.cols v.rows screen.1) := by
@@ -703,7 +606,6 @@ theorem keptOf_within (v : Vt) :
     simp only [Option.all_none, Option.all_some, hk, keptDefault_within]
   · rfl
 
-/-- Every cell of the default kept screen keeps the cell rule: it is blank, or holds no row. -/
 theorem keptDefault_cells (cols rows : Nat) (alt : Option (Array Row × Saved)) :
     rowsWithin (keptDefault cols rows alt).1 = true := by
   unfold keptDefault
@@ -711,8 +613,6 @@ theorem keptDefault_cells (cols rows : Nat) (alt : Option (Array Row × Saved)) 
   · rfl
   · exact rowsWithin_of_gridOk (gridOk_replicate cols rows {})
 
-/-- Every cell of what a record says of the kept screen keeps the cell rule exactly when every
-cell of the terminal's does: the screen it holds, or the default that stands for it, which does. -/
 theorem keptOf_cells (v : Vt) :
     (keptOf v).all (fun screen => rowsWithin screen.1) =
       (some (v.altKept, v.altSaved)).all (fun screen => rowsWithin screen.1) := by
@@ -723,10 +623,6 @@ theorem keptOf_cells (v : Vt) :
     simp only [Option.all_none, Option.all_some, hk, keptDefault_cells]
   · rfl
 
-/-- **Whether the store keeps a terminal is read off its record**: its dimensions are ones a
-terminal takes, the fields its record holds are within them (`fieldsWithin`), the history
-read without its ends and the kept screen as the record says it, and every cell it holds keeps the
-cell rule (`cellsWithin`). -/
 theorem within_eq (v : Vt) :
     within v =
       (!(v.cols != clampDim v.cols || v.rows != clampDim v.rows) &&
@@ -747,11 +643,6 @@ theorem within_eq (v : Vt) :
   unfold within
   simp only [bne, Bool.not_or, Bool.not_not]
 
-/-- **The store keeps every terminal the door admits of its own record**: a `Good` terminal's
-dimensions are ones a terminal takes, a `Renderable` one's screens are the shape of
-those and hold cells a repaint reproduces, which keep the cell rule, a ruler the width of the
-screen is no wider, and a history laid out as a live one is (`HistoryLaid`) holds at most `sbCap`
-rows, none of more than 1000 cells, of cells that keep the rule. -/
 theorem within_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v)
     (hh : HistoryLaid v) : within v = true := by
   have hc : (v.cols == clampDim v.cols) = true := by
@@ -789,17 +680,10 @@ theorem within_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : Tabs
   unfold within fieldsWithin cellsWithin
   simp only [hc, hr, hg, ht, hn, hs, ha, hk, hcg, hcs, hca, hck, Bool.and_self]
 
-/-- The store keeps every terminal a session can hold. -/
 theorem within_of_liveReachable {v : Vt} (h : LiveReachableVt v) : within v = true :=
   within_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
     (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)
 
-/-- **The reader's early guards refuse exactly the records outside the store's bounds, and change
-nothing else.** On every byte string, including accepted noncanonical encodings, `rVt` is the
-unrestricted reader chain with the dimensions checked before any row is read and the fields held to
-`fieldsWithin` before the door: each guard is a filter on what the chain reads
-(`rRows_bounded`, `rRing_bounded`, `rAlt_bounded`, `rKept_bounded`), checked before the reader
-expands what it counts. -/
 theorem rVt_guarded (pushed taken erased : Nat) (bytes : List UInt8) :
     rVt pushed taken erased bytes =
       (do
@@ -893,13 +777,6 @@ theorem rVt_guarded (pushed taken erased : Nat) (bytes : List UInt8) :
           v, hv, he⟩
     · contradiction
 
-/-- **The fields round-trip unconditionally; acceptance is exactly `within` and the smart
-constructor's decision.** The reader refuses the record of a terminal the store does not keep
-(`within`), its early guards by `rVt_guarded` and a cell the rule refuses as it reads it
-(`rt_cell`); every other default combinator remains an unconditional inverse.
-
-The claims above it read off this one: `rt_vt` by `ofDecoded_of_good`, `rt_vt_fit` by
-`Vt.ofDecoded_fit` and `rt_vt_outside` by `within`. -/
 theorem rVt_fields (v : Vt) (pushed taken erased : Nat) (rest : List UInt8) :
     rVt pushed taken erased (wVt v ++ rest) =
       if within v then
@@ -916,22 +793,6 @@ theorem rVt_fields (v : Vt) (pushed taken erased : Nat) (rest : List UInt8) :
   refine checks_nest _ _ _ _ _ _ ?_
   exact Option.map_eq_bind.symm
 
-/-- The Vt round trip: exact modulo the deliberately-forgotten parser
-state, for any state the emulator can actually be in.
-
-`Good` is the smart constructor's hypothesis, and it is not a weakening of
-the format: `good_init` and `good_of_liveReachable` say every live session satisfies it,
-and a state that does not is precisely one a checkpoint must not restore. An
-unconditional statement would be true of `cols := 0`, which is the bug.
-
-**`hren`, `htabs` and `hh`** are there for the same reason and by the same mirror: the door also
-refuses a record whose grid is not the shape its dimensions claim, or whose ruler is not the
-screen's width, and lays out a history that is not laid out, so the round trip is conditional on
-the *input* being that shape. Same answer to "is this a weakening" — an unconditional statement
-would cover a screen `Render.restore` cannot repaint, for which `resume_grid`'s conclusion is
-false. Every live session satisfies all four (`good_of_liveReachable`,
-`renderable_of_liveReachable`, `tabsOk_of_liveReachable`, `historyLaid_of_liveReachable`), so
-`load_save_live` below is the honest reading of the cost. -/
 theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (hh : HistoryLaid v)
     (rest : List UInt8) :
     rVt v.pushed v.taken v.erased (wVt v ++ rest) = some (v.quiesce, rest) := by
@@ -939,36 +800,22 @@ theorem rt_vt (v : Vt) (h : Good v) (hren : Renderable v) (htabs : TabsOk v) (hh
   simp only [within_of_good h hren htabs hh, ↓reduceIte,
     ofDecoded_of_good h hren htabs hh.laid hh.narrow hh.judged, Option.map_some]
 
-/-- The `Vt` round trip of a terminal the store keeps whose fit a session can hold: its record
-reads as its fit, its parser state forgotten (`Vt.ofDecoded_fit`), as `rt_vt` reads a
-terminal that is its own fit. -/
 theorem rt_vt_fit (v : Vt) (hw : within v = true) (h : Good v.fit) (hren : Renderable v.fit)
     (htabs : TabsOk v.fit) (hh : HistoryLaid v.fit) (rest : List UInt8) :
     rVt v.pushed v.taken v.erased (wVt v ++ rest) = some (v.fit.quiesce, rest) := by
   rw [rVt_fields]
   simp only [hw, ↓reduceIte, ofDecoded_fit h hren htabs hh, Option.map_some]
 
-/-- **The record of a terminal the store does not keep reads as nothing**: the reader refuses it
-before it holds the terminal (`rVt_guarded`, `rt_cell`). -/
 theorem rt_vt_outside (v : Vt) (hw : within v = false) (pushed taken erased : Nat)
     (rest : List UInt8) : rVt pushed taken erased (wVt v ++ rest) = none := by
   rw [rVt_fields]
   simp only [hw, Bool.false_eq_true, ↓reduceIte]
 
-/-- The history's counts read back. -/
 theorem rt_counts (v : Vt) (rest : List UInt8) :
     rCounts (wCounts v ++ rest) = some ((v.pushed, v.taken, v.erased), rest) := by
   simp only [rCounts, wCounts, List.append_assoc, rt_nat, Option.bind_eq_bind, Option.bind_some,
     Vt.pushes, Vt.takes, Vt.erases]
 
-/-! ### When the daemon asked for a checkpoint
-
-A record holds the time as `wOpt wNat` writes it (`wAsked`), and is read as `rOpt rNat` does but
-for a time held in more bytes than `wNat` writes it in, which it refuses (`rAsked`), so that the
-bytes that hold a time are exactly its writer's (`rAsked_canonical`): ten at most below `2 ^ 64`
-(`wAsked_length_le`), which a listing reads from a record's first `askedSpan` bytes alone. -/
-
-/-- A value `rOpt` reads followed a tag of 1. -/
 theorem rOpt_some {α : Type} {r : R α} {l rest : List UInt8} {a : α}
     (h : rOpt r l = some (some a, rest)) : ∃ t, l = 1 :: t ∧ r t = some (a, rest) := by
   unfold rOpt at h
@@ -983,7 +830,6 @@ theorem rOpt_some {α : Type} {r : R α} {l rest : List UInt8} {a : α}
     exact ⟨t, rfl, read⟩
   · simp at h
 
-/-- No value `rOpt` reads is a tag of 0. -/
 theorem rOpt_none {α : Type} {r : R α} {l rest : List UInt8} (h : rOpt r l = some (none, rest)) :
     l = 0 :: rest := by
   unfold rOpt at h
@@ -996,7 +842,6 @@ theorem rOpt_none {α : Type} {r : R α} {l rest : List UInt8} (h : rOpt r l = s
     simp at same
   · simp at h
 
-/-- A time reads back from the bytes `wAsked` writes of it, and so does no time. -/
 theorem rt_asked : RT wAsked rAsked := by
   intro a rest
   cases a with
@@ -1006,7 +851,6 @@ theorem rt_asked : RT wAsked rAsked := by
     simp only [rAsked, wAsked, read]
     simp [wOpt]
 
-/-- `rNat` reads at least one byte. -/
 theorem rNat_shorter {l rest : List UInt8} {n : Nat} (h : rNat l = some (n, rest)) :
     rest.length < l.length := by
   induction l generalizing n rest with
@@ -1026,7 +870,6 @@ theorem rNat_shorter {l rest : List UInt8} {n : Nat} (h : rNat l = some (n, rest
         simp only [List.length_cons]
         omega
 
-/-- A count read from exactly as many bytes as `wNat` writes of it was written by `wNat`. -/
 theorem rNat_canonical {l rest : List UInt8} {n : Nat} (h : rNat l = some (n, rest))
     (len : l.length = (wNat n).length + rest.length) : l = wNat n ++ rest := by
   induction l generalizing n rest with
@@ -1068,7 +911,6 @@ theorem rNat_canonical {l rest : List UInt8} {n : Nat} (h : rNat l = some (n, re
             simp
           simp [byte]
 
-/-- `wNat` writes a count below `128 ^ k`, for `k` at least 1, in at most `k` bytes. -/
 theorem wNat_length_le (n k : Nat) (pos : 0 < k) (h : n < 128 ^ k) : (wNat n).length ≤ k := by
   induction n using wNat.induct generalizing k with
   | case1 n small =>
@@ -1093,7 +935,6 @@ theorem wNat_length_le (n k : Nat) (pos : 0 < k) (h : n < 128 ^ k) : (wNat n).le
       simp only [List.length_cons]
       omega
 
-/-- A time below `2 ^ 64`, or none, takes at most eleven bytes. -/
 theorem wAsked_length_le (a : Option Nat) (h : a.all (· < 2 ^ 64) = true) :
     (wAsked a).length ≤ 11 := by
   cases a with
@@ -1104,7 +945,6 @@ theorem wAsked_length_le (a : Option Nat) (h : a.all (· < 2 ^ 64) = true) :
     simp only [wAsked, wOpt, List.length_cons]
     omega
 
-/-- The time a record holds is held in exactly the bytes `wAsked` writes of it. -/
 theorem rAsked_canonical {l rest : List UInt8} {a : Option Nat} (h : rAsked l = some (a, rest)) :
     l = wAsked a ++ rest := by
   unfold rAsked at h
@@ -1125,7 +965,6 @@ theorem rAsked_canonical {l rest : List UInt8} {a : Option Nat} (h : rAsked l = 
       rw [rOpt_none h]; rfl
     | some n => exact absurd h (notSome n rest)
 
-/-- Bytes begin with `p` exactly when they are `p` and the rest `isPrefixOf?` gives. -/
 theorem isPrefixOf?_eq_some_iff {p l r : List UInt8} : p.isPrefixOf? l = some r ↔ l = p ++ r := by
   induction p generalizing l with
   | nil => simp [List.isPrefixOf?, eq_comm]
@@ -1139,8 +978,6 @@ theorem isPrefixOf?_eq_some_iff {p l r : List UInt8} : p.isPrefixOf? l = some r 
         simp [ih]
       · simp [same, Ne.symm same]
 
-/-- What comes out of the door has its parser at rest: the door sets it so, and the fit keeps it
-(`fit_pstate`). -/
 theorem quiesce_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -1155,10 +992,6 @@ theorem quiesce_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Curs
   rw [hv]
   exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
 
-/-- **The door admits the fit of a terminal whose record it accepts**, when the terminal's parser
-is at rest, REP's character is one REP may repeat, its fit's cursor stands where origin mode lets
-it and each of its fit's cursors waits to wrap only where it holds: what it returns is that fit
-(`ofDecoded_eq_some`), which a session can therefore hold. -/
 theorem liveReachable_fit_of_ofDecoded {v : Vt}
     (hd :
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
@@ -1186,9 +1019,6 @@ theorem liveReachable_fit_of_ofDecoded {v : Vt}
   rw [hl, confine_eq_self ho hc hs hg hk] at hv
   exact hv ▸ live
 
-/-- Every accepted byte string reaches the checked constructor, so the decoder's door admits
-what it returns, and starts with an empty parser. The reader chain is destructured once here;
-the door's acceptance, safety, shape and reachability below are projections of this result. -/
 theorem rVt_decodable {pushed taken erased : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
     (h : rVt pushed taken erased l = some (v, rest)) : v.Decodable ∧ v.quiesce = v := by
   simp only [rVt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -1203,68 +1033,24 @@ theorem rVt_decodable {pushed taken erased : Nat} {l : List UInt8} {v : Vt} {res
   simp only [Option.some.injEq, Prod.mk.injEq] at he
   exact he.1 ▸ ⟨Vt.decodable_of_ofDecoded hw, quiesce_of_ofDecoded hw⟩
 
-/-- Every accepted byte string holds a state a live session can hold, through the resume rung,
-and starts with an empty parser. -/
 theorem rVt_accepted {pushed taken erased : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
     (h : rVt pushed taken erased l = some (v, rest)) :
     LiveReachableVt v ∧ v.quiesce = v := ⟨.ofDecoded (rVt_decodable h).1, (rVt_decodable h).2⟩
 
-/-- **Nothing bad is ever decoded, from any bytes at all.** Not "from bytes `save`
-wrote" — from an arbitrary `List UInt8`, which is what a checkpoint file is: the
-attacker-controlled input the `Vt` seal could not reach. If `rVt` yields a `Vt`, that
-`Vt` is `Good`.
-
-This is the theorem that makes every
-`Good`-hypothesised claim in `packages/terminal/Terminal/Proofs/Render/*` and `Linger/Session/Proofs/Resume.lean` reachable
-from the resume path rather than merely stated. -/
 theorem rVt_good {pushed taken erased : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
     (h : rVt pushed taken erased l = some (v, rest)) : Good v :=
   good_of_liveReachable (rVt_accepted h).1
 
-/-- **…and nothing the emitter cannot repaint, either.** The other half of
-"nothing bad is ever decoded", from an arbitrary `List UInt8`: if `rVt` yields a `Vt`, that
-`Vt`'s grid has exactly `rows` rows of exactly `cols` cells, every cell holds an emittable
-base of the width it claims, every wide glyph keeps its shadow, the stashed alt screen is
-the same shape, and the tab ruler is the width of the screen.
-
-`Good` implies none of that — `decodedOk` is never passed the grid — and the gap is
-observable: checked for `Good` alone, a real checkpoint with its `rows` byte flipped decodes to
-a screen whose replay is not the screen it came from. Both properties follow from the accepted
-state in `rVt_accepted`, and are projected by `load_renderable` and `load_tabsOk` below. -/
 theorem rVt_shape {pushed taken erased : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
     (h : rVt pushed taken erased l = some (v, rest)) : Renderable v ∧ TabsOk v := by
   have hlive := (rVt_accepted h).1
   exact ⟨renderable_of_liveReachable hlive, tabsOk_of_liveReachable hlive⟩
 
-/-- **…and it is a state a live session can hold** — the third and strongest reading of
-"nothing bad is ever decoded", from an arbitrary `List UInt8`. Not merely `Good`,
-not merely `Good ∧ Renderable ∧ TabsOk`: a member of the *closure* the replay
-theorems are stated over, so a decoded screen is admissible wherever a fed-and-resized one
-is.
-
-This is `LiveReachableVt`'s `ofDecoded` rung reached through the readers, and it is the
-claim the rung exists for: `load_live` below carries it to the resume path, where
-`Session.liveVt_boot_of_load` lifts the shape invariant to a resumed daemon in one step, as
-`Linger/Session/Proofs/Session.lean` does for a session booted from `Vt.init`.
-
-The rung is sound only because the *door* establishes every component the relation supplies;
-a rung premised on `Good v` instead would be unsound, since `Good` implies neither the grid's
-shape nor a zeroed UTF-8 accumulator (the section "The states a running session can actually
-hold" of `packages/terminal/Terminal/Proofs/Vt.lean`). -/
 theorem rVt_live {pushed taken erased : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
     (h : rVt pushed taken erased l = some (v, rest)) : LiveReachableVt v := (rVt_accepted h).1
 
-/-! ### The format tag, as a named stage
-
-`stripMagic` is the tag check, named rather than inlined; `load_save_append` and
-`load_save_none_of_cols_zero` go through it instead of unfolding the decision into the
-parser chain. -/
-
 theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some p := rfl
 
-/-- Acceptance at the file boundary preserves the door's acceptance and the parser
-reset established by `rVt`. This applies to any bytes, including encodings that
-were not produced by `save`. -/
 theorem load_decodable {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     c.vt.Decodable ∧ c.vt.quiesce = c.vt := by
   simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -1275,7 +1061,6 @@ theorem load_decodable {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     exact rVt_decodable hvt
   · exact absurd h (by simp)
 
-/-- The bytes a checkpoint loads from begin with the format's tag and the time it is dated. -/
 theorem load_dated {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     ∃ rest, l = magic ++ (wAsked c.asked ++ rest) := by
   simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -1286,10 +1071,8 @@ theorem load_dated {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     exact ⟨rest, by rw [isPrefixOf?_eq_some_iff.mp tagged, rAsked_canonical ha]⟩
   · exact absurd h (by simp)
 
-/-- What `askedOf` reads of bytes that begin with the format's tag. -/
 theorem askedOf_magic (l : List UInt8) : askedOf (magic ++ l) = (rAsked l).bind (·.1) := rfl
 
-/-- The first `askedSpan` bytes of a record hold its time, below `2 ^ 64`, whole. -/
 theorem askedOf_wAsked (a : Option Nat) (bound : a.all (· < 2 ^ 64) = true) (rest : List UInt8) :
     askedOf ((magic ++ (wAsked a ++ rest)).take askedSpan) = a := by
   have len := wAsked_length_le a bound
@@ -1304,24 +1087,18 @@ theorem askedOf_wAsked (a : Option Nat) (bound : a.all (· < 2 ^ 64) = true) (re
   rw [split, askedOf_magic, rt_asked]
   rfl
 
-/-- **A checkpoint's first bytes say when its daemon asked for it**, a time below `2 ^ 64`. -/
 theorem askedOf_save (c : Ckpt Vt.Vt) (bound : c.asked.all (· < 2 ^ 64) = true) :
     askedOf ((save c).take askedSpan) = c.asked := by
   simp only [save, List.append_assoc]
   exact askedOf_wAsked c.asked bound _
 
-/-- **A record's first bytes say when its daemon asked for the checkpoint it loads as**, a time
-below `2 ^ 64`. -/
 theorem askedOf_load {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c)
     (bound : c.asked.all (· < 2 ^ 64) = true) : askedOf (l.take askedSpan) = c.asked := by
   obtain ⟨rest, rfl⟩ := load_dated h
   exact askedOf_wAsked c.asked bound rest
 
-/-- The format's tag is its header. -/
 theorem magic_header : magic = header version := rfl
 
-/-- **Bytes that begin with no header of this format say no time**, as no bytes and the record of
-another format do. -/
 theorem askedOf_unheaded {b : List UInt8} (h : headed version b = false) : askedOf b = none := by
   unfold askedOf stripMagic
   cases hp : magic.isPrefixOf? b with
@@ -1331,67 +1108,27 @@ theorem askedOf_unheaded {b : List UInt8} (h : headed version b = false) : asked
     subst hp
     exact absurd h (by simp [headed, ← magic_header, List.take_left' (rfl : magic.length = 5)])
 
-/-- Acceptance at the file boundary preserves the checked state and parser reset established by
-`rVt`. -/
 theorem load_accepted {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     LiveReachableVt c.vt ∧ c.vt.quiesce = c.vt :=
   ⟨.ofDecoded (load_decodable h).1, (load_decodable h).2⟩
 
-/-- **The top-level no-forge claim**, and the one the runtime is entitled to lean on: a
-checkpoint that loads at all loads to a `Good` screen, so the `clampDim` the daemon applies
-before `spawnPty` cannot change a loaded screen's dimensions. -/
 theorem load_good {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) : Good c.vt :=
   good_of_liveReachable (load_accepted h).1
 
-/-- **The top-level shape claim, for any byte string.** A checkpoint
-that loads at all loads to a screen the emitter can reproduce and a ruler the width of that
-screen. One destructuring of `load`, projected by the two claims below.
-
-This is what makes the replay theorems reachable from the *resume path* rather than merely
-stated over a hypothesis: `Linger/Session/Proofs/Resume.lean`'s `resume_grid_of_load` /
-`resume_tabs_of_load` / `resume_sb_of_load` need no hypothesis at all beyond
-`load l = some c`, where their `save`-side twins must ask for `Renderable` because their
-subject is `save`'s input. -/
 theorem load_shape {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     Renderable c.vt ∧ TabsOk c.vt := by
   have hlive := (load_accepted h).1
   exact ⟨renderable_of_liveReachable hlive, tabsOk_of_liveReachable hlive⟩
 
-/-- **The twin of `load_good`**: every byte string `load` accepts decodes to a `Renderable`
-screen. Named as its own claim because that is the property `Render.restore`'s theorems ask
-for, and because a decoder that checked only `Good` would break it — refutably, from one
-flipped byte of a real checkpoint. -/
 theorem load_renderable {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) : Renderable c.vt :=
   (load_shape h).1
 
-/-- …and the ruler, which `Renderable` does not carry (`Render.restore_tabs_any`'s
-`hvtabs`, `Resume.resume_tabs`'s): a checkpoint that loads names a ruler the width of its
-screen, never one of another length. -/
 theorem load_tabsOk {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) : TabsOk c.vt :=
   (load_shape h).2
 
-/-- **The top-level reachability claim: a checkpoint that loads loads to a state a live
-session can hold.** Strictly stronger than `load_good`, `load_renderable` and `load_tabsOk`
-together — those three are its projections (`good_of_liveReachable` and siblings), and it
-additionally puts the decoded screen inside the closure every `Render.restore_*_reachable`
-theorem quantifies over.
-
-The one-line consequence worth naming: `Linger/Session/Proofs/Session.lean`'s `LiveVt` is provable
-for a **resumed** daemon (`Session.liveVt_boot_of_load`), so `Session.run_vt_renderable` and
-the shape claims beneath it are not about fresh boots only. That is the whole reason for the
-`ofDecoded` rung; this theorem is the bridge.
-
-`load_save_live` below asks for `LiveReachableVt c.vt` rather than `load l = some c`
-on purpose: its subject is `save`'s **input**, the state the daemon holds, which reaches
-the decoder only through `load_save`'s own conclusion, so assuming that it loads would be
-circular. `load_live` is the tool for the other direction — `load`'s output. -/
 theorem load_live {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) : LiveReachableVt c.vt :=
   (load_accepted h).1
 
-/-- The reader consumes a complete checkpoint, rejecting every nonempty suffix
-after a valid saved record. This also rules out silently accepting concatenated
-checkpoints. All parser combinators must preserve their unread suffix for this
-claim to reach the final consumption check. -/
 theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.vt)
     (htabs : TabsOk c.vt) (hh : HistoryLaid c.vt) (rest : List UInt8) :
     load (save c ++ rest) = if rest = [] then some { c with vt := c.vt.quiesce } else none := by
@@ -1402,35 +1139,15 @@ theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.v
     Option.bind_eq_bind, Option.bind_some]
   cases rest <;> rfl
 
-/-- The checkpoint round trip, top level: a checkpoint written by `save` loads back to
-exactly what was saved, with parser state quiesced. A live source can be
-mid-escape or mid-character even between poll rounds. `load_good` and
-`load_renderable` establish the shape of every accepted record; they do not
-require a canonical encoding or put a resource bound on decoding rejected bytes.
-
-Four hypotheses, all of them the decoder's acceptance seen from this side (`rt_vt`):
-`Good`, `Renderable`, `TabsOk` and `HistoryLaid`. `load_save_live` below is the same
-claim with all four discharged from reachability, which is the answer to "what does this
-cost a real session". -/
 theorem load_save (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.vt) (htabs : TabsOk c.vt)
     (hh : HistoryLaid c.vt) : load (save c) = some { c with vt := c.vt.quiesce } := by
   simpa using load_save_append c h hren htabs hh []
 
-/-- **What the four hypotheses cost a real session: nothing.** Every state a live session
-can hold is `LiveReachableVt`, and that discharges `Good`, `Renderable`, `TabsOk` and
-`HistoryLaid` at once. Stated because `load_save` takes four hypotheses and a reader is entitled
-to see, in one place, that the checkpoint every daemon writes loads — the alternative is
-four lemma names in a docstring and a reader taking them on trust. -/
 theorem load_save_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (save c) = some { c with vt := c.vt.quiesce } :=
   load_save c (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
     (historyLaid_of_liveReachable h)
 
-/-- **A checkpoint reads as its terminal fitted**: the record of a terminal the store keeps whose
-fit a session can hold, such as one whose cells an emulator with other widths wrote, loads as that
-fit, its parser state forgotten. Of a live terminal, which the store keeps
-(`within_of_liveReachable`) and which is its own fit (`fit_of_liveReachable`), this is
-`load_save_live`. -/
 theorem load_save_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true) (h : LiveReachableVt c.vt.fit) :
     load (save c) = some { c with vt := c.vt.fit.quiesce } := by
   rw [show save c = save c ++ [] from (List.append_nil _).symm]
@@ -1443,8 +1160,6 @@ theorem load_save_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true) (h : LiveReacha
     rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
   rfl
 
-/-- **A checkpoint of a terminal the store does not keep reads as nothing**: the reader refuses
-its record before it holds the terminal (`rt_vt_outside`), and so before it reads what follows. -/
 theorem load_save_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) : load (save c) = none := by
   unfold load save
   simp only [List.append_assoc]
@@ -1453,15 +1168,9 @@ theorem load_save_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) : load (sa
   rw [rt_vt_outside c.vt hw]
   rfl
 
-/-- Loading, saving and loading an accepted checkpoint again is exact, including
-cwd and labels. Its parser is already quiescent, so subsequent checkpoints do not
-lose any further state. This does not assert that the original bytes were a
-canonical encoding. -/
 theorem load_resave {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     load (save c) = some c := by rw [load_save_live c (load_accepted h).1, (load_accepted h).2]
 
-/-- And when the parser is already quiescent, the round-trip is exact. `hren`, `htabs` and `hh` are
-`load_save`'s, hence `ofDecoded_of_good`'s; see there for why they are not a weakening. -/
 theorem load_save_exact (c : Ckpt Vt.Vt) (hg : Good c.vt) (hren : Renderable c.vt)
     (htabs : TabsOk c.vt) (hh : HistoryLaid c.vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8need = 0)
     (ha : c.vt.u8acc = 0) : load (save c) = some c := by
@@ -1473,25 +1182,9 @@ theorem load_save_exact (c : Ckpt Vt.Vt) (hg : Good c.vt) (hren : Renderable c.v
     cases vt
     simp_all [Vt.quiesce]
 
-/-- **Junk dimensions are refused, not clamped**, stated at the top level rather than only fixtured.
-`cols = 0` is the canonical corrupt value: no live session can hold it, `Good` is false
-of it, and a decoder that accepted it would hand `Render.restore` a screen every one of
-its theorems is vacuous at. The reader refuses it with its dimensions, before it reads a row
-(`load_save_outside`).
-
-The `Ckpt` here is a *forged* one — a `Vt` no `init`/`resize`/`feed` path produces, which
-is reachable in this file only because the seal's friend import is. That is the point:
-the record on disk is the one input an attacker controls, and `save` of such a state is
-byte-for-byte what a hostile file looks like. -/
 theorem load_save_none_of_cols_zero (c : Ckpt Vt.Vt) (h : c.vt.cols = 0) :
     load (save c) = none := load_save_outside c (by simp [within, h, clampDim])
 
-/-! ### The byte-array writer
-
-Each accumulator writer appends exactly its list writer's bytes, so `saveBytes` writes
-`save`'s record byte for byte and every theorem above holds of its bytes. -/
-
-/-- "Accumulator writer `f` appends exactly the bytes list writer `w` returns." -/
 abbrev Appends {α : Type} (f : ByteArray → α → ByteArray) (w : α → List UInt8) : Prop :=
   ∀ (acc : ByteArray) (a : α), (f acc a).data.toList = acc.data.toList ++ w a
 
@@ -1546,7 +1239,6 @@ theorem rleB_appends {α : Type} [DecidableEq α] {f : ByteArray → α → Byte
 
 theorem rowB_appends : Appends rowB wRow := fun acc r => rleB_appends cellB_appends acc r.toList
 
-/-- **The byte-array writer is `save`**: the same record, byte for byte. -/
 theorem saveBytes_eq (c : Ckpt Vt.Vt) : saveBytes c = ⟨(save c).toArray⟩ := by
   have h : (saveBytes c).data.toList = save c := by
     unfold saveBytes save wVt wRing wAlt
@@ -1569,12 +1261,6 @@ theorem saveBytes_eq (c : Ckpt Vt.Vt) : saveBytes c = ⟨(save c).toArray⟩ := 
   apply ByteArray.ext
   simp [← Array.toList_inj, h]
 
-/-! ### The byte-array reader
-
-Each position reader returns what its list reader returns on the bytes from that position,
-with the unread suffix given as the position where it starts. So `loadBytes` reads exactly
-what `load` reads, and every theorem above holds of the runtime decoder. -/
-
 theorem drop_lt {b : ByteArray} {i : Nat} (h : i < b.size) :
     b.data.toList.drop i = b[i] :: b.data.toList.drop (i + 1) := by
   rw [List.drop_eq_getElem_cons (i := i) (by simpa using h)]
@@ -1583,8 +1269,6 @@ theorem drop_lt {b : ByteArray} {i : Nat} (h : i < b.size) :
 theorem drop_ge {b : ByteArray} {i : Nat} (h : ¬i < b.size) : b.data.toList.drop i = [] :=
   List.drop_eq_nil_of_le (by simpa using Nat.le_of_not_lt h)
 
-/-- "Position reader `rb` returns what list reader `r` returns on the bytes from that position,
-leaving the bytes from the returned position unread." -/
 abbrev Mirrors {α : Type} (rb : RB α) (r : R α) : Prop :=
   ∀ (b : ByteArray) (i : Nat),
     (rb b i).map (fun p => (p.1, b.data.toList.drop p.2)) = r (b.data.toList.drop i)
@@ -1601,7 +1285,6 @@ theorem rNatLongB_mirrors : Mirrors rNatLongB rNat := by
     simp only [drop_lt h, rNat, ite_eq_right hb, ← ih, Option.map_some]
   | case4 i h => simp [drop_ge h, rNat]
 
-/-- The inlined entry is the general reader. -/
 theorem rNatB_eq (b : ByteArray) (i : Nat) : rNatB b i = rNatLongB b i := by
   rw [rNatLongB]
   rfl
@@ -1738,7 +1421,6 @@ theorem foldl_total {α : Type} (groups : List (Nat × α)) (k : Nat) :
   | nil => simp
   | cons g groups ih => simp [ih, Nat.add_assoc]
 
-/-- `rRLEB` expands into an array the runs `rRLE` expands into a list. -/
 theorem rRLEB_mirrors {α : Type} {rb : RB α} {r : R α} (h : Mirrors rb r) (maxLength : Option Nat)
     (b : ByteArray) (i : Nat) :
     (rRLEB rb b i maxLength).map (fun p => (p.1.toList, b.data.toList.drop p.2)) =
@@ -1915,52 +1597,32 @@ theorem prefixB_mirrors (p : List UInt8) (b : ByteArray) (i : Nat) :
       by_cases hx : x = b[i] <;> simp [prefixB, h, hx, List.isPrefixOf?, ih]
     · simp [prefixB, h, drop_ge h, List.isPrefixOf?]
 
-/-- The tag check on a byte array is `stripMagic` on its bytes, with the rest given as the
-position where it starts. -/
 theorem stripMagicB_mirrors (b : ByteArray) :
     (stripMagicB b).map (b.data.toList.drop ·) = stripMagic b.data.toList :=
   prefixB_mirrors magic b 0
 
-/-- **The runtime decoder is `load`**: on any byte array, `loadBytes` returns what `load`
-returns on the array's bytes, so `load_good`, `load_live`, `load_save_live` and every other
-theorem about `load` holds of what the runtime decodes. -/
 theorem loadBytes_eq (b : ByteArray) : loadBytes b = load b.data.toList := by
   simp only [loadBytes, load, ← stripMagicB_mirrors, Option.bind_eq_bind, Option.bind_map,
     Function.comp_def, ← rAskedB_mirrors, ← rCountsB_mirrors, ← rVtB_mirrors, ← rStrB_mirrors,
     ← rListB_mirrors (rPairB_mirrors rStrB_mirrors rStrB_mirrors), List.isEmpty_iff,
     List.drop_eq_nil_iff, Array.length_toList, ByteArray.size_data]
 
-/-! ### What the runtime calls
-
-The runtime writes with `saveBytes` and reads with `loadBytes`; `saveBytes_eq` and
-`loadBytes_eq` carry `load_save_live`, `load_save_fit`, `load_save_outside`, `load_resave` and
-`load_live` over to them below. The headline `formats_round_trip` (Challenge.lean, part 4) rests
-on `loadBytes_saveBytes_within`, `loadBytes_resave`, `loadBytes_decodable` and `loadBytes_unknown`,
-and `Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
-
-/-- What `saveBytes` writes of a live state, `loadBytes` reads back with its parser quiesced. -/
 theorem loadBytes_saveBytes_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     loadBytes (saveBytes c) = some { c with vt := c.vt.quiesce } := by
   rw [loadBytes_eq, saveBytes_eq]
   exact load_save_live c h
 
-/-- What `saveBytes` writes of a terminal the store keeps whose fit a session can hold,
-`loadBytes` reads back as that fit with its parser quiesced. -/
 theorem loadBytes_saveBytes_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true)
     (h : LiveReachableVt c.vt.fit) :
     loadBytes (saveBytes c) = some { c with vt := c.vt.fit.quiesce } := by
   rw [loadBytes_eq, saveBytes_eq]
   exact load_save_fit c hw h
 
-/-- What `saveBytes` writes of a terminal the store does not keep, `loadBytes` reads as
-nothing. -/
 theorem loadBytes_saveBytes_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) :
     loadBytes (saveBytes c) = none := by
   rw [loadBytes_eq, saveBytes_eq]
   exact load_save_outside c hw
 
-/-- **What the store keeps of a checkpoint**: of a terminal it keeps whose fit a session can
-hold, that fit with its parser quiesced, and of one it does not keep, nothing. -/
 theorem loadBytes_saveBytes_within (c : Ckpt Vt.Vt) :
     (within c.vt = true →
         LiveReachableVt c.vt.fit →
@@ -1968,8 +1630,6 @@ theorem loadBytes_saveBytes_within (c : Ckpt Vt.Vt) :
       (within c.vt = false → loadBytes (saveBytes c) = none) :=
   ⟨loadBytes_saveBytes_fit c, loadBytes_saveBytes_outside c⟩
 
-/-- **A checkpoint of a format this version does not read loads as nothing**: bytes that begin with
-the header of another format, below 256, begin with no tag of this one. -/
 theorem loadBytes_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (low : v < 256) :
     loadBytes ⟨(header v ++ rest).toArray⟩ = none := by
   have other : UInt8.ofNat v ≠ 13 := fun same => by
@@ -1982,8 +1642,6 @@ theorem loadBytes_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats
   rw [refused]
   rfl
 
-/-- A record past its tag under the header of any format, with that header's format made 13, is the
-record. -/
 theorem header_retag (v : Nat) (c : Ckpt Vt.Vt) :
     (⟨(header v ++ (saveBytes c).data.toList.drop 5).toArray⟩ : ByteArray).set! 4 13 =
       saveBytes c := by
@@ -1995,19 +1653,15 @@ theorem header_retag (v : Nat) (c : Ckpt Vt.Vt) :
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
   rfl
 
-/-- The time a checkpoint's record holds, below `2 ^ 64`, its first `askedSpan` bytes say. -/
 theorem askedOf_saveBytes (c : Ckpt Vt.Vt) (bound : c.asked.all (· < 2 ^ 64) = true) :
     askedOf ((saveBytes c).data.toList.take askedSpan) = c.asked := by
   rw [saveBytes_eq]
   exact askedOf_save c bound
 
-/-- The time the checkpoint a file loads as holds, below `2 ^ 64`, its first `askedSpan` bytes
-say. -/
 theorem askedOf_loadBytes {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c)
     (bound : c.asked.all (· < 2 ^ 64) = true) : askedOf (b.data.toList.take askedSpan) = c.asked :=
   askedOf_load (by rwa [loadBytes_eq] at h) bound
 
-/-- A cell's fields as a record holds them, read with no cell rule. -/
 def rawCell : R Cell := fun l => do
   let (base, l) ← rChar l
   let (marks, l) ← rList rChar l
@@ -2015,27 +1669,21 @@ def rawCell : R Cell := fun l => do
   let (pen, l) ← rPen l
   some ({ base, marks, width, pen }, l)
 
-/-- A row's cells as a record holds them, read with no cell rule. -/
 def rawRow : R Row := fun l => do
   let (cs, l) ← rRLE rawCell l
   some (cs.toArray, l)
 
-/-- A cell reads back with no cell rule. -/
 theorem rt_rawCell : RT wCell rawCell := by
   intro c rest
   unfold wCell rawCell
   simp only [List.append_assoc, rt_char, rt_list rt_char, rt_nat, rt_pen, Option.bind_eq_bind,
     Option.bind_some]
 
-/-- A row reads back with no cell rule. -/
 theorem rt_rawRow : RT wRow rawRow := by
   intro r rest
   unfold wRow rawRow
   simp only [rt_rle rt_rawCell, Option.bind_eq_bind, Option.bind_some]
 
-/-- The rows of a record's screen, read from its bytes past its tag, its time, its history's counts
-and its dimensions with no door and no cell rule: what `save` wrote of them (`rawRows_save`), whatever
-the reader makes of them. -/
 def rawRows (l : List UInt8) : Option (List Row) := do
   let l ← stripMagic l
   let (_, l) ← rAsked l
@@ -2045,7 +1693,6 @@ def rawRows (l : List UInt8) : Option (List Row) := do
   let (rows, _) ← rList rawRow l
   pure rows
 
-/-- A record's bytes hold the rows of its screen as they were given. -/
 theorem rawRows_save (c : Ckpt Vt.Vt) : rawRows (save c) = some c.vt.grid.toList := by
   unfold rawRows save wVt
   simp only [List.append_assoc]
@@ -2053,8 +1700,6 @@ theorem rawRows_save (c : Ckpt Vt.Vt) : rawRows (save c) = some c.vt.grid.toList
   simp only [Option.bind_eq_bind, Option.bind_some, rt_asked, rt_counts, rt_nat, rt_list rt_rawRow]
   rfl
 
-/-- **A record keeps the cells it was given**: two checkpoints whose screens hold other cells have
-other records, though the door may read them as one terminal. -/
 theorem saveBytes_ne_of_grid {c d : Ckpt Vt.Vt} (h : c.vt.grid ≠ d.vt.grid) :
     (saveBytes c).data ≠ (saveBytes d).data := by
   intro same
@@ -2063,18 +1708,14 @@ theorem saveBytes_ne_of_grid {c d : Ckpt Vt.Vt} (h : c.vt.grid ≠ d.vt.grid) :
   simp only [saveBytes_eq, List.toList_toArray, rawRows_save, Option.some.injEq] at rows
   exact Array.toList_inj.mp rows
 
-/-- A file `loadBytes` accepts saves and loads again exactly. -/
 theorem loadBytes_resave {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c) :
     loadBytes (saveBytes c) = some c := by
   rw [loadBytes_eq, saveBytes_eq]
   exact load_resave (by rwa [loadBytes_eq] at h)
 
-/-- **Every file `loadBytes` accepts holds a terminal the decoder's door admits**: D10's bridge
-from `Decoded loadBytes` to `Vt.Decodable`, which `formats_round_trip` states. -/
 theorem loadBytes_decodable {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c) :
     c.vt.Decodable := (load_decodable (by rwa [loadBytes_eq] at h)).1
 
-/-- Every file `loadBytes` accepts holds a state a live session can hold. -/
 theorem loadBytes_live {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c) :
     LiveReachableVt c.vt := .ofDecoded (loadBytes_decodable h)
 
@@ -2082,40 +1723,27 @@ end Linger.Session.Checkpoint
 
 namespace Linger.Session
 
-/-! ## linger's store
-
-`store` bundles what linger keeps on disk: each of its fields is the part these modules prove
-things of, so that a statement over `store` reads, once simplified, as one over the parts. -/
-
-/-- linger's store saves a checkpoint as `Checkpoint.saveBytes` does. -/
 @[simp]
 theorem store_save : store.save = Checkpoint.saveBytes := rfl
 
-/-- linger's store loads a checkpoint as `Checkpoint.loadBytes` does. -/
 @[simp]
 theorem store_load : store.load = Checkpoint.loadBytes := rfl
 
-/-- linger's store keeps the checkpoints of the terminals within `Checkpoint.within`. -/
 @[simp]
 theorem store_within : store.within = Checkpoint.within := rfl
 
-/-- linger's store writes an end record as `Record.encode` does. -/
 @[simp]
 theorem store_writeRecord : store.writeRecord = Record.encode := rfl
 
-/-- linger's store reads what an end record says its daemon saw as `Record.published` does. -/
 @[simp]
 theorem store_published : store.published = Record.published := rfl
 
-/-- linger's store reads what a daemon's answer tells that it leaves as `Record.told` does. -/
 @[simp]
 theorem store_told : store.told = Record.told := rfl
 
-/-- linger's store lists a saved session as `Record.savedRow` says. -/
 @[simp]
 theorem store_savedRow : store.savedRow = Record.savedRow := rfl
 
-/-- linger's store reads when a checkpoint's daemon asked for it as `Checkpoint.askedOf` does. -/
 @[simp]
 theorem store_asked : store.asked = Checkpoint.askedOf := rfl
 

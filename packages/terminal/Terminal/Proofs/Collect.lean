@@ -12,24 +12,10 @@ import all Terminal.Proofs.Conform.Parse
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
 
-/-! # A control sequence as the terminal collects it
-
-Fed the bytes between `CSI` and the final byte, from space to `?`, the terminal's collector
-(`CsiState`) holds what the spec's (`Stream.Csi.Collect`) holds (`collect_fold`): the private
-marker, the parameters, the one being read, the intermediate byte, 0xFF for more than one, and
-whether it acts on nothing for the sequence (`toVt`). So what the mediator reads of the collector
-at a final byte, for a sequence longer than it holds (`csiLongEnd`) and for REP (`repRelease`), is
-what `Stream.Csi.read` states (`reading_read`, `inter_ff`, `rep_shaped`, `arg_count`). Beside it:
-when a control sequence is REP (`csiVerdict_repeated`, `longVerdict_repeated`), what the
-terminal reads in what linger writes for a reading (`read_spelling`), and when a control sequence
-is restated (`csiVerdict_restates`): XTRESTORE, shown as sequences none of whose bytes is raised
-or `r` (`restore_byte`), or a DECRST of mouse encodings. -/
-
 namespace Terminal.Mediation
 
 open Terminal.Vt Terminal.Render
 
-/-- Closes a goal about bytes by reading them, and the bytes the hypotheses bound, as numbers. -/
 local macro "u8" : tactic =>
   `(tactic|
     ((try
@@ -40,10 +26,6 @@ local macro "u8" : tactic =>
               not_or] at *) <;>
         omega))
 
-/-! ## The terminal's collector -/
-
-/-- The terminal's collector after a byte from space to `?` within a control sequence, as
-`Vt.stepCsi` reads it: a digit, a separator, a private marker or an intermediate byte. -/
 def vtCollect (s : CsiState) (b : UInt8) : CsiState :=
   if b ≥ 0x30 && b ≤ 0x39 then
     { s with
@@ -75,8 +57,6 @@ theorem stepCsi_collect (w : Vt) (s : CsiState) {b : UInt8} (h1 : 0x20 ≤ b) (h
   have hi : (b ≥ 0x20 && b ≤ 0x2F) = true := by u8
   rw [ite_eq_left hi]
 
-/-- A byte from space to `?` within a control sequence, with no character pending, steps the
-terminal's collector as `vtCollect` does and nothing else. -/
 theorem step_collect (w : Vt) {s : CsiState} (hw : w.pstate = .csi s) (hu : w.u8need = 0)
     {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x3F) :
     w.step b = { w with pstate := .csi (vtCollect s b) } := by
@@ -100,8 +80,6 @@ theorem feed_collect :
         hb c (List.mem_cons_of_mem b hc)]
     rfl
 
-/-- `ESC [` and bytes from space to `?`, fed from any terminal, leave it collecting them from a
-fresh collector, as `vtCollect` does. -/
 theorem feed_body (v : Vt) (body : Bytes) (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) :
     v.feed ([ESC, 0x5B] ++ body) =
       { (v.step 0x1B).step 0x5B with pstate := .csi (body.foldl vtCollect {}) } := by
@@ -109,10 +87,6 @@ theorem feed_body (v : Vt) (body : Bytes) (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b
   rw [Vt.feed_append, show v.feed [ESC, 0x5B] = (v.step 0x1B).step 0x5B from rfl]
   exact feed_collect body _ {} hc hu hb
 
-/-! ## What the spec's collector holds -/
-
-/-- What a collector holds, whatever bytes it reads: a private marker from `<` to `?` and
-intermediate bytes from ` ` to `/`. -/
 def Kept (c : Stream.Csi.Collect) : Prop :=
   (∀ m ∈ c.marker, 0x3C ≤ m ∧ m ≤ 0x3F) ∧ ∀ i ∈ c.inters, 0x20 ≤ i ∧ i ≤ 0x2F
 
@@ -177,16 +151,11 @@ theorem push_ignored (c : Stream.Csi.Collect) (sub : Bool) :
   · next h => simp [h]
   · next h => simp [h]
 
-/-! ## The terminal's collector holds what the spec's holds -/
-
-/-- The intermediate byte the terminal holds for the spec's intermediate bytes: none, the one, or
-0xFF for more than one. -/
 def interOf : List UInt8 → UInt8
   | [] => 0
   | [i] => i
   | _ :: _ :: _ => 0xFF
 
-/-- The terminal's collector that holds what the spec's collector `c` holds. -/
 def toVt (c : Stream.Csi.Collect) : CsiState :=
   { priv := c.marker.getD 0, params := c.params.toArray, cur := c.cur, curSub := c.curSub,
     haveCur := c.haveCur, inter := interOf c.inters, ignore := c.ignored }
@@ -302,7 +271,6 @@ theorem toVt_withInter {c : Stream.Csi.Collect} (hk : Kept c) (b : UInt8) :
 
 theorem sep_or : ∀ x y z : Bool, (x || y || !z) = (x || !z || (x || y)) := by decide
 
-/-- A byte from space to `?` steps the terminal's collector as it steps the spec's. -/
 theorem collect_step {c : Stream.Csi.Collect} (hk : Kept c) {b : UInt8} (h1 : 0x20 ≤ b)
     (h2 : b ≤ 0x3F) : vtCollect (toVt c) b = toVt (c.step b) := by
   unfold vtCollect Stream.Csi.Collect.step
@@ -341,7 +309,6 @@ theorem collect_fold :
     rw [List.foldl_cons, List.foldl_cons, collect_step hk h1 h2]
     exact collect_fold bs (kept_step hk b) fun x hx => hb x (List.mem_cons_of_mem b hx)
 
-/-- A final byte closes the terminal's collector as it closes the spec's. -/
 theorem collect_close (c : Stream.Csi.Collect) : (toVt c).close = toVt c.close := by
   unfold CsiState.close Stream.Csi.Collect.close
   have hs : (toVt c).params.size = c.params.length := List.size_toArray
@@ -363,15 +330,11 @@ theorem collect_close (c : Stream.Csi.Collect) : (toVt c).close = toVt c.close :
       rw [this]
       exact toVt_push c false
 
-/-- The terminal's collector once `ESC [` and bytes from space to `?` have been fed, from any
-terminal, holds what the spec's collector holds of those bytes. -/
 theorem feed_body_toVt (v : Vt) (body : Bytes) (hb : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) :
     v.feed ([ESC, 0x5B] ++ body) =
       { (v.step 0x1B).step 0x5B with
         pstate := .csi (toVt (body.foldl Stream.Csi.Collect.step {})) } := by
   rw [feed_body v body hb, show ({} : CsiState) = toVt {} from rfl, collect_fold body kept_init hb]
-
-/-! ## What the mediator reads of the collector -/
 
 theorem close_inters (c : Stream.Csi.Collect) : c.close.inters = c.inters := by
   unfold Stream.Csi.Collect.close
@@ -422,8 +385,6 @@ theorem inters_reading {is : List UInt8} (hk : ∀ i ∈ is, 0x20 ≤ i ∧ i �
     rfl
   | _ :: _ :: _, _, h => exact absurd h (by simp)
 
-/-- What the mediator reads of the terminal's collector (`reading`), when it holds what the spec's
-collector `d` holds with at most one intermediate byte, is what `d` holds. -/
 theorem reading_toVt {d : Stream.Csi.Collect} (hk : Kept d) (h : d.inters.length ≤ 1) :
     reading (toVt d) = ⟨d.marker, d.params, d.inters, d.ignored⟩ := by
   unfold reading
@@ -438,15 +399,11 @@ theorem read_eq (body : Bytes) :
         (body.foldl Stream.Csi.Collect.step {}).close.inters,
         (body.foldl Stream.Csi.Collect.step {}).close.ignored⟩ := rfl
 
-/-- At a final byte, what the mediator reads of the terminal's collector for a sequence with at
-most one intermediate byte is what `Stream.Csi.read` states. -/
 theorem reading_read (body : Bytes) (h : (Stream.Csi.read body).inters.length ≤ 1) :
     reading (toVt (body.foldl Stream.Csi.Collect.step {})).close = Stream.Csi.read body := by
   rw [collect_close, read_eq]
   exact reading_toVt (kept_read body) h
 
-/-- …and the terminal's collector holds 0xFF for its intermediate byte exactly when the sequence
-has more than one. -/
 theorem inter_ff (body : Bytes) :
     ((toVt (body.foldl Stream.Csi.Collect.step {})).close.inter == 0xFF) =
       decide (2 ≤ (Stream.Csi.read body).inters.length) := by
@@ -456,8 +413,6 @@ theorem inter_ff (body : Bytes) :
   rw [Bool.beq_eq_decide_eq, decide_eq_decide]
   exact h
 
-/-- Whether a control sequence, by what the terminal reads in it, may be REP: one with no private
-marker and no intermediate byte that the terminal acts on. -/
 def repShaped (c : Stream.Csi) : Bool := c.marker.isNone && c.inters.isEmpty && !c.ignored
 
 theorem and_rot : ∀ a b c : Bool, (b && c && a) = (a && b && c) := by decide
@@ -474,8 +429,6 @@ theorem marker_takes {d : Stream.Csi.Collect} (hk : ∀ x ∈ d.marker, 0x3C ≤
     have hm0 : (m == 0) = false := by u8
     simp [toVt, hm, hm0]
 
-/-- The terminal's collector, once the final byte closes it, acts on REP exactly when its
-sequence may be REP (`repShaped`). -/
 theorem rep_shaped (body : Bytes) :
     ((toVt (body.foldl Stream.Csi.Collect.step {})).inter == 0 &&
         !(toVt (body.foldl Stream.Csi.Collect.step {})).close.ignore &&
@@ -490,8 +443,6 @@ theorem rep_shaped (body : Bytes) :
     interOf_zero hk.2, ← close_inters (body.foldl Stream.Csi.Collect.step {})]
   exact and_rot _ _ _
 
-/-- The count the terminal reads in the first parameter of a collector holding what `c` holds,
-as REP reads it: that parameter, or 1 when it is 0 or omitted. -/
 theorem arg_count (c : Stream.Csi.Collect) :
     (toVt c).arg 0 1 = Ref.count ((c.params.map (·.1)).getD 0 0) := by
   have h : (toVt c).params.toList = c.params := by simp [toVt]
@@ -503,10 +454,6 @@ theorem arg_count (c : Stream.Csi.Collect) :
     obtain ⟨n, s⟩ := p
     cases n <;> rfl
 
-/-- What the mediator releases for the byte `b` that may end REP, from `u`, the terminal before
-it, whose collector holds what the spec's holds of `body`: when `b` folds to `b` and the sequence
-may be REP, its prints, at most a screenful, as `repOut` writes them; and nothing else
-otherwise. -/
 theorem repRelease_body {u : Vt} {body : Bytes}
     (hu : u.pstate = .csi (toVt (body.foldl Stream.Csi.Collect.step {}))) (b : UInt8) :
     repRelease u b =
@@ -521,8 +468,6 @@ theorem repRelease_body {u : Vt} {body : Bytes}
   dsimp only
   rw [and_four, rep_shaped body, collect_close, arg_count]
   rfl
-
-/-! ## When a control sequence is REP -/
 
 theorem sgr_ne_rep (body : Bytes) (ps : List (Nat × Bool)) :
     Stream.sgrVerdict body ps ≠ .repeated := by
@@ -587,8 +532,6 @@ theorem rew_repeated {r : Stream.Verdict} {b : Bool} {bs : Bytes} :
       r = .repeated := by
   cases r <;> cases b <;> simp [Stream.Verdict.written]
 
-/-- A control sequence the terminal does not own is REP (`Stream.csiVerdict`) exactly when its
-final byte is `b` and it may be REP (`repShaped`). -/
 theorem csiVerdict_repeated (body : Bytes) (f : UInt8) :
     Stream.csiVerdict body f = .repeated ↔ f = 0x62 ∧ repShaped (Stream.Csi.read body) = true := by
   unfold Stream.csiVerdict
@@ -619,7 +562,6 @@ theorem csiVerdict_repeated (body : Bytes) (f : UInt8) :
   · refine ⟨fun h => (nomatch h), fun ⟨_, h⟩ => ?_⟩
     simp_all [repShaped]
 
-/-- A control sequence with more than one intermediate byte is one no terminal acts on. -/
 theorem csiVerdict_inters {body : Bytes} (f : UInt8)
     (h : 2 ≤ (Stream.Csi.read body).inters.length) : Stream.csiVerdict body f = .withheld := by
   unfold Stream.csiVerdict
@@ -631,7 +573,6 @@ theorem csiVerdict_inters {body : Bytes} (f : UInt8)
   · simp_all
   split <;> simp_all [Stream.Verdict.written]
 
-/-- A long control sequence's verdict never shows it as written. -/
 theorem longVerdict_unwritten (c : Stream.Csi) (f : UInt8) :
     (Stream.longVerdict c f).written = false := by
   unfold Stream.longVerdict
@@ -642,8 +583,6 @@ theorem longVerdict_unwritten (c : Stream.Csi) (f : UInt8) :
   · rename_i h
     exact Bool.eq_false_iff.mpr h
 
-/-- A long control sequence is REP exactly when the terminal acts on it and what linger writes
-for what it reads is REP. -/
 theorem longVerdict_repeated (c : Stream.Csi) (f : UInt8) :
     Stream.longVerdict c f = .repeated ↔
       c.ignored = false ∧ Stream.csiVerdict c.spelling f = .repeated := by
@@ -659,13 +598,10 @@ theorem longVerdict_repeated (c : Stream.Csi) (f : UInt8) :
   · rintro ⟨hig, h⟩
     simp [hig, h, Stream.Verdict.written]
 
-/-! ## A control sequence's separators -/
-
 theorem dec_digit (n : Nat) : ∀ x ∈ Ref.dec n, 0x30 ≤ x ∧ x ≤ 0x39 := by
   rw [Conform.dec_eq_digits]
   exact digits_range n
 
-/-- The separators among bytes, `;` and `:`. -/
 def seps (bs : Bytes) : Nat := bs.countP fun b => b == 0x3B || b == 0x3A
 
 theorem seps_append (a b : Bytes) : seps (a ++ b) = seps a + seps b := List.countP_append ..
@@ -741,10 +677,6 @@ theorem read_len (body : Bytes) : (Stream.Csi.read body).params.length ≤ seps 
   show ((body.foldl Stream.Csi.Collect.step {}).close).params.length ≤ _
   omega
 
-/-! ## What the terminal reads in what linger writes -/
-
-/-- What a collector holds of its parameters, whatever bytes it reads: at most 30, each at most
-65535. -/
 def Capped (c : Stream.Csi.Collect) : Prop := c.params.length ≤ 30 ∧ ∀ p ∈ c.params, p.1 ≤ 65535
 
 theorem capped_push {c : Stream.Csi.Collect} (h : Capped c) (sub : Bool) : Capped (c.push sub) := by
@@ -792,7 +724,6 @@ theorem capped_fold :
   | [], _, h => h
   | b :: bs, _, h => capped_fold bs (capped_step h b)
 
-/-- The terminal reads at most 30 parameters in a control sequence, each at most 65535. -/
 theorem read_capped (body : Bytes) :
     (Stream.Csi.read body).params.length ≤ 30 ∧ ∀ p ∈ (Stream.Csi.read body).params, p.1 ≤ 65535 :=
   capped_close (capped_fold body ⟨Nat.zero_le _, fun _ h => by simp at h⟩)
@@ -913,7 +844,6 @@ theorem subFields_bytes :
       split <;> decide
     · exact .inl (field_digit p.1 x hx)
 
-/-- Parameters as `subParams` writes them are fields with every value. -/
 theorem subFields_some :
     ∀ qs : List (Nat × Bool),
       Stream.subFields (qs.map fun p => (some p.1, p.2)) = Stream.subParams qs
@@ -960,8 +890,6 @@ theorem params_subParams : ∀ ps : List Nat, Ref.params ps = Stream.subParams (
     rw [ih]
     simp [Stream.subParams]
 
-/-- What the terminal reads in a private marker, fields as linger writes them and intermediate
-bytes, at most 30 fields: that marker and those intermediate bytes, in a sequence it acts on. -/
 theorem read_fields {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F)
     {fs : List (Option Nat × Bool)} (hq : fs.length ≤ 30) {is : Bytes}
     (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
@@ -991,9 +919,6 @@ theorem read_fields {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0
   · rw [close_ignored (c := { d with inters := d.inters ++ is }) hl]
     exact g1
 
-/-- What the terminal reads in a private marker, parameters as linger writes them and
-intermediate bytes, at most 30 parameters: that marker and those intermediate bytes, in a sequence
-it acts on. -/
 theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {qs : List (Nat × Bool)}
     (hq : qs.length ≤ 30) {is : Bytes} (hi : ∀ x ∈ is, 0x20 ≤ x ∧ x ≤ 0x2F) :
     (Stream.Csi.read (m.toList ++ Stream.subParams qs ++ is)).marker = m ∧
@@ -1002,16 +927,12 @@ theorem read_spelled {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 
   rw [← subFields_some]
   exact read_fields hm (by simpa using hq) hi
 
-/-- What the terminal reads in what linger writes for what it read (`Stream.Csi.spelling`): the
-same private marker and intermediate bytes, in a sequence it acts on. -/
 theorem read_spelling (body : Bytes) :
     (Stream.Csi.read (Stream.Csi.read body).spelling).marker = (Stream.Csi.read body).marker ∧
       (Stream.Csi.read (Stream.Csi.read body).spelling).inters = (Stream.Csi.read body).inters ∧
       (Stream.Csi.read (Stream.Csi.read body).spelling).ignored = false :=
   read_spelled (kept_read body).1 (read_capped body).1 (kept_read body).2
 
-/-- What the terminal reads in a control sequence its numbers write (`Stream.Token.csi`): its
-private marker, no intermediate byte, in a sequence it acts on. -/
 theorem read_csi {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {ps : List Nat}
     (hl : ps.length ≤ 30) :
     (Stream.Csi.read (m.toList ++ Ref.params ps)).marker = m ∧
@@ -1020,8 +941,6 @@ theorem read_csi {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F
   have h := read_spelled hm (qs := ps.map (·, false)) (by simpa using hl) (is := []) (by simp)
   rwa [List.append_nil, ← params_subParams] at h
 
-/-- The collector after a number's decimal digits, from one that reads no parameter, in a
-sequence it acts on: the number, saturating at 65535, read since the last separator. -/
 theorem fold_dec (marker : Option UInt8) (params : List (Nat × Bool)) (curSub haveCur : Bool)
     (n : Nat) :
     (Ref.dec n).foldl Stream.Csi.Collect.step
@@ -1056,9 +975,6 @@ theorem fold_dec (marker : Option UInt8) (params : List (Nat × Bool)) (curSub h
         Stream.Csi.Collect.mk.injEq, true_and, and_true]
       omega
 
-/-- The collector after parameters as linger writes them (`Ref.params`) and the final byte, from
-one that holds the parameters `acc` and reads none, in a sequence it acts on: `acc` and those
-parameters, none a sub-parameter, when they are at most 30 in all and each at most 65535. -/
 theorem close_params (marker : Option UInt8) :
     ∀ (n : Nat) (ns : List Nat) (acc : List (Nat × Bool)),
       acc.length + ns.length < 30 →
@@ -1099,8 +1015,6 @@ theorem close_params (marker : Option UInt8) :
         (hks k List.mem_cons_self) fun x hx => hks x (List.mem_cons_of_mem k hx)]
     simp
 
-/-- What the terminal reads in a control sequence its numbers write (`Stream.Token.csi`): its
-parameters, none a sub-parameter, when they are at most 30, each at most 65535. -/
 theorem read_params {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0x3F) {ps : List Nat}
     (hl : ps.length ≤ 30) (hv : ∀ n ∈ ps, n ≤ 65535) :
     (Stream.Csi.read (m.toList ++ Ref.params ps)).params = ps.map (·, false) := by
@@ -1115,24 +1029,18 @@ theorem read_params {m : Option UInt8} (hm : ∀ x ∈ m, 0x3C ≤ x ∧ x ≤ 0
           simp only [List.length_cons] at hl; simp; omega)
         (hv n List.mem_cons_self) fun k hk => hv k (List.mem_cons_of_mem n hk)
 
-/-! ## Requests among long control sequences and REP -/
-
-/-- No request the terminal answers with nothing ends with `b`. -/
 theorem asks_rep (c : Stream.Csi) : c.asks 0x62 = false := by
   unfold Stream.Csi.asks
   split <;> simp_all
 
-/-- No request the terminal answers with nothing has more than one intermediate byte. -/
 theorem asks_inters {c : Stream.Csi} (h : 2 ≤ c.inters.length) (f : UInt8) : c.asks f = false := by
   unfold Stream.Csi.asks
   split <;> simp_all
 
-/-- DECRQM ends with `p`, so that no REP is one… -/
 theorem modeAsked_rep (c : Stream.Csi) : c.modeAsked 0x62 = false := by
   unfold Stream.Csi.modeAsked
   cases c.ignored <;> rfl
 
-/-- …and has one intermediate byte. -/
 theorem modeAsked_inters {c : Stream.Csi} (h : 2 ≤ c.inters.length) (f : UInt8) :
     c.modeAsked f = false := by
   have hne : (c.inters == [0x24]) = false := by
@@ -1143,7 +1051,6 @@ theorem modeAsked_inters {c : Stream.Csi} (h : 2 ≤ c.inters.length) (f : UInt8
   rw [hne]
   simp
 
-/-- A long control sequence with more than one intermediate byte is one no terminal acts on. -/
 theorem longVerdict_inters (body : Bytes) (f : UInt8)
     (h : 2 ≤ (Stream.Csi.read body).inters.length) :
     Stream.longVerdict (Stream.Csi.read body) f = .withheld := by
@@ -1161,8 +1068,6 @@ theorem repShaped_spelling (body : Bytes) :
   obtain ⟨h1, h2, h3⟩ := read_spelling body
   simp [repShaped, h1, h2, h3]
 
-/-- A long control sequence is REP exactly when its final byte is `b` and it may be REP
-(`repShaped`), as a short one is (`csiVerdict_repeated`). -/
 theorem longVerdict_rep (body : Bytes) (f : UInt8) :
     Stream.longVerdict (Stream.Csi.read body) f = .repeated ↔
       f = 0x62 ∧ repShaped (Stream.Csi.read body) = true := by
@@ -1171,7 +1076,6 @@ theorem longVerdict_rep (body : Bytes) (f : UInt8) :
   generalize (Stream.Csi.read body).ignored = g
   cases g <;> simp
 
-/-- REP is no request `csiRequests` lists. -/
 theorem rep_unlisted_bytes (body : Bytes) :
     Stream.csiRequests.contains ([0x1B, 0x5B] ++ body ++ [0x62]) = false := by
   have hl : ∀ r ∈ Stream.csiRequests, r.getLast? ≠ some 0x62 := by decide
@@ -1179,19 +1083,15 @@ theorem rep_unlisted_bytes (body : Bytes) :
     hl _ hm List.getLast?_concat
   simpa using hn
 
-/-- No REP is a request the terminal owns. -/
 theorem csiOwned_rep (body : Bytes) : Stream.csiOwned body 0x62 = false := by
   unfold Stream.csiOwned
   simp only [rep_unlisted_bytes, asks_rep, modeAsked_rep, Bool.or_false]
 
-/-- A sequence longer than every request `csiRequests` lists is none of them. -/
 theorem long_unlisted {bs : Bytes} (h : 5 < bs.length) :
     Stream.csiRequests.contains bs = false := by
   have hl : ∀ r ∈ Stream.csiRequests, r.length ≤ 5 := by decide
   have hn : bs ∉ Stream.csiRequests := fun hm => absurd (hl _ hm) (by omega)
   simpa using hn
-
-/-! ## How long what linger writes for a control sequence is -/
 
 theorem dec_length_le : ∀ (k n : Nat), n < 10 ^ (k + 1) → (Ref.dec n).length ≤ k + 1
   | 0, n, h => by
@@ -1276,7 +1176,6 @@ theorem spelling_len (c : Stream.Csi) (hl : c.params.length ≤ 30)
   simp only [Stream.Csi.spelling, List.length_append]
   omega
 
-/-- Parameters, at most `k` of them, each at most 65535. -/
 def Fits (qs : List (Nat × Bool)) (k : Nat) : Prop := qs.length ≤ k ∧ ∀ q ∈ qs, q.1 ≤ 65535
 
 theorem fits_append {a b : List (Nat × Bool)} {j k : Nat} (ha : Fits a j) (hb : Fits b k) :
@@ -1327,8 +1226,6 @@ theorem sgrCode_fits {n : Nat} (h : n ≤ 65535) :
 theorem drop_le (l : List (Nat × Bool)) : (l.dropWhile fun p => p.2).length ≤ l.length :=
   (List.dropWhile_sublist _).length_le
 
-/-- An SGR sequence's entries, as the terminal reads its parameters, take at most as many
-parameters as it does, from the first that no colon introduces, each at most 65535 when its are. -/
 theorem sgr_fits (ps : List (Nat × Bool)) :
     (∀ p ∈ ps, p.1 ≤ 65535) →
       Fits ((Stream.sgrEntries ps).flatMap Stream.SgrEntry.params)
@@ -1415,12 +1312,10 @@ theorem sgr_len {ps : List (Nat × Bool)} (h : ∀ p ∈ ps, p.1 ≤ 65535) :
     Fits ((Stream.sgrEntries ps).flatMap Stream.SgrEntry.params) ps.length :=
   fits_mono (sgr_fits ps h) (drop_le ps)
 
-/-- An entry's fields with no colour space are its parameters. -/
 theorem fields_false (e : Stream.SgrEntry) :
     e.fields false = e.params.map fun p => (some p.1, p.2) := by
   cases e <;> simp [Stream.SgrEntry.fields, Stream.SgrEntry.params]
 
-/-- A field linger writes for an entry is one of its parameters or an empty colour space. -/
 theorem fields_mem {e : Stream.SgrEntry} {space : Bool} {q : Option Nat × Bool}
     (h : q ∈ e.fields space) : q ∈ e.fields false ∨ q = (none, true) := by
   cases e with
@@ -1455,8 +1350,6 @@ theorem fields_false_len :
     rw [List.flatMap_cons, List.flatMap_cons, List.length_append, List.length_append, fields_false,
       List.length_map, fields_false_len es]
 
-/-- What linger writes for entries whose parameters are at most 30, each at most 65535: at most
-180 bytes, in at most 30 fields. -/
 theorem written_len {es : List Stream.SgrEntry} (h : Fits (es.flatMap Stream.SgrEntry.params) 30) :
     (es.flatMap
             (Stream.SgrEntry.fields
@@ -1481,8 +1374,6 @@ theorem written_len {es : List Stream.SgrEntry} (h : Fits (es.flatMap Stream.Sgr
     subFields_len _
       (fields_vals h.2 (decide ((es.flatMap (Stream.SgrEntry.fields true)).length ≤ 30)))
   exact ⟨hf, by omega⟩
-
-/-! ## How long a control sequence rewritten is -/
 
 theorem eraseSaved_eq : Ref.eraseSaved = [0x1B, 0x5B, 0x33, 0x4A] := by
   rw [Ref.eraseSaved, Ref.csi]
@@ -1574,8 +1465,6 @@ theorem plainVerdict_len {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b
       subst h
       decide
 
-/-- Sequences each a set or reset of a DEC private mode whose number xterm reads, or the keypad's
-mode: what `Stream.decModes` adds to the modes it keeps. -/
 def Sets (L : List Ref.Seq) : Prop :=
   ∀ s ∈ L, (∃ m o, s = .set m o ∧ m.number ≤ 65535) ∨ ∃ o, s = .keypad o
 
@@ -1643,8 +1532,6 @@ theorem ite3_rewrites {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.R
     · rename_i hc
       exact .inr ⟨hc, Stream.Verdict.rewrites.inj h⟩
 
-/-- Bytes followed by sequences of `Sets`, at least one: at most 100 bytes, or with an ESC past
-the first byte. -/
 theorem sets_tail {head : Bytes} {L : List Ref.Seq} (hL : Sets L) (hne : L ≠ []) :
     (head ++ L.flatMap Ref.Seq.bytes).length ≤ 100 ∨
       0x1B ∈ (head ++ L.flatMap Ref.Seq.bytes).tail := by
@@ -1665,8 +1552,6 @@ theorem sets_tail {head : Bytes} {L : List Ref.Seq} (hL : Sets L) (hne : L ≠ [
       rw [List.flatMap_cons, hst']
       exact .inr (by simp)
 
-/-- What clients are shown for a DEC private mode set or reset rewritten: at most 184 bytes, or
-more than one sequence, with an ESC past the first byte. -/
 theorem decModes_len {on : Bool} {ns : List Nat} {final : UInt8} {b : Bytes} (hl : ns.length ≤ 30)
     (hv : ∀ n ∈ ns, n ≤ 65535) (h : Stream.decModes on ns final = .rewrites b) :
     b.length ≤ 184 ∨ 0x1B ∈ b.tail := by
@@ -1719,15 +1604,11 @@ theorem ite_written {p : Bool} {R : Stream.Verdict} {X b : Bytes}
     exact .inl ⟨((Bool.and_eq_true _ _).mp hp).2, Stream.Verdict.rewrites.inj h⟩
   · exact .inr h
 
-/-- What the mediator writes for DECSCUSR 7: the shape 0, then the cursor steady. -/
 theorem seven_bytes :
     (Ref.Seq.shape 0).bytes ++ (Ref.Seq.set .blink false).bytes =
       [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] := by
   decide +kernel
 
-/-- The control sequences with an intermediate byte the mediator rewrites, DECSCUSR's: of a shape
-the model reads, written with no parameter or several, as that shape alone, and of 7, as the shape
-0 and the cursor steady. -/
 theorem interVerdict_rewrites {vs : List Nat} {m : Option UInt8} {i f : UInt8} {b : Bytes}
     (h : Stream.interVerdict vs m i f = .rewrites b) :
     m = none ∧
@@ -1751,8 +1632,6 @@ theorem interVerdict_rewrites {vs : List Nat} {m : Option UInt8} {i f : UInt8} {
   · cases h
   · cases h
 
-/-- What the mediator writes for DECSCUSR of a shape the model reads: five bytes, none raised, the
-shape's digit and the intermediate byte between `CSI` and the final byte. -/
 theorem shape_bytes (k : Fin 7) :
     (Ref.Seq.shape k).bytes.length = 5 ∧
       (∀ x ∈ (Ref.Seq.shape k).bytes, x < 0x80) ∧
@@ -1760,14 +1639,10 @@ theorem shape_bytes (k : Fin 7) :
   revert k
   decide +kernel
 
-/-- The terminal reads the bytes between `CSI` and the final byte of a shape's DECSCUSR as one
-parameter, the shape. -/
 theorem shape_read (k : Fin 7) : (Stream.Csi.read (Ref.dec k.val ++ [0x20])).values = [k.val] := by
   revert k
   decide +kernel
 
-/-- What clients are shown for a control sequence rewritten, whatever its bytes: at most 185
-bytes, or more than one sequence, with an ESC past the first byte. -/
 theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
     (h : Stream.csiVerdict body f = .rewrites b) : b.length ≤ 185 ∨ 0x1B ∈ b.tail := by
   have hcap := read_capped body
@@ -1808,8 +1683,6 @@ theorem csiVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
       exact .inl (by decide)
   · cases h
 
-/-- What clients are shown for a long control sequence rewritten: at most 185 bytes, or more than
-one sequence, with an ESC past the first byte. -/
 theorem longVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
     (h : Stream.longVerdict (Stream.Csi.read body) f = .rewrites b) :
     b.length ≤ 185 ∨ 0x1B ∈ b.tail := by
@@ -1833,10 +1706,6 @@ theorem longVerdict_len (body : Bytes) (f : UInt8) {b : Bytes}
     omega
   · exact csiVerdict_len _ f h
 
-/-! ## Restated control sequences -/
-
-/-- Bytes with an ESC past the first are no control sequence with no ESC between its `ESC [` and
-its final byte, which is no ESC. -/
 theorem tail_esc_ne {b body : Bytes} {final : UInt8} (hb : (0x1B : UInt8) ∈ b.tail)
     (hesc : ∀ x ∈ body, x ≠ 0x1B) (hfe : final ≠ 0x1B) : b ≠ [0x1B, 0x5B] ++ body ++ [final] := by
   rintro rfl
@@ -1847,7 +1716,6 @@ theorem tail_esc_ne {b body : Bytes} {final : UInt8} (hb : (0x1B : UInt8) ∈ b.
     · exact hesc _ h rfl
   · exact hfe (List.mem_singleton.mp h).symm
 
-/-- Sequences of `Sets` are written in bytes none raised and none `r`, XTRESTORE's final byte. -/
 theorem sets_byte {L : List Ref.Seq} (hL : Sets L) :
     ∀ x ∈ L.flatMap Ref.Seq.bytes, x < 0x80 ∧ x ≠ 0x72 := by
   intro x hx
@@ -1871,7 +1739,6 @@ theorem sets_byte {L : List Ref.Seq} (hL : Sets L) :
       subst hx
       split <;> decide
 
-/-- What XTRESTORE restores of a mode is sequences of `Sets`. -/
 theorem sets_restoreSeqs (sl : Vt.Slots) (n : Nat) : Sets (Stream.restoreSeqs sl n) := by
   unfold Stream.restoreSeqs
   split
@@ -1887,7 +1754,6 @@ theorem sets_restoreSeqs (sl : Vt.Slots) (n : Nat) : Sets (Stream.restoreSeqs sl
         | exact .inr ⟨_, rfl⟩
         | exact .inl ⟨_, _, rfl, by decide⟩)
 
-/-- XTRESTORE restated is shown as bytes none raised and none `r`. -/
 theorem restore_byte (sl : Vt.Slots) (ns : List Nat) :
     ∀ x ∈ ns.flatMap (fun n => (Stream.restoreSeqs sl n).flatMap Ref.Seq.bytes),
       x < 0x80 ∧ x ≠ 0x72 := by
@@ -1895,11 +1761,8 @@ theorem restore_byte (sl : Vt.Slots) (ns : List Nat) :
   obtain ⟨n, -, hx⟩ := List.mem_flatMap.mp hx
   exact sets_byte (sets_restoreSeqs sl n) x hx
 
-/-- No sequence, or at least two of `Sets`: what `Stream.decModes` adds for the mouse's protocols
-and for its encodings. -/
 def Several (L : List Ref.Seq) : Prop := L = [] ∨ Sets L ∧ 2 ≤ L.length
 
-/-- No sequence, or the keypad's mode alone: what `Stream.decModes` adds for the keypad. -/
 def Lone (L : List Ref.Seq) : Prop := L = [] ∨ ∃ o, L = [.keypad o]
 
 theorem several_nil : Several [] := Or.inl rfl
@@ -1919,8 +1782,6 @@ theorem encodingTo_len (e : Encoding) : 4 ≤ (Ref.encodingTo e).length := by
   have : Ref.encodingOff.length = 4 := rfl
   omega
 
-/-- What `Stream.decModes` adds to the modes it keeps: sequences of `Sets`, none, at least two or
-the keypad's mode alone. -/
 theorem adds_kinds {M K E : List Ref.Seq} (hM : Several M) (hK : Lone K) (hE : Several E) :
     Sets (M ++ K ++ E) ∧
       (M ++ K ++ E = [] ∨ 2 ≤ (M ++ K ++ E).length ∨ ∃ o, M ++ K ++ E = [.keypad o]) := by
@@ -1952,8 +1813,6 @@ theorem adds_kinds {M K E : List Ref.Seq} (hM : Several M) (hK : Lone K) (hE : S
     rw [List.length_append, List.length_append]
     omega
 
-/-- Bytes then sequences of `Sets`, at least two of them or the keypad's mode alone, are no
-control sequence with no ESC between its `ESC [` and its final byte, which is no ESC. -/
 theorem adds_ne {head : Bytes} {L : List Ref.Seq} (hL : Sets L)
     (hk : 2 ≤ L.length ∨ ∃ o, L = [.keypad o]) {body : Bytes} {final : UInt8}
     (hesc : ∀ x ∈ body, x ≠ 0x1B) (hfe : final ≠ 0x1B) :
@@ -2032,8 +1891,6 @@ theorem ite3_restates {c1 c2 : Prop} [Decidable c1] [Decidable c2] {R : Stream.R
     · exact absurd h (hB r)
     · cases h
 
-/-- A DEC private mode set or reset with the marker `?` and no intermediate byte is restated as
-XTRESTORE, with the final byte `r`, or by `Stream.decModes`. -/
 theorem dec_restates {vs : List Nat} {f : UInt8} {r : Stream.Restate}
     (h : Stream.decVerdict vs f = .restates r) :
     (f = 0x72 ∧ r = .restore vs) ∨ ∃ on, Stream.decModes on vs f = .restates r := by
@@ -2049,8 +1906,6 @@ theorem dec_restates {vs : List Nat} {f : UInt8} {r : Stream.Restate}
   · cases h
   · cases h
 
-/-- **A control sequence is restated only as XTRESTORE**, `CSI ? Pm r`, **or by
-`Stream.decModes`**, a DECSET or DECRST: what the terminal reads in it gives the modes. -/
 theorem csiVerdict_restates {body : Bytes} {f : UInt8} {r : Stream.Restate}
     (h : Stream.csiVerdict body f = .restates r) :
     (f = 0x72 ∧ r = .restore (Stream.Csi.read body).values) ∨
@@ -2069,8 +1924,6 @@ theorem csiVerdict_restates {body : Bytes} {f : UInt8} {r : Stream.Restate}
   · exact absurd h (inter_ne_restates _ _ _ _ _)
   · cases h
 
-/-- A long control sequence is restated as what linger writes for what the terminal reads in it
-would be. -/
 theorem long_restates {c : Stream.Csi} {f : UInt8} {r : Stream.Restate}
     (h : Stream.longVerdict c f = .restates r) : Stream.csiVerdict c.spelling f = .restates r := by
   unfold Stream.longVerdict at h
@@ -2137,7 +1990,6 @@ theorem ite_widens {p : Bool} {R : Stream.Verdict} {X : Bytes}
   · cases h
   · exact h
 
-/-- No control sequence the terminal does not own widens a glyph (`Stream.csiVerdict`). -/
 theorem csi_ne_widens (body : Bytes) (f : UInt8) : Stream.csiVerdict body f ≠ .widens := by
   intro h
   unfold Stream.csiVerdict at h
@@ -2154,7 +2006,6 @@ theorem csi_ne_widens (body : Bytes) (f : UInt8) : Stream.csiVerdict body f ≠ 
   · exact absurd h (inter_ne_widens _ _ _ _)
   · cases h
 
-/-- No long control sequence widens a glyph (`Stream.longVerdict`). -/
 theorem long_ne_widens (c : Stream.Csi) (f : UInt8) : Stream.longVerdict c f ≠ .widens := by
   intro h
   unfold Stream.longVerdict at h
@@ -2164,7 +2015,6 @@ theorem long_ne_widens (c : Stream.Csi) (f : UInt8) : Stream.longVerdict c f ≠
   · cases h
   · exact csi_ne_widens _ _ h
 
-/-- An encoding's mode is none `Stream.decMode` reads. -/
 theorem ofMode_decMode {n : Nat} {e : Encoding} (h : Encoding.ofMode n = some e) (on : Bool) :
     Stream.decMode on n = none := by
   have : n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016 := by
@@ -2172,7 +2022,6 @@ theorem ofMode_decMode {n : Nat} {e : Encoding} (h : Encoding.ofMode n = some e)
     split at h <;> simp_all
   rcases this with rfl | rfl | rfl | rfl <;> rfl
 
-/-- The bytes a control sequence's parameters are read from are no `?` then fewer parameters. -/
 theorem plain_short (body : Bytes) (plain : List Nat) (hne : plain ≠ [])
     (hlt : plain.length < (Stream.Csi.read body).values.length) :
     body ≠ [0x3F] ++ Ref.params plain := by

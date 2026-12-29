@@ -16,35 +16,14 @@ import all Terminal.Proofs.Render.Shows
 import all Terminal.Proofs.Render.Tabs
 import all Terminal.Proofs.Leave
 
-/-! # A repaint and the handback keep a client's history
-
-A client that moves its screen into its history at the erases in display a predicate takes
-(`Vt.keeping`) is fed bytes as linger's terminal is when the predicate refuses each erase they
-end (`keeping_eq_feed`). The bytes of a repaint leave the reading in text and end only the clean
-slates' ED 1 and, for a session with history, one ED 3 (`Erases.silent_synced`), so such a client
-is fed the repaint as linger's terminal is (`keeping_synced`): a repaint of a session with no
-history keeps its history, from a history of its own or from an empty one (`synced_sb_keeps`),
-and one of a session with history writes its ED 3 with the client's main screen shown
-(`Erases.altErases_synced`), erases the client's history once and pushes each of the session's
-history rows once (`synced_counts`). The handback ends no erase (`Erases.silent_leaveFrom`) and
-keeps the client's history but for what the CAN before it moves (`leave_history_holds`).
-
-The repaint is assembled from one lemma per construct over `Erases.Silent`, as `Fine` is in
-`packages/terminal/Terminal/Proofs/Joined.lean`. -/
-
 namespace Terminal.Render.Erases
 
 open Terminal.Vt
 
-/-! ## The reading over a stream -/
-
-/-- Where the reading stands after `bytes`, from `s`. -/
 def after : Erasing → Bytes → Erasing
   | s, [] => s
   | s, b :: bs => after (s.step b).1 bs
 
-/-- The bytes between CSI and the final byte of each erase in display `bytes` end, read from
-`s`. -/
 def finds : Erasing → Bytes → List (List UInt8)
   | _, [] => []
   | s, b :: bs => (s.step b).2.toList ++ finds (s.step b).1 bs
@@ -62,8 +41,6 @@ theorem finds_append :
         ((s.step x).2.toList ++ finds (s.step x).1 a) ++ finds (after (s.step x).1 a) b
     rw [finds_append (s.step x).1 a b, List.append_assoc]
 
-/-- A client fed bytes whose erases its predicate refuses each is fed them as `feed` feeds
-them, when `feed` feeds a byte at a time. -/
 theorem keeping_eq_feed {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V)
     (feed : V → List UInt8 → V) (hnil : ∀ v, feed v [] = v)
     (hcons : ∀ v b bs, feed v (b :: bs) = feed (feed v [b]) bs) :
@@ -88,11 +65,6 @@ theorem keeping_eq_feed {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V
     rw [hnone, hcons v b bs]
     exact keeping_eq_feed keeps keep feed hnil hcons (s.step b).1 (feed v [b]) bs hrest
 
-/-! ## Bytes that end only erases a predicate takes: `Silent` -/
-
-/-- Bytes that leave the reading in text, from text, and end only erases in display whose bytes
-between CSI and the final byte `ok` takes. Closed under `++`, so the repaint's stages assemble it
-from one lemma per construct. -/
 def Silent (ok : List UInt8 → Prop) (bytes : Bytes) : Prop :=
   after .text bytes = .text ∧ ∀ ps ∈ finds .text bytes, ok ps
 
@@ -107,22 +79,16 @@ theorem Silent.append {ok : List UInt8 → Prop} {a b : Bytes} (ha : Silent ok a
 theorem Silent.streamPred {ok : List UInt8 → Prop} : StreamPred (Silent ok) :=
   ⟨Silent.nil, Silent.append⟩
 
-/-- Bytes the reading takes from text to text, ending no erase. -/
 theorem Silent.of_eval {ok : List UInt8 → Prop} {bytes : Bytes} (h1 : after .text bytes = .text)
     (h2 : finds .text bytes = []) : Silent ok bytes := ⟨h1, fun ps hps => by simp [h2] at hps⟩
 
-/-- A client fed `Silent` bytes of erases its predicate refuses is fed them as linger's terminal
-is. -/
 theorem keeping_of_silent {keeps : Stream.Csi → Bool} {bytes : Bytes}
     (h : Silent (fun ps => keeps (Stream.Csi.read ps) = false) bytes) (keep : Vt → Vt) (w : Vt) :
     Vt.keeping keeps keep Vt.feed w bytes = w.feed bytes :=
   keeping_eq_feed keeps keep Vt.feed (fun _ => rfl) (fun _ _ _ => rfl) .text w bytes h.2
 
-/-! ## One byte at a time -/
-
 theorem toNat_eq {b c : UInt8} : b = c ↔ b.toNat = c.toNat := UInt8.toNat_inj.symm
 
-/-- A byte but ESC and `C2`, in text, leaves the reading in text and ends no erase. -/
 theorem step_text {b : UInt8} (h1 : b ≠ 0x1B) (h2 : b ≠ 0xC2) :
     Erasing.text.step b = (.text, none) := by
   show Erasing.text.plain b = _
@@ -130,7 +96,6 @@ theorem step_text {b : UInt8} (h1 : b ≠ 0x1B) (h2 : b ≠ 0xC2) :
   rw [ite_eq_right h1, ite_eq_right h2]
   split <;> rfl
 
-/-- A parameter or intermediate byte inside a control sequence is collected. -/
 theorem step_csi_param (rev : Bytes) {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x3F) :
     (Erasing.csi rev).step b = (.csi (b :: rev), none) := by
   simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2
@@ -150,7 +115,6 @@ theorem step_csi_param (rev : Bytes) {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0
   show (if b < 0x20 ∨ b = 0x7F ∨ 0x80 ≤ b then _ else _) = _
   rw [ite_eq_right e4, ite_eq_left e5]
 
-/-- A final byte ends a control sequence, and the erase in display it ends when it is `J`. -/
 theorem step_csi_final (rev : Bytes) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0x7E) :
     (Erasing.csi rev).step f = (.text, if f = 0x4A then some rev.reverse else none) := by
   simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2
@@ -170,7 +134,6 @@ theorem step_csi_final (rev : Bytes) {f : UInt8} (h1 : 0x40 ≤ f) (h2 : f ≤ 0
   show (if f < 0x20 ∨ f = 0x7F ∨ 0x80 ≤ f then _ else _) = _
   rw [ite_eq_right e4, ite_eq_right e5]
 
-/-- After an ESC, a final byte but `[` ends the sequence. -/
 theorem step_esc_final {inter : Bool} {f : UInt8} (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E)
     (h3 : ¬(f = 0x5B ∧ inter = false)) : (Erasing.esc inter).step f = (.text, none) := by
   simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2
@@ -190,7 +153,6 @@ theorem step_esc_final {inter : Bool} {f : UInt8} (h1 : 0x30 ≤ f) (h2 : f ≤ 
   show (if f < 0x20 ∨ f = 0x7F ∨ 0x80 ≤ f then _ else _) = _
   rw [ite_eq_right e4, ite_eq_right e5, ite_eq_right h3]
 
-/-- After an ESC, an intermediate byte continues the sequence. -/
 theorem step_esc_inter {inter : Bool} {i : UInt8} (h1 : 0x20 ≤ i) (h2 : i ≤ 0x2F) :
     (Erasing.esc inter).step i = (.esc true, none) := by
   simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 h2
@@ -210,8 +172,6 @@ theorem step_esc_inter {inter : Bool} {i : UInt8} (h1 : 0x20 ≤ i) (h2 : i ≤ 
   show (if i < 0x20 ∨ i = 0x7F ∨ 0x80 ≤ i then _ else _) = _
   rw [ite_eq_right e4, ite_eq_left e5]
 
-/-- The second byte of a character from U+00A0 to U+00BF returns the reading to where it stood
-before its `C2`. -/
 theorem step_lead_tail (was : Erasing) {x : UInt8} (h1 : 0xA0 ≤ x) (h2 : x < 0xC0) :
     (Erasing.lead was).step x = (was, none) := by
   have e1 : x ≠ 0x9B := by
@@ -223,31 +183,25 @@ theorem step_lead_tail (was : Erasing) {x : UInt8} (h1 : 0xA0 ≤ x) (h2 : x < 0
   show (if x = 0x9B then _ else _) = _
   rw [ite_eq_right e1, ite_eq_right e2, ite_eq_left ⟨h1, h2⟩]
 
-/-! ## The constructs a repaint writes -/
-
 section
 
 variable {ok : List UInt8 → Prop}
 
-/-- A byte but ESC and `C2`. -/
 theorem silent_byte {b : UInt8} (h1 : b ≠ 0x1B) (h2 : b ≠ 0xC2) : Silent ok [b] :=
   Silent.of_eval (by simp [after, step_text h1 h2]) (by simp [finds, step_text h1 h2])
 
-/-- Bytes but ESC and `C2`. -/
 theorem silent_bytes : ∀ {bs : Bytes}, (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0xC2) → Silent ok bs
   | [], _ => Silent.nil
   | b :: bs, h =>
     Silent.append (a := [b]) (silent_byte (h b (by simp)).1 (h b (by simp)).2)
       (silent_bytes fun x hx => h x (by simp [hx]))
 
-/-- `C2` and a byte from `A0` to `BF`: a character from U+00A0 to U+00BF. -/
 theorem silent_lead {x : UInt8} (h1 : 0xA0 ≤ x) (h2 : x < 0xC0) : Silent ok [0xC2, x] := by
   have hc : Erasing.text.step 0xC2 = (.lead .text, none) := by decide
   exact
     Silent.of_eval (by simp [after, hc, step_lead_tail .text h1 h2])
       (by simp [finds, hc, step_lead_tail .text h1 h2])
 
-/-- The parameter bytes of a control sequence leave it collecting, and end no erase. -/
 theorem csi_params :
     ∀ (rev ps : Bytes),
       (∀ b ∈ ps, 0x20 ≤ b ∧ b ≤ 0x3F) →
@@ -264,7 +218,6 @@ theorem csi_params :
       rw [hs]
       exact h2
 
-/-- A parameter byte is a parameter or intermediate byte of a control sequence. -/
 theorem paramBytes_range {ps : Bytes} (h : ParamBytes ps) : ∀ b ∈ ps, 0x20 ≤ b ∧ b ≤ 0x3F :=
   fun b hb => by
   have := h b hb
@@ -272,8 +225,6 @@ theorem paramBytes_range {ps : Bytes} (h : ParamBytes ps) : ∀ b ∈ ps, 0x20 �
   simp only [UInt8.reduceToNat] at this ⊢
   omega
 
-/-- A control sequence: `CSI`, parameter and intermediate bytes, a final byte, which ends an
-erase that `ok` takes when it is `J`. -/
 theorem silent_csi (ps : Bytes) (f : UInt8) (hps : ∀ b ∈ ps, 0x20 ≤ b ∧ b ≤ 0x3F) (hf1 : 0x40 ≤ f)
     (hf2 : f ≤ 0x7E) (hok : f = 0x4A → ok ps) : Silent ok (csiB ++ ps ++ [f]) := by
   have hb : after .text csiB = .csi [] := by decide
@@ -303,7 +254,6 @@ theorem silent_csi (ps : Bytes) (f : UInt8) (hps : ∀ b ∈ ps, 0x20 ≤ b ∧ 
   · rw [ite_eq_right hj] at hx
     simp at hx
 
-/-- A control sequence whose final byte is not `J`. -/
 theorem silent_csi_ne (ps : Bytes) (f : UInt8) (hps : ∀ b ∈ ps, 0x20 ≤ b ∧ b ≤ 0x3F)
     (hf1 : 0x40 ≤ f) (hf2 : f ≤ 0x7E) (hne : f ≠ 0x4A) : Silent ok (csiB ++ ps ++ [f]) :=
   silent_csi ps f hps hf1 hf2 fun h => absurd h hne
@@ -347,8 +297,6 @@ theorem silent_csiPlain (f : UInt8) (hf1 : 0x40 ≤ f) (hf2 : f ≤ 0x7E) (hne :
 theorem silent_cup (a b : Nat) : Silent ok (csiNum2 a b 0x48) :=
   silent_csiNum2 a b _ (by decide) (by decide) (by decide)
 
-/-- The clean slate, `CUP 9999;9999`, `ED 1` and `CUP`: its one erase, ED 1, is one `ok` takes
-when it takes `1`. -/
 theorem silent_cleanAnsi (h : ok [0x31]) : Silent ok cleanAnsi := by
   have hed : Silent ok (csiNum 1 0x4A) :=
     silent_csi _ _ (paramBytes_range (paramBytes_digits 1)) (by decide) (by decide) fun _ => by
@@ -384,7 +332,6 @@ theorem silent_penSgr (p : Pen) : Silent ok (penSgr p) := by
     · exact silent_sgrOf _
   exact Silent.streamPred.append3 (silent_sgrOf _) (color _ _) (color _ _)
 
-/-- `ESC` and a final byte but `[`. -/
 theorem silent_escSeq (f : UInt8) (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E) (hne : f ≠ 0x5B) :
     Silent ok (escSeq f) := by
   have he : Erasing.text.step 0x1B = (.esc false, none) := by decide
@@ -392,7 +339,6 @@ theorem silent_escSeq (f : UInt8) (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E) (hne : f �
   exact
     Silent.of_eval (by simp [escSeq, escB, after, he, hf]) (by simp [escSeq, escB, finds, he, hf])
 
-/-- `ESC`, one intermediate byte and a final byte: a designation. -/
 theorem silent_escCharset (i x : UInt8) (hi1 : 0x20 ≤ i) (hi2 : i ≤ 0x2F) (hx1 : 0x30 ≤ x)
     (hx2 : x ≤ 0x7E) : Silent ok (escCharset i x) := by
   have he : Erasing.text.step 0x1B = (.esc false, none) := by decide
@@ -407,7 +353,6 @@ theorem silent_charsets (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hx : x = 0x3
   rcases hi with rfl | rfl <;> rcases hx with rfl | rfl <;>
     exact silent_escCharset _ _ (by decide) (by decide) (by decide) (by decide)
 
-/-- A control byte but ESC. -/
 theorem silent_ctl (b : UInt8) (h1 : b < 0x20) (h2 : b ≠ 0x1B) : Silent ok [b] :=
   silent_byte h2 fun e => by
     subst e; exact absurd h1 (by decide)
@@ -416,8 +361,6 @@ theorem silent_crlf : Silent ok [0x0D, 0x0A] :=
   Silent.append (a := [0x0D]) (silent_ctl 0x0D (by decide) (by decide))
     (silent_ctl 0x0A (by decide) (by decide))
 
-/-- A printable character's UTF-8 leaves the reading in text: a lead `C2` is followed by a byte
-from `A0` to `BF`, since a printable character is no C1 control. -/
 theorem silent_utf8 {c : Char} (hp : Printable c) : Silent ok (utf8 c) := by
   obtain ⟨h0, h7, h1⟩ := hp
   have hle := char_le c
@@ -477,28 +420,22 @@ theorem silent_utf8s (cs : List Char) : Silent ok (utf8s cs) :=
 theorem silent_cellText (c : Cell) : Silent ok (cellText c) :=
   Silent.append (silent_utf8 (safeChar_printable _)) (silent_utf8s _)
 
-/-- A title, as OSC 2 ended by BEL: its text is read as text, and holds no ESC. -/
 theorem silent_title (cs : List Char) :
     Silent ok (escB ++ [0x5D, 0x32, 0x3B] ++ utf8s cs ++ [0x07]) :=
   Silent.streamPred.append3 (Silent.of_eval (by decide) (by decide)) (silent_utf8s cs)
     (silent_ctl 0x07 (by decide) (by decide))
 
-/-- The end of a hyperlink, `OSC 8 ; ;` and ST. -/
 theorem silent_unlink : Silent ok Write.unlink.bytes :=
   Silent.of_eval (by decide +kernel) (by decide +kernel)
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`. -/
 theorem silent_pop : Silent ok Keys.pop.bytes := by
   rw [show Keys.pop.bytes = csiB ++ [0x3C, 0x39, 0x39] ++ [0x75] by decide +kernel]
   exact silent_csi_ne _ _ (by decide) (by decide) (by decide) (by decide)
 
-/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`. -/
 theorem silent_reset : Silent ok Keys.reset.bytes := by
   rw [show Keys.reset.bytes = csiB ++ [0x3E, 0x34] ++ [0x6D] by decide +kernel]
   exact silent_csi_ne _ _ (by decide) (by decide) (by decide) (by decide)
 
-/-- What a repaint writes first: ST, the margins off, the main screen, the end of a hyperlink and
-keyboard quiet. -/
 theorem silent_lead_writes : Silent ok (lead.flatMap Write.bytes) := by
   rw [lead_eq]
   exact
@@ -513,21 +450,16 @@ theorem silent_lead_writes : Silent ok (lead.flatMap Write.bytes) := by
         silent_reset)
       silent_pop
 
-/-! ## The repaint -/
-
 theorem silent_rowAnsi (row : Row) (p : Pen) : Silent ok (rowAnsi row p).1 :=
   Silent.streamPred.rowAnsi silent_penSgr (fun _ => silent_utf8 (safeChar_printable _)) silent_utf8s
     row p
 
-/-- CHA, the cursor's move to a column. -/
 theorem silent_cha (n : Nat) : Silent ok (csiNum n 0x47) :=
   silent_csiNum n 0x47 (by decide) (by decide) (by decide)
 
-/-- The cells a row holds back, each written at its column in its pen. -/
 theorem silent_heldAnsi (row : Row) (p : Pen) : Silent ok (heldAnsi row p).1 :=
   Silent.streamPred.heldAnsi silent_cha silent_penSgr silent_cellText row p
 
-/-- A row's paint: the row with the cells it holds back blank, then those cells. -/
 theorem silent_rowPaint (row : Row) (p : Pen) : Silent ok (rowPaint row p).1 :=
   Silent.streamPred.rowPaint silent_penSgr (fun _ => silent_utf8 (safeChar_printable _))
     silent_utf8s silent_cha row p
@@ -543,13 +475,11 @@ theorem silent_historyPaint (ls : List (Row × End)) :
     (by simpa [csiPlain] using silent_csiPlain (ok := ok) 0x48 (by decide) (by decide) (by decide))
     silent_crlf silent_rowPaint ls
 
-/-- ED 3, the erase in display of the history, which `ok` takes when it takes `3`. -/
 theorem silent_ed3 (h : ok [0x33]) : Silent ok (csiNum 3 0x4A) :=
   silent_csi _ _ (paramBytes_range (paramBytes_digits 3)) (by decide) (by decide) fun _ => by
     rw [show digits 3 = [0x33] by decide +kernel]
     exact h
 
-/-- The CRLFs that scroll a history's last rows off the screen. -/
 theorem silent_crlfs (n : Nat) : Silent ok (List.replicate n crlfB).flatten := by
   induction n with
   | zero => exact Silent.nil
@@ -557,8 +487,6 @@ theorem silent_crlfs (n : Nat) : Silent ok (List.replicate n crlfB).flatten := b
     rw [List.replicate_succ, List.flatten_cons]
     exact Silent.append silent_crlf ih
 
-/-- The history's replay: the modes it sets, after, for a session with history, ED 3, which `ok`
-takes when it takes `3`, the history's rows and the CRLFs that scroll them off the screen. -/
 theorem silent_scrollbackAnsi (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) :
     Silent ok (scrollbackAnsi v) := by
   unfold scrollbackAnsi
@@ -608,14 +536,11 @@ theorem silent_charsetsAround (s : Saved) {save : Bytes} (h : Silent ok save) :
 theorem silent_originOffAnsi (s : Saved) : Silent ok (originOffAnsi s) :=
   Silent.streamPred.originOffAnsi (silent_modeSet 6 false) s
 
-/-- A slot's park and save, with the cells its row holds back erased before them and written
-after them. -/
 theorem silent_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
     (h : Silent ok (charsetsAround s save)) : Silent ok (slotAnsi cols grid s save) :=
   Silent.streamPred.slotAnsi silent_parkAnsi silent_originOffAnsi silent_cup
     (silent_csiNum 2 0x58 (by decide) (by decide) (by decide)) silent_heldAnsi cols grid s h
 
-/-- The kept alternate screen's stage: its one erase is its clean slate's ED 1. -/
 theorem silent_keptAnsi (v : Vt) (h : ok [0x31]) : Silent ok (keptAnsi v) :=
   Silent.streamPred.keptAnsi
     (fun _ hf => by
@@ -676,7 +601,6 @@ theorem silent_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pe
   Silent.streamPred.pendingColAnsi silent_cha silent_penSgr silent_cellText (silent_modeSet 7) cols
     grid cur pen
 
-/-- A cursor outside the scroll region, brought back from its slot, erases nothing. -/
 theorem silent_outsideAnsi (v : Vt) : Silent ok (outsideAnsi v) :=
   Silent.streamPred.outsideAnsi (silent_escSeq 0x38 (by decide) (by decide) (by decide))
     (fun _ hf => by
@@ -716,7 +640,6 @@ theorem silent_cursorPendingAnsi (v : Vt) : Silent ok (cursorPendingAnsi v) := b
     · exact silent_csiNum 4 _ (by decide) (by decide) (by decide)
   · exact silent_outsideAnsi v
 
-/-- A repaint: its erases are the clean slates' ED 1 and, for a session with history, ED 3. -/
 theorem silent_restore (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h : ok [0x31]) :
     Silent ok (restore v) := by
   unfold restore restoreBody
@@ -746,15 +669,12 @@ theorem silent_synced (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h
       silent_csi_ne [0x3F, 0x32, 0x30, 0x32, 0x36] 0x6C (by decide) (by decide) (by decide)
         (by decide)
 
-/-! ## The handback -/
-
 theorem silent_leaveHead : Silent ok leaveHead :=
   Silent.of_eval (by decide +kernel) (by decide +kernel)
 
 theorem silent_leaveTail : Silent ok leaveTail :=
   Silent.of_eval (by decide +kernel) (by decide +kernel)
 
-/-- The handback ends no erase in display and leaves the reading in text. -/
 theorem silent_leaveAnsi (width : Nat) : Silent ok (leaveAnsi width) := by
   rw [leave_parts, tabStops_bytes]
   refine Silent.append (Silent.append silent_leaveHead ?_) silent_leaveTail
@@ -767,7 +687,6 @@ theorem silent_leaveAnsi (width : Nat) : Silent ok (leaveAnsi width) := by
               (silent_escSeq 0x48 (by decide) (by decide) (by decide))))
       (silent_csiPriv 5 0x57 (by decide) (by decide) (by decide))
 
-/-- What a client writes to hand the terminal back ends no erase in display. -/
 theorem silent_leaveFrom (b : Bool) (width : Nat) : Silent ok (leaveFrom b width) := by
   unfold leaveFrom
   refine Silent.append ?_ (silent_leaveAnsi width)
@@ -777,8 +696,6 @@ theorem silent_leaveFrom (b : Bool) (width : Nat) : Silent ok (leaveFrom b width
 
 end
 
-/-! ## Where a repaint erases the client's history -/
-
 theorem keeping_append {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V)
     (feed : V → List UInt8 → V) :
     ∀ (s : Erasing) (v : V) (a b : Bytes),
@@ -787,10 +704,8 @@ theorem keeping_append {V : Type} (keeps : Stream.Csi → Bool) (keep : V → V)
   | _, _, [], _ => rfl
   | s, _, x :: a, b => keeping_append keeps keep feed (s.step x).1 _ a b
 
-/-- The mark `Vt.altErases` raises, over linger's terminal. -/
 abbrev mark (p : Vt × Bool) : Vt × Bool := (p.1, p.2 || (stick p.1).alt)
 
-/-- The feed `Vt.altErases` carries its mark through, over linger's terminal. -/
 abbrev pfeed (p : Vt × Bool) (bs : Bytes) : Vt × Bool := (p.1.feed bs, p.2)
 
 theorem marks_fst :
@@ -814,8 +729,6 @@ theorem marks_silent {bytes : Bytes}
     Erasing.keeping erasesHistory mark pfeed .text p bytes = (p.1.feed bytes, p.2) :=
   keeping_eq_feed erasesHistory mark pfeed (fun _ => rfl) (fun _ _ _ => rfl) .text p bytes h.2
 
-/-- Bytes from text to text that erase a client's history, read from `u`, only on its main
-screen. -/
 def MainErases (u : Vt) (bytes : Bytes) : Prop :=
   after .text bytes = .text ∧
     (Erasing.keeping erasesHistory mark pfeed .text (u, false) bytes).2 = false
@@ -841,8 +754,6 @@ theorem MainErases.ed3 {u : Vt} (h : (stick (u.feed [0x1B, 0x5B, 0x33])).alt = f
   rw [h]
   rfl
 
-/-- Where a client of the session's size stands at its history's ED 3, after the clean slate: on
-its main screen, whichever it was on before the repaint. -/
 theorem main_at_ed3 (v u : Vt) (hu : LiveReachableVt u) (hc : u.cols = v.cols)
     (hr : u.rows = v.rows) :
     (stick ((u.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed [0x1B, 0x5B, 0x33])).alt =
@@ -880,8 +791,6 @@ theorem main_at_ed3 (v u : Vt) (hu : LiveReachableVt u) (hc : u.cols = v.cols)
   show (stick y).alt = false
   rw [hst]
 
-/-- **A repaint of a session with history erases a client's history only on its main screen**:
-its one ED 3 follows the clean slate, which the prologue's `?1049l` leaves on the main screen. -/
 theorem mainErases_synced (v w : Vt) (hw : LiveReachableVt w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false) : MainErases w (synced v) := by
   have refuse1 : erasesHistory (Stream.Csi.read [0x31]) = false := by decide
@@ -951,26 +860,18 @@ theorem altErases_synced (v w : Vt) (hw : LiveReachableVt w) (hcols : w.cols = v
 
 end Erases
 
-/-! ## The client's history -/
-
 open Terminal.Vt
 
-/-- **A client fed a repaint is fed it as linger's terminal is**, when it moves nothing into its
-history at ED 1, the clean slates' erase in display, nor, for a session with history, at ED 3,
-the repaint's only other one. -/
 theorem keeping_synced (v w : Vt) (keeps : Stream.Csi → Bool) (keep : Vt → Vt)
     (above : keeps (Stream.Csi.read [0x31]) = false)
     (h3 : (sbRows v).isEmpty = true ∨ keeps (Stream.Csi.read [0x33]) = false) :
     Vt.keeping keeps keep Vt.feed w (synced v) = w.feed (synced v) :=
   Erases.keeping_of_silent (Erases.silent_synced v h3 above) keep w
 
-/-- The opening bracket of a synchronized update keeps the history, between sequences. -/
 theorem fixes_sb_syncBegin : Fixes (fun v : Vt => v.sb) syncBegin := by
   rw [show syncBegin = modeSet 2026 true by decide +kernel]
   exact fixes_sb_modeSet 2026 true
 
-/-- **A repaint of a session with no history keeps the history of a receiver a session holds**,
-of its size and fed it between sequences and characters: its rows, where they are. -/
 theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hb : w.atBoundary = true) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows)
     (hne : (sbRows v).isEmpty = true) : (w.feed (synced v)).sb.Like w.sb := by
@@ -986,14 +887,10 @@ theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableV
   generalize (w.feed syncBegin).feed (restore v) = U at h ⊢
   exact h.trans (.of_eq hsb)
 
-/-- The opening bracket of a synchronized update counts nothing, between sequences. -/
 theorem fixes_counts_syncBegin : Fixes counts syncBegin := by
   rw [show syncBegin = modeSet 2026 true by decide +kernel]
   exact fixes_counts_modeSet 2026 true
 
-/-- **A repaint of a session with history erases a live receiver's history once and pushes each of
-the session's history rows once**, when the receiver is of the session's size and reads the repaint
-from between sequences and characters. -/
 theorem synced_counts (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hb : w.atBoundary = true) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows)
     (hne : (sbRows v).isEmpty = false) :
@@ -1014,16 +911,12 @@ theorem synced_counts (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt 
   generalize (w.feed syncBegin).feed (restore v) = U at h1 h3 ⊢
   exact ⟨h3.trans (congrArg (· + 1) c3), h1.trans (congrArg (· + (sbRows v).size) c1)⟩
 
-/-! ## The handback keeps the client's history -/
-
-/-- DECSTBM with no parameters leaves the ring alone. -/
 theorem fixes_sb_stbm : Fixes (fun v : Vt => v.sb) (csiPlain 0x72) := by
   rw [show csiPlain 0x72 = csiB ++ [] ++ [0x72] from by simp [csiPlain]]
   exact
     fixes_csi_seq_plain psBlind_sb [] 0x72 ParamBytes.nil (by decide) (by decide)
       (fun w t _ => sb_csiDispatch_stbm w t)
 
-/-- The empty title leaves the ring alone: its ESC ends no character, as nothing is half-decoded. -/
 theorem fixes_sb_defaultTitleAnsi : Fixes (fun v : Vt => v.sb) defaultTitleAnsi := by
   intro v hg hu
   rw [defaultTitleAnsi_feed hg]
@@ -1099,21 +992,10 @@ theorem fixes_sb_leaveTail : Fixes (fun v : Vt => v.sb) leaveTail := by
   refine Fixes.append ?_ (fixes_shapeAnsi (fun _ _ _ => rfl) 0)
   exact (fixes_sb_irm false).append (fixes_sb_modeSet 12 false)
 
-/-- **The handback leaves the ring alone**, from between sequences and characters: none of its
-writes is an erase in display, a reset or a line feed of any kind, and its visit to the alternate
-screen and its scroll region move no row. -/
 theorem fixes_sb_leaveAnsi (width : Nat) : Fixes (fun v : Vt => v.sb) (leaveAnsi width) := by
   rw [leave_parts]
   exact (fixes_sb_leaveHead.append (fixes_sb_tabStops width)).append fixes_sb_leaveTail
 
-/-- **The handback keeps the client's history**, on a client that moves its screen into its
-history at the erases in display `keeps` takes: it ends none (`Erases.silent_leaveFrom`), so such a
-client is fed it as linger's terminal is, whose history it keeps between sequences and characters
-(`fixes_sb_leaveAnsi`), and, after the CAN that ends a sequence or a string the client was inside
-(`can_grounds`), keeps as CAN left it, which moves a row into it only when CAN ends a character cut
-short with U+FFFD, which wraps there. Rows tmux 3.8 moves into its history at the handback's
-`?1049l` belong to the resize it put off while the alternate screen showed (`screen_alternate_off`,
-screen.c), not to the handback. -/
 theorem leave_history_holds (w : Vt) (keeps : Stream.Csi → Bool) (keep : Vt → Vt) (width : Nat) :
     (w.atBoundary = true →
         (Vt.keeping keeps keep Vt.feed w (leaveFrom w.atBoundary width)).scrollback =

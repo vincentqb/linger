@@ -16,37 +16,19 @@ import all Terminal.Proofs.Vt
 
 public section
 
-/-! # The selector's frame is clean
-
-What the selector writes is made of the pieces `Display.Clean` lists: its frame (an SGR reset,
-the cursor home, then rows of printable characters in SGR pens joined by CR LF), each row's own
-paint, an update (cursor moves and rows' paints) and the sequences that take and give back the
-terminal. A row is the glyphs of the cells `styledCells` builds from a frame line, laid out as the
-emulator's reference lays glyphs out (`Ref.laid`), each `Fit`: a printable base and at most eight
-printable marks, its base taking a column unless the cell is a shadow, so a row's paint never parks
-the cursor between a wide glyph and its shadow. Pairing joins each flag, so a row holds no cell
-back (`Terminal.Render.Joinless`), which the repaint proofs read (`Linger.Selector.Proofs.Repaint`).
--/
-
 namespace Linger.Selector.Picker
 
 open Linger.Display
 open Terminal.Vt (Cell Pen charWidth)
 
-/-- A cell as the picker lays one out: a printable base, at most eight printable marks, each of no
-width or a regional indicator, and a base that takes a column unless the cell is a shadow. -/
 def Fit (c : Cell) : Prop :=
   Printable c.base ∧
     (∀ m ∈ c.marks, Printable m ∧ (charWidth m = 0 ∨ Terminal.Vt.Ref.regional m = true)) ∧
     c.marks.length ≤ 8 ∧ (c.width ≠ 0 → charWidth c.base ≠ 0)
 
-/-- A colour as the picker sets one: the default, or one of the eight (SGR 30 to 37 and 40 to
-47). -/
 def PlainColor (c : Terminal.Vt.Color) : Prop :=
   c = .default ∨ ∃ i : UInt8, c = .idx i ∧ i.toNat < 8
 
-/-- A pen as the picker builds one (`penOf`): neither blinking nor struck through, and each of its
-colours the default or one of the eight, so that the model states each of its attributes. -/
 def Plain (p : Pen) : Prop := p.blink = false ∧ p.strike = false ∧ PlainColor p.fg ∧ PlainColor p.bg
 
 private theorem frameChar_printable (raw : Char) : Printable (frameChar raw) := by
@@ -67,15 +49,12 @@ private theorem frameChar_bidi (raw : Char) :
     exact h.2
   · decide
 
-/-- A cell as a terminal draws it as written: its base and its marks hold no bidirectional
-control. -/
 def Bidiless (c : Cell) : Prop :=
   Linger.Target.Name.bidiControl c.base = false ∧
     ∀ m ∈ c.marks, Linger.Target.Name.bidiControl m = false
 
 private theorem plain_empty : Plain ({} : Pen) := ⟨rfl, rfl, .inl rfl, .inl rfl⟩
 
-/-- An attribute but a palette colour and a direct one keeps a pen plain. -/
 private theorem plain_apply {p : Pen} (hp : Plain p) :
     ∀ a : Terminal.Vt.Ref.Sgr,
       (match a with
@@ -111,8 +90,6 @@ private theorem plain_apply {p : Pen} (hp : Plain p) :
   | fgDefault => exact ⟨h1, h2, .inl rfl, h4⟩
   | bgDefault => exact ⟨h1, h2, h3, .inl rfl⟩
 
-/-- **A style's pen is plain**: each attribute a style selects is one of the model's but a
-palette colour and a direct one. -/
 theorem plain_penOf (params : List Nat) : Plain (penOf params) := by
   unfold penOf
   suffices
@@ -137,15 +114,6 @@ theorem plain_penOf (params : List Nat) : Plain (penOf params) := by
         rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       rfl
 
-/-! ## A frame line's row
-
-A row's cells are the glyphs of the line's characters, their shadows and blanks
-(`mem_placeFrom`), each drawn as written in a plain pen (`Made`) and each `Fit`. Pairing leaves no
-regional indicator with no marks before a regional indicator (`flagsJoined_paired`), so a row
-holds no cell back (`Terminal.Render.Joinless`). -/
-
-/-- A cell the picker's characters make: its base and its marks drawn as written, in a plain
-pen. -/
 private def Made (c : Cell) : Prop := Drawable c.base ∧ (∀ m ∈ c.marks, Drawable m) ∧ Plain c.pen
 
 private theorem space_drawable :
@@ -161,8 +129,6 @@ private theorem made_blank {p : Pen} (hp : Plain p) : Made (Terminal.Vt.Ref.blan
 private theorem made_shadowOf {g : Cell} (h : Made g) : Made (Terminal.Vt.Ref.shadowOf g) :=
   ⟨space_drawable, fun _ h => absurd h List.not_mem_nil, h.2.2⟩
 
-/-- The cells `styledCells` adds are drawn as written, in the pens of the characters it reads, and
-it keeps the cells it is given so. -/
 private theorem made_styledCells :
     ∀ (input : List (Char × Pen)) (cells : List Cell),
       (∀ x ∈ input, Plain x.2) → (∀ c ∈ cells, Made c) → ∀ c ∈ styledCells cells input, Made c := by
@@ -244,8 +210,6 @@ private theorem made_glyphsOf (cells : List Cell) (h : ∀ c ∈ cells, Made c) 
   obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hc
   exact made_glyphOf (h d (List.mem_filter.1 hd).1)
 
-/-- What glyphs put from a column hold: the glyphs, their shadows, blanks in their pens'
-backgrounds and blanks. -/
 private theorem mem_placeFrom {n : Nat} {c : Cell} :
     ∀ {gs : List Cell} {x : Nat},
       c ∈ Terminal.Vt.Ref.placeFrom n x gs →
@@ -277,8 +241,6 @@ private theorem made_input (line : List (String × List (List Nat))) :
   obtain ⟨run, -, ch, -, rfl⟩ := hx
   exact plain_penOf _
 
-/-- **Each cell of a frame line's row is made of the line's characters**: drawn as written, in a
-plain pen. -/
 private theorem styledRow_made (cols : Nat) (line : List (String × List (List Nat))) :
     ∀ c ∈ (styledRow cols line).toList, Made c := by
   intro c hc
@@ -324,7 +286,6 @@ private theorem fit_space {c : Cell} (hb : c.base = ' ') (hm : c.marks = []) : F
   · rw [hm]; exact Nat.zero_le _
   · rw [hb]; decide
 
-/-- Each cell of a frame line's row is `Fit`: a glyph, a glyph's shadow or a blank. -/
 private theorem styledRow_fit (cols : Nat) (line : List (String × List (List Nat))) :
     ∀ c ∈ (styledRow cols line).toList, Fit c := by
   intro c hc
@@ -341,7 +302,6 @@ private theorem styledRow_fit (cols : Nat) (line : List (String × List (List Na
       · exact fit_space rfl rfl
   · exact fit_space rfl rfl
 
-/-- Glyphs put from column `x` of a row `n` columns wide take its columns from `x` on. -/
 private theorem length_placeFrom (n : Nat) :
     ∀ (gs : List Cell) (x : Nat),
       (∀ g ∈ gs, g.width = 1 ∨ g.width = 2) → (Terminal.Vt.Ref.placeFrom n x gs).length = n - x
@@ -366,25 +326,21 @@ private theorem length_placeGlyphs (n : Nat) (cells : List Cell) :
     (Terminal.Vt.Ref.placeFrom n 0 (Terminal.Vt.Ref.glyphsOf cells)).length = n :=
   length_placeFrom n _ 0 fun g hg => Terminal.Vt.glyph_width (Terminal.Vt.glyphsOf_glyph cells g hg)
 
-/-- A frame line's row is as wide as the terminal. -/
 private theorem styledRow_size (cols : Nat) (line : List (String × List (List Nat))) :
     (styledRow cols line).size = cols := by
   simp only [styledRow, List.size_toArray, List.length_append, List.length_replicate,
     length_placeGlyphs]
   omega
 
-/-- A frame line's row is laid out as the emulator's reference lays glyphs out. -/
 private theorem styledRow_laid (cols : Nat) (line : List (String × List (List Nat))) :
     Terminal.Vt.Ref.laid (styledRow cols line) = true := by
   simp only [styledRow]
   exact Terminal.Vt.laid_blanks (Terminal.Vt.placeFrom_laid _ _ (Terminal.Vt.glyphsOf_glyph _) 0) _
 
-/-- **A frame line's row is one a repaint reproduces**: as wide as the terminal and laid out. -/
 private theorem styledRow_rowOk (cols : Nat) (line : List (String × List (List Nat))) :
     Terminal.Vt.RowOk cols (styledRow cols line) :=
   Terminal.Vt.rowOk_of_laid (styledRow_laid cols line) (styledRow_size cols line)
 
-/-- Glyphs of which none is a regional indicator with no marks before a regional indicator. -/
 private def flagsJoined : List Cell → Bool
   | a :: b :: rest =>
     !(Terminal.Vt.Ref.regional a.base && a.marks.isEmpty && Terminal.Vt.Ref.regional b.base) &&
@@ -399,8 +355,6 @@ private theorem flagsJoined_cons (a : Cell) (l : List Cell) :
         flagsJoined l) := by
   cases l <;> rfl
 
-/-- **Pairing joins each flag**: no regional indicator with no marks is left before a regional
-indicator. -/
 private theorem flagsJoined_paired : ∀ l : List Cell, flagsJoined (Terminal.Vt.Ref.paired l) = true
   | [] => rfl
   | [_] => rfl
@@ -422,8 +376,6 @@ private theorem flagsJoined_paired : ∀ l : List Cell, flagsJoined (Terminal.Vt
       · rfl
       · exact absurd hx hab
 
-/-- Whether a repaint holds a cell back for the cell two columns after it
-(`Terminal.Render.heldBack`). -/
 private def joinsAt (c e : Cell) : Bool :=
   c.width == 2 && Terminal.Vt.Ref.regional c.base && c.marks.isEmpty && e.width != 0 &&
     Terminal.Vt.Ref.regional e.base
@@ -461,8 +413,6 @@ private theorem any_joinsAt (g : Cell) (o : Option Cell)
           e rfl]
       simp
 
-/-- Cells of which none is held back: none of two columns, a regional indicator with no marks, two
-cells before a cell of columns whose base is a regional indicator. -/
 private def holdsNone : List Cell → Bool
   | [] => true
   | c :: rest => !((rest.drop 1).head?.any (joinsAt c)) && holdsNone rest
@@ -504,8 +454,6 @@ private theorem head_blanks (b : List Cell)
     rw [← he]
     exact hc
 
-/-- What comes first of glyphs put from a column, then cells, is no regional indicator when
-neither the first glyph nor the first of the cells is one. -/
 private theorem head_placeFrom (n x : Nat) (gs b : List Cell)
     (hg : ∀ g, gs.head? = some g → Terminal.Vt.Ref.regional g.base = false)
     (hb : ∀ e, b.head? = some e → Terminal.Vt.Ref.regional e.base = false) :
@@ -527,9 +475,6 @@ private theorem head_placeFrom (n x : Nat) (gs b : List Cell)
           exact hg g rfl
     · exact head_blanks b hb _ _ (show Terminal.Vt.Ref.regional ' ' = false by decide)
 
-/-- Glyphs put from a column, none of them a regional indicator with no marks before a regional
-indicator, then cells none of which is held back and the first no regional indicator, hold none
-back. -/
 private theorem holdsNone_placeFrom (n : Nat) (b : List Cell) (hb : holdsNone b = true)
     (hfirst : ∀ e, b.head? = some e → Terminal.Vt.Ref.regional e.base = false) :
     ∀ (gs : List Cell) (x : Nat),
@@ -572,7 +517,6 @@ private theorem at_list (l : List Cell) (x : Nat) :
   rw [List.getD_eq_getElem?_getD]
   by_cases h : x < l.length <;> simp [Array.getD, h]
 
-/-- Cells none of which is held back make a row that holds none back. -/
 private theorem joinless_of_holdsNone :
     ∀ l : List Cell, holdsNone l = true → Terminal.Render.Joinless l.toArray
   | [], _ => by
@@ -598,8 +542,6 @@ private theorem joinless_of_holdsNone :
         List.getD_cons_succ, ← at_list, ← at_list, ← heldBack_eq]
       exact joinless_of_holdsNone rest hrest k
 
-/-- **A frame line's row holds no cell back**: pairing joins each flag, so no regional indicator of
-two columns with no marks stands two columns before a regional indicator. -/
 private theorem styledRow_joinless (cols : Nat) (line : List (String × List (List Nat))) :
     Terminal.Render.Joinless (styledRow cols line) := by
   simp only [styledRow]
@@ -609,7 +551,6 @@ private theorem styledRow_joinless (cols : Nat) (line : List (String × List (Li
     exact head_blanks [] (fun _ h => by simp at h) _ ({} : Cell) (by decide) e (by simpa using he)
   · exact flagsJoined_paired _
 
-/-- A frame shows one row for each of the terminal's, at least one. -/
 private theorem picture_length (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -678,8 +619,6 @@ private theorem drawn_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawn
     · exact hacc
     · exact drawn_append hacc (drawn_penSgr _)
 
-/-- A row's paint is drawn as written when its cells are `Fit` and hold no bidirectional
-control (`Bidiless`). -/
 theorem drawn_rowAnsi (row : Terminal.Vt.Row) (pen : Pen)
     (h : ∀ c ∈ row.toList, Fit c ∧ Bidiless c) : Drawn (Terminal.Render.rowAnsi row pen).1 := by
   have key :
@@ -719,7 +658,6 @@ private theorem picture_fit (state : State) (snapshot : Snapshot)
   obtain ⟨line, -, rfl⟩ := hrow
   exact styledRow_fit cols line
 
-/-- Each cell of a frame is `Fit` and holds no bidirectional control. -/
 private theorem picture_drawn (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -735,7 +673,6 @@ private theorem picture_drawn (state : State) (snapshot : Snapshot)
   obtain ⟨hb, hm, -⟩ := styledRow_made cols line c hc
   exact ⟨hb.2, fun m h => (hm m h).2⟩
 
-/-- **Each cell of a frame is in a plain pen**: a style's, or a blank's. -/
 private theorem picture_plain (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -747,7 +684,6 @@ private theorem picture_plain (state : State) (snapshot : Snapshot)
   obtain ⟨line, -, rfl⟩ := hrow
   exact fun c hc => (styledRow_made cols line c hc).2.2
 
-/-- The selector's frame is drawn as written, whatever it shows. -/
 theorem frame_drawn (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -765,7 +701,6 @@ theorem frame_drawn (state : State) (snapshot : Snapshot)
     drawn_rowAnsi row q
       (picture_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow)
 
-/-- The selector's frame is clean, whatever it shows. -/
 theorem frame_clean (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -773,7 +708,6 @@ theorem frame_clean (state : State) (snapshot : Snapshot)
     Clean (frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows) :=
   (frame_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows).clean
 
-/-- Each row of the selector's frame, painted on its own, is drawn as written. -/
 theorem frameRows_drawn (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -789,7 +723,6 @@ theorem frameRows_drawn (state : State) (snapshot : Snapshot)
       (drawn_rowAnsi row {}
         (picture_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows row hrow))
 
-/-- Each row of the selector's frame, painted on its own, is clean. -/
 theorem frameRows_clean (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -800,12 +733,10 @@ theorem frameRows_clean (state : State) (snapshot : Snapshot)
   (frameRows_drawn state snapshot statusOf loaded paint savedTmux remoteAge cols rows row
       hrow).clean
 
-/-- `CSI row ; col H`, as the renderer writes it, is the spec's piece. -/
 theorem csiNum2_bytes (a b : Nat) (final : UInt8) :
     Terminal.Render.csiNum2 a b final = (Piece.csi false [a, b] final).bytes := by
   simp [Terminal.Render.csiNum2, Terminal.Render.csiB, Piece.bytes, render_digits]
 
-/-- An update between frames whose rows are clean is clean: cursor moves and those rows. -/
 theorem update_clean (before after : List (List UInt8)) (h : ∀ row ∈ after, Clean row) :
     Clean (update before after) := by
   suffices
@@ -825,8 +756,6 @@ theorem update_clean (before after : List (List UInt8)) (h : ∀ row ∈ after, 
     · rw [csiNum2_bytes]
       exact clean_append (clean_piece (by simp [Piece.Ok])) (hrows row (by simp))
 
-/-- An update between frames whose rows are drawn as written is drawn as written: cursor moves and
-those rows. -/
 theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, Drawn row) :
     Drawn (update before after) := by
   suffices
@@ -846,10 +775,6 @@ theorem update_drawn (before after : List (List UInt8)) (h : ∀ row ∈ after, 
     · rw [csiNum2_bytes]
       exact drawn_append (drawn_piece_ok (by simp [Piece.Ok]) rfl) (hrows row (by simp))
 
-/-- What the selector writes when it takes the terminal is clean: mouse and focus reports off, the
-keypad's numeric mode, the keyboard quiet, the alternate screen, kitty's keyboard flags popped
-there, the left and right margins off, the end of a hyperlink, the whole screen as the scroll
-region, ASCII in G0 and G1 with G0 shifted in, the cursor hidden and bracketed paste on. -/
 theorem enterAnsi_clean : Clean enterAnsi :=
   ⟨[.csi true [9] 0x6C, .csi true [1000] 0x6C, .csi true [1001] 0x6C, .csi true [1002] 0x6C,
       .csi true [1003] 0x6C, .csi true [1005] 0x6C, .csi true [1006] 0x6C, .csi true [1015] 0x6C,
@@ -859,7 +784,6 @@ theorem enterAnsi_clean : Clean enterAnsi :=
       .csi true [2004] 0x68],
     by simp [Piece.Ok], by decide +kernel⟩
 
-/-- What the selector writes when it gives the terminal back is clean. -/
 theorem exitAnsi_clean : Clean exitAnsi := by
   unfold exitAnsi
   exact
@@ -868,16 +792,9 @@ theorem exitAnsi_clean : Clean exitAnsi := by
         (clean_modeSet _ _ (by decide)))
       (clean_modeSet _ _ (by decide))
 
-/-- **What the selector writes when it takes the terminal is the standard sequences that say so**
-(`takeover`): input quiet, the alternate screen, the cursor saved, kitty's keyboard flags popped
-there, the left and right margins off, the end of a hyperlink, the whole screen as the scroll
-region, ASCII in G0 and G1 with G0 shifted in, the cursor hidden and bracketed paste on. -/
 theorem enterAnsi_takeover : enterAnsi = takeover.flatMap Terminal.Render.Write.bytes := by
   decide +kernel
 
-/-- **What the selector writes when it gives the terminal back is the standard sequences that say
-so** (`handback`): every attribute off, bracketed paste off, the cursor shown and the main
-screen. -/
 theorem exitAnsi_handback : exitAnsi = handback.flatMap Terminal.Render.Write.bytes := by
   decide +kernel
 

@@ -73,11 +73,6 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 9 of `Challenge.lean`, recovery: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -124,8 +119,6 @@ theorem upgrade_continues_rejects_never_saves :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.neverSaves Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_never_saves_parts
 
-/-- What a fresh 1 by 1 session saves after `pre`, when it saves anything: a handoff that loads
-back as the state the trace reached and the world it was given. -/
 private theorem saved_loads {pre : List Event} {w : Handoff.World}
     (saves :
       (Session.saveAt State.boot Handoff.load Session.step Handoff.save
@@ -397,8 +390,6 @@ theorem upgrade_continues_rejects_reads_no_format :
             Session.impl (Process.readsNoFormat Session.process) App.client exec :=
   upgrade_continues_rejects_reads_no_format_parts
 
-/-- What a daemon of this version answers of its handoff and its build, when it reports build `n`:
-the format it writes, which this version reads. -/
 private theorem reported (n : Nat) :
     App.Handover.Daemon.ofInfo [("handoff", Nat.repr Handoff.version), ("build", Nat.repr n)] =
       { handoff := some Handoff.version, build := some n } := by

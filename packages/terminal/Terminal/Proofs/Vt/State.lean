@@ -4,39 +4,7 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Cut
 public import Terminal.CoreSpec
 
-/-! # The emulator theorems: re-chunking, bounds and a sane screen
-
-The three emulator guarantees:
-* Re-chunking — `feed` is invariant under re-chunking (definitional, from
-  `feed = foldl step`, but stated so a rewrite cannot silently lose it).
-* Bounds — no field of `Vt` grows with input
-  volume. Scrollback ≤ `sbCap`, OSC accumulator ≤ 2048, CSI params
-  ≤ 30, UTF-8 pending ≤ 3 — preserved by `step` for ANY byte, hence by
-  `feed` for ANY byte stream.
-* A sane screen — `step` preserves the structural sanity of the screen: grid
-  dimensions don't change, and the cursor (plus every stashed cursor)
-  stays strictly inside them. Together with "no `partial def` in a pure
-  module" (checked by grep in scripts/gates.sh), this establishes pure totality
-  and state bounds. It does not prove that runtime IO succeeds or memory
-  allocation cannot fail.
-
-The invariant is one structure, `Good`, so each preservation lemma is
-one implication and `step` is a case-bash over the parser states.
--/
-
 namespace Terminal.Vt
-
-/-! ## The read-only window
-
-`Vt.colCount`/`rowCount`/`cursorPos`/`inAlt` are the public reading of four sealed
-fields (`packages/terminal/Terminal/CoreCode/Vt.lean`), for consumers outside the toolkit —
-`Linger/Session/CoreCode.lean` and the resume path in `Linger/Session/WorldCode/Daemon.lean` —
-and `getModes`/`getPen`/`scrollback` of three more, for the headline theorems. Each
-is a projection, so its claim is the equation that says so, and `@[simp]` is what
-earns these their keep: a proof that has a hypothesis about a field and a goal about
-the accessor needs the bridge, and without it `onMsg_attach_same_size_vt` and two
-`Session` rungs stop closing. Equations, not bounds — there is nothing here that
-could be wrong, only something that could be missing. -/
 
 @[simp]
 theorem colCount_eq (v : Vt) : v.colCount = v.cols := rfl
@@ -59,7 +27,6 @@ theorem getPen_eq (v : Vt) : v.getPen = v.pen := rfl
 @[simp]
 theorem scrollback_eq (v : Vt) : v.scrollback = v.sb.toList := rfl
 
-/-- A byte below A0 is its own fold (`fold`): the fold moves A0 to FE alone. -/
 theorem fold_of_lt {b : UInt8} (h : b < 0xA0) : fold b = b := by
   unfold fold
   rw [ite_eq_right]
@@ -67,13 +34,11 @@ theorem fold_of_lt {b : UInt8} (h : b < 0xA0) : fold b = b := by
   simp only [UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h h1
   omega
 
-/-- A byte from 0x20 to 0x7E is its own fold. -/
 theorem fold_of_le_7e {b : UInt8} (h : b ≤ 0x7E) : fold b = b :=
   fold_of_lt
     (by
       simp only [UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h ⊢; omega)
 
-/-- Folding twice folds once: a folded byte is below A0 or was never moved. -/
 theorem fold_fold (b : UInt8) : fold (fold b) = fold b := by
   by_cases h : 0xA0 ≤ b ∧ b < 0xFF
   · have e : fold b = b - 0x80 := by
@@ -91,8 +56,6 @@ theorem fold_fold (b : UInt8) : fold (fold b) = fold b := by
       unfold fold; simp only [h, ↓reduceIte]
     rw [e, e]
 
-/-- A final byte ends an ESC intermediate sequence. Only single G0/G1
-designations change a charset; unsupported intermediates are consumed. -/
 theorem stepEscInter_final (v : Vt) (i b : UInt8) (hlo : 0x30 ≤ b) (hhi : b ≤ 0x7E) :
     v.stepEscInter i b =
       if i == 0x28 then
@@ -108,18 +71,12 @@ theorem stepEscInter_final (v : Vt) (i b : UInt8) (hlo : 0x30 ≤ b) (hhi : b �
   have h80 : ¬(0x80 ≤ b) := fun h => absurd (UInt8.le_trans h hhi) (by decide)
   simp [Vt.stepEscInter, hf, h18, h80, hlo, hhi]
 
-/-- The parser's caps, through a held C1 byte (`PState.c1`): a CSI collects at most 30
-parameters and an OSC at most 2048 payload bytes, none of them BEL, ESC, CAN or SUB. -/
 def PState.Capped : PState → Prop
   | .ground | .esc | .escInter _ | .str _ _ => True
   | .csi s => s.params.size ≤ 30
   | .osc acc _ => acc.size ≤ 2048 ∧ ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
   | .c1 p => p.Capped
 
-/-- The screen's structural sanity and every bound, as one induction hypothesis, and what a
-repaint needs to reproduce a state: under origin mode the cursor stands where the mode lets it
-(`Vt.originRow`), each cursor holds only at the right margin and waits to wrap only where it holds,
-and the region is the whole screen or spans two rows. -/
 structure Good (v : Vt) : Prop where
   colsPos : 1 ≤ v.cols
   rowsPos : 1 ≤ v.rows
@@ -134,85 +91,55 @@ structure Good (v : Vt) : Prop where
   botLt : v.bot < v.rows
   sbLe : v.sb.size ≤ sbCap
   u8Le : v.u8need ≤ 3
-  /-- A CSI collects at most 30 parameters and an OSC at most 2048 payload bytes, none of them
-  BEL, ESC, CAN or SUB, pending or behind a C1 byte. -/
   capped : v.pstate.Capped
-  /-- Under origin mode (DECOM) the cursor is inside the scroll region, or outside it where a slot
-  DECSC saved with origin mode keeps it (`Vt.originRow`). -/
   originIn :
     v.modes.origin = true →
       Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved) = true
-  /-- The cursor holds only at the right margin, the one column a print holds it in. -/
   pendX : v.cursor.pending = true → v.cursor.x + 1 = v.cols
-  /-- …and so for the saved cursor, -/
   savPendX : v.saved.cur.pending = true → v.saved.cur.x + 1 = v.cols
-  /-- …and for the main screen's cursor stashed on the alternate screen. -/
   altPendX : ∀ g s, v.altGrid = some (g, s) → s.cur.pending = true → s.cur.x + 1 = v.cols
-  /-- The scroll region is the whole screen or spans two rows, as `DECSTBM` sets it. -/
   region : v.top < v.bot ∨ v.rows = 1
-  /-- REP's character, when there is one, is one REP may repeat (`Vt.repeatable`). -/
   lastOk : ∀ c, v.last = some c → Vt.repeatable c = true
-  /-- What DECSC saved for the alternate screen, kept while the main one is shown, is inside the
-  screen, -/
   keptX : v.altSaved.cur.x < v.cols
   keptY : v.altSaved.cur.y < v.rows
-  /-- …pending only at the margin, -/
   keptPendX : v.altSaved.cur.pending = true → v.altSaved.cur.x + 1 = v.cols
-  /-- …and nothing is kept while the alternate screen is shown, where DECSC saves into `saved`. -/
   keptBlank : ∀ g s, v.altGrid = some (g, s) → v.altSaved = {}
-  /-- The mouse protocol tracked is none or one a program sets, -/
   mouseOk : Ref.Tracking v.modes.mouse
-  /-- …and so is the one XTSAVE saved for X10's mode -/
   x10Ok : Ref.Tracking v.slots.x10
-  /-- …and the one it saved for 1000 to 1003. -/
   slotOk : Ref.Tracking v.slots.mouse
-  /-- The title is one a run sets (`Ref.Titled`). -/
   titleOk : Ref.Titled v.title
-  /-- The cursor waits to wrap only where it holds, -/
   armHeld : v.cursor.armed = true → v.cursor.pending = true
-  /-- …and so does the saved cursor, -/
   savArmHeld : v.saved.cur.armed = true → v.saved.cur.pending = true
-  /-- …the main screen's cursor stashed on the alternate screen -/
   altArmHeld : ∀ g s, v.altGrid = some (g, s) → s.cur.armed = true → s.cur.pending = true
-  /-- …and what DECSC saved for the alternate screen. -/
   keptArmHeld : v.altSaved.cur.armed = true → v.altSaved.cur.pending = true
 
-/-- A pending CSI collects at most 30 parameters. -/
 theorem Good.csiLe {v : Vt} (h : Good v) (s : CsiState) (hs : v.pstate = .csi s) :
     s.params.size ≤ 30 := by
   have hc := h.capped
   rw [hs] at hc
   exact hc
 
-/-- A pending OSC holds at most 2048 payload bytes. -/
 theorem Good.oscLe {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool)
     (hs : v.pstate = .osc acc e) : acc.size ≤ 2048 := by
   have hc := h.capped
   rw [hs] at hc
   exact hc.1
 
-/-- A pending OSC holds no BEL, ESC, CAN or SUB. -/
 theorem Good.oscClean {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool)
     (hs : v.pstate = .osc acc e) : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
   have hc := h.capped
   rw [hs] at hc
   exact hc.2
 
-/-- **A clamped dimension is a legal dimension, and above the cap it *is* the cap.** The
-second half is what makes `clampDim n + 1` the smallest value a caller must reject. -/
 theorem clampDim_range (n : Nat) :
     1 ≤ clampDim n ∧ clampDim n ≤ 1000 ∧ (1000 ≤ n → clampDim n = 1000) := by
   unfold clampDim
   omega
 
-/-- …and it touches nothing already legal. The **iff** matters: the forward direction
-falsifies a clamp whose range slipped — `max n 1` alone satisfies the reverse and fails
-this. -/
 theorem clampDim_eq_self_iff (n : Nat) : clampDim n = n ↔ 1 ≤ n ∧ n ≤ 1000 := by
   unfold clampDim
   omega
 
-/-- The state a fresh session starts in is Good. -/
 theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
   refine
       ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
@@ -220,31 +147,13 @@ theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
     simp [Vt.init, clampDim, Ring.size, sbCap, PState.Capped, Ref.Tracking, Ref.Titled] <;>
     omega
 
-/-! ### Titles
-
-A run's title holds at most `Ref.titleCap` bytes of UTF-8, none of them one that ends or cancels
-an OSC. The door refuses a record of any other title (`Vt.titled`). -/
-
-/-- `Vt.titled` decides whether a title is one a run sets. -/
 theorem titled_iff {t : String} : Vt.titled t = true ↔ Ref.Titled t := by
   simp [Vt.titled, Ref.Titled]
 
-/-! ### The decoder's door
-
-`Vt.ofDecoded` (`packages/terminal/Terminal/CoreCode/Vt.lean`) is the only way a `Vt` comes into existence
-other than `Vt.init`, and unlike `init` its inputs are *attacker-controlled*: they are
-whatever `Linger/Session/CoreCode/Checkpoint.lean`'s `rVt` read out of a file. Three claims — the
-spec of the check, the guarantee, and what stops the guarantee being achieved by
-refusing everything. -/
-
-/-- The door's check of a mouse protocol decides `Ref.Tracking`. -/
 theorem tracked_iff {p : Nat} : Vt.tracked p = true ↔ Ref.Tracking p := by
   unfold Vt.tracked Ref.Tracking
   simp only [Bool.or_eq_true, beq_iff_eq, or_assoc]
 
-/-- What the decoder's check actually decides, in `Good`'s own vocabulary. Stated so the
-`Bool` and the `Prop` cannot drift: `ofDecoded_good` and `ofDecoded_of_good` both go
-through this rather than unfolding twelve `&&`s twice. -/
 theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {modes : Modes} {sb : Ring}
     {saved altSaved : Saved} {altGrid : Option (Array Row × Saved)} {slots : Slots} :
     Vt.decodedOk cols rows cursor modes top bot sb altGrid saved altSaved slots = true ↔
@@ -292,16 +201,6 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {modes : Modes
       exact
         ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, hx, hy, hp, he⟩
 
-/-! #### What the fit keeps
-
-The door fits a record (`Vt.fit`) before it checks it: a record other widths laid out is laid out
-at these (`Vt.relayout`). The fit moves the screens, the history, how their rows end and the
-cursors that stand on them, and nothing else, so the dimensions, the pen, the modes, the scroll
-region, the ruler, the title, the character sets, REP's character, the parser, the decoder and the
-history's counts that come out of the door are the record's. -/
-
-/-- **The fit's frame**: it writes the screens, the history, their ends and the cursors on them,
-and leaves every other field as it was. -/
 theorem frame_fit (v : Vt) :
     v.fit =
       { v with
@@ -348,8 +247,6 @@ theorem fit_u8need (v : Vt) : v.fit.u8need = v.u8need := by rw [frame_fit]
 
 theorem fit_u8acc (v : Vt) : v.fit.u8acc = v.u8acc := by rw [frame_fit]
 
-/-- A fit holds at most `sbCap` rows of history: a state laid out already does (`Vt.laidOut`), and
-a relayout keeps the newest `sbCap` (`Ref.mainKept`). -/
 theorem fit_sb_le (v : Vt) : v.fit.sb.size ≤ sbCap := by
   unfold Vt.fit
   split
@@ -363,31 +260,25 @@ theorem fit_sb_le (v : Vt) : v.fit.sb.size ≤ sbCap := by
         List.length_drop] <;>
       omega
 
-/-- A state whose parser is at rest is what `Vt.quiesce` makes of it. -/
 theorem quiesce_eq_self {v : Vt} (hp : v.pstate = .ground) (hn : v.u8need = 0) (ha : v.u8acc = 0) :
     v.quiesce = v := by
   cases v
   simp_all [Vt.quiesce]
 
-/-- **The confinement's frame**: it writes the cursors alone (`Vt.confine`). -/
 theorem frame_confine (v : Vt) :
     v.confine =
       { v with
         cursor := v.confine.cursor, saved := v.confine.saved, altSaved := v.confine.altSaved,
         altGrid := v.confine.altGrid } := rfl
 
-/-- A settled cursor waits to wrap only where it holds (`Cursor.settled`). -/
 theorem settled_held (c : Cursor) : c.settled.armed = true → c.settled.pending = true := by
   simp only [Cursor.settled, Bool.and_eq_true]
   exact fun h => h.2
 
-/-- Settling a cursor that waits to wrap only where it holds changes nothing. -/
 theorem settled_eq_self {c : Cursor} (h : c.armed = true → c.pending = true) : c.settled = c := by
   obtain ⟨x, y, p, a⟩ := c
   cases a <;> cases p <;> simp_all [Cursor.settled]
 
-/-- **The door's confinement leaves every cursor waiting to wrap only where it holds**: the cursor,
-the saved one, the stashed one and the one saved for the alternate screen. -/
 theorem confine_held (v : Vt) :
     (v.confine.cursor.armed = true → v.confine.cursor.pending = true) ∧
       (v.confine.saved.cur.armed = true → v.confine.saved.cur.pending = true) ∧
@@ -419,9 +310,6 @@ theorem confine_last (v : Vt) : v.confine.last = v.last := rfl
 
 theorem confine_title (v : Vt) : v.confine.title = v.title := rfl
 
-/-- **The door's confinement keeps a state whose cursors it lets stand**: on a state whose cursor
-stands where `Good` says origin mode lets it, and each of whose cursors waits to wrap only where it
-holds, as every state a session holds does, it changes nothing. -/
 theorem confine_eq_self {v : Vt}
     (h :
       v.modes.origin = true →
@@ -448,8 +336,6 @@ theorem confine_eq_self {v : Vt}
   simp only [hc', Bool.false_eq_true, ↓reduceIte, settled_eq_self hc, settled_eq_self hs,
     settled_eq_self hk, hg]
 
-/-- **The door's confinement keeps how a state is laid out** (`Vt.laidOut`): it writes no screen,
-history or end. -/
 theorem laidOut_confine (v : Vt) : v.confine.laidOut = v.laidOut := by
   cases e : v.altGrid with
   | none =>
@@ -465,8 +351,6 @@ theorem laidOut_confine (v : Vt) : v.confine.laidOut = v.laidOut := by
     rw [ha, e]
     rfl
 
-/-- Settling the cursors of a state each of whose cursors waits to wrap only where it holds changes
-nothing. -/
 theorem settleCursors_eq_self {v : Vt} (hc : v.cursor.armed = true → v.cursor.pending = true)
     (hs : v.saved.cur.armed = true → v.saved.cur.pending = true)
     (ha : ∀ g s, v.altGrid = some (g, s) → s.cur.armed = true → s.cur.pending = true)
@@ -481,7 +365,6 @@ theorem settleCursors_eq_self {v : Vt} (hc : v.cursor.armed = true → v.cursor.
   unfold Vt.settleCursors
   simp only [settled_eq_self hc, settled_eq_self hs, settled_eq_self hk, hg]
 
-/-- Settling the cursors keeps how a state is laid out (`Vt.laidOut`). -/
 theorem laidOut_settleCursors (v : Vt) : v.settleCursors.laidOut = v.laidOut := by
   cases e : v.altGrid with
   | none =>
@@ -497,21 +380,14 @@ theorem laidOut_settleCursors (v : Vt) : v.settleCursors.laidOut = v.laidOut := 
     rw [ha, e]
     rfl
 
-/-- Settling the cursors keeps which screen is shown. -/
 theorem settleCursors_isSome (v : Vt) : v.settleCursors.altGrid.isSome = v.altGrid.isSome := by
   unfold Vt.settleCursors
   cases v.altGrid <;> rfl
 
-/-- A settled cursor waits to wrap where it held and waited. -/
 theorem settled_armed (c : Cursor) : c.settled.armed = (c.pending && (c.armed || !c.pending)) := by
   obtain ⟨x, y, p, a⟩ := c
   cases a <;> cases p <;> rfl
 
-/-- **What comes out of the door is the record's fit**: the record's dimensions are ones linger
-keeps (`Vt.dimsOk`), what comes out is the fit of the record with REP's character kept only when
-REP may repeat it and the parser at rest, its cursor confined (`Vt.confine`), the door's two
-checks hold of it, and the record's title is one a run sets. Every claim about the door's output
-reads it through this, as every claim about its check reads that through `decodedOk_iff`. -/
 theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -544,14 +420,6 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     · exact absurd h (by simp)
   · exact absurd h (by simp)
 
-/-- **Nothing bad comes out of the decoder's door.** Whatever a checkpoint file says,
-if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is `Good`: the dimensions are in
-`[1,1000]`, both cursors and every stashed cursor are inside the screen, the scroll
-region is non-empty and on-screen, and the scrollback is within `sbCap`.
-
-Without the check, a decoder that built a `Vt` field by field would be one hostile byte
-away from `cols := 0` — a state no `init`/`resize`/`feed` path can reach, and one the
-emulator's own theorems are all false of. -/
 theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -587,27 +455,6 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
   · rw [confine_title, fit_title]
     exact ht
 
-/-! **The other half of the door's claim — "nothing good is rejected" — is
-`ofDecoded_of_good`, and it is NOT here.** It lives in "The decoder's door, part two", in
-`packages/terminal/Terminal/Proofs/Vt/Renderable.lean`, because the door also decides
-`Renderable`, so the statement names a predicate this file cannot mention.
-`ofDecoded_good` above would be satisfied by a constructor that returned `none` always;
-that is what the other half rules out, so read them as a pair even though the file cannot
-state them as one. -/
-
-/-- **Junk dimensions are refused, not clamped**, and this is the concrete shape of
-that: `cols = 0` is the canonical corrupt value — no live session can hold it, `Good`
-is false of it, and every `Render` theorem is vacuous at it — so the door shuts, and it does so
-before the fit reads a row, since the dimensions are the first thing it checks (`Vt.dimsOk`).
-
-Clamping was the alternative and it is worse, for a reason that is about the *grid*
-rather than the dimension: `clampDim cols` would satisfy `Good` while leaving the
-decoded rows at their own width, producing a state that is `Good` and not `Renderable`
-— and `Renderable` is what every `Render.restore` theorem needs. Establishing it by
-clamping means rebuilding the grid, i.e. `Vt.resize`, which the resume path refuses
-because it resets the scroll region and the tab ruler. Rejecting needs no new
-behaviour: `load` is already `Option`-valued, and a checkpoint it refuses is kept and
-never resumed. -/
 theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -619,21 +466,11 @@ theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cu
   unfold Vt.ofDecoded
   simp [Vt.dimsOk]
 
-/-- **Fold invariance, once.** Any predicate preserved by one step is preserved
-by a whole `List.foldl`. Five lemmas in this repo were this statement written out
-for a specific predicate (`Good`, `Renderable`, a row's cells, a grid's rows, and
-`Ends`/`Quiet` over the row painter's accumulator); they are now derivations that
-keep their own names, so no call site changed. `scripts/gates.sh` rejects a new
-hand-rolled copy. -/
 theorem invariant_foldl {α β : Type} (P : β → Prop) (f : β → α → β)
     (hf : ∀ acc a, P acc → P (f acc a)) : ∀ (l : List α) (acc : β), P acc → P (l.foldl f acc)
   | [], _, h => h
   | a :: as, acc, h => invariant_foldl P f hf as (f acc a) (hf acc a h)
 
-/-- **An input-controlled repeat applies its step `min count cap` times**, so at most
-`cap` times whatever the count. Every CSI repeat goes through `Vt.repeatAtMost` with a
-screen measurement as `cap`, and `scripts/gates.sh` rejects a loop that counts a CSI
-parameter directly. -/
 theorem repeatAtMost_eq_repeat (v : Vt) (cap count : Nat) (f : Vt → Vt) :
     v.repeatAtMost cap count f = Nat.repeat f (min count cap) v := by
   unfold Vt.repeatAtMost
@@ -647,13 +484,9 @@ theorem setModes_nil (v : Vt) (priv on : Bool) : v.setModes priv [] on = v := rf
 theorem setModes_cons (v : Vt) (priv : Bool) (p : Nat × Bool) (ps : List (Nat × Bool)) (on : Bool) :
     v.setModes priv (p :: ps) on = (v.setMode priv p.1 on).setModes priv ps on := rfl
 
-/-- A singleton batch retains the full single-mode behavior, without a
-restriction on the mode number or on the incoming emulator state. -/
 theorem setModes_one (v : Vt) (priv : Bool) (n : Nat) (sub on : Bool) :
     v.setModes priv [(n, sub)] on = v.setMode priv n on := rfl
 
-/-- A batch preserves any invariant preserved by every requested mode. Membership
-matters for conditional frames such as excluding screen-switch parameters. -/
 theorem setModes_invariant (P : Vt → Prop) (priv on : Bool) (ps : List (Nat × Bool))
     (hstep : ∀ w p, p ∈ ps → P w → P (w.setMode priv p.1 on)) (v : Vt) (h : P v) :
     P (v.setModes priv ps on) := by
@@ -662,8 +495,6 @@ theorem setModes_invariant (P : Vt → Prop) (priv on : Bool) (ps : List (Nat ×
   | cons p ps ih =>
     rw [setModes_cons]
     exact ih (fun w q hq => hstep w q (List.mem_cons_of_mem p hq)) _ (hstep v p (by simp) h)
-
-/-! ### The caps and the `CSI u` split, which need no `Good` -/
 
 theorem ring_push_le {r : Ring} (row : Row) (e : End) (h : r.size ≤ sbCap) :
     (r.push row e).size ≤ sbCap := by
@@ -687,20 +518,14 @@ theorem ring_pushAll_le {r : Ring} (rows : List (Row × End)) (h : r.size ≤ sb
   | nil => exact h
   | cons p rows ih => exact ih (ring_push_le p.1 p.2 h)
 
-/-- Hardening the history's newest row keeps its rows. -/
 theorem ring_hardenNewest_data (r : Ring) : r.hardenNewest.data = r.data := rfl
 
-/-- …and its start. -/
 theorem ring_hardenNewest_start (r : Ring) : r.hardenNewest.start = r.start := rfl
 
-/-- …and so what it reads. -/
 theorem ring_hardenNewest_toList (r : Ring) : r.hardenNewest.toList = r.toList := rfl
 
 theorem ring_hardenNewest_le {r : Ring} (h : r.size ≤ sbCap) : r.hardenNewest.size ≤ sbCap := h
 
-/-- A resize rewrites only the size, the screens, how their rows end, the history and its counts
-of pushes and takes, the cursors, the scroll region and the tab ruler, sets the clamped size and,
-when the size changes, closes a synchronized update: every other field is the old state's. -/
 theorem resize_with (v : Vt) (cols rows : Nat) :
     ∃ (grid : Array Row) (sb : Ring) (altGrid : Option (Array Row × Saved)) (cursor : Cursor) (saved
       : Saved) (top bot : Nat) (tabs : Array Bool) (altKept : Array Row) (altSaved : Saved) (ends
@@ -724,7 +549,6 @@ theorem resize_with (v : Vt) (cols rows : Nat) :
     | none => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
     | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
 
-/-- A resize sets the clamped size. -/
 theorem resize_dims (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows := by
@@ -751,14 +575,12 @@ theorem refit_x_lt (cur : Cursor) (c0 c y : Nat) (hc : 1 ≤ c) : (cur.refit c0 
 
 theorem refit_y (cur : Cursor) (c0 c y : Nat) : (cur.refit c0 c y).y = y := rfl
 
-/-- A cursor that waits to wrap only where it holds, and so does a refitted one. -/
 theorem refit_armHeld (cur : Cursor) (c0 c y : Nat) (h : cur.armed = true → cur.pending = true) :
     (cur.refit c0 c y).armed = true → (cur.refit c0 c y).pending = true := by
   unfold Cursor.refit
   simp only [Bool.and_eq_true, decide_eq_true_eq]
   exact fun ha => ⟨h ha.1, ha.2⟩
 
-/-- A cursor that holds sits on the last column, and so does a refitted one. -/
 theorem refit_pendX (cur : Cursor) (c0 c y : Nat) (hc : 1 ≤ c)
     (h : cur.pending = true → cur.x + 1 = c0) :
     (cur.refit c0 c y).pending = true → (cur.refit c0 c y).x + 1 = c := by
@@ -781,54 +603,41 @@ theorem csiPush_le (s : CsiState) (sub : Bool) (hp : s.params.size ≤ 30) :
   · simp only [Array.size_push]
     omega
 
-/-- A private marker leaves the parameters as they were, whether the collector takes it or it
-voids the sequence. -/
 theorem CsiState.mark_params (s : CsiState) (b : UInt8) : (s.mark b).params = s.params := by
   unfold CsiState.mark; split <;> rfl
 
-/-- A private marker leaves the pending parameter as it was. -/
 theorem CsiState.mark_cur (s : CsiState) (b : UInt8) : (s.mark b).cur = s.cur := by
   unfold CsiState.mark; split <;> rfl
 
-/-- A marker that begins a sequence is its private marker. -/
 theorem CsiState.mark_fresh (b : UInt8) : ({} : CsiState).mark b = { priv := b } := rfl
 
-/-- A parameter byte after an intermediate byte leaves the parameters as they were, -/
 theorem CsiState.late_params (s : CsiState) : s.late.params = s.params := by
   unfold CsiState.late; split <;> rfl
 
-/-- …the private marker, -/
 theorem CsiState.late_priv (s : CsiState) : s.late.priv = s.priv := by
   unfold CsiState.late; split <;> rfl
 
-/-- …the intermediate byte, -/
 theorem CsiState.late_inter (s : CsiState) : s.late.inter = s.inter := by
   unfold CsiState.late; split <;> rfl
 
-/-- …the parameter being read, -/
 theorem CsiState.late_cur (s : CsiState) : s.late.cur = s.cur := by
   unfold CsiState.late; split <;> rfl
 
-/-- …whether a colon introduced it, -/
 theorem CsiState.late_curSub (s : CsiState) : s.late.curSub = s.curSub := by
   unfold CsiState.late; split <;> rfl
 
-/-- …and whether a digit was read since the last separator. -/
 theorem CsiState.late_haveCur (s : CsiState) : s.late.haveCur = s.haveCur := by
   unfold CsiState.late; split <;> rfl
 
-/-- It leaves a sequence with no effect only after an intermediate byte. -/
 theorem CsiState.late_ignore (s : CsiState) : s.late.ignore = (s.ignore || s.inter != 0) := by
   unfold CsiState.late
   split
   · next h => simp [h]
   · next h => simp_all
 
-/-- A parameter byte before any intermediate byte leaves the collector as it was: -/
 theorem CsiState.late_of_inter {s : CsiState} (h : s.inter = 0) : s.late = s := by
   unfold CsiState.late; simp [h]
 
-/-- …a digit only adds to the parameter being read, -/
 theorem CsiState.late_digit {s : CsiState} (h : s.inter = 0) (c : Nat) :
     ({ s with
             cur := c, haveCur := true } :
@@ -840,55 +649,40 @@ theorem CsiState.late_digit {s : CsiState} (h : s.inter = 0) (c : Nat) :
       cur := c, haveCur := true })
     h
 
-/-- …and a separator only closes it. -/
 theorem CsiState.late_push {s : CsiState} (h : s.inter = 0) (sub : Bool) :
     (csiPush s sub).late = csiPush s sub :=
   CsiState.late_of_inter (s := csiPush s sub)
     (by
       unfold csiPush; split <;> exact h)
 
-/-- An unmarked collector that is not ignored passes the dispatch's gate, whatever its final
-byte. -/
 theorem CsiState.gate_unmarked {s : CsiState} (hi : s.ignore = false) (hp : s.priv = 0)
     (final : UInt8) : (s.ignore || !s.takes final) = false := by simp [CsiState.takes, hi, hp]
 
-/-- A sequence that passes the dispatch's gate is not ignored, and its final byte takes its
-marker. -/
 theorem CsiState.of_gate {s : CsiState} {final : UInt8} (h : ¬(s.ignore || !s.takes final) = true) :
     s.ignore = false ∧ s.takes final = true := by
   cases hi : s.ignore <;> cases ht : s.takes final <;> simp_all
 
-/-- DECSET and DECRST (`h`, `l`) take no marker or `?`. -/
 theorem CsiState.takes_mode {s : CsiState} (hp : s.priv = 0 ∨ s.priv = 0x3F) {final : UInt8}
     (hf : final = 0x68 ∨ final = 0x6C) : s.takes final = true := by
   rcases hp with hp | hp <;> rcases hf with rfl | rfl <;> simp [CsiState.takes, hp]
 
-/-- Private final-`u` sequences (notably kitty's `CSI ? u` query) are
-state-neutral; only public ANSI `CSI u` is DECRC. -/
 theorem csiDispatch_private_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv ≠ 0) :
     v.csiDispatch s 0x75 = v := by
   unfold Vt.csiDispatch; rw [ite_eq_left (by simp [CsiState.takes, hi, hp])]
 
-/-- Public ANSI `CSI u` restores the saved cursor and pen, whatever its parameters. -/
 theorem csiDispatch_public_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
     v.csiDispatch s 0x75 = v.restoreCursor := by simp [Vt.csiDispatch, CsiState.takes, hi, hp]
 
-/-- DECSC records the cursor with its wrap-pending flag, the pen, origin mode and the character
-sets. -/
 theorem cursorSaved_eq (v : Vt) :
     v.cursorSaved =
       { cur := v.cursor, pen := v.pen, origin := v.modes.origin, g0Line := v.g0Line,
         g1Line := v.g1Line, shiftOut := v.shiftOut } := rfl
 
-/-- **DECRC restores what DECSC saved**: restoring right after saving changes nothing. -/
 theorem restoreCursor_saveCursor (v : Vt) : v.saveCursor.restoreCursor = v.saveCursor := rfl
 
-/-- A row inside the scroll region is one origin mode lets the cursor stand on. -/
 theorem originRow_inside {top bot y : Nat} {s o : Saved} (h1 : top ≤ y) (h2 : y ≤ bot) :
     Vt.originRow top bot y s o = true := by simp [Vt.originRow, h1, h2]
 
-/-- A move from a row origin mode lets the cursor stand on, to a row inside the region or on the
-side of it the row it leaves is on, lands on one too. -/
 theorem originRow_side {top bot y y' : Nat} {s o : Saved} (ht : top ≤ bot)
     (h : Vt.originRow top bot y s o = true)
     (hs : top ≤ y' ∧ y' ≤ bot ∨ y < top ∧ y' < top ∨ bot < y ∧ bot < y') :
@@ -899,14 +693,11 @@ theorem originRow_side {top bot y y' : Nat} {s o : Saved} (ht : top ≤ bot)
       Bool.and_eq_true, decide_eq_true_eq] at h ⊢ <;>
     omega
 
-/-- Which of the two slots keeps the row does not matter: the screens trade them as they trade
-places (`Vt.toAlt`, `Vt.toMain`). -/
 theorem originRow_comm (top bot y : Nat) (s o : Saved) :
     Vt.originRow top bot y s o = Vt.originRow top bot y o s := by
   unfold Vt.originRow
   cases Vt.anchors top bot y s <;> cases Vt.anchors top bot y o <;> simp
 
-/-- A slot DECSC saved with origin mode keeps the row it saved, inside the region or outside it. -/
 theorem originRow_saved {top bot y : Nat} {s : Saved} (o : Saved) (hs : s.origin = true)
     (hy : s.cur.y = y) : Vt.originRow top bot y s o = true := by
   subst hy
@@ -915,7 +706,6 @@ theorem originRow_saved {top bot y : Nat} {s : Saved} (o : Saved) (hs : s.origin
   simp only [Vt.anchors, hs, Bool.true_and, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
   omega
 
-/-- A regional indicator takes two columns. -/
 theorem width_regional {c : Char} (h : Ref.regional c = true) : Ref.width c = 2 := by
   have hr : 0x1F1E6 ≤ c.toNat ∧ c.toNat ≤ 0x1F1FF := by
     unfold Ref.regional at h
@@ -924,41 +714,32 @@ theorem width_regional {c : Char} (h : Ref.regional c = true) : Ref.width c = 2 
   have e := key (c.toNat - 0x1F1E6) (by omega)
   rwa [show 0x1F1E6 + (c.toNat - 0x1F1E6) = c.toNat by omega, Char.ofNat_toNat] at e
 
-/-- A character of other than two columns is no regional indicator. -/
 theorem regional_of_width {c : Char} (h : charWidth c ≠ 2) : Ref.regional c = false := by
   cases hr : Ref.regional c
   · rfl
   · exact absurd (width_regional hr) h
 
-/-- A character that is no regional indicator joins no flag (`Vt.joinsFlag`). -/
 theorem joinsFlag_of_regional {v : Vt} {c : Char} (h : Ref.regional c = false) :
     v.joinsFlag c = false := by
   unfold Vt.joinsFlag
   simp only [h, Bool.false_and]
 
-/-- No mouse protocol is one a terminal tracks. -/
 theorem tracking_zero : Ref.Tracking 0 := Or.inl rfl
 
-/-- X10's protocol is one a terminal tracks. -/
 theorem tracking_x10 : Ref.Tracking 9 := Or.inr (Or.inl rfl)
 
-/-- The normal tracking is one a terminal tracks. -/
 theorem tracking_normal : Ref.Tracking 1000 := Or.inr (Or.inr (Or.inl rfl))
 
-/-- The button-event tracking is one a terminal tracks. -/
 theorem tracking_button : Ref.Tracking 1002 := Or.inr (Or.inr (Or.inr (Or.inl rfl)))
 
-/-- The any-event tracking is one a terminal tracks. -/
 theorem tracking_any : Ref.Tracking 1003 := Or.inr (Or.inr (Or.inr (Or.inr rfl)))
 
-/-- A protocol a terminal tracks set, or none, is one it tracks. -/
 theorem tracking_if (on : Bool) {p : Nat} (hp : Ref.Tracking p) :
     Ref.Tracking (if on then p else 0) := by
   cases on
   · exact tracking_zero
   · exact hp
 
-/-- The protocol a slot restores is one a terminal tracks. -/
 theorem tracking_protocolOf (p : Nat) : Ref.Tracking (protocolOf p) := by
   unfold protocolOf
   split
@@ -967,7 +748,6 @@ theorem tracking_protocolOf (p : Nat) : Ref.Tracking (protocolOf p) := by
     omega
   · exact tracking_zero
 
-/-- A glyph keeps eight marks at most. -/
 theorem length_keptMarks (b : Char) (ms : List Char) : (Ref.keptMarks b ms).length ≤ 8 := by
   cases ms with
   | nil => exact Nat.zero_le _
@@ -979,8 +759,6 @@ end Terminal.Vt
 
 namespace Terminal.Vt.Good
 
-/-- Replacing only the grid touches nothing Good watches. Same for
-pen, tabs, title, bell — all definitional repacks — and modes that keep origin mode. -/
 theorem set_grid {v : Vt} (g : Array Row) (h : Good v) : Good { v with grid := g } := { h with }
 
 theorem set_pen {v : Vt} (p : Pen) (h : Good v) : Good { v with pen := p } := { h with }
@@ -995,8 +773,6 @@ theorem set_modes {v : Vt} (m : Modes) (ho : m.origin = v.modes.origin) (hm : Re
 theorem set_ground {v : Vt} (h : Good v) : Good { v with pstate := .ground } :=
   { h with capped := trivial }
 
-/-- DECSTR keeps every invariant: origin mode goes off, the region becomes the whole screen and
-the saved cursor DEC's home, which every screen holds. -/
 theorem softReset {v : Vt} (h : Good v) : Good v.softReset := by
   have hr := h.rowsPos
   have hc := h.colsPos
@@ -1011,8 +787,6 @@ theorem softReset {v : Vt} (h : Good v) : Good v.softReset := by
       region := by
         show 0 < v.rows - 1 ∨ v.rows = 1; omega }
 
-/-- A sequence with an intermediate byte ends: back in ground, with at most a new cursor shape,
-which nothing Good watches, or DECSTR's soft reset. -/
 theorem csiInterEnd {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
     Good (v.csiInterEnd s final) := by
   have hw :
@@ -1032,15 +806,12 @@ theorem csiInterEnd {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
 
 theorem set_tabs {v : Vt} (t : Array Bool) (h : Good v) : Good { v with tabs := t } := { h with }
 
-/-- REP's character keeps every invariant when it is one REP may repeat, -/
 theorem set_last {v : Vt} (l : Option Char) (hl : ∀ c, l = some c → Vt.repeatable c = true)
     (h : Good v) : Good { v with last := l } := { h with lastOk := hl }
 
-/-- …as none is. -/
 theorem set_last_none {v : Vt} (h : Good v) : Good { v with last := none } :=
   set_last none (fun _ e => nomatch e) h
 
-/-- A character kept for REP only when REP may repeat it is one REP may repeat. -/
 theorem repeatable_kept (r : Char) :
     ∀ c, (if Vt.repeatable r = true then some r else none) = some c → Vt.repeatable c = true := by
   intro c hc
@@ -1049,19 +820,12 @@ theorem repeatable_kept (r : Char) :
     assumption
   · cases hc
 
-/-! ## Cursor-writing primitives -/
-
-/-- A cursor that does not hold satisfies the margin clause vacuously. -/
 theorem pend_of_false {c : Cursor} {n : Nat} (h : c.pending = false) :
     c.pending = true → c.x + 1 = n := fun hc => absurd (h ▸ hc) (by decide)
 
-/-- A cursor that does not wait to wrap satisfies the hold clause vacuously. -/
 theorem arm_of_false {c : Cursor} (h : c.armed = false) : c.armed = true → c.pending = true :=
   fun hc => absurd (h ▸ hc) (by decide)
 
-/-- New modes and a new cursor keep every invariant when the cursor is in bounds, where the new
-origin mode lets it stand (`Vt.originRow`), holding only at the margin and waiting to wrap only
-where it holds: those are the only clauses the two fields touch. -/
 theorem set_cursor_modes (v : Vt) (m : Modes) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
     (ho :
       m.origin = true →
@@ -1074,7 +838,6 @@ theorem set_cursor_modes (v : Vt) (m : Modes) (c : Cursor) (hx : c.x < v.cols) (
   { h with
     curX := hx, curY := hy, originIn := ho, pendX := hp, mouseOk := hm, armHeld := ha }
 
-/-- …and a new cursor alone. -/
 theorem set_cursor (v : Vt) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
     (ho :
       v.modes.origin = true →
@@ -1086,8 +849,6 @@ theorem set_cursor (v : Vt) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
 theorem clearPending {v : Vt} (h : Good v) : Good v.clearPending :=
   set_cursor v _ h.curX h.curY h.originIn (pend_of_false rfl) (arm_of_false rfl) h
 
-/-- Setting the modes and then addressing the cursor keeps every invariant whatever the new
-origin mode: the address lands inside the region it selects. -/
 theorem moveTo_modes {v : Vt} (m : Modes) (x y : Nat) (hm : Ref.Tracking m.mouse) (h : Good v) :
     Good (Vt.moveTo { v with modes := m } x y) := by
   have := h.colsPos
@@ -1153,12 +914,8 @@ theorem backTab {v : Vt} (h : Good v) : Good v.backTab := by
         have := h.colsPos; dsimp only; omega)
       h.curY h.originIn (pend_of_false rfl) (arm_of_false rfl) h
 
-/-! ## Scrolling — grid, ends + ring only; the cursor is untouched -/
-
-/-- How a row ends is no part of `Good`. -/
 theorem setEnd {v : Vt} (y : Nat) (e : End) (h : Good v) : Good (v.setEnd y e) := { h with }
 
-/-- Nor is how the row above a row, or the history's newest row, ends (`Vt.unpadAbove`). -/
 theorem unpadAbove {v : Vt} (y : Nat) (on : Bool) (h : Good v) : Good (v.unpadAbove y on) :=
   { h with }
 
@@ -1224,13 +981,9 @@ theorem setCol {v : Vt} (x : Nat) (h : Good v) : Good (v.setCol x) :=
       have := h.curX; have := h.colsPos; dsimp only; omega)
     h.curY h.originIn (pend_of_false rfl) (arm_of_false rfl) h
 
-/-! ## Folded repetitions -/
-
 theorem good_foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ v a, Good v → Good (f v a)) :
     ∀ (l : List α) {v : Vt}, Good v → Good (l.foldl f v) := fun l _ h =>
   Terminal.Vt.invariant_foldl Good f hf l _ h
-
-/-! ## Erase / insert / delete — grid-only (but ED 3, which resets only the scrollback) -/
 
 theorem eraseRowSpan {v : Vt} (y a b : Nat) (h : Good v) : Good (v.eraseRowSpan y a b) := { h with }
 
@@ -1269,16 +1022,11 @@ theorem eraseChars {v : Vt} (n : Nat) (h : Good v) : Good (v.eraseChars n) := er
 
 theorem applySgr {v : Vt} (ps : List (Nat × Bool)) (h : Good v) : Good (v.applySgr ps) := { h with }
 
-/-! ## Alt screen -/
-
-/-- DECSC keeps every invariant: the saved slot takes the cursor's bounds and margin clause. -/
 theorem saveCursor {v : Vt} (h : Good v) : Good v.saveCursor :=
   { h with
     savX := h.curX, savY := h.curY, savPendX := h.pendX, savArmHeld := h.armHeld,
     originIn := fun ho => originRow_saved _ ho rfl }
 
-/-- Restoring a saved cursor in bounds, holding only at the margin and waiting to wrap only where it
-holds, where the restored origin mode lets it stand (`Vt.originRow`), keeps every invariant. -/
 theorem restoreFrom {v : Vt} (s : Saved) (hx : s.cur.x < v.cols) (hy : s.cur.y < v.rows)
     (hp : s.cur.pending = true → s.cur.x + 1 = v.cols)
     (ha : s.cur.armed = true → s.cur.pending = true)
@@ -1291,12 +1039,9 @@ theorem restoreFrom {v : Vt} (s : Saved) (hx : s.cur.x < v.cols) (hy : s.cur.y <
       (set_cursor_modes v { v.modes with origin := s.origin } s.cur hx hy ho hp ha h.mouseOk
         h) with }
 
-/-- DECRC keeps every invariant: the slot it restores keeps the row it saved. -/
 theorem restoreCursor {v : Vt} (h : Good v) : Good v.restoreCursor :=
   restoreFrom v.saved h.savX h.savY h.savPendX h.savArmHeld (fun ho => originRow_saved _ ho rfl) h
 
-/-- Showing the alternate screen keeps every invariant: what DECSC saved for the main screen goes
-into the stash, and what it saved for the alternate one comes out of the slot kept for it. -/
 theorem toAlt {v : Vt} (h : Good v) : Good v.toAlt := by
   have := h.colsPos
   have := h.rowsPos
@@ -1336,8 +1081,6 @@ theorem toAlt {v : Vt} (h : Good v) : Good v.toAlt := by
         keptPendX := fun hf => absurd hf (by simp), keptArmHeld := fun hf => absurd hf (by simp),
         keptBlank := fun _ _ _ => rfl }
 
-/-- Showing the main screen keeps every invariant: what DECSC saved for it comes out of the stash,
-and what it saved for the alternate screen goes into the slot kept for it. -/
 theorem toMain {v : Vt} (h : Good v) : Good v.toMain := by
   unfold Vt.toMain
   split
@@ -1358,26 +1101,19 @@ theorem toMain {v : Vt} (h : Good v) : Good v.toMain := by
         altArmHeld := fun _ _ hh => (nomatch hh), keptArmHeld := h.savArmHeld,
         keptBlank := fun _ _ hh => (nomatch hh) }
 
-/-- Clearing the screen keeps every invariant: the cursor neither holds nor waits to wrap after it.
--/
 theorem cleared {v : Vt} (h : Good v) : Good v.cleared :=
   { h with
     pendX := pend_of_false rfl, armHeld := arm_of_false rfl }
 
-/-- Mode 1049 set keeps every invariant. -/
 theorem enterAlt {v : Vt} (h : Good v) : Good v.enterAlt := cleared (toAlt (saveCursor h))
 
-/-- Mode 1047 reset keeps every invariant. -/
 theorem leaveAltClear {v : Vt} (h : Good v) : Good v.leaveAltClear := by
   unfold Vt.leaveAltClear
   split
   · exact toMain (cleared h)
   · exact toMain h
 
-/-- Mode 1049 reset keeps every invariant. -/
 theorem leaveAlt {v : Vt} (h : Good v) : Good v.leaveAlt := restoreCursor (toMain h)
-
-/-! ## Mode switching -/
 
 theorem setMode {v : Vt} (priv : Bool) (n : Nat) (on : Bool) (h : Good v) :
     Good (v.setMode priv n on) := by
@@ -1408,8 +1144,6 @@ theorem setMode {v : Vt} (priv : Bool) (n : Nat) (on : Bool) (h : Good v) :
               | exact saveCursor h
               | exact restoreCursor h)
 
-/-- XTRESTORE of one mode: a mode set, or a mouse protocol or encoding put back, neither of which
-Good watches. -/
 theorem restoreMode {v : Vt} (n : Nat) (h : Good v) : Good (v.restoreMode n) := by
   unfold Vt.restoreMode
   split
@@ -1419,7 +1153,6 @@ theorem restoreMode {v : Vt} (n : Nat) (h : Good v) : Good (v.restoreMode n) := 
     | exact set_modes _ rfl h.mouseOk h
     | exact set_modes _ rfl (tracking_protocolOf _) h
 
-/-- XTSAVE of one mode, which only what XTSAVE saved holds. -/
 theorem saveMode {v : Vt} (n : Nat) (h : Good v) : Good (v.saveMode n) :=
   { h with
     x10Ok := by
@@ -1441,16 +1174,7 @@ theorem setModes {v : Vt} (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) (h
     Good (v.setModes priv ps on) :=
   setModes_invariant Good priv on ps (fun _ p _ hh => setMode priv p.1 on hh) v h
 
-/-! ## Printing -/
-
 theorem putCell {v : Vt} (x y : Nat) (c : Cell) (h : Good v) : Good (v.putCell x y c) := { h with }
-
-/-! ### Wide-pair repair
-
-`mendRow` is a grid-only record update, so `Good` passes straight through it.
-Stated as its own lemma rather than left to `split`: the repair's guards read
-cells through `getD` chains, and letting a proof descend into those is what made
-`Good.printPut` time out at `whnf`. -/
 
 theorem mendRow {v : Vt} (x y : Nat) (h : Good v) : Good (v.mendRow x y) := set_grid _ h
 
@@ -1621,9 +1345,6 @@ theorem acceptChar {v : Vt} (n : Nat) (h : Good v) : Good (v.acceptChar n) := by
     · exact print _ h
     · exact print _ h
 
-/-! ## CSI dispatch -/
-
-/-- DECSTBM: a region of two rows or more, then the cursor homed into it. -/
 theorem stbm {v : Vt} (t b : Nat) (htb : t < b) (hb : b < v.rows) (h : Good v) :
     Good
       (Vt.moveTo
@@ -1713,8 +1434,6 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
                 | exact h
                 | exact good_foldl (fun v' i hh => scrollDown hh) _ h)
 
-/-! ## Control bytes and parser transitions -/
-
 theorem ctl {v : Vt} (b : UInt8) (h : Good v) : Good (v.ctl b) := by
   unfold Vt.ctl
   split
@@ -1729,7 +1448,6 @@ theorem ctl {v : Vt} (b : UInt8) (h : Good v) : Good (v.ctl b) := by
       | exact print _ h
       | exact { h with }
 
-/-- CAN and SUB: back in ground, where SUB prints. -/
 theorem cancel {v : Vt} (b : UInt8) (h : Good v) : Good (v.cancel b) := by
   unfold Vt.cancel
   exact ctl _ (set_ground h)
@@ -1767,8 +1485,6 @@ theorem csiFinish {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
   unfold Vt.csiFinish
   exact set_ground (csiDispatch _ _ h)
 
-/-! ## Parser-state setters within their caps -/
-
 theorem set_pstate_csi {v : Vt} (s : CsiState) (hp : s.params.size ≤ 30) (h : Good v) :
     Good { v with pstate := .csi s } := { h with capped := hp }
 
@@ -1785,8 +1501,6 @@ theorem set_pstate_escInter {v : Vt} (b : UInt8) (h : Good v) :
 theorem set_pstate_str {v : Vt} (sos e : Bool) (h : Good v) :
     Good { v with pstate := .str sos e } := { h with capped := trivial }
 
-/-- A byte from 0x80 a sequence does not fold: held behind as a C1 byte, or the sequence
-dropped. -/
 theorem high {v : Vt} (p : PState) (b : UInt8) (hp : p.Capped) (h : Good v) :
     Good (v.high p b) := by
   unfold Vt.high
@@ -1807,7 +1521,6 @@ theorem set_u8 {v : Vt} (n a : Nat) (hn : n ≤ 3) (h : Good v) :
 theorem set_sb {v : Vt} (r : Ring) (hr : r.size ≤ sbCap) (h : Good v) : Good { v with sb := r } :=
   { h with sbLe := hr }
 
-/-- A parser's state that fits (`PState.fits`) keeps the parser's caps. -/
 theorem capped_of_fits : ∀ {p : PState}, p.fits = true → p.Capped
   | .ground, _ | .esc, _ | .escInter _, _ | .str _ _, _ => trivial
   | .csi s, h => by
@@ -1820,15 +1533,11 @@ theorem capped_of_fits : ∀ {p : PState}, p.fits = true → p.Capped
     exact ⟨a, b, c, d⟩
   | .c1 p, h => capped_of_fits (p := p) h
 
-/-- **A terminal that is good with its partial parser state forgotten is good holding one that
-fits** (`Begun.fits`), since only two of the bounds are about that state. -/
 theorem of_quiesce {v : Vt} (h : Good v.quiesce) (fits : v.begun.fits = true) : Good v := by
   simp only [Begun.fits, Bool.and_eq_true, decide_eq_true_eq] at fits
   exact
     { h with
       u8Le := fits.1.2, capped := capped_of_fits fits.1.1 }
-
-/-! ## Per-parser-state steps -/
 
 theorem stepGround {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepGround b) := by
   unfold Vt.stepGround
@@ -2006,9 +1715,6 @@ theorem stepStr {v : Vt} (sos e : Bool) (b : UInt8) (h : Good v) : Good (v.stepS
   · exact ctl _ h
   · exact set_pstate_str _ _ h
 
-/-! ## A sane screen and the bounds, one byte and a whole stream -/
-
-/-- A held C1 byte meets the byte after it: the sequence it was in resumes, or ground. -/
 theorem resume {v : Vt} (b : UInt8) (h : Good v) : Good (v.resume b) := by
   unfold Vt.resume
   split
@@ -2025,14 +1731,12 @@ theorem resume {v : Vt} (b : UInt8) (h : Good v) : Good (v.resume b) := by
             | trivial }
   · exact h
 
-/-- A byte that does not continue the character the decoder holds ends it with U+FFFD. -/
 theorem abortUtf8 {v : Vt} (b : UInt8) (h : Good v) : Good (v.abortUtf8 b) := by
   unfold Vt.abortUtf8
   split
   · exact print _ (set_u8 0 0 (by omega) h)
   · exact h
 
-/-- REP's character, the one field a step settles after its arm, is kept or dropped. -/
 theorem settle {w : Vt} (p : Bool) (h : Good w) : Good (Vt.settle p w) :=
   { h with
     lastOk := fun c e => by
@@ -2041,9 +1745,6 @@ theorem settle {w : Vt} (p : Bool) (h : Good w) : Good (Vt.settle p w) :=
       · exact nomatch e
       · exact h.lastOk c e }
 
-/-- `step` preserves the composite invariant for ANY byte: the cursor
-and every stashed cursor stay in bounds, and no buffer exceeds its cap.
-This is the bounds theorem at the emulator layer. -/
 theorem step {v : Vt} (b : UInt8) (h : Good v) : Good (v.step b) := by
   unfold Vt.step
   dsimp only
@@ -2061,13 +1762,9 @@ theorem step {v : Vt} (b : UInt8) (h : Good v) : Good (v.step b) := by
       | exact stepStr _ _ _ h'
       | exact set_ground h'
 
-/-- The stream form: any byte stream, fed to a Good `Vt`, leaves it
-Good. With `good_init`, `resize` below, quiescing and the decoder's door this covers
-every state the daemon can ever hold (`good_of_liveReachable`). -/
 theorem feed {v : Vt} (bytes : List UInt8) (h : Good v) : Good (v.feed bytes) :=
   good_foldl (fun _ b hh => step b hh) bytes h
 
-/-- Resize lands Good regardless of requested dimensions. -/
 theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols rows) := by
   unfold Vt.resize
   dsimp only
@@ -2130,66 +1827,17 @@ end Terminal.Vt.Good
 
 namespace Terminal.Vt
 
-/-! ## Re-chunking invariance, definitional by design -/
-
 theorem feed_nil (v : Vt) : v.feed [] = v := rfl
 
 theorem feed_cons (v : Vt) (b : UInt8) (bs : List UInt8) : v.feed (b :: bs) = (v.step b).feed bs :=
   rfl
 
-/-- Feeding `a ++ b` is feeding `a` then `b`. `Vt.feed` is a `foldl`,
-so this is `List.foldl_append` — stated so a future rewrite of `feed`
-into something chunk-sensitive cannot survive the build. -/
 theorem feed_append (v : Vt) (a b : List UInt8) : v.feed (a ++ b) = (v.feed a).feed b := by
   simp [Vt.feed]
 
-/-! ## Frames: the generalization of the four invariance layers
-
-The `pstate`, `u8need`, `dims` and `origin` layers each restate, operation by
-operation, "operation X does not write field F". The general
-statement is a **frame condition** — X's footprint, stated once, covering
-every field at once:
-
-```
-theorem frame_putCell : v.putCell x y c = { v with grid := (v.putCell x y c).grid }
-```
-
-Read: *`putCell` writes only `grid`*. Every field invariance is then a
-corollary by rewriting, including fields nobody has thought of yet — so a
-fifth layer costs nothing instead of another lemma per operation.
-
-Why this beats the two alternatives:
-
-* Better than *bundling* the four fields, which fixes only the fields we
-  happened to need.
-* Better than *splitting* `Vt` into `{screen, parser, meta}`, because the
-  read/write distinction is **per-operation**: `print` reads `cols`/`rows`
-  to clamp and reads `modes` for wrap/insert while writing neither, so a
-  partition that groups `dims` with the cells still lets `Screen → Screen`
-  resize the grid. The refactor that *would* capture it moves read-only
-  data into parameter position (`print : Dims → Modes → … `), which is far
-  larger and mostly subsumed by frames anyway.
-
-What frames do **not** buy, and this is the honest limit: a frame says
-what an operation leaves alone, never what the written fields *become*.
-Grid fidelity (the replayed cells equal the saved cells, `replay_restores`) needs
-the positive specification, which is real content, not bookkeeping. Frames
-retire the sprawl; they do not prove the fidelity.
-
-The leaf frames also supply the step hypothesis for `frame_grid_foldl`:
-an exact frame is itself an invariant, preserved by overwriting the grid.
-This extends the frame to line edits and screen erasure without changing
-the state representation or introducing a field-set calculus. Printing uses
-the existing `offScreen` observation to compose its stages; dispatch retains
-conditional claims for operations such as `RIS` and `setMode`.
--/
-
-/-- Pure record update: `rfl` suffices. -/
 theorem frame_putCell (v : Vt) (x y : Nat) (c : Cell) :
     v.putCell x y c = { v with grid := (v.putCell x y c).grid } := by rfl
 
-/-- Writing back a function of the row read at `i` is `Array.modify`, for every `i`: past
-the end the default is discarded and both leave the array unchanged. -/
 theorem setIfInBounds_getD_eq_modify {α : Type} (xs : Array α) (i : Nat) (d : α) (f : α → α) :
     xs.setIfInBounds i (f (xs.getD i d)) = xs.modify i f := by
   apply Array.ext (by simp)
@@ -2198,15 +1846,11 @@ theorem setIfInBounds_getD_eq_modify {α : Type} (xs : Array α) (i : Nat) (d : 
   rw [Array.getElem_setIfInBounds h1, Array.getElem_modify]
   split <;> simp_all
 
-/-- **The in-place write is the read-then-write**: `getRow` the row, set the cell, set the
-row back, for every `y`, out of range included. The proofs that read a write back use this
-form; compiled code runs the definition, which does not copy the row. -/
 theorem putCell_eq (v : Vt) (x y : Nat) (c : Cell) :
     v.putCell x y c =
       { v with grid := v.grid.setIfInBounds y ((v.getRow y).setIfInBounds x c) } := by
   rw [Vt.putCell, Vt.getRow, setIfInBounds_getD_eq_modify v.grid y _ (·.setIfInBounds x c)]
 
-/-- The same for a print's repair. -/
 theorem mendRow_eq (v : Vt) (x y : Nat) :
     v.mendRow x y = { v with grid := v.grid.setIfInBounds y ((v.getRow y).mendNear x) } := by
   rw [Vt.mendRow, Vt.getRow, setIfInBounds_getD_eq_modify v.grid y _ (·.mendNear x)]
@@ -2214,8 +1858,6 @@ theorem mendRow_eq (v : Vt) (x y : Nat) :
 theorem frame_moveTo (v : Vt) (x y : Nat) :
     v.moveTo x y = { v with cursor := (v.moveTo x y).cursor } := by rfl
 
-/-- An erase writes the grid, how its rows end and, of the history, how its newest row ends
-(`Vt.unpadAbove`). -/
 theorem frame_eraseRowSpan (v : Vt) (y a b : Nat) :
     v.eraseRowSpan y a b =
       { v with
@@ -2223,7 +1865,6 @@ theorem frame_eraseRowSpan (v : Vt) (y a b : Nat) :
         sb := { v.sb with ends := (v.eraseRowSpan y a b).sb.ends } } := by
   rfl
 
-/-- The in-place erase is the read-then-write, as `putCell_eq` is for one cell. -/
 theorem eraseRowSpan_eq (v : Vt) (y a b : Nat) :
     v.eraseRowSpan y a b =
       Vt.unpadAbove
@@ -2240,8 +1881,6 @@ theorem eraseRowSpan_eq (v : Vt) (y a b : Nat) :
       ((List.range (b - a)).foldl (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
           row).mend]
 
-/-- A record update: the grid, how its rows end, the history, to which `scrollUpPush` may
-push the evicted line, and its count of pushes. -/
 theorem frame_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
     v.scrollUpPush t b a e =
       { v with
@@ -2256,7 +1895,6 @@ theorem frame_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) :
         ends := (v.scrollUpIn t b a).ends, pushed := (v.scrollUpIn t b a).pushed } := by
   rfl
 
-/-- A scroll that pushes nothing (DL) changes of the history at most how its rows end. -/
 theorem frame_scrollUpIn_false (v : Vt) (t b : Nat) :
     v.scrollUpIn t b false =
       { v with
@@ -2267,7 +1905,6 @@ theorem frame_scrollUpIn_false (v : Vt) (t b : Nat) :
   simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
   rfl
 
-/-- Composite over stages: `lineFeed` moves the cursor and may scroll. -/
 theorem frame_lineFeed (v : Vt) :
     v.lineFeed =
       { v with
@@ -2277,12 +1914,6 @@ theorem frame_lineFeed (v : Vt) :
   dsimp only
   repeat' split
   all_goals rfl
-
-/-! ### The collapse, demonstrated
-
-Each of these four is an instance of the layers above — and each is now a
-one-line consequence of a single frame, for *any* field rather than a
-chosen one. -/
 
 example (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).pstate = v.pstate := by
   rw [frame_scrollUpIn]
@@ -2296,23 +1927,10 @@ example (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).cols = v.cols := 
 example (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).modes.origin = v.modes.origin := by
   rw [frame_scrollUpIn]
 
-/-- …and a field no layer ever covered, free: the scroll region. -/
 example (v : Vt) (t b : Nat) (a : Bool) : (v.scrollUpIn t b a).top = v.top := by
   rw [frame_scrollUpIn]
 
-/-- …and the saved-cursor slot, also free. -/
 example (v : Vt) : v.lineFeed.saved = v.saved := by rw [frame_lineFeed]
-
-/-! ### The frame set for the leaf operations
-
-One frame per operation, replacing what was four single-field lemmas
-each. Every field invariance — including fields no layer covers — is one
-`rw` away, so a new field costs nothing here.
-
-Leaf updates prove directly by reduction. The folds below instead use the
-same step frames as hypotheses of `invariant_foldl`; their final values do
-not need to reduce to syntactic record updates.
--/
 
 theorem frame_clearPending (v : Vt) :
     v.clearPending = { v with cursor := v.clearPending.cursor } := by rfl
@@ -2323,7 +1941,6 @@ theorem frame_carriageReturn (v : Vt) :
 theorem frame_setCol (v : Vt) (x : Nat) :
     v.setCol x = { v with cursor := (v.setCol x).cursor } := by rfl
 
-/-- A scroll down changes of the history at most how its rows end. -/
 theorem frame_scrollDownIn (v : Vt) (t b : Nat) :
     v.scrollDownIn t b =
       { v with
@@ -2334,13 +1951,11 @@ theorem frame_scrollDownIn (v : Vt) (t b : Nat) :
 theorem frame_applySgr (v : Vt) (ps : List (Nat × Bool)) :
     v.applySgr ps = { v with pen := (v.applySgr ps).pen } := by rfl
 
-/-- A projection XTRESTORE of each mode keeps, XTRESTORE of modes keeps. -/
 theorem restoreModes_keeps {α : Type} (π : Vt → α) (hπ : ∀ w n, π (w.restoreMode n) = π w) :
     ∀ (ps : List (Nat × Bool)) (v : Vt), π (ps.foldl (fun w p => w.restoreMode p.1) v) = π v
   | [], _ => rfl
   | p :: ps, v => (restoreModes_keeps π hπ ps (v.restoreMode p.1)).trans (hπ v p.1)
 
-/-- A projection XTSAVE of each mode keeps, XTSAVE of modes keeps. -/
 theorem saveModes_keeps {α : Type} (π : Vt → α) (hπ : ∀ w n, π (w.saveMode n) = π w) :
     ∀ (ps : List (Nat × Bool)) (v : Vt), π (ps.foldl (fun w p => w.saveMode p.1) v) = π v
   | [], _ => rfl
@@ -2360,8 +1975,6 @@ theorem frame_eraseLine (v : Vt) (m : Nat) :
   unfold Vt.eraseLine; repeat' split
   all_goals rfl
 
-/-- Iterating grid-only updates preserves the exact complement of the grid.
-The invariant is a record equation; successive grid replacements compose. -/
 theorem frame_grid_foldl {α : Type} (f : Vt → α → Vt)
     (hf : ∀ w a, f w a = { w with grid := (f w a).grid }) (l : List α) (v : Vt) :
     l.foldl f v = { v with grid := (l.foldl f v).grid } := by
@@ -2369,7 +1982,6 @@ theorem frame_grid_foldl {α : Type} (f : Vt → α → Vt)
   intro w a hw
   exact (hf w a).trans (congrArg (fun u => { u with grid := (f w a).grid }) hw)
 
-/-- The same for updates of the grid and how its rows end. -/
 theorem frame_gridEnds_foldl {α : Type} (f : Vt → α → Vt)
     (hf :
       ∀ w a,
@@ -2396,7 +2008,6 @@ theorem frame_gridEnds_foldl {α : Type} (f : Vt → α → Vt)
             grid := (f w a).grid, ends := (f w a).ends })
         hw)
 
-/-- The same for updates of the grid, how its rows end and how the history's rows end. -/
 theorem frame_screen_foldl {α : Type} (f : Vt → α → Vt)
     (hf :
       ∀ w a,
@@ -2426,9 +2037,6 @@ theorem frame_screen_foldl {α : Type} (f : Vt → α → Vt)
             sb := { u.sb with ends := (f w a).sb.ends } })
         hw)
 
-/-- Inserting lines leaves the history's rows and all metadata unchanged, even for an arbitrary
-incoming record: it writes the grid, how its rows end, the cursor and, at the main screen's top,
-how the history's newest row ends. -/
 theorem frame_insertLines (v : Vt) (n : Nat) :
     v.insertLines n =
       { v with
@@ -2442,7 +2050,6 @@ theorem frame_insertLines (v : Vt) (n : Nat) :
   · rw [frame_screen_foldl _ (fun w _ => frame_scrollDownIn w _ _) _ _]
     rfl
 
-/-- Deleting lines never adds history, including at the full-screen region. -/
 theorem frame_deleteLines (v : Vt) (n : Nat) :
     v.deleteLines n =
       { v with
@@ -2456,9 +2063,6 @@ theorem frame_deleteLines (v : Vt) (n : Nat) :
   · rw [frame_screen_foldl _ (fun w _ => frame_scrollUpIn_false w _ _) _ _]
     rfl
 
-/-- Screen erasure writes only cells, how rows end and how the history's newest row ends, and in
-mode 3 only clears the history and counts the erasure. Every other field, including complete tab
-contents and saved state, is exact. -/
 theorem frame_eraseScreen (v : Vt) (m : Nat) :
     v.eraseScreen m =
       { v with
@@ -2500,7 +2104,6 @@ theorem frame_reverseIndex (v : Vt) :
 theorem frame_setEnd (v : Vt) (y : Nat) (e : End) :
     v.setEnd y e = { v with ends := (v.setEnd y e).ends } := by rfl
 
-/-- Rule A writes how the rows end and how the history's rows end, and nothing else. -/
 theorem frame_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
     v.unpadAbove y on =
       { v with
@@ -2530,7 +2133,6 @@ theorem sbToList_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
 
 theorem Ring.softenNewest_false (r : Ring) : r.softenNewest false = r := rfl
 
-/-- Rule A below the screen's top row leaves the history alone. -/
 theorem sb_unpadAbove_ne (v : Vt) (y : Nat) (on : Bool) (hy : y ≠ 0) :
     (v.unpadAbove y on).sb = v.sb := by
   have h0 : (y == 0) = false := by simp [hy]
@@ -2541,7 +2143,6 @@ theorem sb_unpadAbove_ne (v : Vt) (y : Nat) (on : Bool) (hy : y ≠ 0) :
       v.sb
   simp only [h0, Bool.and_false, Bool.false_and, Ring.softenNewest_false]
 
-/-- One row's end set, read back. -/
 theorem getD_setEndAt (es : Array End) (y y' : Nat) (e : End) :
     (setEndAt es y e).getD y' .hard = if y' = y then e else es.getD y' .hard := by
   unfold setEndAt
@@ -2563,7 +2164,6 @@ theorem getD_setEndAt (es : Array End) (y y' : Nat) (e : End) :
       · rw [ite_eq_right h2, Array.getElem?_eq_none (by omega)]
         split <;> rfl
 
-/-- Row `y`'s end set, read back on a screen `rows` high. -/
 theorem endOf_setEndAt (es : Array End) (rows y y' : Nat) (e : End) :
     endOf (setEndAt es y e) rows y' = if y' = y ∧ y' + 1 < rows then e else endOf es rows y' := by
   unfold endOf
@@ -2575,7 +2175,6 @@ theorem endOf_setEndAt (es : Array End) (rows y y' : Nat) (e : End) :
     · rw [ite_eq_right h2, ite_eq_right (fun h => h2 h.1)]
   · rw [ite_eq_right h1, ite_eq_right (fun h => h1 h.2), ite_eq_right h1]
 
-/-- Rule A at row `y` leaves how row `y` itself ends. -/
 theorem rowEnd_unpadAbove_self (v : Vt) (y : Nat) (on : Bool) :
     (v.unpadAbove y on).rowEnd y = v.rowEnd y := by
   unfold Vt.unpadAbove Vt.rowEnd
@@ -2589,41 +2188,27 @@ theorem rowEnd_unpadAbove_self (v : Vt) (y : Nat) (on : Bool) :
     rw [endOf_setEndAt, ite_eq_right (fun h' => by omega)]
   · rfl
 
-/-! ## Rings alike but for how their rows end -/
-
-/-- Two rings that hold the same rows in the same places, however those rows end: an operation
-that changes only how the history's rows end keeps its rows (`Ring.like_ends`). -/
 def Ring.Like (a b : Ring) : Prop := a.data = b.data ∧ a.start = b.start
 
-/-- A ring is alike itself. -/
 theorem Ring.Like.refl (r : Ring) : r.Like r := ⟨rfl, rfl⟩
 
-/-- Rings alike are alike either way. -/
 theorem Ring.Like.symm {a b : Ring} (h : a.Like b) : b.Like a := ⟨h.1.symm, h.2.symm⟩
 
-/-- Rings alike a third are alike. -/
 theorem Ring.Like.trans {a b c : Ring} (h₁ : a.Like b) (h₂ : b.Like c) : a.Like c :=
   ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
 
-/-- Equal rings are alike. -/
 theorem Ring.Like.of_eq {a b : Ring} (h : a = b) : a.Like b := h ▸ .refl a
 
-/-- A ring whose rows end otherwise is alike it. -/
 theorem Ring.like_ends (r : Ring) (es : Array End) : Ring.Like { r with ends := es } r := ⟨rfl, rfl⟩
 
-/-- A ring whose newest row ends hard is alike it. -/
 theorem Ring.like_hardenNewest (r : Ring) : r.hardenNewest.Like r := ⟨rfl, rfl⟩
 
-/-- Rings alike hold the same history. -/
 theorem Ring.Like.toList {a b : Ring} (h : a.Like b) : a.toList = b.toList := by
   unfold Ring.toList
   rw [h.1, h.2]
 
-/-- Rings alike hold as many rows. -/
 theorem Ring.Like.size {a b : Ring} (h : a.Like b) : a.data.size = b.data.size := by rw [h.1]
 
-/-- The same row pushed onto rings alike, however it ends, leaves them alike: where a push stores
-the row and where the oldest then sits depend only on the rows held and where the oldest sits. -/
 theorem Ring.Like.push {a b : Ring} (h : a.Like b) (row : Row) (e e' : End) :
     (a.push row e).Like (b.push row e') := by
   obtain ⟨da, sa, ea⟩ := a
@@ -2641,10 +2226,8 @@ theorem Ring.Like.push {a b : Ring} (h : a.Like b) (row : Row) (e e' : End) :
   · simp only [h1, ↓reduceIte]
     exact ⟨rfl, rfl⟩
 
-/-- A ring whose newest row ends soft is alike it. -/
 theorem Ring.like_softenNewest (r : Ring) (on : Bool) : (r.softenNewest on).Like r := ⟨rfl, rfl⟩
 
-/-- Rule A leaves the history's rows where they are. -/
 theorem like_unpadAbove (v : Vt) (y : Nat) (on : Bool) : (v.unpadAbove y on).sb.Like v.sb :=
   ⟨rfl, rfl⟩
 
@@ -2689,8 +2272,6 @@ theorem frame_printShift (v : Vt) (w : Nat) :
     v.printShift w = { v with grid := (v.printShift w).grid } := by
   unfold Vt.printShift; dsimp only; split <;> rfl
 
-/-- Wide-pair repair writes only the grid. One frame covers all four layers
-below, plus any field a later one adds. -/
 theorem frame_mendRow (v : Vt) (x y : Nat) :
     v.mendRow x y = { v with grid := (v.mendRow x y).grid } := by rfl
 
@@ -2710,14 +2291,10 @@ theorem frame_printMark (v : Vt) (ch : Char) :
   repeat' split
   all_goals rfl
 
-/-- How the rows end after a mark on column `cx` of the cursor's row (`Vt.printMark`): a mark on
-the last cell of a row that ends padded, its pad, ends the row soft, and any other mark leaves
-every end. -/
 def Vt.markEnds (v : Vt) (cx : Nat) : Array End :=
   if cx + 1 ≥ v.cols && v.rowEnd v.cursor.y == .padded then setEndAt v.ends v.cursor.y .soft
   else v.ends
 
-/-- A mark on a row that does not end padded leaves every end. -/
 theorem markEnds_of_unpadded (v : Vt) (cx : Nat) (h : (v.rowEnd v.cursor.y == .padded) = false) :
     v.markEnds cx = v.ends := by
   unfold Vt.markEnds
@@ -2793,13 +2370,6 @@ theorem frame_oscFinish (v : Vt) (acc : Array UInt8) :
   unfold Vt.oscFinish; dsimp only; repeat' split
   all_goals rfl
 
-/-! ### Frames of the dispatches the restore stream emits
-
-One per final byte, for every projection at once: an ignored sequence is the identity,
-and each dispatch is a record update of the fields named here. -/
-
-/-- The dispatch's gate: a sequence that is ignored, or whose private marker its final byte does
-not take (`CsiState.takes`), is the identity. -/
 theorem csiDispatch_skipped (v : Vt) {s : CsiState} {final : UInt8}
     (hi : (s.ignore || !s.takes final) = true) : v.csiDispatch s final = v := by
   unfold Vt.csiDispatch; rw [ite_eq_left hi]
@@ -2809,7 +2379,6 @@ theorem csiDispatch_ignored (v : Vt) {s : CsiState} (final : UInt8) (hi : s.igno
     (by
       rw [hi]; rfl)
 
-/-- A final byte that takes no private marker ignores a marked sequence. -/
 theorem csiDispatch_untaken (v : Vt) {s : CsiState} {final : UInt8} (ht : s.takes final = false) :
     v.csiDispatch s final = v := csiDispatch_skipped v (by rw [ht, Bool.not_false, Bool.or_true])
 
@@ -2846,8 +2415,6 @@ theorem frame_csiDispatch_tbc (v : Vt) (s : CsiState) :
     subst hw
     split <;> rfl
 
-/-- DECSTBM, `r` with no private marker: the scroll region and the cursor. With `?` the final
-byte is XTRESTORE's (`frame_csiDispatch_restore`). -/
 theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = false) :
     v.csiDispatch s 0x72 =
       { v with
@@ -2873,7 +2440,6 @@ theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = 
     subst hw
     split <;> rfl
 
-/-- XTRESTORE of one mode: the modes and the cursor, which origin mode homes. -/
 theorem frame_restoreMode (v : Vt) (n : Nat) :
     v.restoreMode n =
       { v with
@@ -2881,7 +2447,6 @@ theorem frame_restoreMode (v : Vt) (n : Nat) :
   unfold Vt.restoreMode Vt.setMode
   split <;> (try split) <;> rfl
 
-/-- XTRESTORE, `r` with `?`: the modes and the cursor, which origin mode homes. -/
 theorem frame_csiDispatch_restore (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F) = true) :
     v.csiDispatch s 0x72 =
       { v with
@@ -2908,14 +2473,6 @@ theorem frame_csiDispatch_restore (v : Vt) (s : CsiState) (hp : (s.priv == 0x3F)
     induction l generalizing v with
     | nil => rfl
     | cons p ps ih => rw [List.foldl_cons, ih (v.restoreMode p.1), frame_restoreMode v p.1]
-
-/-! ### The cut `print` induces — everything it does not write
-
-Each print stage writes only `grid`, `cursor` or `sb`. The existing `offScreen`
-observation contains their exact complement, so its stage equalities compose
-by transitivity. All printing layers below project this one contract, including
-the row painter's pen and mode claims and the byte decoder's accumulator.
-Neither a monolithic unfold nor another state partition is needed. -/
 
 structure OffScreen where
   cols : Nat
@@ -2944,9 +2501,6 @@ def offScreen (v : Vt) : OffScreen :=
     so := v.shiftOut, alt := v.altGrid, pstate := v.pstate, u8need := v.u8need, u8acc := v.u8acc,
     bell := v.bell, kept := v.altKept, keptSaved := v.altSaved }
 
-/-! The stages, one `rw` each — the payoff of the frames pass. -/
-
-/-- REP's character is not off the screen's record. -/
 theorem off_set_last (v : Vt) (l : Option Char) : offScreen { v with last := l } = offScreen v :=
   rfl
 
@@ -2991,7 +2545,6 @@ theorem off_printWiden (v : Vt) (c : Char) : offScreen (v.printWiden c) = offScr
     · exact (off_layWide _ _).trans (off_wrapEarly _ _)
     · rfl
 
-/-- A CR and LF leave the cursor at the start of a row with nothing pending. -/
 theorem crlf_cursor (u : Vt) :
     u.carriageReturn.lineFeed.cursor.x = 0 ∧ u.carriageReturn.lineFeed.cursor.pending = false := by
   unfold Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
@@ -2999,7 +2552,6 @@ theorem crlf_cursor (u : Vt) :
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
-/-- A wrap leaves the cursor at the start of a row with nothing pending. -/
 theorem wrapEnding_cursor (u : Vt) (e : End) :
     (u.wrapEnding e).cursor.x = 0 ∧ (u.wrapEnding e).cursor.pending = false := by
   unfold Vt.wrapEnding
@@ -3011,15 +2563,12 @@ theorem wrapEnding_cursor (u : Vt) (e : End) :
     · exact crlf_cursor u
     · exact crlf_cursor u
 
-/-- An early wrap leaves the cursor at the start of a row with nothing pending. -/
 theorem wrapEarly_cursor (u : Vt) (p : Pen) :
     (u.wrapEarly p).cursor.x = 0 ∧ (u.wrapEarly p).cursor.pending = false := wrapEnding_cursor _ _
 
-/-- How the row above a row, or the history's newest row, ends is not off the screen's record. -/
 theorem off_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
     offScreen (v.unpadAbove y on) = offScreen v := rfl
 
-/-- Printing preserves every field outside the grid, how its rows end, the cursor and history. -/
 theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v := by
   have hm :
     offScreen
@@ -3040,9 +2589,6 @@ theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v :=
         (((((off_printAdvance _ _).trans (off_printPut _ _ _)).trans (off_printShift _ _)).trans
               (off_printWideWrap _ _)).trans
           (off_printWrap _))
-
-/-! The corollaries the row induction asks for. Each is a `congrArg`, so a field the
-next layer wants costs one line rather than a proof. -/
 
 theorem pen_print (v : Vt) (ch : Char) : (v.print ch).pen = v.pen :=
   congrArg OffScreen.pen (off_print v ch)
@@ -3065,22 +2611,6 @@ theorem g0_print (v : Vt) (ch : Char) : (v.print ch).g0Line = v.g0Line :=
 theorem g1_print (v : Vt) (ch : Char) : (v.print ch).g1Line = v.g1Line :=
   congrArg OffScreen.g1 (off_print v ch)
 
-/-! ## Parser-state invariance of the printing path
-
-Feeding a *printable* byte must not disturb the parser: only ESC (and
-the sequence states it opens) may change `pstate`. That is obvious by
-inspection of the code — no printing or cursor operation mentions
-`pstate` — but "obvious by inspection" is what these lemmas replace.
-
-They are a rung under the replay's parser half
-(`packages/terminal/Terminal/Proofs/Render/Ends.lean`): a restore stream's grid repaint is a
-long run of printable bytes, and the theorem that a restore leaves the parser
-quiesced needs each of them to be parser-neutral.
-
-Leaf frames and `off_print` supply the printing path's invariance;
-the byte parser then combines it with its control-byte cases.
--/
-
 theorem ps_clearPending (v : Vt) : v.clearPending.pstate = v.pstate := by rfl
 
 theorem ps_carriageReturn (v : Vt) : v.carriageReturn.pstate = v.pstate := by rfl
@@ -3101,8 +2631,6 @@ theorem ps_acceptChar (v : Vt) (n : Nat) : (v.acceptChar n).pstate = v.pstate :=
   · rfl
   · split <;> exact ps_print _ _
 
-/-- Printing preserves the UTF-8 accumulator, so a run of glyphs retains the
-decoder's precondition between cells. The `u8need` twin is `un_print`. -/
 theorem ua_print (v : Vt) (c : Char) : (v.print c).u8acc = v.u8acc :=
   congrArg OffScreen.u8acc (off_print v c)
 
@@ -3111,7 +2639,6 @@ theorem ua_acceptChar (v : Vt) (n : Nat) : (v.acceptChar n).u8acc = v.u8acc := b
   · rfl
   · split <;> exact ua_print _ _
 
-/-- A C0 control byte executes without changing the parser state. -/
 theorem ps_ctl (v : Vt) (b : UInt8) : (v.ctl b).pstate = v.pstate := by
   unfold Vt.ctl
   repeat' split
@@ -3130,17 +2657,12 @@ theorem ps_abortUtf8 (v : Vt) (b : UInt8) : (v.abortUtf8 b).pstate = v.pstate :=
   · exact ps_print _ _
   · rfl
 
-/-- A held C1 byte is the one state `Vt.resume` changes. -/
 theorem resume_of_ps {v : Vt} (b : UInt8) (h : ∀ p, v.pstate ≠ .c1 p) : v.resume b = v := by
   unfold Vt.resume
   split
   · rename_i inner heq
     exact absurd heq (h inner)
   · rfl
-
-/-! Outside a held C1 byte `resume` is the identity, and since `abortUtf8` leaves `pstate` alone,
-the incoming parser state selects `step`'s arm, whose result the step settles (`Vt.settle`), which
-writes REP's character alone. One equation per state, shared by the VT and render proof layers. -/
 
 theorem step_of_ground {v : Vt} (b : UInt8) (hg : v.pstate = .ground) :
     v.step b = Vt.settle ((v.abortUtf8 b).prints b) ((v.abortUtf8 b).stepGround b) := by
@@ -3191,10 +2713,6 @@ theorem step_of_str {v : Vt} {sos e : Bool} (b : UInt8) (hg : v.pstate = .str so
         rw [hg]; nofun),
     ps_abortUtf8, hg]
 
-/-! What settling leaves: a byte that prints keeps what its arm left REP, and so does a step that
-ends inside a sequence or a character, or one that found REP's character already cleared; any
-other step clears it. -/
-
 theorem settle_true (w : Vt) : Vt.settle true w = w := by simp [Vt.settle]
 
 theorem settle_of_ps {w : Vt} (p : Bool) (h : w.pstate ≠ .ground) : Vt.settle p w = w := by
@@ -3210,9 +2728,6 @@ theorem settle_of_none {w : Vt} (p : Bool) (h : w.last = none) : Vt.settle p w =
 theorem settle_false {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     Vt.settle false w = { w with last := none } := by simp [Vt.settle, hg, hu]
 
-/-- A rung of the replay's parser half: from `ground`, any byte other than ESC leaves the
-parser in `ground`. (`u8need` may change — a UTF-8 lead byte — which is
-why `Ends` tracks it separately.) -/
 theorem ps_stepGround (v : Vt) (b : UInt8) (hb : b ≠ 0x1B) :
     (v.stepGround b).pstate = v.pstate := by
   have hesc : (b == 0x1B) = false := beq_eq_false_iff_ne.mpr hb
@@ -3221,17 +2736,8 @@ theorem ps_stepGround (v : Vt) (b : UInt8) (hb : b ≠ 0x1B) :
   repeat' split
   all_goals try simp only [ps_ctl, ps_acceptChar, ps_print]
 
-/-- **A ruler as wide as the screen.** The invariant `Render.restore_tabs_any`
-needs of the session it replays: `Render.tabsAnsi` walks `v.cols` columns and
-reads `v.tabs`, so a ruler of any other length makes the walk and the array
-disagree. `Good` and `Renderable` both say nothing about it — `Good` bounds the
-dimensions and `Renderable` speaks of the grid — which is why it is a predicate
-of its own rather than a clause of either. -/
 def TabsOk (v : Vt) : Prop := v.tabs.size = v.cols
 
-/-- `HT`'s search from column `i`: the first tab stop at or after `i`, capped at the last
-column. The result is at least `min i (cols - 1)` and at most `cols - 1`, it is a stop
-unless it is `cols - 1`, and no column in `[i, result)` holds a stop. -/
 theorem nextTabStop_spec (tabs : Array Bool) (cols i : Nat) :
     min i (cols - 1) ≤ nextTabStop tabs cols i ∧
       nextTabStop tabs cols i ≤ cols - 1 ∧
@@ -3248,9 +2754,6 @@ theorem nextTabStop_spec (tabs : Array Bool) (cols i : Nat) :
     · exact hgap j (by omega) hj'
   | case3 i _ => exact ⟨Nat.min_le_right _ _, Nat.le_refl _, Or.inl rfl, fun j hj hj' => by omega⟩
 
-/-- `CBT`'s search from column `x`: the last tab stop before `x`, else column 0. The result
-is at most `x - 1` (so 0 when `x` is 0), it is a stop unless it is 0, and no column
-strictly between it and `x` holds a stop. -/
 theorem prevTabStop_spec (tabs : Array Bool) (x : Nat) :
     prevTabStop tabs x ≤ x - 1 ∧
       (prevTabStop tabs x = 0 ∨ tabs.getD (prevTabStop tabs x) false = true) ∧

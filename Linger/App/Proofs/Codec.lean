@@ -8,21 +8,10 @@ import Linger.Display.Proofs.Record
 
 @[expose] public section
 
-/-! # The codecs of `serve`'s typed values are lawful and write what the spec states
-
-Each typed value's codec reads back what it writes, and reads a value as what writing writes of
-the part of it the type sees (`ExactJSON.LawfulValue`), which ExactJSON derives (`derive_json`);
-and it writes the object `Linger.App.CoreSpec` states of its type, so a value is read exactly
-(`exactly`) when it is the object some typed value writes. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON ExactJSON.Derive
 
-/-! ## Lawfulness -/
-
-/-- **An id's codec is lawful**: it reads a string, a number or null as the id it is, and nothing
-else, so it sees all of what it reads. -/
 instance : LawfulValue Id where
   fromValue_iff id w := by
     show (fromValue? w : Except String Id) = .ok id ↔ w = id.value
@@ -32,8 +21,6 @@ instance : LawfulValue Id where
   view_part w := Value.Part.refl w
   view_max _ _ h := h
 
-/-- **A colour's codec is lawful**: it reads a natural integer as a palette index and a string as a
-24-bit colour, and nothing else. -/
 instance : LawfulValue Hue where
   fromValue_iff h w := by
     show fromValue? w = .ok h ↔ w = h.json
@@ -76,8 +63,6 @@ namespace Linger.App.Serve
 
 open ExactJSON ExactJSON.Derive
 
-/-! ## What each codec writes -/
-
 theorem present_opt (k : String) (s : List (String × Bool)) (o : Option Value)
     (es : List (Option Value)) :
     present ((k, true) :: s) (o :: es) = (o.map (k, ·)).toList ++ present s es := by cases o <;> rfl
@@ -115,8 +100,6 @@ theorem toValue_records (records : List Record) :
   rw [(codec_list records).1,
     show (toValue : Record → Value) = Record.json from funext toValue_record]
 
-/-- Unfold a derived encoder to the object the spec states of its type, with the encoders of the
-types it holds. -/
 macro "codec_eq" " [" more:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
   `(tactic|
       (show record _ _ = _
@@ -229,20 +212,11 @@ theorem toValue_server (p : Server) : toValue p = p.json := by codec_eq [Server.
 theorem toValue_welcome (w : Welcome) : toValue w = w.json := by
   codec_eq [Welcome.json, toValue_abilities, toValue_server]
 
-/-- A result's first member is its answer. -/
 theorem Result.json_answer (r : Result) : member? "answer" r.json = some (.string r.answer) := by
   change r.json.get? "answer" = _
   rw [Result.json, get?_tableOf]
   simp
 
-/-! ## The lines linger writes a host's `serve`
-
-A request's and a notification's lines, rendered, are those linger wrote before the spec held
-them, each JSON-RPC's object of its members by increasing key; and each typed value's params are
-the object its codec writes (`toValue_attaching`, `toValue_sized` and the others above), so that
-what linger writes a host's `serve` is what it wrote. -/
-
-/-- linger's line of a request, rendered, is the request object, its members by increasing key. -/
 theorem Remote.request_render (id : Nat) (method : String) (params : Value) :
     Remote.request Value.render id method params =
       (Value.render
@@ -251,8 +225,6 @@ theorem Remote.request_render (id : Nat) (method : String) (params : Value) :
                 ("params", params)])).push
         '\n' := rfl
 
-/-- linger's line of a notification, rendered, is the notification object, its members by
-increasing key. -/
 theorem Remote.notification_render (method : String) (params : Value) :
     Remote.notification Value.render method params =
       (Value.render

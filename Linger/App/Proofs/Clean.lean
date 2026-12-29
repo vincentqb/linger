@@ -21,12 +21,6 @@ import all Terminal.Proofs.Render
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 
-/-! # Clean text: what linger writes to a terminal
-
-`writes_clean` states once, as `Linger.App.WritesClean`, that everything linger writes to a
-terminal is clean text. The headlines it took the place of are derived here of any parts that meet
-it, and it is proved of linger's own. -/
-
 public section
 
 namespace Linger.App
@@ -38,8 +32,6 @@ variable {V S W F : Type} {L : Display.Listings} {J : Serve.Json}
   {titleUpdate : V → String → List UInt8} {screenText history : V → List UInt8}
   {leaveFrom : Bool → Nat → List UInt8}
 
-/-- **`rowText_clean`, which `writes_clean` replaced**: of any parts that write clean text, a
-listing row's text is printable. -/
 theorem WritesClean.rowText_clean
     (h :
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
@@ -48,9 +40,6 @@ theorem WritesClean.rowText_clean
     ∀ c ∈ L.rowText width layout info, Display.Printable c := fun c member =>
   (h.1 width layout info c member).1
 
-/-- **`records_clean`, which `writes_clean` replaced**: of any parts that write clean text, each
-key and field of the records `serve` and `ls --porcelain` give is printable, so of the characters
-ExactJSON escapes (`ExactJSON.mustEscape`) it holds only the line and paragraph separators. -/
 theorem WritesClean.records_clean
     (h :
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
@@ -64,9 +53,6 @@ theorem WritesClean.records_clean
     have printable := h.2.2.1 rows record key field listed held c member
     ⟨printable, Display.Listing.mustEscape_printable printable⟩
 
-/-- **`infoText_text`, which `writes_clean` replaced**: of any parts that write clean text, at
-every state a daemon runs, its `info` reply is the UTF-8 of tabs, newlines and printable
-characters. -/
 theorem WritesClean.infoText_text
     (h :
       WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
@@ -86,9 +72,6 @@ end
 
 namespace Linger.App
 
-/-- The `info` reply is the UTF-8 of tabs, newlines and printable characters at every state, the
-headline `infoText_text` stated before `writes_clean` took its place, over every state rather than
-every state a daemon runs. -/
 theorem infoText_plain (s : Session.State) :
     ∃ cs : List Char,
       Session.infoText s = cs.flatMap String.utf8EncodeChar ∧
@@ -100,9 +83,6 @@ theorem infoText_plain (s : Session.State) :
   rw [text]
   exact congrArg (cs.flatMap ·) (funext Terminal.Render.utf8_eq_utf8EncodeChar)
 
-/-- What linger writes to a terminal is clean, the headline `writes_clean` stated before it took
-the place of `rowText_clean`, `records_clean` and `infoText_text`: over every state of the chooser
-and of the session, where it now speaks of every state a chooser holds and a daemon runs. -/
 theorem writes_clean :
     (∀ paint width rows, Display.Clean (Display.Listing.terminalListing paint width rows)) ∧
       (∀ state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
@@ -139,8 +119,6 @@ theorem writes_clean :
       Display.title_ansi_clean, Display.title_update_clean, Display.screenText_clean,
       Display.history_clean, info, Display.Alert.notification_clean, Display.leaveAnsi_clean⟩
 
-/-- **linger writes clean text, and draws what it draws as written**: its parts meet `WritesClean`,
-each at every state, the chooser's and the daemon's among them. -/
 theorem writes_clean_holds :
     WritesClean Display.listing Serve.json Session.State.boot Session.Handoff.load Session.step
       Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update

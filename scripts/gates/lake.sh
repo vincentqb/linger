@@ -1,11 +1,3 @@
-# The only external Lean dependencies are the Lean Software Challenge library and ExactJSON, whose
-# JSON-RPC is its own module `ExactJSON.RPC.Spec`, each pinned to a commit; the others are this
-# checkout's own packages, each required by path from packages/<name>, and `first`, which linger
-# requires first and whose build directory is linger's own: a workspace looks for a module in its
-# dependencies' builds, the first required last, before its own, and each package's challenge is
-# the module `Challenge`, as linger's is, whatever its library's name, so once a package was built
-# on its own, its `Challenge` would otherwise stand in for linger's in linger's audit and
-# comparator.
 checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print $2 }' | sort -u)"
 [ -n "$checkout_packages" ] || fail "no package under packages/"
 [ "$(code_grep '^[[:space:]]*require ' 'lakefile.lean' | sed 's/^[^:]*:[0-9]*:[[:space:]]*//' | sort)" \
@@ -21,7 +13,6 @@ checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print 
   && [ -z "$(code_grep '^(@[[][^]]*[]][[:space:]]*)?(require|lean_lib|lean_exe|target|extern_lib|script)[[:space:]]' first/lakefile.lean)" ] \
   || fail "first/lakefile.lean must declare only a package whose build directory is linger's"
 lake_packages="$(tr -d ' \n' < lake-manifest.json | grep -o '"packages":\[[^]]*\]')"
-# ExactJSON at one commit, from the repository's root, and no other package of its repository
 exactjson_rev="$(printf '%s' "$lake_packages" | grep -oE '[{][^{}]*"name":"exactjson"[^{}]*[}]' \
   | grep -oE '"rev":"[0-9a-f]{40}"')"
 exactjson_pins="$(printf '%s' "$lake_packages" | grep -oE '[{][^{}]*"name":"exactjson[[:alnum:]_]*"[^{}]*[}]' \
@@ -50,9 +41,6 @@ for manifest in packages/*/lake-manifest.json; do
     && tr -d ' \n' < "$manifest" | grep -q '"packagesDir":"../../.lake/packages"' \
     || fail "$manifest must pin software_challenge to linger's commit, in linger's packages"
 done
-# The challenge library's statement step stays a default target, and the verifier builds every
-# default target: CI starts from a fresh checkout, so a default target missing from that list is
-# never built there.
 default_targets="$(code_grep '^@[[]default_target[]]' lakefile.lean \
   | sed 's/^[^:]*:[0-9]*:@[[]default_target[]][[:space:]]*//' | awk '{ print $2 }')"
 printf '%s\n' "$default_targets" | grep -qx statement \

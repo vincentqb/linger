@@ -11,29 +11,11 @@ import Linger.Session.CoreCode.Machine
 import all Linger.Session.CoreCode.Driver
 public import Linger.Session.CoreSpec
 
-/-! # A session shows each attached client its saves as they change
-
-At a state whose records are under distinct identifiers, each event tells a connection what the
-session tells of its saves once the event is over, once, before the session ended, where the
-connection is attached once the event is over and either it was not attached before, so that it
-attached, or the event changed what the session tells; and nothing otherwise
-(`step_saves_shown`). Only an attach of a connection not yet attached attaches it
-(`attaches_only`), and only a save's end and its deadline change what the session tells, so an
-attach tells its connection once and a change tells each attached connection once
-(`saves_shown_holds`).
-
-**Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
-private handlers and its records. -/
-
 namespace Linger.Session
 
 open Linger.Session.Wire (Msg)
 open Terminal.Replay (Plan)
 
-/-! ## Effects that tell nothing of the saves -/
-
-/-- Effects among which no `Msg.saving` is sent tell no connection anything of the session's
-saves. -/
 theorem savesTo_quiet {effs : List (Effect Plan)}
     (quiet : ∀ to failed late, Effect.send to (.saving failed late) ∉ effs) (id : Nat) :
     effs.filterMap (Effect.savesTo id) = [] := by
@@ -45,24 +27,19 @@ theorem savesTo_quiet {effs : List (Effect Plan)}
     all_goals rfl
   all_goals rfl
 
-/-- What a `Msg.saving` sent to the connection `to` tells the connection `id`. -/
 theorem savesTo_saving (to id : Nat) (failed late : Bool) :
     Effect.savesTo (Plan := Plan) id (.send to (.saving failed late)) =
       if to = id then some (failed, late) else none := rfl
 
-/-- A size told tells nothing of the session's saves. -/
 theorem savesTo_sized (to id : Nat) (w h : UInt32) :
     Effect.savesTo (Plan := Plan) id (.send to (.sized w h)) = none := rfl
 
-/-- A repaint tells nothing of the session's saves. -/
 theorem savesTo_replay (to id : Nat) (plan : Plan) : Effect.savesTo id (.replay to plan) = none :=
   rfl
 
-/-- An ending's report tells nothing of the session's saves. -/
 theorem told_no_saving (ending : Ending) (failed late : Bool) :
     Msg.saving failed late ∉ ending.told := by cases ending <;> simp [Ending.told]
 
-/-- A message other than an attach tells nothing of the session's saves. -/
 theorem onMsg_no_saving (s : State) (c : Peer) (m : Msg)
     (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (to : Nat) (failed late : Bool) :
     Effect.send to (.saving failed late) ∉ (onMsg s c m).2 := by
@@ -74,13 +51,10 @@ theorem onMsg_no_saving (s : State) (c : Peer) (m : Msg)
     repeat' split
   all_goals simp [told_no_saving]
 
-/-- A connection's close tells nothing of the session's saves. -/
 theorem closeClient_no_saving (s : State) (id to : Nat) (failed late : Bool) :
     Effect.send to (.saving failed late) ∉ (closeClient s id).2 := fun mem => by
   rcases closeClient_effects s id _ mem with e | e | ⟨_, _, e⟩ | ⟨_, _, e⟩ <;> cases e
 
-/-- An event other than a message, a save's end and a save's deadline passing tells nothing of
-the session's saves. -/
 theorem step_no_saving (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m)
     (failed : ev ≠ .checkpointFailed) (saved : ∀ wallS, ev ≠ .checkpointSaved wallS)
     (late : ev ≠ .checkpointLate) (to : Nat) (f l : Bool) :
@@ -110,25 +84,19 @@ theorem step_no_saving (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg
     repeat' split
   all_goals simp [told_no_saving]
 
-/-! ## What an attach and a change tell -/
-
-/-- An ending's report tells a connection nothing of the session's saves. -/
 theorem told_savesTo (ending : Ending) (to id : Nat) :
     (ending.told.map (Effect.send (Plan := Plan) to)).filterMap (Effect.savesTo id) = [] := by
   cases ending <;> rfl
 
-/-- A focus report tells a connection nothing of the session's saves. -/
 theorem focus_savesTo (typist before : Bool) (t : State) (id : Nat) :
     (focusEffects typist before t).filterMap (Effect.savesTo (Plan := Plan) id) = [] := by
   unfold focusEffects
   split <;> rfl
 
-/-- The size owner's resize keeps what the session tells of its saves. -/
 theorem resizeOwned_told (t : State) (c : Peer) : (resizeOwned t c).1.told = t.told := by
   unfold resizeOwned resize
   split <;> (try split) <;> rfl
 
-/-- The size owner's resize tells a connection nothing of the session's saves. -/
 theorem resizeOwned_savesTo (t : State) (c : Peer) (id : Nat) :
     (resizeOwned t c).2.filterMap (Effect.savesTo id) = [] :=
   savesTo_quiet
@@ -137,9 +105,6 @@ theorem resizeOwned_savesTo (t : State) (c : Peer) (id : Nat) :
         simp [Effect.resizes, Effect.restarts] at e)
     id
 
-/-- An attach of a connection not yet attached tells it, before the session ended, what the
-session tells of its saves once the attach is over, once; it tells nothing of them to any other
-connection, nor anything once the session ended. -/
 theorem onMsg_attach_saves (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (fresh : c.attached = false) (id : Nat) :
     (onMsg s c (.attach mode cols rows)).2.filterMap (Effect.savesTo id) =
@@ -165,9 +130,6 @@ theorem onMsg_attach_saves (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
     · simp [hi, List.filterMap_append, List.filterMap_cons, resizeOwned_savesTo, focus_savesTo,
         savesTo_saving, savesTo_sized, savesTo_replay, Outbox.sized]
 
-/-- What the sends of `Msg.saving` to each attached connection tell one connection: the flags,
-once, where the first record under its identifier is attached, of records under distinct
-identifiers. -/
 theorem sends_savesTo (clients : List Peer) (nodup : (clients.map (·.id)).Nodup) (f l : Bool)
     (id : Nat) :
     ((clients.filter (·.attached)).map fun c =>
@@ -187,9 +149,6 @@ theorem sends_savesTo (clients : List Peer) (nodup : (clients.map (·.id)).Nodup
       cases ha : c.attached <;> simp_all [Effect.savesTo]
     · cases ha : c.attached <;> simp_all [Effect.savesTo]
 
-/-- What a session tells of its saves as it hears an event, `told`, tells one connection: the
-flags, once, before the session ended, where they changed and the connection is attached, of
-records under distinct identifiers. -/
 theorem showSaves_savesTo (s : State) (nodup : (s.clients.map (·.id)).Nodup) (told : Saves)
     (id : Nat) :
     (showSaves s told).filterMap (Effect.savesTo id) =
@@ -205,19 +164,13 @@ theorem showSaves_savesTo (s : State) (nodup : (s.clients.map (·.id)).Nodup) (t
       rfl
   · simp [hend]
 
-/-! ## Only an attach attaches -/
-
-/-- Whether a connection's record is attached is whether its rights are. -/
 theorem any_attached (o : Option Peer) :
     o.any (·.attached) = (o.map Rights.of).any (·.attached) := by cases o <;> rfl
 
-/-- A message that leaves a connection not yet attached attached is an attach. -/
 theorem read_attaches (r : Rights) (m : Msg) (fresh : r.attached = false)
     (h : (Rights.read r [m]).attached = true) : ∃ mode cols rows, m = .attach mode cols rows := by
   cases m <;> simp_all [Rights.read]
 
-/-- **Only an attach of a connection not yet attached attaches it**: an event that leaves a
-connection attached that was not is an attach from it. -/
 theorem attaches_only (s : State) (ev : Event) (id : Nat)
     (after : ((step s ev).1.client? id).any (·.attached) = true)
     (before : (s.client? id).any (·.attached) = false) :
@@ -268,12 +221,6 @@ theorem attaches_only (s : State) (ev : Event) (id : Nat)
     simp only [Rights.after] at after
     simp_all
 
-/-! ## The headline -/
-
-/-- **Each event tells a connection the session's saves as `SavesShown` states them**, at a state
-whose records are under distinct identifiers: before the session ended, what the session tells of
-them once the event is over, once, where the connection is attached once the event is over and
-either it was not attached before or the event changed them; and nothing otherwise. -/
 theorem step_saves_shown (s : State) (nodup : (s.clients.map (·.id)).Nodup) (ev : Event)
     (id : Nat) :
     (step s ev).2.filterMap (Effect.savesTo id) =
@@ -347,12 +294,6 @@ theorem step_saves_shown (s : State) (nodup : (s.clients.map (·.id)).Nodup) (ev
         · exact absurd rfl changed
       · rfl
 
-/-- **A session shows each attached client its saves as they change** (`SavesShown`), of linger's
-session machine, booted or loaded from a handoff, which holds its connections as a boot's trace
-does and has not ended (`Handoff.load_valid`): at every state a daemon runs, an event tells a
-connection what the session tells of its saves once it is over, once, before the session ended,
-where the connection is attached once it is over and either it attached or the event changed
-them; and nothing otherwise, nor anything once the session ended. -/
 theorem saves_shown_holds : SavesShown.of impl := by
   intro o pre s reached ev id
   have held := reach_held (fun _ _ _ l => (Handoff.load_valid l).2.2.1) reached

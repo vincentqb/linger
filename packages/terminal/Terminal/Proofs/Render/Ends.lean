@@ -5,36 +5,10 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 public import Terminal.CoreSpec
 
-/-! # A restore stream leaves the parser in ground
-
-The replay's target is
-`(Vt.init v.cols v.rows).feed (restore v) ≃ v`. This file proves the
-parser lemmas of that `≃`: each construct `restore` emits, fed from
-`.ground`, returns there. `restore_quiesced_any` (`packages/terminal/Terminal/Proofs/Render/Sticky.lean`)
-assembles them into the whole-stream claim for any receiver.
-
-The ladder is compositional, which is the point:
-
-* `Ends bs` — "from ground, `bs` returns to ground". `Ends.append` makes
-  it closed under `++`, and `restore` is a concatenation, so a whole-stream
-  claim is assembled from one lemma per emitted construct
-  (`ends_csiNum`, `ends_penSgr`, `ends_osc`, …).
-* Each construct's lemma is proved from the byte facts of the emitters
-  (`digits_range`, `utf8_no_ctl`) — which only exist because `Render`
-  builds `List UInt8` rather than `String`s (see that module's header).
-
-Screen contents, cursor and pen are later rungs (`restore_cursor_any`,
-`restore_grid_any`).
--/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## Byte facts about the emitters -/
-
-/-- Every digit byte is an ASCII digit — so it is a CSI *parameter*
-byte, never a final or a control. -/
 theorem digits_range (n : Nat) : ∀ b ∈ digits n, 0x30 ≤ b ∧ b ≤ 0x39 := by
   induction n using digits.induct with
   | case1 n h =>
@@ -61,7 +35,6 @@ theorem digits_range (n : Nat) : ∀ b ∈ digits n, 0x30 ≤ b ∧ b ≤ 0x39 :
       · simp [UInt8.toNat_ofNat', Nat.mod_eq_of_lt h8]
         omega
 
-/-- `safeChar` yields a printable character: no C0 or C1 control and no DEL. -/
 theorem safeChar_printable (c : Char) : Printable (safeChar c) := by
   unfold safeChar
   split
@@ -71,11 +44,9 @@ theorem safeChar_printable (c : Char) : Printable (safeChar c) := by
     unfold Printable
     omega
 
-/-- `safeChar` never yields a C0 control or DEL. -/
 theorem safeChar_ge (c : Char) : (safeChar c).toNat ≥ 0x20 ∧ (safeChar c).toNat ≠ 0x7F :=
   ⟨(safeChar_printable c).1, (safeChar_printable c).2.1⟩
 
-/-- `textChar` yields no C0 control, DEL or C1 control. -/
 theorem textChar_safe (c : Char) :
     0x20 ≤ (textChar c).toNat ∧
       (textChar c).toNat ≠ 0x7F ∧ ¬(0x80 ≤ (textChar c).toNat ∧ (textChar c).toNat < 0xA0) := by
@@ -84,9 +55,6 @@ theorem textChar_safe (c : Char) :
   · decide
   · exact safeChar_printable c
 
-/-- A byte built by `UInt8.ofNat` from an in-range non-control number is
-a non-control byte. The bridge from the emitters' arithmetic to byte
-facts. -/
 theorem ofNat_no_ctl (m : Nat) (h20 : 0x20 ≤ m) (hlt : m < 256) (h7 : m ≠ 0x7F) :
     (UInt8.ofNat m) ≥ 0x20 ∧ (UInt8.ofNat m) ≠ 0x7F := by
   have htn : (UInt8.ofNat m).toNat = m := by simp [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hlt]
@@ -101,10 +69,6 @@ theorem ofNat_no_ctl (m : Nat) (h20 : 0x20 ≤ m) (hlt : m < 256) (h7 : m ≠ 0x
   simp at this
   exact h7 this
 
-/-- Every byte of a UTF-8 encoding of a non-control codepoint is itself
-non-control: ASCII ≥ 0x20 stays put, and every lead/continuation byte of
-a multi-byte sequence is ≥ 0x80. So printable text can never smuggle an
-ESC (or any C0) into the stream. -/
 theorem utf8_no_ctl (c : Char) (h : c.toNat ≥ 0x20) (h7 : c.toNat ≠ 0x7F) :
     ∀ b ∈ utf8 c, b ≥ 0x20 ∧ b ≠ 0x7F := by
   intro b hb
@@ -119,7 +83,6 @@ theorem utf8_no_ctl (c : Char) (h : c.toNat ≥ 0x20) (h7 : c.toNat ≠ 0x7F) :
   all_goals try subst hb
   all_goals exact ofNat_no_ctl _ (by omega) (by omega) (by omega)
 
-/-- …and therefore of a whole scrubbed char list. -/
 theorem utf8s_no_ctl (cs : List Char) : ∀ b ∈ utf8s cs, b ≥ 0x20 ∧ b ≠ 0x7F := by
   intro b hb
   unfold utf8s at hb
@@ -127,7 +90,6 @@ theorem utf8s_no_ctl (cs : List Char) : ∀ b ∈ utf8s cs, b ≥ 0x20 ∧ b ≠
   obtain ⟨hge, hne⟩ := safeChar_ge c
   exact utf8_no_ctl (safeChar c) hge hne b hmem
 
-/-- `safeChar` keeps every codepoint that is neither a C0 control nor DEL. -/
 theorem safeChar_eq_self {c : Char} (h : Printable c) : safeChar c = c := by
   obtain ⟨h0, h7, h1⟩ := h
   have h : (c.toNat < 0x20 || c.toNat == 0x7F || (0x80 ≤ c.toNat && c.toNat < 0xA0)) = false := by
@@ -136,17 +98,14 @@ theorem safeChar_eq_self {c : Char} (h : Printable c) : safeChar c = c := by
     omega
   simp [safeChar, h]
 
-/-- `textChar` is the specification's `scrub`. -/
 theorem textChar_eq_scrub (c : Char) : textChar c = scrub c := by
   unfold textChar safeChar scrub Printable
   grind
 
-/-- `safeChar` keeps a scrubbed character. -/
 theorem safeChar_scrub (c : Char) : safeChar (scrub c) = scrub c := by
   rw [← textChar_eq_scrub]
   exact safeChar_eq_self (textChar_safe c)
 
-/-- `utf8s` is the UTF-8 encoding of the scrubbed characters, one codepoint at a time. -/
 theorem utf8s_eq_flatMap (cs : List Char) : utf8s cs = (cs.map safeChar).flatMap utf8 := by
   simp [utf8s, List.flatMap_map]
 
@@ -156,7 +115,6 @@ theorem utf8s_no_esc (cs : List Char) : ∀ b ∈ utf8s cs, b ≠ 0x1B := by
 theorem utf8s_cons (c : Char) (cs : List Char) :
     utf8s (c :: cs) = utf8 (safeChar c) ++ utf8s cs := by simp only [utf8s, List.flatMap_cons]
 
-/-- Each scrubbed Unicode scalar occupies at most four bytes. -/
 theorem utf8s_length_le (cs : List Char) : (utf8s cs).length ≤ 4 * cs.length := by
   induction cs with
   | nil => simp [utf8s]
@@ -169,48 +127,19 @@ theorem utf8s_length_le (cs : List Char) : (utf8s cs).length ≤ 4 * cs.length :
     simp only [utf8s, List.flatMap_cons, List.length_append, List.length_cons] at *
     omega
 
-/-! ## `Ends`: the compositional core
-
-`Ends bs` is exactly the property that composes over `++`, which is what
-lets a whole-stream claim be assembled construct by construct instead of by
-tracing a whole restore stream.
--/
-
-/-- From a ground parser, feeding `bs` returns to a ground parser: no
-restore stream can leave a client wedged mid-sequence, eating the
-application's next output.
-
-Scoped to `pstate`, which composes over `++`; the whole-stream claim, for any receiver, is
-`restore_quiesced_any`. -/
 def Ends (bs : Bytes) : Prop := ∀ v : Vt, v.pstate = .ground → (v.feed bs).pstate = .ground
 
 theorem Ends.nil : Ends [] := fun _ h => h
 
-/-- The composition law. `Vt.feed` is a `foldl`, so this is
-`List.foldl_append` plus transitivity. -/
 theorem Ends.append {a b : Bytes} (ha : Ends a) (hb : Ends b) : Ends (a ++ b) := by
   intro v h
   rw [feed_append]
   exact hb (v.feed a) (ha v h)
 
-/-- SGR 0, the bytes a history line that leaves a background other than the default ends in. -/
 theorem sgr0_eq : csiNum 0 0x6D = [0x1B, 0x5B, 0x30, 0x6D] := by
   rw [csiNum, digits, ite_eq_left (by decide)]
   rfl
 
-/-- **The shape all three stream layers share.**
-
-`Ends`, `Quiet` and `Keeps` are predicates on a byte string, each closed under
-concatenation. Everything derived follows from `nil` and `append` alone, so those
-two are the bundle and the combinators are generic.
-
-The boundary is deliberate: only the *combinators* generalize, and `Keeps` is what
-shows why. `Ends.text` and `Quiet.text` both say an ESC-free run is harmless, but
-the same statement for `Keeps` is **false** — printable bytes are exactly what
-writes cells. A shared instance ladder would have had to weaken to accommodate
-that, and the same trap waits from the other direction
-(`modesAnsi`'s DECOM branch is hypothesis-free for `Ends` and hypothesis-bearing
-for `Quiet`). -/
 structure StreamPred (P : Bytes → Prop) : Prop where
   nil : P []
   append : ∀ {a b : Bytes}, P a → P b → P (a ++ b)
@@ -224,10 +153,6 @@ theorem append4 {P : Bytes → Prop} (hP : StreamPred P) {a b c d : Bytes}
     (ha : P a) (hb : P b) (hc : P c) (hd : P d) : P (a ++ b ++ c ++ d) :=
   hP.append (hP.append3 ha hb hc) hd
 
-/-- Both branches, with the condition available — a guarded emit is what proves a
-mode number is not the one that would break the claim, so the branch hypotheses
-have to be able to use it (`Quiet`'s DECOM branch, `Keeps`'s screen-switch
-branch). -/
 theorem ite {P : Bytes → Prop} (_hP : StreamPred P) {c : Prop} [Decidable c]
     {a b : Bytes} (ha : c → P a) (hb : ¬c → P b) : P (if c then a else b) := by
   by_cases h : c
@@ -242,9 +167,6 @@ theorem flatMap {P : Bytes → Prop} (hP : StreamPred P) {α : Type} {f : α →
     rw [List.flatMap_cons]
     exact hP.append (h a) ih
 
-/-- The painter's traversal preserves any stream predicate supported by its
-primitive emissions. Text safety stays a premise: preserving the grid, for
-example, cannot supply it. The pen accumulator remains unrestricted. -/
 theorem rowAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hpen : ∀ p, P (penSgr p)) (hbase : ∀ ch, P (utf8 (safeChar ch)))
     (hmarks : ∀ cs, P (utf8s cs))
@@ -263,7 +185,6 @@ theorem rowAnsi {P : Bytes → Prop} (hP : StreamPred P)
       · exact hP.append hacc (hpen c.pen)
     · exact hP.append (hbase _) (hmarks c.marks)
 
-/-- The cells a row holds back, each written at its column in its pen. -/
 theorem heldAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcha : ∀ n, P (csiNum n 0x47))
     (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c)) (row : Row) (pen : Pen) :
     P (Terminal.Render.heldAnsi row pen).1 := by
@@ -272,7 +193,6 @@ theorem heldAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcha : ∀ n, P (csiN
   rintro ⟨s, q⟩ x hacc
   exact hP.append3 (hP.append hacc (hcha _)) (hP.ite (fun _ => hP.nil) fun _ => hpen _) (hcell _)
 
-/-- A row's paint: the row with the cells it holds back blank, then those cells. -/
 theorem rowPaint {P : Bytes → Prop} (hP : StreamPred P)
     (hpen : ∀ p, P (penSgr p)) (hbase : ∀ ch, P (utf8 (safeChar ch)))
     (hmarks : ∀ cs, P (utf8s cs)) (hcha : ∀ n, P (csiNum n 0x47))
@@ -291,8 +211,6 @@ theorem joinCRLF {P : Bytes → Prop} (hP : StreamPred P) (hcrlf : P [0x0D, 0x0A
     exact hP.append (hP.append (h b (by simp)) hcrlf)
       (hP.joinCRLF hcrlf (c :: bs) (fun x hx => h x (by simp [hx])))
 
-/-- Row predicates lift through the grid painter, including its reset, home and
-separators. No receiver invariant or bound on the source grid is introduced. -/
 theorem gridAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hreset : P (csiNum 0 0x6D)) (hhome : P (csiB ++ [0x48]))
     (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowPaint row p).1)
@@ -313,8 +231,6 @@ theorem gridAnsi {P : Bytes → Prop} (hP : StreamPred P)
     exact hrow row acc.2
   · exact hacc bs h
 
-/-- Row predicates lift through the history lines: each line's paint, the SGR 0 a line can end
-in and its CR LF. -/
 theorem historyLines {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNum 0 0x6D))
     (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowPaint row p).1) :
     ∀ (ls : List (Row × End)) (pen : Pen),
@@ -328,19 +244,12 @@ theorem historyLines {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNu
       hP.append4 (hrow _ _) (hP.ite (fun _ => hP.nil) fun _ => sgr0_eq ▸ hreset) hcrlf
         (hP.historyLines hreset hcrlf hrow rest _)
 
-/-- Row predicates lift through the paint of the history push: its reset, home and lines. -/
 theorem historyPaint {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNum 0 0x6D))
     (hhome : P (csiB ++ [0x48])) (hcrlf : P [0x0D, 0x0A])
     (hrow : ∀ row p, P (Terminal.Render.rowPaint row p).1) (ls : List (Row × End)) :
     P (csiNum 0 0x6D ++
         (csiB ++ [0x48] ++ Terminal.Render.historyLines Terminal.Render.rowPaint ls {})) :=
   hP.append hreset (hP.append hhome (hP.historyLines hreset hcrlf hrow ls {}))
-
-/-! ### The restore stages, once for every stream predicate
-
-Each stage is a fixed concatenation of constructs, so a predicate closed under `++`
-holds of it when it holds of the constructs the stage emits. A layer supplies only
-those constructs, with whatever side conditions its own claim needs. -/
 
 theorem modeSet {P : Bytes → Prop} (_hP : StreamPred P) {n : Nat}
     (h : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv n f)) (on : Bool) :
@@ -363,7 +272,6 @@ theorem charsetAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hP.ite (fun _ => h _ _ (.inr rfl) (.inl rfl)) fun _ => h _ _ (.inr rfl) (.inr rfl))
     (hP.ite (fun _ => hso) fun _ => hP.nil)
 
-/-- Origin mode off after a park that set it. -/
 theorem originOffAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hoff : P (Terminal.Render.modeSet 6 false)) (s : Saved) :
     P (Terminal.Render.originOffAnsi s) :=
@@ -382,7 +290,6 @@ theorem tabsAnsi {P : Bytes → Prop} (hP : StreamPred P) (htbc : P (csiNum 3 0x
     P (Terminal.Render.tabsAnsi v) :=
   hP.append htbc (hP.flatMap fun _ => hP.append (hcha _) hhts)
 
-/-- The margin cell's repaint, alone or between autowrap off and on. -/
 theorem heldText {P : Bytes → Prop} (hP : StreamPred P) (hcell : ∀ c, P (cellText c))
     (h7 : ∀ on, P (Terminal.Render.modeSet 7 on)) (cur : Cursor) (c : Cell) :
     P (Terminal.Render.heldText cur c) :=
@@ -402,8 +309,6 @@ theorem pendingColAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcha : ∀ n, P
   hP.ite (fun _ => hP.append4 (hcha _) (hpen _) (hP.heldText hcell h7 _ _) (hpen _)) fun _ =>
     hP.nil
 
-/-- The DECRC of the slot that keeps a cursor outside the scroll region, with the other screen
-shown for it alone when the slot is that screen's. -/
 theorem anchorAnsi {P : Bytes → Prop} (hP : StreamPred P) (hrc : P (escSeq 0x38))
     (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f)) (v : Vt) :
     P (Terminal.Render.anchorAnsi v) := by
@@ -417,9 +322,6 @@ theorem rowMoveAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcuu : ∀ n, P (c
     (hcud : ∀ n, P (csiNum n 0x42)) (a b : Nat) : P (Terminal.Render.rowMoveAnsi a b) :=
   hP.ite (fun _ => hcuu _) fun _ => hP.ite (fun _ => hcud _) fun _ => hP.nil
 
-/-- A cursor outside the scroll region brought back from its slot: the DECRC, the row's CUU or
-CUD, the column's CHA, the deferred-wrap repaint between its preparation and its finish or else
-SI, then the character sets and the pen. -/
 theorem outsideAnsi {P : Bytes → Prop} (hP : StreamPred P) (hrc : P (escSeq 0x38))
     (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f))
     (hcuu : ∀ n, P (csiNum n 0x41)) (hcud : ∀ n, P (csiNum n 0x42))
@@ -448,16 +350,12 @@ theorem outsideAnsi {P : Bytes → Prop} (hP : StreamPred P) (hrc : P (escSeq 0x
         (h7 _))
       (hP.irm hirm _)
 
-/-- A saved cursor's park: the saved origin mode, the pen, the address and the deferred-wrap
-repaint. -/
 theorem parkAnsi {P : Bytes → Prop} (hP : StreamPred P) (hon : P (Terminal.Render.modeSet 6 true))
     (hpen : ∀ p, P (penSgr p)) (hcup : ∀ a b, P (csiNum2 a b 0x48))
     (hpend : ∀ cols grid cur row pen, P (Terminal.Render.pendingAnsi cols grid cur row pen))
     (cols : Nat) (grid : Array Row) (s : Saved) : P (Terminal.Render.parkAnsi cols grid s) :=
   hP.append4 (hP.ite (fun _ => hon) fun _ => hP.nil) (hpen _) (hcup _ _) (hpend _ _ _ _ _)
 
-/-- A save with the saved character sets around it: those sets designated and shifted, the save,
-then ASCII in both slots and G0 shifted in. -/
 theorem charsetsAround {P : Bytes → Prop} (hP : StreamPred P)
     (h : ∀ i x : UInt8, (i = 0x28 ∨ i = 0x29) → (x = 0x30 ∨ x = 0x42) → P (escCharset i x))
     (hso : P [0x0E]) (hsi : P [0x0F]) (s : Saved) {save : Bytes} (hsave : P save) :
@@ -472,14 +370,11 @@ theorem charsetsAround {P : Bytes → Prop} (hP : StreamPred P)
     · exact h _ _ (.inr rfl) (.inr rfl)
   · exact hsave
 
-/-- The cells a row holds back, each erased where it stands. -/
 theorem heldEraseAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcup : ∀ a b, P (csiNum2 a b 0x48))
     (hech : P (csiNum 2 0x58)) (row : Row) (y : Nat) :
     P (Terminal.Render.heldEraseAnsi row y) :=
   hP.flatMap fun _ => hP.append (hcup _ _) hech
 
-/-- A slot's park and save, with origin mode off after it and, on a row that ends joining, the
-held cells erased before it and written after it. -/
 theorem slotAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hpark : ∀ cols grid s, P (Terminal.Render.parkAnsi cols grid s))
     (hoff : ∀ s, P (Terminal.Render.originOffAnsi s)) (hcup : ∀ a b, P (csiNum2 a b 0x48))
@@ -493,14 +388,11 @@ theorem slotAnsi {P : Bytes → Prop} (hP : StreamPred P)
       (hoff _)) (hcup _ _)) (hheld _ _))
     fun _ => hP.append3 (hpark _ _ _) hsc (hoff _)
 
-/-- The DECSC slot, replayed as `slotAnsi` replays a slot with `ESC 7`. -/
 theorem savedAnsi {P : Bytes → Prop} (_hP : StreamPred P)
     (hslot : ∀ cols grid s, P (Terminal.Render.slotAnsi cols grid s (escSeq 0x37))) (v : Vt) :
     P (Terminal.Render.savedAnsi v) :=
   hslot _ _ _
 
-/-- The kept alternate screen: `?47h`, `SGR 0`, the clean slate, the paint, the kept DECSC slot
-replayed as `savedAnsi` replays the main screen's, and `?47l`. -/
 theorem keptAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f)) (hreset : P (csiNum 0 0x6D))
     (hclean : P cleanAnsi) (hgrid : ∀ g, P (Terminal.Render.gridAnsi g))
@@ -511,8 +403,6 @@ theorem keptAnsi {P : Bytes → Prop} (hP : StreamPred P)
       (hslot _ _ _))
     (hP.modeSet h47 false)
 
-/-- The mouse protocol's replay: every protocol's reset, then the protocol set, when it is one
-a client tracks. -/
 theorem mouseAnsi {P : Bytes → Prop} (hP : StreamPred P) (p : Nat)
     (hset :
       ∀ n on, (n = 9 ∨ n = 1000 ∨ n = 1001 ∨ n = 1002 ∨ n = 1003) →
@@ -527,8 +417,6 @@ theorem mouseAnsi {P : Bytes → Prop} (hP : StreamPred P) (p : Nat)
   refine hP.append ?_ (hset 1001 _ (by decide))
   exact hP.append (hset 9 _ (by decide)) (hset 1000 _ (by decide))
 
-/-- The mouse encoding's replay: every encoding's reset, then the encoding selected, when one
-is. -/
 theorem encodingAnsi {P : Bytes → Prop} (hP : StreamPred P) (e : Encoding)
     (hset :
       ∀ n on, (n = 1005 ∨ n = 1006 ∨ n = 1015 ∨ n = 1016) → P (Terminal.Render.modeSet n on)) :
@@ -540,10 +428,6 @@ theorem encodingAnsi {P : Bytes → Prop} (hP : StreamPred P) (e : Encoding)
     exact hP.append (hset 1005 _ (by decide)) (hset 1006 _ (by decide))
   · cases e <;> first | exact absurd rfl hne | decide
 
-/-- The mode replay, from the modes it names: the fixed set, the mouse's protocol and encoding,
-the session's DECOM, both keypad escapes, IRM either way and the cursor's shape. The chain is
-**right**-associated to match `++`; left-associating it makes the elaborator reconcile the two
-shapes by unfolding `List.append`, which at a dozen chunks exhausts the heartbeat budget. -/
 theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
     (hset :
       ∀ n on,
@@ -575,13 +459,11 @@ theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
 
 end StreamPred
 
-/-- A cursor without its wait keeps its character sets. -/
 theorem charsetsAround_unjoined (cols : Nat) (grid : Array Row) (s : Saved) (save : Bytes) :
     charsetsAround (unjoined cols grid s) save = charsetsAround s save := by
   unfold unjoined
   split <;> rfl
 
-/-- A cursor without its wait keeps its origin mode. -/
 theorem originOffAnsi_unjoined (cols : Nat) (grid : Array Row) (s : Saved) :
     originOffAnsi (unjoined cols grid s) = originOffAnsi s := by
   unfold unjoined
@@ -589,8 +471,6 @@ theorem originOffAnsi_unjoined (cols : Nat) (grid : Array Row) (s : Saved) :
 
 theorem Ends.streamPred : StreamPred Ends := ⟨Ends.nil, fun ha hb => Ends.append ha hb⟩
 
-/-- An `if` over two `Ends` pieces is `Ends` (restore is full of conditional
-fragments). Unconditional in both branches, unlike the `Quiet`/`Keeps` forms. -/
 theorem Ends.ite {c : Prop} [Decidable c] {a b : Bytes}
     (ha : Ends a) (hb : Ends b) : Ends (if c then a else b) :=
   Ends.streamPred.ite (fun _ => ha) (fun _ => hb)
@@ -598,13 +478,6 @@ theorem Ends.ite {c : Prop} [Decidable c] {a b : Bytes}
 theorem Ends.flatMap {α : Type} {f : α → Bytes} {l : List α}
     (h : ∀ a, Ends (f a)) : Ends (l.flatMap f) := Ends.streamPred.flatMap h
 
-/-! ### One lemma per emitted construct
-
-These are the only places that reason about `Vt.step`. Everything above
-is plumbing; a whole-stream claim is their composition.
--/
-
-/-- A single non-ESC byte from a ground parser leaves it ground. -/
 theorem ground_step {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hb : b ≠ 0x1B) :
     (v.step b).pstate = .ground := by
   have hw : (v.abortUtf8 b).pstate = PState.ground := by
@@ -612,8 +485,6 @@ theorem ground_step {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hb : b ≠ 0
   rw [Terminal.Vt.step_of_ground b hg, Terminal.Vt.ps_stepGround _ b hb]
   exact hw
 
-/-- Printable/control text (anything with no ESC in it) is `Ends`: the
-grid repaint, which is most of a restore stream, lands here. -/
 theorem ground_feed : ∀ (bs : Bytes) (v : Vt), v.pstate = .ground →
     (∀ b ∈ bs, b ≠ 0x1B) → (v.feed bs).pstate = .ground
   | [], _, hg, _ => hg
@@ -625,24 +496,19 @@ theorem ground_feed : ∀ (bs : Bytes) (v : Vt), v.pstate = .ground →
 theorem Ends.text {bs : Bytes} (h : ∀ b ∈ bs, b ≠ 0x1B) : Ends bs :=
   fun v hg => ground_feed bs v hg h
 
-/-- ESC from ground opens `.esc`. -/
 theorem esc_step {v : Vt} (hg : v.pstate = .ground) : (v.step 0x1B).pstate = .esc := by
   rw [Terminal.Vt.step_of_ground 0x1B hg]
   rfl
 
-/-- `ESC [` opens a CSI with an empty parameter set. -/
 theorem csi_open_step {v : Vt} (hg : v.pstate = .esc) :
     (v.step 0x5B).pstate = .csi {} := by
   rw [Terminal.Vt.step_of_esc 0x5B hg]
   rfl
 
-/-- `UInt8` comparisons, in `Nat` where `omega` can see them. -/
 theorem u8_bounds {b : UInt8} {lo hi : UInt8} (h1 : lo ≤ b) (h2 : b ≤ hi) :
     lo.toNat ≤ b.toNat ∧ b.toNat ≤ hi.toNat :=
   ⟨UInt8.le_iff_toNat_le.mp h1, UInt8.le_iff_toNat_le.mp h2⟩
 
-/-- A byte from 20 to 7E reads as itself inside a sequence: no fold, no cancel and no C1 byte,
-the three tests `stepEsc`, `stepEscInter` and `stepCsi` begin with. -/
 theorem plain_of_range {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
     fold b = b ∧ (b == 0x18 || b == 0x1A) = false ∧ ¬0x80 ≤ b :=
   plain_byte
@@ -651,16 +517,12 @@ theorem plain_of_range {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) :
       omega)
     (by rintro rfl; exact absurd h1 (by decide)) (by rintro rfl; exact absurd h1 (by decide))
 
-/-- `plain_of_range` for a byte between two bounds from 20 to 7E. -/
 theorem plain_of_bounds {b lo hi : UInt8} (h1 : lo ≤ b) (h2 : b ≤ hi) (hlo : 0x20 ≤ lo := by decide)
     (hhi : hi ≤ 0x7E := by decide) : fold b = b ∧ (b == 0x18 || b == 0x1A) = false ∧ ¬0x80 ≤ b :=
   plain_of_range
     (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h1 hlo ⊢; omega)
     (by simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at h2 hhi ⊢; omega)
 
-/-- A parameter byte (digit, `:`, `;`, or a `<=>?` private marker) keeps
-us inside `.csi` — with some other accumulator, which is all the ladder
-needs to know. -/
 theorem csi_param_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3F) : ∃ s', (v.step b).pstate = .csi s' := by
   obtain ⟨hf, hc, hh⟩ :=
@@ -683,7 +545,6 @@ theorem csi_param_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
         ite_eq_left (by grind)]
     exact ⟨_, rfl⟩
 
-/-- A run of parameter bytes keeps us inside `.csi`. -/
 theorem csi_param_feed : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .csi s →
     (∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F) → ∃ s', (v.feed bs).pstate = .csi s'
   | [], _, s, hg, _ => ⟨s, hg⟩
@@ -692,17 +553,12 @@ theorem csi_param_feed : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .c
     rw [feed_cons]
     exact csi_param_feed xs hs' (fun b hb => h b (by simp [hb]))
 
-/-- The six pre-final guards in `stepCsi`, all false below `0x40`, shared by
-`csi_final_step` and `csi_final_step_eq` (`Keeps.lean`). -/
 theorem csi_final_guards (b : UInt8) (h1 : 0x40 ≤ b) (h2 : b ≤ 0x7E) :
     (b ≥ 0x30 && b ≤ 0x39) = false ∧ (b == 0x3B) = false ∧ (b == 0x3A) = false
       ∧ (b ≥ 0x3C && b ≤ 0x3F) = false ∧ (b ≥ 0x20 && b ≤ 0x2F) = false
       ∧ (b ≥ 0x40 && b ≤ 0x7E) = true := by
   grind
 
-/-- A final byte in 0x40…0x7E dispatches the sequence and returns to
-ground: `csiFinish` assigns `.ground` unconditionally, and so does the
-intermediate-ignore branch. -/
 theorem csi_final_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x40 ≤ b) (h2 : b ≤ 0x7E) : (v.step b).pstate = .ground := by
   obtain ⟨g1, g2, g3, g4, g5, g6⟩ := csi_final_guards b h1 h2
@@ -724,15 +580,8 @@ theorem csi_final_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
   · unfold Vt.csiFinish
     rfl
 
-/-- Bytes legal inside a CSI *parameter* string: digits and the `:`/`;`
-separators. The `<=>?` private markers are deliberately **excluded** — a
-marker is what decides whether a sequence can be DECOM, so it is
-structure, not a parameter (`ends_csi_priv_seq` and `Quiet` below both
-turn on that distinction). -/
 def ParamBytes (bs : Bytes) : Prop := ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3B
 
-/-- The parser's own bound is the looser one (it accepts markers mid-run),
-so the walk lemmas are fed through this. -/
 theorem paramBytes_le_3F {bs : Bytes} (h : ParamBytes bs) :
     ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F := by
   intro b hb; have := h b hb; grind
@@ -756,19 +605,13 @@ theorem ParamBytes.cons {x : UInt8} {bs : Bytes} (h1 : 0x30 ≤ x) (h2 : x ≤ 0
 theorem paramBytes_digits (n : Nat) : ParamBytes (digits n) := by
   intro b hb; have := digits_range n b hb; grind
 
-/-- `;<number>` — the shape every SGR sub-parameter takes. -/
 theorem paramBytes_semiDigits (n : Nat) : ParamBytes (0x3B :: digits n) := by
   refine ParamBytes.cons ?_ ?_ (paramBytes_digits n) <;> decide
 
-/-- `<a>;<b>` — the two-parameter shape of `CUP` and `DECSTBM`. -/
 theorem paramBytes_digits2 (a b : Nat) : ParamBytes (digits a ++ [0x3B] ++ digits b) := by
   rw [List.append_assoc, List.singleton_append]
   exact (paramBytes_digits a).append (paramBytes_semiDigits b)
 
-/-- **The CSI lemma.** `CSI <params> <final>` returns the parser to
-ground. Every CSI-shaped construct in `restore` — cursor addressing, SGR
-pens, mode set/reset, scroll region, tab ruler — is an instance, so this
-is where the ladder pays for itself. -/
 theorem ends_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) : Ends (csiB ++ params ++ [final]) := by
   intro v hg
@@ -783,10 +626,6 @@ theorem ends_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
         = ((((v.step 0x1B).step 0x5B).feed params).step final) from rfl]
   exact csi_final_step final hs' h1 h2
 
-/-- `CSI ? <params> <final>` — the private-mode shape, the one construct
-with a marker. Split out from `ends_csi_seq` because `ParamBytes` excludes
-the marker byte: here it is consumed as its own step, which is also what
-lets `Quiet` reason about *which* private mode a sequence sets. -/
 theorem ends_csi_priv_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) :
     Ends (csiB ++ (0x3F :: params) ++ [final]) := by
@@ -812,7 +651,6 @@ theorem ends_csiNum2 (a b : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
   rw [this]
   exact ends_csi_seq _ final (paramBytes_digits2 a b) h1 h2
 
-/-- The clean slate, `CUP 9999;9999`, `ED 1` and `CUP`, returns the parser to ground. -/
 theorem ends_cleanAnsi : Ends cleanAnsi := by
   unfold cleanAnsi
   refine ((ends_csiNum2 9999 9999 0x48 (by decide) (by decide)).append
@@ -826,8 +664,6 @@ theorem ends_csiPriv (n : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
   rw [this]
   exact ends_csi_priv_seq _ final (paramBytes_digits n) h1 h2
 
-/-- `CSI`, a private marker from `<` to `?`, parameters and a final byte, as a marked write writes
-one, returns the parser to ground: `ends_csi_priv_seq` with any marker. -/
 theorem ends_csi_marker_seq (marker : UInt8) (params : Bytes) (final : UInt8)
     (hm1 : 0x3C ≤ marker) (hm2 : marker ≤ 0x3F) (hp : ParamBytes params) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) : Ends (csiB ++ (marker :: params) ++ [final]) := by
@@ -842,25 +678,21 @@ theorem ends_csi_marker_seq (marker : UInt8) (params : Bytes) (final : UInt8)
   obtain ⟨s', hs'⟩ := csi_param_feed params hsm (paramBytes_le_3F hp)
   exact csi_final_step final hs' h1 h2
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`, returns the parser to ground. -/
 theorem ends_keysPop : Ends Keys.pop.bytes := by
   rw [show Keys.pop.bytes = csiB ++ (0x3C :: digits 99) ++ [0x75] by decide +kernel]
   exact ends_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 99) (by decide)
     (by decide)
 
-/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, returns the parser to ground. -/
 theorem ends_keysReset : Ends Keys.reset.bytes := by
   rw [show Keys.reset.bytes = csiB ++ (0x3E :: digits 4) ++ [0x6D] by decide +kernel]
   exact ends_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 4) (by decide)
     (by decide)
 
-/-- The intermediate `SP` keeps a CSI open, its marker and parameters as they were. -/
 theorem csi_space_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) :
     (v.step 0x20).pstate = .csi (s.withInter 0x20) := by
   rw [Terminal.Vt.step_of_csi 0x20 hg]
   rfl
 
-/-- **DECSCUSR returns the parser to ground**: `CSI <n> SP q`, whatever its number. -/
 theorem ends_shapeAnsi (n : Nat) : Ends (shapeAnsi n) := by
   intro v hg
   show (v.feed ([0x1B, 0x5B] ++ digits n ++ [0x20, 0x71])).pstate = .ground
@@ -872,13 +704,6 @@ theorem ends_shapeAnsi (n : Nat) : Ends (shapeAnsi n) := by
       (paramBytes_le_3F (paramBytes_digits n))
   exact csi_final_step 0x71 (csi_space_step hs') (by decide) (by decide)
 
-/-! ### SGR pens
-
-A pen is up to three sequences (attributes, foreground, background) — see
-`penSgr`'s note on the parameter cap. Each is a plain CSI, so the `Ends`
-and `Quiet` facts are one `ends_csi_seq` each; what needs proving is that
-`joinSemi` emits only parameter bytes. -/
-
 theorem paramBytes_joinSemi : ∀ (ns : List Nat), ParamBytes (joinSemi ns)
   | [] => ParamBytes.nil
   | [n] => paramBytes_digits n
@@ -887,15 +712,6 @@ theorem paramBytes_joinSemi : ∀ (ns : List Nat), ParamBytes (joinSemi ns)
     exact ((paramBytes_digits n).append
       (ParamBytes.cons (by decide) (by decide) ParamBytes.nil)).append
       (paramBytes_joinSemi (m :: ns))
-
-/-! ### The parameter cap
-
-The parser honours 30 parameters, as xterm does, and silently drops any
-sequence carrying more (`csiPush` sets `ignore`, `csiDispatch` returns
-early), and tmux 3.8 one of more than 23. A pen used to be emitted as one
-18-parameter sequence and came back blank, when the parser honoured 16; these
-bounds are the invariant that replaced the bug, and what a future attribute
-or colour form has to keep true. -/
 
 theorem ite_len (c : Prop) [Decidable c] (n : Nat) :
     (if c then [n] else []).length ≤ 1 := by
@@ -932,19 +748,10 @@ theorem ends_sgrColorSeq (c : Color) (isFg : Bool) : Ends (sgrColorSeq c isFg) :
   · exact Ends.nil
   · exact ends_sgrOf _
 
-/-- An SGR pen is `Ends`, for any pen (16-colour, 256-colour, truecolour). -/
 theorem ends_penSgr (p : Pen) : Ends (penSgr p) := by
   unfold penSgr
   exact ((ends_sgrOf _).append (ends_sgrColorSeq _ _)).append (ends_sgrColorSeq _ _)
 
-/-! ### `ESC`-single and charset sequences
-
-`stepEsc` assigns `.ground` for every final it honours; `ESC (`/`ESC )`
-go to `.escInter`, which waits for a final in `0x30..0x7E`. -/
-
-/-- An `ESC <final>` whose final is one of the single-byte sequences
-`restore` emits — `7` (DECSC), `=`/`>` (keypad modes), `H` (HTS), `\` (ST) —
-lands back in ground. -/
 theorem esc_single_step {v : Vt} (b : UInt8) (hg : v.pstate = .esc)
     (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b = 0x5C) :
     (v.step b).pstate = .ground := by
@@ -952,14 +759,12 @@ theorem esc_single_step {v : Vt} (b : UInt8) (hg : v.pstate = .esc)
   unfold Vt.stepEsc
   rcases hb with h | h | h | h | h <;> subst h <;> rfl
 
-/-- `ESC (` / `ESC )` enter the charset-designation state. -/
 theorem esc_inter_step {v : Vt} (b : UInt8) (hg : v.pstate = .esc)
     (hb : b = 0x28 ∨ b = 0x29) : (v.step b).pstate = .escInter b := by
   rw [Terminal.Vt.step_of_esc b hg]
   unfold Vt.stepEsc
   rcases hb with h | h <;> subst h <;> rfl
 
-/-- A final byte returns the intermediate sequence to ground. -/
 theorem esc_inter_finish {v : Vt} {i : UInt8} (b : UInt8) (hg : v.pstate = .escInter i)
     (hlo : 0x30 ≤ b) (hhi : b ≤ 0x7E) :
     (v.step b).pstate = .ground := by
@@ -968,7 +773,6 @@ theorem esc_inter_finish {v : Vt} {i : UInt8} (b : UInt8) (hg : v.pstate = .escI
   repeat' split
   all_goals rfl
 
-/-- The single-byte `ESC` sequences `restore` emits are `Ends`. -/
 theorem ends_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b = 0x5C) :
     Ends (escSeq b) := by
   intro v hg
@@ -977,7 +781,6 @@ theorem ends_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b =
   show ((v.step 0x1B).step b).pstate = .ground
   exact esc_single_step b (esc_step hg) hb
 
-/-- DECRC (`ESC 8`) lands back in ground. -/
 theorem ends_decrc : Ends (escSeq 0x38) := by
   intro v hg
   show (v.feed ([0x1B] ++ [0x38])).pstate = .ground
@@ -987,7 +790,6 @@ theorem ends_decrc : Ends (escSeq 0x38) := by
   unfold Vt.stepEsc
   rfl
 
-/-- `ESC ( x` / `ESC ) x` (charset designation) are `Ends`. -/
 theorem ends_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29)
     (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) :
     Ends (escCharset i x) := by
@@ -997,22 +799,11 @@ theorem ends_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29)
   show (((v.step 0x1B).step i).step x).pstate = .ground
   exact esc_inter_finish x (esc_inter_step i (esc_step hg) hi) hlo hhi
 
-/-! ### OSC (the window title)
-
-`ESC ] 2 ; <payload> BEL`. The payload is `utf8s`-scrubbed, so it holds
-neither ESC nor BEL: it cannot terminate its own sequence early, and
-cannot start a nested one. -/
-
-/-- `ESC ]` opens an OSC accumulator. -/
 theorem osc_open_step {v : Vt} (hg : v.pstate = .esc) :
     (v.step 0x5D).pstate = .osc #[] false := by
   rw [Terminal.Vt.step_of_esc 0x5D hg]
   rfl
 
-/-- A payload byte that is neither ESC nor BEL keeps accumulating. The
-`esc`-flag stays `false`, which matters: with the flag set, a `\` byte
-would close the sequence as an ST — so the flag has to be carried, not
-existentially quantified. -/
 theorem osc_accum_step {v : Vt} {acc : Array UInt8} (b : UInt8)
     (hg : v.pstate = .osc acc false) (h1 : b ≠ 0x1B) (h2 : b ≠ 0x07) (h3 : b ≠ 0x18)
     (h4 : b ≠ 0x1A) : ∃ acc', (v.step b).pstate = .osc acc' false := by
@@ -1034,8 +825,6 @@ theorem osc_accum_feed : ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
     rw [feed_cons]
     exact osc_accum_feed xs hs (fun b hb => h b (by simp [hb]))
 
-/-- BEL closes the OSC: `oscFinish` assigns `.ground` before it decides
-whether the payload was a title. -/
 theorem osc_bel_step {v : Vt} {acc : Array UInt8} {e : Bool}
     (hg : v.pstate = .osc acc e) : (v.step 0x07).pstate = .ground := by
   rw [Terminal.Vt.step_of_osc 0x07 hg]
@@ -1048,12 +837,10 @@ theorem osc_bel_step {v : Vt} {acc : Array UInt8} {e : Bool}
   repeat' split
   all_goals rfl
 
-/-- The scrubbed title payload carries no ESC, BEL, CAN or SUB. -/
 theorem utf8s_no_esc_bel (cs : List Char) :
     ∀ b ∈ utf8s cs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
   intro b hb; have := utf8s_no_ctl cs b hb; grind
 
-/-- An OSC 2 title sequence is `Ends`. -/
 theorem ends_osc (payload : List Char) :
     Ends (escB ++ [0x5D, 0x32, 0x3B] ++ utf8s payload ++ [0x07]) := by
   have hshape : (escB ++ [0x5D, 0x32, 0x3B] ++ utf8s payload ++ [0x07] : Bytes)
@@ -1068,14 +855,6 @@ theorem ends_osc (payload : List Char) :
   obtain ⟨a4, h4⟩ := osc_accum_feed (utf8s payload) h3 (utf8s_no_esc_bel payload)
   exact osc_bel_step h4
 
-/-! ### The grid repaint
-
-Cells contribute scrubbed text (`Ends.text`) and, when the pen changes,
-an SGR sequence (`ends_penSgr`). Both are `Ends`, so the fold that
-assembles a row preserves "everything so far is `Ends`" — `invariant_foldl`
-(`packages/terminal/Terminal/Proofs/Vt/State.lean`) carries that in `StreamPred.rowAnsi`, and again over
-the grid's list of painted rows in `StreamPred.gridAnsi`. -/
-
 theorem ends_utf8s (cs : List Char) : Ends (utf8s cs) :=
   Ends.text (utf8s_no_esc cs)
 
@@ -1087,8 +866,6 @@ theorem ends_cellText (c : Cell) : Ends (cellText c) := by
   unfold cellText
   exact (ends_utf8_safe _).append (ends_utf8s c.marks)
 
-/-- One both-ways mode emit. `modeSet` is a definition rather than a local lambda
-precisely so this matches structurally. -/
 theorem ends_modeSet (n : Nat) (on : Bool) : Ends (modeSet n on) :=
   Ends.streamPred.modeSet (fun _ hf => ends_csiPriv n _ (by grind) (by grind)) on
 
@@ -1120,16 +897,6 @@ theorem ends_historyPaint (ls : List (Row × End)) :
   Ends.streamPred.historyPaint (ends_csiNum 0 0x6D (by decide) (by decide))
     (ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)) ends_crlf ends_rowPaint ls
 
-/-! ### The scrollback stage
-
-The history push is a paint plus a run of CR+LF, and the run is what the three
-stream layers each need one new ingredient for: a `crlfB` carries no ESC, no SI
-and no SO, so it is `text` to all of them. That single fact plus the fact that
-`ends_gridAnsi`/`quiet_gridAnsi`/`smap_id_gridAnsi` are already generic in the
-array is what makes the whole stage cost a handful of lines per layer. -/
-
-/-- The flush carries no ESC, no SO and no SI — the three bytes every stream layer
-cares about. Stated for all three at once so `Quiet` and `SMap` reuse it. -/
 theorem crlfRun_no_esc (n : Nat) :
     ∀ b ∈ (List.replicate n crlfB).flatten, b ≠ 0x1B ∧ b ≠ 0x0E ∧ b ≠ 0x0F := by
   intro b hb
@@ -1142,8 +909,6 @@ theorem crlfRun_no_1B (n : Nat) :
     ∀ b ∈ (List.replicate n crlfB).flatten, b ≠ (0x1B : UInt8) :=
   fun b hb => (crlfRun_no_esc n b hb).1
 
-/-- The flush run returns the parser to ground: it is `text`, whatever its
-length. -/
 theorem ends_crlfRun (n : Nat) : Ends ((List.replicate n crlfB).flatten) :=
   Ends.text (crlfRun_no_1B n)
 
@@ -1155,14 +920,6 @@ theorem ends_scrollbackAnsi (v : Vt) : Ends (scrollbackAnsi v) := by
   exact Ends.ite Ends.nil
     (((ends_csiNum 3 0x4A (by decide) (by decide)).append (ends_historyPaint (sbLines v))).append
       (ends_crlfRun (v.rows - 1)))
-
-/-! ### The restore stages
-
-Each stage `restore` emits after its prologue is `Ends`. `restoreBody_grounds`,
-`restore_placed_grounds` and `restore_grounds` (`packages/terminal/Terminal/Proofs/Render/Modes.lean`) compose them
-behind `prologue_grounds`, for any receiver, and `restore_quiesced_any`
-(`packages/terminal/Terminal/Proofs/Render/Sticky.lean`) adds the decoder half.
--/
 
 theorem ends_charsetsAround (s : Saved) {save : Bytes} (h : Ends save) :
     Ends (charsetsAround s save) :=
@@ -1237,8 +994,6 @@ theorem ends_outsideAnsi (v : Vt) : Ends (outsideAnsi v) :=
     (Ends.text (by decide)) ends_penSgr
     (fun _ _ _ _ => Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText (ends_modeSet 7) _ _ _ _) v
 
-/-- What `outsideAnsi` writes after CHA: the re-arm at the margin when the cursor waits to wrap
-there, and else SI. -/
 def outsideFinish (v : Vt) : Bytes :=
   if v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols then
     modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++ [0x0F] ++
@@ -1247,31 +1002,25 @@ def outsideFinish (v : Vt) : Bytes :=
       csiNum 4 (if v.modes.insert then 0x68 else 0x6C)
   else [0x0F]
 
-/-- What `outsideAnsi` writes between the DECRC of the anchoring slot and the pen. -/
 def outsideMove (v : Vt) : Bytes :=
   rowMoveAnsi (anchorSlot v).cur.y v.cursor.y ++ csiNum (v.cursor.x + 1) 0x47 ++ outsideFinish v ++
     charsetAnsi v
 
-/-- `outsideAnsi` in its parts: the DECRC of the anchoring slot, the move, and the pen. -/
 theorem outsideAnsi_eq (v : Vt) :
     outsideAnsi v =
       if outsideRegion v then anchorAnsi v ++ (outsideMove v ++ penSgr v.pen) else [] := by
   unfold outsideAnsi outsideMove outsideFinish
   simp only [List.append_assoc]
 
-/-- A cursor is outside the region under origin mode only under origin mode. -/
 theorem outsideRegion_of_origin {v : Vt} (ho : v.modes.origin = false) :
     outsideRegion v = false := by
   unfold outsideRegion
   rw [ho, Bool.false_and]
 
-/-- Nothing is written for a cursor that is not outside the region under origin mode. -/
 theorem outsideAnsi_nil {v : Vt} (h : outsideRegion v = false) : outsideAnsi v = [] := by
   rw [outsideAnsi_eq, h]
   rfl
 
-/-- The slot `anchorSlot` names keeps the cursor's row: it saves origin mode and a row on the side
-of the region the cursor's row is on. -/
 theorem anchors_anchorSlot {v : Vt} (h : outsideRegion v = true) :
     Vt.anchors v.top v.bot v.cursor.y (anchorSlot v) = true := by
   unfold outsideRegion at h
@@ -1284,7 +1033,6 @@ theorem anchors_anchorSlot {v : Vt} (h : outsideRegion v = true) :
     · exact absurd h' hk
     · exact h'
 
-/-- A cursor outside the region under origin mode comes back from its slot alone. -/
 theorem cursorPendingAnsi_of_outside {v : Vt} (h : outsideRegion v = true) :
     cursorPendingAnsi v = outsideAnsi v := by
   have hk := anchors_anchorSlot h
@@ -1339,19 +1087,9 @@ theorem ends_cursorPendingAnsi (v : Vt) : Ends (Terminal.Render.cursorPendingAns
     exact (ends_modeSet 7 true).append (ends_irm false)
   · exact ends_outsideAnsi v
 
-/-! ### No half-decoded character either
-
-The cursor's `CSI … H` clears any pending UTF-8 sequence. If the optional
-deferred-wrap stage runs afterward, its final `penSgr` clears the decoder
-again after reprinting the margin cell and marks. Both complete CSI tails
-start with ESC and contain no UTF-8 lead bytes, so the result is independent
-of the preceding repaint's encodings.
--/
-
 theorem paramBytes_lt_C0 {bs : Bytes} (h : ParamBytes bs) : ∀ b ∈ bs, b < 0xC0 := by
   intro b hb; have := h b hb; grind
 
-/-- Any complete CSI sequence leaves no pending UTF-8, from any state. -/
 theorem u8_zero_after_csi (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     (hf : final ≤ 0x7E) (v : Vt) :
     ((v.feed (csiB ++ params ++ [final])).u8need = 0) := by

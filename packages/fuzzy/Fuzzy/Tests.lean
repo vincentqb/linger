@@ -27,16 +27,12 @@ open Fuzzy
 
 namespace Fuzzy.Tests
 
-/-- Only the small oracle enumerates masks. True-first enumeration breaks ties
-by earliest matching positions, independently of the production dynamic program. -/
 def masks : Nat → List (List Bool)
   | 0 => [[]]
   | n + 1 =>
     let rest := masks n
     rest.map (true :: ·) ++ rest.map (false :: ·)
 
-/-- Compare exact scalars or explicit ASCII letter pairs. Neither production
-folding nor character-case predicates participate in this oracle. -/
 def spells (mode : CaseMode) (query selected : List Char) : Bool :=
   let capitals := "ABCDEFGHIJKLMNOPQRSTUVWXYZ".toList
   let pairs := capitals.zip "abcdefghijklmnopqrstuvwxyz".toList
@@ -51,9 +47,6 @@ def spells (mode : CaseMode) (query selected : List Char) : Bool :=
         (ignoreCase &&
           pairs.any fun (upper, lower) => (q == upper && c == lower) || (q == lower && c == upper))
 
-/-- Score the selected positions as a whole. Boundary and adjacency counts
-are independent of the weights; the final selected index determines all gaps.
-The target stays in its original case throughout. -/
 def score (scoring : Scoring) (target : List Char) (mask : List Bool) : Int :=
   let positions := mask.zipIdx.filterMap fun (marked, index) => if marked then some index else none
   let boundaries :=
@@ -86,7 +79,6 @@ def words (alphabet : List Char) : Nat → List String
   | 0 => [""]
   | n + 1 => "" :: ((words alphabet n).flatMap fun word => alphabet.map word.push)
 
--- Exhaustive small cases check completeness, scores, masks and tie-breaking.
 #guard
   (words ['a', 'b', 'A', '-'] 4).all fun target =>
     (words ['a', 'b', 'A'] 3).all fun query => align query target == oracle query target
@@ -101,8 +93,6 @@ def scorings : List Scoring :=
 def configurations : List Config :=
   modes.flatMap fun mode => scorings.map fun scoring => { caseMode := mode, scoring }
 
--- Check complete answers, including failures, signed scores, masks and ties.
--- Also exercise the public default wrapper across the unchanged default grid.
 #guard
   (words ['a', 'b', 'A', '-'] 4).all fun target =>
     (words ['a', 'b', 'A'] 3).all fun query => alignWith {} query target == align query target
@@ -113,23 +103,18 @@ def configurations : List Config :=
       (words ['a', 'b', 'A'] 2).all fun query =>
         alignWith config query target == oracleWith config query target
 
--- Longer repeated targets exercise a tie after a shared matching prefix.
 #guard
   configurations.all fun config =>
     ["aaaaa", "aAaAa", "a-a-a", "aa-bab", "aB_aB"].all fun target =>
       ["aa", "aaa", "aA", "Aa", "ab", "Ab"].all fun query =>
         alignWith config query target == oracleWith config query target
 
--- Non-ASCII capitals must neither fold nor trigger smart sensitivity.
--- Combining sequences remain distinct scalars rather than normalized letters.
 #guard
   configurations.all fun config =>
     (words ['a', 'A', 'é', 'É', '́', '🙂'] 2 ++ ["界ÉA", "É-a", "🙂éZ", "界é-🙂é"]).all fun target =>
       ["", "a", "A", "é", "É", "Éa", "éA", "é", "🙂é"].all fun query =>
         alignWith config query target == oracleWith config query target
 
--- Scoring must not affect subsequence acceptance, even when every successful
--- answer is negative. Compare weights for a fixed mode and the same strings.
 #guard
   modes.all fun mode =>
     (words ['a', 'b', 'A', '-'] 3).all fun target =>
@@ -152,7 +137,6 @@ def configurations : List Config :=
 
 #guard ({} : Config).caseMode.fold "A" 'A' == 'a'
 
--- Partial records retain the defaults of omitted fields.
 #guard alignWith { scoring := { word := 5 } } "ab" "ab" == some ⟨13, [true, true]⟩
 
 #guard alignWith { scoring := { adjacent := 2 } } "ab" "ab" == some ⟨6, [true, true]⟩
@@ -197,8 +181,6 @@ def configurations : List Config :=
     alignWith { caseMode := mode } "É" "é" == none &&
       alignWith { caseMode := mode } "é" "é" == none
 
--- Every advertised separator is a word boundary, even when skipped. Camel
--- boundaries are detected from original characters, in all case modes.
 #guard
   modes.all fun mode =>
     [' ', '-', '_', '.', '/', '@', ':'].all fun separator =>
@@ -228,7 +210,6 @@ def configurations : List Config :=
   alignWith { scoring := { word := 9, adjacent := 0, gap := -2 } } "É" "aÉ" ==
     some ⟨-2, [false, true]⟩
 
--- Explicit signed-score examples make oracle mistakes visible independently.
 #guard alignWith { scoring := { word := -5, adjacent := 0, gap := 0 } } "a" "a" == some ⟨-5, [true]⟩
 
 #guard
@@ -280,8 +261,6 @@ def configurations : List Config :=
   alignWith { scoring := { word := 9, adjacent := -4, gap := 3 } } "é🙂" "界é-🙂é" ==
     some ⟨15, [false, true, false, true, false, false]⟩
 
--- Empty queries never collect trailing gap rewards, and empty targets cannot
--- satisfy a nonempty query under any configuration.
 #guard
   configurations.all fun config =>
     alignWith config "" "" == some ⟨0, []⟩ &&
@@ -289,8 +268,6 @@ def configurations : List Config :=
       alignWith config "a" "" == none &&
       alignWith config "aa" "a" == none
 
--- Repetitions create exponentially many legal alignments; the production path
--- must still complete at the selector's maximum query length.
 #guard
   (align (String.ofList (List.replicate 256 'a')) (String.ofList (List.replicate 512 'a'))).map
       (·.marks) ==

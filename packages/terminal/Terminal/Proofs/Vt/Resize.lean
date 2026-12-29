@@ -14,20 +14,8 @@ import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Pads
 public import Terminal.CoreSpec
 
-/-! # What a resize keeps
-
-`Vt.resize` keeps what xterm 414's `ScreenResize` and tmux 3.8's `screen_resize_y` keep of the
-main screen: a shrink drops the rows below the cursor and moves the rows above it that leave the
-top into history, and a grow takes the history's newest rows back onto the top. `resized_resize`
-states it as `Resized`, of every terminal the emulator can reach, `resizedEnds_resize` how each
-row of the screen and of the history ends after it as `ResizedEnds`, and `resize_margin` where a
-resize leaves a cursor whose wrap is pending. -/
-
 namespace Terminal.Vt
 
-/-! ## Rows -/
-
-/-- Each row of a laid-out history is laid out, past its end too. -/
 theorem laid_getD {H : List Row} (hl : ∀ r ∈ H, Ref.laid r = true) (j : Nat) :
     Ref.laid (H.getD j #[]) = true := by
   rw [List.getD_eq_getElem?_getD]
@@ -37,11 +25,9 @@ theorem laid_getD {H : List Row} (hl : ∀ r ∈ H, Ref.laid r = true) (j : Nat)
 
 theorem getD_eq_at (row : Row) (x : Nat) : row.getD x default = row.at x := rfl
 
-/-- The mend keeps a cell one column wide. -/
 theorem mend_keeps_plain (row : Row) (x : Nat) (h : (row.at x).width = 1) :
     (Row.mend row).at x = row.at x := keeps_narrow_foldl x _ row h
 
-/-- A row cut or padded to the width keeps the old row. -/
 theorem rowKept_resizeRow (row : Row) (c : Nat) : RowKept c row (resizeRow row c {}) := by
   refine ⟨by simp [resizeRow, size_mend], fun x hx => ⟨fun hlt hpl => ?_, fun hge => ?_⟩⟩
   · rw [getD_eq_at, getD_eq_at]
@@ -68,7 +54,6 @@ theorem rowKept_resizeRow (row : Row) (c : Nat) : RowKept c row (resizeRow row c
       unfold Row.at; rw [getD_map_range, ite_eq_left hx, ite_eq_right (by omega)]; rfl
     rw [mend_keeps_plain _ _ (by rw [hat]), hat]
 
-/-- A laid-out row of history fitted to the width keeps it. -/
 theorem rowKept_fitRow (row : Row) (c : Nat) (hl : Ref.laid row = true) :
     RowKept c row (fitRow row c) := by
   refine ⟨by simp [fitRow, size_mend], fun x hx => ⟨fun hlt hpl => ?_, fun hge => ?_⟩⟩
@@ -91,7 +76,6 @@ theorem rowKept_fitRow (row : Row) (c : Nat) (hl : Ref.laid row = true) :
       rfl
     rw [mend_keeps_plain _ _ (by rw [hat]), hat]
 
-/-- A blank row keeps an empty one. -/
 theorem rowKept_blank (c : Nat) : RowKept c #[] (blankRow c {}) := by
   refine ⟨by simp [blankRow], fun x hx => ⟨fun hlt => absurd hlt (by simp), fun _ => ?_⟩⟩
   rw [getD_eq_at, at_blankRow, ite_eq_left hx]; rfl
@@ -102,8 +86,6 @@ theorem rowKept_refl {cols : Nat} {row : Row} (h : row.size = cols) : RowKept co
 theorem pairsKept_refl (cols : Nat) (row : Row) : PairsKept cols row row := fun _ _ _ _ =>
   ⟨rfl, rfl⟩
 
-/-- A row cut or padded to the width keeps each whole wide character of a row a repaint can
-reproduce that fits. -/
 theorem pairsKept_resizeRow {c0 : Nat} (row : Row) (c : Nat) (h : RowOk c0 row) :
     PairsKept c row (resizeRow row c {}) := by
   intro x hx h2 h0
@@ -136,8 +118,6 @@ theorem pairsKept_resizeRow {c0 : Nat} (row : Row) (c : Nat) (h : RowOk c0 row) 
       (by
         rw [hx1, hx0]; exact hshadow)
   exact ⟨k0.trans hx0, k1.trans hx1⟩
-
-/-! ## The screen and the history -/
 
 theorem dropNewest_toList (rg : Ring) (p : Nat) :
     (rg.dropNewest p).toList = rg.toList.take (rg.toList.length - p) := by
@@ -180,7 +160,6 @@ theorem rowOk_grid {v : Vt} (hr : Renderable v) {i : Nat} (hi : i < v.rows) :
         rw [hr.main.1]; exact hi)] at
     this
 
-/-- Each row of a reshaped screen keeps the history row or the old row it shows. -/
 theorem rowKept_reshape {v : Vt} (hr : Renderable v) (back H : List Row) (p k r c i : Nat) (d : Row)
     (hback : back.length = p)
     (hbk : ∀ j < p, back.getD j #[] = fitRow (H.getD (H.length - p + j) #[]) c)
@@ -200,7 +179,6 @@ theorem rowKept_reshape {v : Vt} (hr : Renderable v) (back H : List Row) (p k r 
     · rw [ite_eq_right h2, ite_eq_right h2]
       exact rowKept_blank _
 
-/-- Each old row of a reshaped screen keeps its whole wide characters that fit. -/
 theorem pairsKept_reshape {v : Vt} (hr : Renderable v) (back : List Row) (p k r c i : Nat) (d : Row)
     (hback : back.length = p) (hi : i < r) (hpi : p ≤ i) (hs : i - p + k < v.rows) :
     PairsKept c (v.getRow (i - p + k)) ((reshape v.grid back k r c).getD i d) := by
@@ -211,7 +189,6 @@ theorem pairsKept_reshape {v : Vt} (hr : Renderable v) (back : List Row) (p k r 
     getRow_of_lt hr hs #[]]
   exact pairsKept_resizeRow _ _ (rowOk_grid hr hs)
 
-/-- The rows `topRows` takes, without how they end, are the top `k` rows. -/
 theorem topRows_fst (g : Array Row) (es : Array End) (rows0 k : Nat) :
     (topRows g es rows0 k).map Prod.fst = g.toList.take k := by
   unfold topRows
@@ -224,24 +201,15 @@ theorem toList_pushAll_dropNewest {v : Vt} (h : Good v) (rows' : List (Row × En
       newest sbCap (v.sb.toList.take (v.sb.toList.length - p) ++ rows'.map Prod.fst) := by
   rw [ring_toList_pushAll _ _ (dropNewest_size _ _ h.sbLe), dropNewest_toList]
 
-/-- The ends a resize leaves the history change none of its rows. -/
 theorem toList_resized (r : Ring) (c : Nat) (same taken : Bool) :
     (r.resized c same taken).toList = r.toList := rfl
 
-/-! ## The claim -/
-
-/-- **A resize to the same size changes nothing.** -/
 theorem resize_same {v : Vt} {cols rows : Nat}
     (hsame : clampDim cols = v.cols ∧ clampDim rows = v.rows) : v.resize cols rows = v := by
   unfold Vt.resize
   dsimp only
   rw [ite_eq_left hsame]
 
-/-- **A resize keeps the history, then the rows through the cursor's row**, of every terminal a
-repaint can reproduce whose history is laid out, as xterm 414 and tmux 3.8 keep them of the main
-screen: a shrink drops the rows below the cursor first and moves the rows above it that leave the
-top into history, a grow takes the history's newest rows back onto the top, and the cursor stays
-on its row. -/
 theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v)
     (hl : ∀ r ∈ v.sb.toList, Ref.laid r = true) (cols rows : Nat) :
     Resized sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.scrollback stick v
@@ -314,9 +282,6 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v)
           · exact ⟨_, (toList_resized _ _ _ _).trans (toList_pushAll_dropNewest hg _ _)⟩
     exact key _ rfl
 
-/-! ## How each row ends -/
-
-/-- A terminal's history, each row with how it ends, is its ring's. -/
 theorem ended_history (v : Vt) : ended (Vt.scrollback v) (Vt.historyEnds v) = historyOf v.sb :=
   ended_eq_zip _ _ ((ring_toList_length v.sb).trans (ring_endsList_length v.sb).symm)
 
@@ -328,7 +293,6 @@ theorem beq_eq_decide_nat (a b : Nat) : (a == b) = decide (a = b) := by
   · rw [decide_eq_true h, beq_iff_eq.mpr h]
   · rw [decide_eq_false h, beq_eq_false_iff_ne.mpr h]
 
-/-- `hardenNewest` ends the last entry of a history as it says and leaves the others. -/
 theorem hardenNewest_concat (a t : Bool) (c : Nat) (row : Row) (e : End) :
     ∀ L : List (Row × End),
       hardenNewest a t c (L ++ [(row, e)]) =
@@ -342,7 +306,6 @@ theorem hardenNewest_false (c : Nat) : ∀ L : List (Row × End), hardenNewest f
   | [(_, _)] => rfl
   | x :: y :: L => congrArg (x :: ·) (hardenNewest_false c (y :: L))
 
-/-- Keeping a history's newest `n` entries, `n` at least one, commutes with `hardenNewest`. -/
 theorem newest_hardenNewest {n : Nat} (hn : 0 < n) (a t : Bool) (c : Nat) (L : List (Row × End)) :
     newest n (hardenNewest a t c L) = hardenNewest a t c (newest n L) := by
   rcases List.eq_nil_or_concat L with hL | ⟨L', ⟨row, e⟩, hL⟩
@@ -357,7 +320,6 @@ theorem newest_hardenNewest {n : Nat} (hn : 0 < n) (a t : Bool) (c : Nat) (L : L
     rw [List.drop_append_of_le_length (by omega), List.drop_append_of_le_length (by omega),
       hardenNewest_concat]
 
-/-- The ends a resize leaves a ring end its history's newest row as `hardenNewest` says. -/
 theorem historyOf_resized (r : Ring) (c : Nat) (same taken : Bool) :
     historyOf (r.resized c same taken) = hardenNewest (!same) taken c (historyOf r) := by
   rcases List.eq_nil_or_concat (historyOf r) with hL | ⟨L, ⟨row, e⟩, hL⟩
@@ -386,9 +348,6 @@ theorem historyOf_resized (r : Ring) (c : Nat) (same taken : Bool) :
     · rw [resized_harden hC, historyOf_hardenNewest, hL]
       simp
 
-/-- The history a resize leaves, each row with how it ends: the old one less the newest `p` rows a
-grow takes back, then the screen's top `k` rows, of which it keeps the newest `sbCap`, its newest
-ending as `resizedHistory` says. -/
 theorem historyOf_resize {sb : Ring} (hsb : sb.data.size ≤ sbCap) {g : Array Row} (es : Array End)
     (rows0 : Nat) {k : Nat} (hk : k ≤ g.size) (d : Row) (c p : Nat) (same : Bool) :
     historyOf (((sb.dropNewest p).pushAll (topRows g es rows0 k)).resized c same (decide (0 < p))) =
@@ -405,8 +364,6 @@ theorem historyOf_resize {sb : Ring} (hsb : sb.data.size ≤ sbCap) {g : Array R
     topRows_eq g es rows0 hk, ring_toList_length, hm]
   exact (newest_hardenNewest (by decide) _ _ _ _).symm
 
-/-- How a row of a reshaped screen ends: hard at another width and on the last row, else as the
-row it shows ended, a row taken back from the history as `backEnds` lists it. -/
 theorem endOf_reshapeEnds (es : Array End) (rows0 : Nat) (backEnds : List End) (k r c c0 i : Nat) :
     endOf (reshapeEnds es rows0 backEnds k r (decide (c = c0))) r i =
       if !(c == c0) || decide (r ≤ i + 1) then End.hard
@@ -433,8 +390,6 @@ theorem endOf_reshapeEnds (es : Array End) (rows0 : Nat) (backEnds : List End) (
   · rw [ite_eq_right (fun h => hc (of_decide_eq_true h)), endOf_empty, beq_eq_false_iff_ne.mpr hc,
       Bool.not_false, Bool.true_or, ite_eq_left rfl]
 
-/-- How a row of the screen a resize reshapes ends, the screen taking back the rows `back` of the
-history `sb`: a row taken back as `takenEnd` says of the end the history gave it. -/
 theorem endOf_reshaped {sb : Ring} {g : Array Row} {es : Array End} {c c0 r rows0 k p i : Nat}
     {back : List Row} {backEnds : List End} (d : Row) (hp : p ≤ sb.toList.length) (hi : i < r)
     (hback : back = (sb.toList.drop (sb.toList.length - p)).map (fitRow · c))
@@ -482,8 +437,6 @@ theorem resizedHistory_same {sb : Ring} (hsb : sb.data.size ≤ sbCap) (c : Nat)
       (by
         rw [historyOf_length]; exact hsb)]
 
-/-- **A resize leaves each row's end as `ResizedEnds` says**, of every terminal a repaint can
-reproduce. -/
 theorem resizedEnds_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : Nat) :
     ResizedEnds sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.rowEnd Vt.scrollback
       Vt.historyEnds stick v (v.resize cols rows) := by
@@ -557,8 +510,6 @@ theorem resizedEnds_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows
             exact ⟨_, historyOf_resize hsb v.stashEnds v.rows (by omega) #[] _ _ _⟩
     exact key _ rfl
 
-/-! ## A pending wrap -/
-
 theorem refit_margin (cur : Cursor) (c0 c y : Nat) (hx : cur.x = c0 - 1) (hp : cur.pending = true)
     (hc0 : 1 ≤ c0) (hc : 1 ≤ c) : (cur.refit c0 c y).x = if c0 < c then c0 else c - 1 := by
   unfold Cursor.refit
@@ -577,8 +528,6 @@ theorem margin_wideWrap (v : Vt) : v.printWideWrap 1 = v := by
   unfold Vt.printWideWrap
   simp
 
-/-- A character of one column printed into the last column, with no wrap armed, stays there, holds
-the cursor and arms the wrap under autowrap. -/
 theorem print_margin {w : Vt} {ch : Char} (hw : charWidth (w.printChar ch) = 1)
     (harm : w.cursor.armed = false) (hmar : w.cols ≤ w.cursor.x + 1) :
     (w.print ch).cursor =
@@ -623,8 +572,6 @@ theorem width_printChar (w : Vt) {c : Char} (hc : Render.Printable c) (hw : Ref.
   · rw [ite_eq_left (decGraphic_ok c hc), charWidth_decGraphic]; exact hw
   · exact hw
 
-/-- `CUP` to the last column of the top row, then a printable character of one column, leaves the
-cursor on the last column with its wrap pending. -/
 theorem margin_feed {v : Vt} (hg : Good v) (hb : v.atBoundary = true) (c : Char)
     (hc : Render.Printable c) (hw : Ref.width c = 1) :
     (v.feed (Ref.Seq.bytes (.cup 1 v.colCount) ++ Ref.Seq.bytes (.print c))).cols = v.cols ∧
@@ -673,8 +620,6 @@ theorem margin_feed {v : Vt} (hg : Good v) (hb : v.atBoundary = true) (c : Char)
         simp only [Vt.moveTo, Vt.colCount]; omega)
       rfl
 
-/-- A resize moves a cursor on the last column with its wrap pending past it on a wider screen, and
-leaves it on the last column of any other. -/
 theorem resize_pending_x {u : Vt} (hx : u.cursor.x = u.cols - 1) (hp : u.cursor.pending = true)
     (hc1 : 1 ≤ u.cols) (cols rows : Nat) :
     (u.resize cols rows).cursorPos.1 =
@@ -695,10 +640,6 @@ theorem resize_pending_x {u : Vt} (hx : u.cursor.x = u.cols - 1) (hp : u.cursor.
     · simp only [Vt.cursorPos]
       rw [refit_margin _ _ _ _ hx hp hc1 hk1]
 
-/-- **A resize loses no character whose wrap is pending.** After a printable character of one
-column is printed into the last column, which arms the wrap, a wider screen moves the cursor past
-it, as tmux places it, and any other leaves it on the last column, as xterm does, where the wrap
-stays pending: the next character lands after it in both. -/
 theorem resize_margin {v : Vt} (hg : Good v) (hb : v.atBoundary = true) (c : Char) (cols rows : Nat)
     (hc : Render.Printable c) (hw : Ref.width c = 1) :
     ((v.feed (Ref.Seq.bytes (.cup 1 v.colCount) ++ Ref.Seq.bytes (.print c))).resize cols

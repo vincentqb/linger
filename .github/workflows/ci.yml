@@ -1,15 +1,7 @@
-# Source hygiene runs before compilation. The full verifier retains every
-# check; only a prior successful verification of identical inputs may replace it.
-# scripts/ci-inputs.sh hashes paths, modes, content AND runner OS/arch/image version.
-# Source gates run even when verification is reused.
-# CI runs once a month, overnight, and only when the month brought commits; a manual dispatch
-# runs it at any time. scripts/ci-runners.sh makes that decision and chooses the runners.
 name: ci
 
 on:
   schedule:
-    # 06:17 UTC on the 1st: 02:17 in New York in summer, 01:17 in winter. scripts/ci-runners.sh's
-    # 32-day WINDOW must cover the longest gap between runs; change them together.
     - cron: '17 6 1 * *'
   workflow_dispatch:
 
@@ -37,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # The scheduled runner decision reads recent history.
+          fetch-depth: 0
       - name: identify verification inputs and runners
         id: inputs
         env:
@@ -49,7 +41,6 @@ jobs:
           key="$(sh scripts/ci-inputs.sh)"
           os="$(sh scripts/ci-runners.sh "$EVENT" "$REF" "$BASE")"
           printf 'key=%s\nos=%s\n' "$key" "$os" >> "$GITHUB_OUTPUT"
-      # No runners means a scheduled run in a month without commits: nothing else runs.
       - name: source hygiene
         if: steps.inputs.outputs.os != '[]'
         run: sh scripts/hygiene.sh
@@ -61,7 +52,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
       - name: look up successful verification
-        # A receipt comes from the Linux leg alone, so it cannot stand in for a needed macOS run.
         if: (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) && !contains(steps.inputs.outputs.os, 'macos')
         id: verified
         uses: actions/cache/restore@v6
@@ -95,7 +85,6 @@ jobs:
             command -v zsh >/dev/null || packages+=(zsh)
             command -v clang >/dev/null || packages+=(clang)
             if [ "${#packages[@]}" -gt 0 ]; then
-              # Hosted images already carry indexes; refresh only if stale.
               if ! sudo apt-get install -y -qq --no-install-recommends "${packages[@]}"; then
                 sudo apt-get update -qq
                 sudo apt-get install -y -qq --no-install-recommends "${packages[@]}"
@@ -188,8 +177,6 @@ jobs:
       - name: full verification
         run: ./lake test
 
-      # No always() or failure() here: a receipt exists only after the complete
-      # verifier succeeds. Recompute its image-aware key on this actual runner.
       - name: record successful verification
         if: success() && runner.os == 'Linux' && (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')))
         id: receipt

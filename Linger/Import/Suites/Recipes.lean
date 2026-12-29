@@ -9,16 +9,6 @@ import Terminal.CoreCode.Render
 
 public section
 
-/-! # Linger.Import.Suites.Recipes — native launch settings, fish and zsh prompts and the default save
-
-`ls` lists the panes of the latest tmux-resurrect save, found where tmux-resurrect keeps it, and
-`resume` runs a fresh shell on one. This suite drives the actual CLI against real daemons and
-synthetic saves at the default locations.
-Native configuration assertions inspect their effective settings; they do not
-claim to launch or exercise any terminal GUI. The prompt checks execute the
-native examples in fish and zsh with recorded command calls.
--/
-
 namespace Linger.Import.Suites.Recipes
 
 open Verify.Harness
@@ -26,8 +16,6 @@ open Verify.Harness
 private def call (args : List String) : String :=
   "CALL\x00" ++ String.intercalate "\x00" args ++ "\x00\n"
 
-/-- The directory the checkpoint of session `name` in state directory `dir` resumes in, as it
-records it: `none` without a readable checkpoint. -/
 def savedCwd (dir name : String) : IO (Option String) := do
   match ← (IO.FS.readBinFile s!"{dir}/{name}.ckpt").toBaseIO with
   | .ok bytes =>
@@ -35,8 +23,6 @@ def savedCwd (dir name : String) : IO (Option String) := do
   | .error _ =>
     return none
 
-/-- Session `name` in state directory `dir` has a checkpoint that resumes in `expected`, a
-daemon running it or not, as one a resume of a saved tmux pane wrote. Paths compare physically. -/
 def savedIn' (dir name : String) (expected : System.FilePath) : IO Bool := do
   let some cwd ← savedCwd dir name | return false
   try
@@ -44,8 +30,6 @@ def savedIn' (dir name : String) (expected : System.FilePath) : IO Bool := do
   catch _ =>
     return false
 
-/-- Session `name` in state directory `dir` is saved, with no daemon, to resume in `expected`:
-the import that wrote it started nothing. Paths compare physically. -/
 def savedIn (dir name : String) (expected : System.FilePath) : IO Bool := do
   let some cwd ← savedCwd dir name | return false
   if ← System.FilePath.pathExists s!"{dir}/{name}.sock" then
@@ -55,31 +39,26 @@ def savedIn (dir name : String) (expected : System.FilePath) : IO Bool := do
   catch _ =>
     return false
 
-/-- A recipe's effective lines: trimmed, without blank or `comment` lines. A
-missing file has none, so its check fails rather than throwing. -/
-private def recipeLines (file : System.FilePath) (comment : String) : IO (List String) := do
+private def recipeLines (file : System.FilePath) : IO (List String) := do
   let content ←
     try
       IO.FS.readFile file
     catch _ =>
       pure ""
-  return (content.splitOn "\n").map (·.trimAscii.toString) |>.filter fun line =>
-      !line.isEmpty && !line.startsWith comment
+  return (content.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
 
 private def configChecks : IO Unit := do
   let root := (← IO.currentDir) / "recipes"
-  for (file, comment, setting, label) in
-    [("ghostty_config", "#", "command = direct:linger attach", "Ghostty"),
-      ("kitty.conf", "#", "shell linger attach", "Kitty"),
-      ("wezterm.lua", "--", "return { default_prog = { 'linger', 'attach' } }", "WezTerm")] do
-    let settings ← recipeLines (root / file) comment
+  for (file, setting, label) in
+    [("ghostty_config", "command = direct:linger attach", "Ghostty"),
+      ("kitty.conf", "shell linger attach", "Kitty"),
+      ("wezterm.lua", "return { default_prog = { 'linger', 'attach' } }", "WezTerm")] do
+    let settings ← recipeLines (root / file)
     expect (settings == [setting]) s!"{label} native configuration launches linger attach"
 
-/-- The recipe only wires a native prompt to the CLI. The recorder supplies
-already rendered bytes; all assertions and case selection stay in Lean. -/
 private def fishPromptChecks (e : Env) (home data : String) : IO Unit := do
   let recipe := (← IO.currentDir) / "recipes" / "fish_prompt.fish"
-  let settings ← recipeLines recipe "#"
+  let settings ← recipeLines recipe
   expect
       (settings ==
         ["function fish_right_prompt", "set -l last_status $status", "command -q linger",
@@ -95,8 +74,6 @@ private def fishPromptChecks (e : Env) (home data : String) : IO Unit := do
     e.procEnv ++
       #[("HOME", some home), ("XDG_CONFIG_HOME", some (root / "config").toString),
         ("XDG_DATA_HOME", some data), ("FISH_PROMPT_CALLS", some callsFile.toString)]
-  -- Resolve fish before restricting PATH. The recipe suite already requires
-  -- fish for its account-home regression; none of this adds a runtime dependency.
   let found ←
     IO.Process.output { cmd := "fish", args := #["--no-config", "-c", "status fish-path"], env }
   let fish := found.stdout.trimAscii.toString
@@ -171,8 +148,6 @@ source "$argv[1]"; or exit 98
       (out.exitCode == 23 && out.stdout == attention ++ unknown && out.stderr.isEmpty &&
         calls == call ["ls", "--summary"] ++ call ["ls", "--summary"])
       "fish prompt samples again on each redraw without retaining old counts"
-  -- Check the real command as well as the prompt, since prompt stderr suppression
-  -- must not conceal a missing CLI route.
   let actual ← outputGuarded { cmd := e.bin, args := #["ls", "--summary"], env }
   let (prompt, _) ← invoke ((System.FilePath.mk e.bin).parent.getD root) draw "" "" "0" "23"
   expect
@@ -182,14 +157,9 @@ source "$argv[1]"; or exit 98
         prompt.stderr.isEmpty)
       "fish prompt composes with real linger ls --summary in an empty session directory"
 
-/-- The zsh recipe, checked as the fish one is: it only wires a native prompt to the CLI, through
-`precmd`. The recorder supplies already rendered bytes; all assertions and case selection stay in
-Lean. A draw runs the `precmd` hooks in order, as zsh does before each prompt, then expands
-`RPROMPT`, as zsh's `PROMPT_SUBST` does, which a command substitution leaves without the summary's
-line feed. -/
 private def zshPromptChecks (e : Env) (home data : String) : IO Unit := do
   let recipe := (← IO.currentDir) / "recipes" / "zsh_prompt.zsh"
-  let settings ← recipeLines recipe "#"
+  let settings ← recipeLines recipe
   expect
       (settings ==
         ["linger_attention_sample() {", "local last_status=$?", "linger_attention=",
@@ -208,7 +178,6 @@ private def zshPromptChecks (e : Env) (home data : String) : IO Unit := do
     e.procEnv ++
       #[("HOME", some home), ("ZDOTDIR", some (root / "config").toString),
         ("XDG_DATA_HOME", some data), ("ZSH_PROMPT_CALLS", some callsFile.toString)]
-  -- Resolve zsh before restricting PATH; none of this adds a runtime dependency.
   let found ←
     IO.Process.output { cmd := "zsh", args := #["-f", "-c", "print -r -- $commands[zsh]"], env }
   let zsh := found.stdout.trimAscii.toString
@@ -245,8 +214,6 @@ prompt_status() {
 }
 source "$1" || exit 98
 "#
-  -- each hook hears the last command's status, as zsh gives it; the title hook is not the
-  -- recipe's, and the recipe must not call it
   let drawOnce :=
     "prompt_probe_previous\ndrawn=$?\nfor hook in $precmd_functions; do\n" ++
       "  [[ $hook == title_hook ]] && continue\n  prompt_status $drawn\n  $hook\n  drawn=$?\n" ++
@@ -296,8 +263,6 @@ source "$1" || exit 98
       (out.exitCode == 23 && out.stdout == shown attention ++ shown unknown && out.stderr.isEmpty &&
         calls == call ["ls", "--summary"] ++ call ["ls", "--summary"])
       "zsh prompt samples again on each redraw without retaining old counts"
-  -- Check the real command as well as the prompt, since prompt stderr suppression
-  -- must not conceal a missing CLI route.
   let actual ← outputGuarded { cmd := e.bin, args := #["ls", "--summary"], env }
   let (prompt, _) ← invoke ((System.FilePath.mk e.bin).parent.getD root) draw "" "" "0" "23"
   expect
@@ -307,9 +272,6 @@ source "$1" || exit 98
         prompt.stderr.isEmpty)
       "zsh prompt composes with real linger ls --summary in an empty session directory"
 
-/-- tmux-resurrect prefixes the saved directory and full command with `:` and
-escapes spaces in the directory field. The other fields are present only to
-exercise the real eleven-field pane shape. -/
 def paneLine (session window pane dir command : String) : String :=
   let savedDir := String.intercalate "\\ " (dir.splitOn " ")
   String.intercalate "\t"
@@ -317,15 +279,8 @@ def paneLine (session window pane dir command : String) : String :=
         ":" ++ command] ++
     "\n"
 
-/-- How long the fixture's tmux takes to answer its query when `LINGER_TMUX_WAIT` is `slow`, a
-multiple of 100 ms: longer than the second the import once waited for the answer, and far inside
-the import's hang bound (`Linger.Import.Shell.commandMs`), so that a slow answer is one a loaded
-host gives. -/
 def slowMs : Nat := 1500
 
-/-- Only this fixture's tmux can answer discovery. Restricted-PATH checks may
-override PATH, so an empty private socket directory and unset TMUX also isolate
-any accidentally reached system executable from the user's servers. -/
 def tmuxFixtureEnv (root : System.FilePath) : IO (Array (String × Option String)) := do
   let bin := root / "tmux-bin"
   let sockets := root / "tmux-sockets"
@@ -342,8 +297,6 @@ if [ "$#" -ne 3 ] || [ "$1" != show-options ] || [ "$2" != -gqv ] || [ "$3" != @
 fi
 if [ "$LINGER_TMUX_WAIT" = 1 ]; then
 "# ++
-        -- past `hangMs`, so a command that waited for this query, rather than retiring it, would
-        -- outlast its check's ceiling
         s!"    exec /bin/sleep {2 * hangMs / 1000}\n" ++
         r#"fi
 if [ "$LINGER_TMUX_WAIT" = slow ]; then
@@ -359,8 +312,6 @@ exit "$LINGER_TMUX_RC"
       ("LINGER_TMUX_CALLS", some (root / "tmux-calls").toString),
       ("LINGER_TMUX_DIRECTORY", some ""), ("LINGER_TMUX_RC", some "0"), ("LINGER_TMUX_WAIT", none)]
 
-/-- Run linger with the suite's state directory, the fixture's tmux (`tmuxFixtureEnv`), and
-`home` and `data` as HOME and XDG_DATA_HOME, so it reads only the fixture's saves. -/
 def runLinger (e : Env) (home data : String) (args : Array String)
     (extra : Array (String × Option String) := #[]) : IO (UInt32 × String × String) := do
   let isolated ← tmuxFixtureEnv (System.FilePath.mk e.dir)
@@ -371,15 +322,11 @@ def runLinger (e : Env) (home data : String) (args : Array String)
             e.procEnv ++ isolated ++ #[("HOME", some home), ("XDG_DATA_HOME", some data)] ++ extra }
   return (out.exitCode, out.stdout, out.stderr)
 
-/-- The names of the saved tmux panes `ls --porcelain` lists, as their `source` field marks
-them, in its order. -/
 def sourceNames (listing : String) : List String :=
   (listingRecords listing).filterMap fun fields =>
     if fields.lookup "source" == some Linger.Import.Resurrect.sourceName then fields.lookup "name"
     else none
 
-/-- Whether the checkpoint of session `name` in state directory `dir` decodes to a screen that
-shows `text`: `false` without a readable checkpoint. -/
 private def savedShows (dir name text : String) : IO Bool := do
   match ← (IO.FS.readBinFile s!"{dir}/{name}.ckpt").toBaseIO with
   | .ok bytes =>
@@ -389,11 +336,6 @@ private def savedShows (dir name text : String) : IO Bool := do
   | .error _ =>
     return false
 
-/-- Whether session `name`'s shell ran a line typed to it now: `send` types `printf ready` into it,
-and the check waits, under the hang guard, for the file the line writes. A shell runs what it reads
-in order, so whatever its session's start had it run, as a saved command typed into it would be,
-has run by then: the completion barrier of a check that a resume never runs a saved command, which
-then ends on it and not after a time. -/
 private def ranTyped (e : Env) (home data : String) (root : System.FilePath) (name : String) :
     IO Bool := do
   let mark := root / s!"{name}.ready"
@@ -403,8 +345,6 @@ private def ranTyped (e : Env) (home data : String) (root : System.FilePath) (na
         return (← (IO.FS.readFile mark).toBaseIO).toOption == some "ready"
   return rc == 0 && ready
 
-/-- The recipes suite: native launch settings, the fish and zsh prompts and the saved tmux panes `ls`
-lists. -/
 def run : IO UInt32 :=
   Env.suite "recipes" fun e => do
     let e := { e with bin := (← IO.getEnv "LINGER_EXE").getD e.bin }
@@ -416,7 +356,6 @@ def run : IO UInt32 :=
     configChecks
     fishPromptChecks e home.toString data.toString
     zshPromptChecks e home.toString data.toString
-    -- Default path, escaped cwd, and ignored saved command.
     let defaultDir := root / "work space"
     let defaultSource := root / "default-source"
     let defaultSink := root / "default-sink"
@@ -443,7 +382,6 @@ def run : IO UInt32 :=
     let barrier ← ranTyped e home.toString data.toString root "ignored"
     expect (barrier && !(← System.FilePath.pathExists defaultSink))
         "a resumed tmux pane never executes the default save's command"
-    -- An explicitly empty XDG value has the documented shell `:-` semantics.
     let emptyXdgDir := root / "empty-xdg"
     let fallbackResurrectDir := home / ".local" / "share" / "tmux" / "resurrect"
     IO.FS.createDirAll emptyXdgDir
@@ -453,7 +391,6 @@ def run : IO UInt32 :=
     let (xrc, xout, _) ← ls ""
     expect (xrc == 0 && sourceNames xout == ["emptyxdg-w3-p0"])
         "ls treats an empty XDG data home as unset"
-    -- Once the legacy last save exists, it takes precedence over the XDG path.
     let legacyDir := root / "legacy"
     let legacyResurrectDir := home / ".tmux" / "resurrect"
     IO.FS.createDirAll legacyDir
@@ -462,7 +399,6 @@ def run : IO UInt32 :=
     let (lrc, lout, _) ← ls data.toString
     expect (lrc == 0 && sourceNames lout == ["legacy-w2-p0"])
         "ls prefers the legacy last save when it exists"
-    -- Empty commands, pipelines and other shell syntax all leave ordinary shells.
     let processDir := root / "processes"
     let processSource := root / "process-source"
     let processSink := root / "process-sink"
@@ -489,25 +425,18 @@ def run : IO UInt32 :=
     let blocked ← ranTyped e home.toString data.toString root "dev-w1-p2"
     expect (blocked && !(← System.FilePath.pathExists blockedSink))
         "a resumed tmux pane ignores arbitrary saved shell syntax"
-    -- A checkpoint-only identity is a record of its name: the pane is not listed, and a resume
-    -- revives the checkpoint, never the pane or its command.
     let resumableSource := root / "resumable-source"
     let resumableSink := root / "resumable-sink"
     IO.FS.writeFile resumableSource "MUST-NOT-RUN\n"
     let owner ← e.spawn #["attach", "resumable-w1-p0"]
-    -- what the line prints, not the line, which the terminal echoes as it is typed
     let shown := "CHECKPOINTED-42"
     owner.type "echo CHECKPOINTED-$((40+2))\n"
-    -- Capture only once the socket exists: an offline capture holds the session
-    -- lock, and a daemon starting at that moment cannot claim the name.
     let echoed ←
       await s!"a capture of resumable-w1-p0 to show {shown}" do
           if !(← System.FilePath.pathExists s!"{e.dir}/resumable-w1-p0.sock") then
             return false
           return has (← e.out #["capture", "resumable-w1-p0"]) shown
     owner.bye
-    -- the session's boot saved a checkpoint already, before the line: the one the crash leaves
-    -- is the last detach's, which the daemon saves off its loop, once it shows the line
     let checkpointed ←
       await s!"the last detach of resumable-w1-p0 to checkpoint it showing {shown}"
           (savedShows e.dir "resumable-w1-p0" shown)
@@ -531,7 +460,6 @@ def run : IO UInt32 :=
           revived &&
           !(← System.FilePath.pathExists resumableSink))
         "a resumable checkpoint hides the pane of its name, and resume revives it, not the pane"
-    -- A save linger cannot read lists no pane and says why, and the listing still answers.
     let longName := String.ofList (List.replicate 80 'a')
     let mut unreadable := true
     for (text, cause) in

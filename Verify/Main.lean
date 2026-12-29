@@ -33,25 +33,6 @@ import Verify.Runner
 
 public section
 
-/-! # The `suites` executable — the pty suites, dispatched by name
-
-One executable, one `lean_exe`, one argv dispatch: `./lake exe suites watch`.
-The suites share a harness; separate executable blocks would duplicate the same
-lakefile stanza.
-
-Each suite prints `PASS <name>` / `FAIL <name>` / `SKIP <name>` per check and `FAILURES: <n>`
-last; `scripts/verify.sh` supplies the exact recorded check and skip counts to the batch runner
-as `<suite>:<checks>` or `<suite>:<checks>:<skips>`, which starts them the longest first
-(`suites`), whose logs go to `LINGER_LOG_DIR` (by default one the run makes), and which fails
-a run that leaves a scratch directory its suites created, or a daemon, running when it ends
-(`Verify.Runner.run`). An unknown name is an error, not a silent success. -/
-
-/-- Every suite by name, the longest first, by what each took on average in two runs of the suites
-of `scripts/verify.sh` together, four at a time, on a loaded host (2026-12-11, at loads from 60
-to 120): the batch runner starts the suites it runs in this order (`--suites`), so that the last
-to start are the shortest, and no long one starts as the rest end. `ci` and `hygiene` are the
-verifier's own regression checks, apart from the live product suites; `remote-live` and `perf`
-are opt-in, so not in `scripts/verify.sh`. -/
 def suites : List (String × IO UInt32) :=
   [("upgrade", Linger.Session.Suites.Upgrade.run), ("remote", Linger.Target.Suites.Remote.run),
     ("attach", Linger.Session.Suites.Attach.run), ("ci", Verify.Ci.run),
@@ -67,18 +48,9 @@ def suites : List (String × IO UInt32) :=
     ("recipes", Linger.Import.Suites.Recipes.run),
     ("graphics", Linger.Terminal.Suites.Graphics.run),
     ("terminal", Linger.Terminal.Suites.Mediation.run), ("shells", Linger.Target.Suites.Shells.run),
-    ("api", Linger.App.Suites.Api.run),
-    -- opt-in: needs a real reachable host
-    ("remote-live", Linger.Target.Suites.RemoteLive.run),
-    -- opt-in: reports what workloads cost on this host; `suites perf strict` fails a cost over
-    -- its budget
+    ("api", Linger.App.Suites.Api.run), ("remote-live", Linger.Target.Suites.RemoteLive.run),
     ("perf", Linger.Session.Suites.Perf.run false)]
 
-/-- The suite the words `words` name: one of `suites` by its name, or one of its variants, a single
-delivery check, the title suite against another binary, the remote suite's discovery checks, the
-perf suite strict, the watch suite's checkpoint checks and those of a crowd, and the robust suite's
-checks of a log and a names directory that would hold up the loop. `main` runs each through
-`Verify.Harness.onAllowlist`, and only there. -/
 def suiteRun : List String → Option (IO UInt32)
   | ["delivery", check] => some (Linger.Session.Suites.Delivery.run (some check))
   | ["title", binary] => some (Linger.Display.Suites.Title.run (some binary))
@@ -92,10 +64,6 @@ def suiteRun : List String → Option (IO UInt32)
 
 def main (args : List String) : IO UInt32 := do
   match args with
-  -- Not a suite: the child `Linger.Terminal.Suites.Mediation` runs under its own session's pty, because
-  -- the terminal query has to be written to the session's OWN tty and read back from
-  -- it — nothing on this side of the pty can do either. Five argv elements, so it can
-  -- never collide with a one-element suite name.
   | ["--probe", result, ready, trigger, finish] =>
     Linger.Terminal.Suites.Mediation.probe result ready trigger finish
   | ["--winsize-probe", result] =>
@@ -183,9 +151,6 @@ def main (args : List String) : IO UInt32 := do
     if specs.length != entries.length then
       IO.eprintln "suites: expected known-suite:check-count or known-suite:check-count:skip-count"
       return 2
-    -- `scripts/verify.sh` supplies a directory per run, so concurrent checkouts never share logs;
-    -- without one, the run makes its own, since another user can predict each log's name, and the
-    -- shell that writes a log follows a link planted there
     let logDir ←
       match (← IO.getEnv "LINGER_LOG_DIR").filter (!·.isEmpty) with
       | some dir =>
@@ -193,14 +158,12 @@ def main (args : List String) : IO UInt32 := do
       | none =>
         (·.toString) <$> IO.FS.createTempDir
     IO.println s!"  suite logs: {logDir}/linger-<suite>.out"
-    -- the longest first, in the order of `suites`, whatever the order given
     let rank (name : String) : Nat := (suites.findIdx? (·.1 == name)).getD suites.length
     let ordered := (specs.toArray.qsort fun a b => rank a.1 < rank b.1).toList
     Verify.Runner.run (← IO.appPath).toString #[] logDir ordered (checkLeaks := true)
   | words =>
     match suiteRun words, words with
     | some run, _ =>
-      -- a suite runs on the environment the harness gives it alone, as every program it starts
       Verify.Harness.onAllowlist run
     | none, [name] =>
       IO.eprintln s!"suites: unknown suite '{name}'"

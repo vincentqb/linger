@@ -8,29 +8,17 @@ import Linger.Target.WorldCode.Checks
 
 public section
 
-/-! # `linger serve` through every login shell here
-
-SSH hands the command line `ssh -T host linger serve` gives it to the login shell of the remote
-account, which runs it as `<shell> -c 'linger serve'`. This suite does the same with each shell
-this host has, with a `linger` of its own that writes the words it is given and writes back every
-byte it reads, and checks that each shell runs `linger` with exactly `serve` and carries every byte
-either way (`Remote.Transport.Delivers`); then that this checkout's `linger`, run so, shakes hands
-and answers a call, as a host's does. -/
-
 namespace Linger.Target.Suites.Shells
 
 open Verify.Harness
 open Linger.Target.Checks (hostile echoLinger through)
 
-/-- The first file called `name` in a directory of `path`. -/
 def onPath (path name : String) : IO (Option String) := do
   for dir in path.splitOn ":" do
     if !dir.isEmpty && (← System.FilePath.pathExists s!"{dir}/{name}") then
       return some s!"{dir}/{name}"
   return none
 
-/-- The shells suite: `linger serve` through each shell this host has, then the real binary
-through one. -/
 def run : IO UInt32 :=
   Env.suite "shells" fun e => do
     let root := System.FilePath.mk s!"{e.dir}/shells"
@@ -57,7 +45,6 @@ def run : IO UInt32 :=
     expect (!shells.isEmpty && changed.isEmpty)
         s!"each shell here carries every byte either way ({names})\
           {if changed.isEmpty then "" else s!": {changed.take 3}"}"
-    -- the real binary, through a shell, as a host's `serve`
     let far := root / "far"
     let real := root / "real"
     makeClosed far.toString

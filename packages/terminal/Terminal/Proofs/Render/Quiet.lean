@@ -4,40 +4,20 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Ends
 
-/-! # The numbers survive the round trip
-
-`Quiet` and the digit bridge: what the emitted decimal parameters mean by the time
-the parser has accumulated them, and that DECOM stays off through every stage of a
-restore stream. `packages/terminal/Terminal/Proofs/Render.lean` lists the ladder as a whole. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## The numbers survive the round trip
-
-Everything numeric in a restore stream (cursor positions, the scroll
-region, mode numbers, colour components) is emitted by `digits` and read
-back by the CSI parameter accumulator. This section proves those two are
-inverse, up to the parser's documented 65535 clamp — the foundation the
-value-fidelity theorems stand on.
--/
-
-/-- The parser's parameter accumulator, as a fold: one digit byte at a
-time, clamped exactly where `stepCsi` clamps. -/
 def accDigits (cur : Nat) (bs : Bytes) : Nat :=
   bs.foldl (fun c b => min (c * 10 + (b.toNat - 0x30)) 65535) cur
 
 theorem accDigits_append (cur : Nat) (a b : Bytes) :
     accDigits cur (a ++ b) = accDigits (accDigits cur a) b := by simp [accDigits, List.foldl_append]
 
-/-- A digit byte's numeric value is recovered by subtracting `'0'`. -/
 theorem digitByte_toNat (d : Nat) (hd : d < 10) : (UInt8.ofNat (0x30 + d)).toNat - 0x30 = d := by
   have h : (0x30 + d) < 256 := by omega
   simp [UInt8.toNat_ofNat', Nat.mod_eq_of_lt h]
 
-/-- **The digit round trip.** Feeding `digits n` into a fresh accumulator
-yields `n`, clamped at 65535 exactly as the parser clamps. -/
 theorem accDigits_digits (n : Nat) : accDigits 0 (digits n) = min n 65535 := by
   induction n using digits.induct with
   | case1 n h =>
@@ -55,10 +35,6 @@ theorem accDigits_digits (n : Nat) : accDigits 0 (digits n) = min n 65535 := by
     have hd10 : n / 10 ≥ 6554 → n ≥ 65535 := by omega
     omega
 
-/-! ### …and the accumulator is what the parser actually runs -/
-
-/-- One digit byte steps the accumulator, keeping every other field but `ignore`, which it sets
-after an intermediate byte (`CsiState.late`), -/
 theorem csi_digit_step_late {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x39) :
     (v.step b).pstate =
@@ -76,7 +52,6 @@ theorem csi_digit_step_late {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate =
     exact ⟨h1, h2⟩
   rw [ite_eq_left hd]
 
-/-- …and every field before an intermediate byte. -/
 theorem csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (hi : s.inter = 0) (h1 : 0x30 ≤ b) (h2 : b ≤ 0x39) :
     (v.step b).pstate =
@@ -85,7 +60,6 @@ theorem csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
           cur := min (s.cur * 10 + (b.toNat - 0x30)) 65535, haveCur := true } := by
   rw [csi_digit_step_late b hg h1 h2, CsiState.late_digit hi]
 
-/-- A whole digit run, before an intermediate byte, drives the accumulator to `accDigits`. -/
 theorem csi_digits_feed :
     ∀ (bs : Bytes) {v : Vt} {s : CsiState},
       v.pstate = .csi s →
@@ -109,10 +83,6 @@ theorem csi_digits_feed :
     rw [hrest]
     simp [accDigits]
 
-/-- The parameter the parser accumulates from `digits n` is
-`n` (clamped) — the emitter and the parser are inverse on numbers. The
-`inter`/`ignore`/`priv` facts come along because `csi_digits_feed` returns
-a record *update*: a digit run touches nothing else. -/
 theorem csi_digits_value (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
     (hi : s.inter = 0) (hcur : s.cur = 0) :
     ∃ s',
@@ -130,26 +100,11 @@ theorem csi_digits_value (n : Nat) {v : Vt} {s : CsiState} (hg : v.pstate = .csi
   rw [hcur]
   exact accDigits_digits n
 
-/-! ### The parameter separator
-
-`csi_group_step` (`Pen.lean`) composes `csi_digits_value` with the step below for each
-`<digits>;` group of a `;`-joined run; `cup_feed_eq` reads `CUP`'s address and
-`sgrOf_feed` an SGR's codes through that walk.
--/
-
-/-- `;` closes the current parameter and starts the next, before an intermediate byte. -/
 theorem csi_semi_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s) (hi : s.inter = 0) :
     (v.step 0x3B).pstate = .csi (csiPush s false) := by
   rw [Terminal.Vt.step_of_csi 0x3B hg]
   show PState.csi (csiPush s false).late = _
   rw [CsiState.late_push hi]
-
-/-! ### DECOM, reset on purpose
-
-The `≠ 6` family in `packages/terminal/Terminal/Proofs/Vt.lean` says a private mode replay cannot *turn
-origin on*. The repaint's prologue needs the complement: `CSI ? 6 l` turns it
-**off**, whatever it was. That is a claim about a value rather than a frame, so it
-is proved at the one dispatch it belongs to. -/
 
 theorem org_csiDispatch_decom_off (v : Vt) (s : CsiState) (hi : s.ignore = false)
     (hpriv : (s.priv == 0x3F) = true) (h6 : s.params.toList.any (fun p => p.1 == 6) = true)
@@ -193,14 +148,6 @@ theorem org_step_of_csi_decom_off {v : Vt} {s : CsiState} (hg : v.pstate = .csi 
         rw [hint]; simp)]
   exact org_csiFinish_decom_off _ _ hi hpriv hparams hhave hcur
 
-/-! ### A digit run leaves the frame alone
-
-A CSI digit byte is a single `pstate` record update, so it cannot touch the fields a
-dispatch reads off the state it acts on: the grid size and the mode flags. `frame`
-bundles the three so one lemma per step covers them, and `quiet_csiPriv` carries
-`origin` across a private sequence's digit run with it. -/
-
-/-- The fields a CSI dispatch reads. -/
 def frame (v : Vt) : Nat × Nat × Modes := (v.cols, v.rows, v.modes)
 
 theorem frame_abortUtf8 (v : Vt) (b : UInt8) : frame (v.abortUtf8 b) = frame v := by
@@ -222,7 +169,6 @@ theorem frame_csi_digit_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate 
   rw [ite_eq_left hd]
   exact frame_abortUtf8 v b
 
-/-- A digit run leaves the frame alone (and stays inside the CSI). -/
 theorem frame_csi_digits_feed :
     ∀ (bs : Bytes) {v : Vt} {s : CsiState},
       v.pstate = .csi s → (∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x39) → frame (v.feed bs) = frame v
@@ -234,23 +180,6 @@ theorem frame_csi_digits_feed :
       (frame_csi_digits_feed xs hx (fun b hb => h b (by simp [hb]))).trans
         (frame_csi_digit_step x hg (h x (by simp)).1 (h x (by simp)).2)
 
-/-! ### DECOM stays off through a whole restore stream
-
-The rung the restore-level cursor claim needs: a session with DECOM off
-must replay with DECOM off, or the final `CUP` would be read
-region-relative and land somewhere else entirely. `restoreBody_origin`
-(`Sticky.lean`) composes the stage lemmas below over the body, after a
-lead-in that clears DECOM in any receiver.
-
-"`origin` stays off" is **not** composable on its own, and the reason is
-worth recording, because it is what dictates the shape below. Fed in the
-middle of a CSI, a bare `h` byte completes `CSI ? 6 h` and turns DECOM
-*on* — so a predicate quantified over all emulator states is false even
-for a run of plain text. The composable statement bundles the parser
-state with the flag, which is exactly `Ends` and origin-off together:
--/
-
-/-- From a ground parser with DECOM off, `bs` leaves both that way. -/
 def Quiet (bs : Bytes) : Prop :=
   ∀ v : Vt,
     v.pstate = .ground →
@@ -258,7 +187,6 @@ def Quiet (bs : Bytes) : Prop :=
 
 theorem Quiet.nil : Quiet [] := fun _ hg ho => ⟨hg, ho⟩
 
-/-- The composition law — the whole point of bundling. -/
 theorem Quiet.append {a b : Bytes} (ha : Quiet a) (hb : Quiet b) : Quiet (a ++ b) := by
   intro v hg ho
   rw [show v.feed (a ++ b) = (v.feed a).feed b from by simp [Vt.feed, List.foldl_append]]
@@ -267,8 +195,6 @@ theorem Quiet.append {a b : Bytes} (ha : Quiet a) (hb : Quiet b) : Quiet (a ++ b
 
 theorem Quiet.streamPred : StreamPred Quiet := ⟨Quiet.nil, fun ha hb => Quiet.append ha hb⟩
 
-/-- Both branches, with the condition available: the mode replays need it
-(a guarded emit is what proves the mode number is not 6). -/
 theorem Quiet.ite {c : Prop} [Decidable c] {a b : Bytes}
     (ha : c → Quiet a) (hb : ¬c → Quiet b) : Quiet (if c then a else b) :=
   Quiet.streamPred.ite ha hb
@@ -276,7 +202,6 @@ theorem Quiet.ite {c : Prop} [Decidable c] {a b : Bytes}
 theorem Quiet.flatMap {α : Type} {f : α → Bytes} {l : List α}
     (h : ∀ a, Quiet (f a)) : Quiet (l.flatMap f) := Quiet.streamPred.flatMap h
 
-/-- Text (no ESC): the grid repaint, and the one shift-out byte. -/
 theorem quiet_ground_feed : ∀ (bs : Bytes) (v : Vt), v.pstate = .ground →
     v.modes.origin = false → (∀ b ∈ bs, b ≠ 0x1B) →
     ((v.feed bs).pstate = .ground ∧ (v.feed bs).modes.origin = false)
@@ -289,17 +214,6 @@ theorem quiet_ground_feed : ∀ (bs : Bytes) (v : Vt), v.pstate = .ground →
 theorem Quiet.text {bs : Bytes} (h : ∀ b ∈ bs, b ≠ 0x1B) : Quiet bs :=
   fun v hg ho => quiet_ground_feed bs v hg ho h
 
-/-! #### The CSI cases
-
-`org_stepCsi` in `packages/terminal/Terminal/Proofs/Vt.lean` needs the private marker to be absent,
-so the marker-free constructs are one lemma, and the private ones — which
-are exactly what a mode replay *is* — go through the pending-parameter
-escape hatch: a private sequence whose accumulated number is not 6 cannot
-be DECOM. -/
-
-/-- A parameter byte keeps the CSI open with the same private marker
-(`ParamBytes` excludes markers, which is what makes this true) and cannot
-touch `origin`, since no parameter byte dispatches. -/
 theorem csi_plain_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x30 ≤ b) (h2 : b ≤ 0x3B) :
     ∃ s', (v.step b).pstate = .csi s' ∧ s'.priv = s.priv := by
@@ -339,8 +253,6 @@ theorem csi_plain_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
         simpa using he)
     omega
 
-/-- A whole parameter run: the marker is still absent at the end (so the
-final byte cannot dispatch a private mode), and `origin` is untouched. -/
 theorem csi_plain_feed : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .csi s →
     (s.priv == 0x3F) = false → ParamBytes bs →
     ∃ s', (v.feed bs).pstate = .csi s' ∧ (s'.priv == 0x3F) = false
@@ -362,8 +274,6 @@ theorem csi_plain_feed : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .c
       csi_plain_feed xs hs1 hp1 (fun b hb => h b (by simp [hb]))
     exact ⟨s2, hs2, hp2, ho2.trans horg⟩
 
-/-- A parameter run keeps the collector's private marker, as `csi_plain_feed` does but for any
-marker other than `?`, and origin mode. -/
 theorem csi_plain_feed_priv : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate = .csi s →
     (s.priv == 0x3F) = false → ParamBytes bs →
     ∃ s', (v.feed bs).pstate = .csi s' ∧ s'.priv = s.priv
@@ -385,10 +295,6 @@ theorem csi_plain_feed_priv : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate
       csi_plain_feed_priv xs hs1 hp1 (fun b hb => h b (by simp [hb]))
     exact ⟨s2, hs2, hpv2.trans hpv1, ho2.trans horg⟩
 
-/-- **The `Quiet` CSI lemma.** A marker-free `CSI <params> <final>` cannot
-be DECOM whatever its final byte, because DECOM is a *private* mode and
-`ParamBytes` excludes the marker. Cursor addressing, SGR pens, the scroll
-region, the tab ruler and IRM are all instances. -/
 theorem quiet_csi_seq (params : Bytes) (final : UInt8) (hp : ParamBytes params)
     (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) (hu : final ≠ 0x75) (hr : final ≠ 0x70) :
     Quiet (csiB ++ params ++ [final]) := by
@@ -423,7 +329,6 @@ theorem quiet_csiNum2 (a b : Nat) (final : UInt8) (h1 : 0x40 ≤ final)
       (ParamBytes.cons (by decide) (by decide) ParamBytes.nil)).append
       (paramBytes_digits b)) h1 h2 hu hr
 
-/-- The clean slate sets no mode, DECOM least of all. -/
 theorem quiet_cleanAnsi : Quiet cleanAnsi := by
   unfold cleanAnsi
   refine ((quiet_csiNum2 9999 9999 0x48 (by decide) (by decide) (by decide) (by decide)).append
@@ -444,8 +349,6 @@ theorem quiet_penSgr (p : Pen) : Quiet (penSgr p) := by
   unfold penSgr
   exact ((quiet_sgrOf _).append (quiet_sgrColorSeq _ _)).append (quiet_sgrColorSeq _ _)
 
-/-- The private marker records itself, or voids a sequence it does not begin, and does nothing
-else. -/
 theorem csi_marker_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
     (hp : (s.priv == 0x3F) = false) :
     (v.step 0x3F).pstate = .csi (s.mark 0x3F)
@@ -454,8 +357,6 @@ theorem csi_marker_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
   rw [Terminal.Vt.step_of_csi 0x3F hg]
   rfl
 
-/-- Any private marker, `<` to `?`, records itself or voids the sequence as `?` does
-(`csi_marker_step`), and does nothing else. -/
 theorem csi_mark_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi s)
     (h1 : 0x3C ≤ b) (h2 : b ≤ 0x3F) (hp : (s.priv == 0x3F) = false) :
     (v.step b).pstate = .csi (s.mark b) ∧ (v.step b).modes.origin = v.modes.origin := by
@@ -484,11 +385,6 @@ theorem csi_mark_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi 
     simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨h1, h2⟩
   rw [ite_eq_right n1, ite_eq_right n2, ite_eq_right n3, ite_eq_left y4]
 
-/-- **A private mode replay is `Quiet` iff it is not DECOM** nor a reset of 1048 or 1049, which
-restore a saved cursor and its origin mode. The number is accumulated before the guard exists,
-so the digit run's innocence comes from the frame layer (`frame_csi_digits_feed`: a digit byte
-writes nothing but the accumulator), and the final byte is discharged by the pending-parameter
-hatch with `min n 65535 ≠ 6`. -/
 theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
     (hr : final = 0x6C → n ≠ 1048 ∧ n ≠ 1049) (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E)
     (hu : final ≠ 0x75) (hsr : final ≠ 0x70) : Quiet (csiPriv n final) := by
@@ -520,9 +416,6 @@ theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
       = (((v.step 0x1B).step 0x5B).step 0x3F).modes.origin from congrArg (·.origin) hmodes]
   exact hom
 
-/-- **A marked sequence is `Quiet`** when its marker is `<`, `=` or `>`: the emulator takes no
-final byte after one (`CsiState.takes`), so that its dispatch does nothing, a `u` that would
-restore a saved cursor and its origin mode among them. -/
 theorem quiet_csi_marker_seq (marker : UInt8) (params : Bytes) (final : UInt8)
     (hm1 : 0x3C ≤ marker) (hm2 : marker ≤ 0x3E) (hp : ParamBytes params) (h1 : 0x40 ≤ final)
     (h2 : final ≤ 0x7E) (hr : final ≠ 0x70) : Quiet (csiB ++ (marker :: params) ++ [final]) := by
@@ -558,19 +451,15 @@ theorem quiet_csi_marker_seq (marker : UInt8) (params : Bytes) (final : UInt8)
   rw [org_step_of_csi_untaken final hs' (by rw [hff]; exact hr) ht, hor', hmo]
   exact hob
 
-/-- The pop of kitty's keyboard flags, `CSI < 99 u`, is `Quiet`. -/
 theorem quiet_keysPop : Quiet Keys.pop.bytes := by
   rw [show Keys.pop.bytes = csiB ++ (0x3C :: digits 99) ++ [0x75] by decide +kernel]
   exact quiet_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 99) (by decide)
     (by decide) (by decide)
 
-/-- The reset of xterm's modifyOtherKeys, `CSI > 4 m`, is `Quiet`. -/
 theorem quiet_keysReset : Quiet Keys.reset.bytes := by
   rw [show Keys.reset.bytes = csiB ++ (0x3E :: digits 4) ++ [0x6D] by decide +kernel]
   exact quiet_csi_marker_seq _ _ _ (by decide) (by decide) (paramBytes_digits 4) (by decide)
     (by decide) (by decide)
-
-/-! #### `ESC`-single, charset, and the OSC title -/
 
 theorem quiet_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b = 0x5C) :
     Quiet (escSeq b) := by
@@ -594,8 +483,6 @@ theorem quiet_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29)
     org_step_of_esc i (esc_step hg) (by rcases hi with h | h <;> subst h <;> decide)
       (by rw [org_step_of_ground 0x1B hg]; exact ho)
 
-/-- An OSC payload byte cannot dispatch anything: the accumulator is not
-the mode machine. -/
 theorem org_feed_osc : ∀ (bs : Bytes) {v : Vt} {acc : Array UInt8},
     v.pstate = .osc acc false → (∀ b ∈ bs, b ≠ 0x1B ∧ b ≠ 0x07 ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
     (v.feed bs).modes.origin = v.modes.origin
@@ -628,8 +515,6 @@ theorem quiet_osc (payload : List Char) :
   rw [org_step_of_osc 0x07 h4 nofun, org_feed_osc (utf8s payload) h3 (utf8s_no_esc_bel payload),
     org_step_of_osc 0x3B h2 nofun, org_step_of_osc 0x32 h1 nofun]
   exact hoo
-
-/-! #### The grid repaint, and the stages of a restore stream -/
 
 theorem quiet_utf8s (cs : List Char) : Quiet (utf8s cs) :=
   Quiet.text (utf8s_no_esc cs)
@@ -676,8 +561,6 @@ theorem quiet_modeSet (n : Nat) (on : Bool) (hn : n ≠ 6)
       quiet_csiPriv n 0x68 hn (fun h => absurd h (by decide)) (by decide) (by decide)
         (by decide) (by decide)
 
-/-- **DECOM reset turns origin mode off from any origin mode**, which is what lets the
-repaint's prologue, and a park that turned DECOM on, end with it off. -/
 theorem decom_off_any (v : Vt) (hg : v.pstate = .ground) :
     (v.feed (modeSet 6 false)).pstate = .ground ∧
       (v.feed (modeSet 6 false)).modes.origin = false := by
@@ -697,24 +580,16 @@ theorem decom_off_any (v : Vt) (hg : v.pstate = .ground) :
   exact org_step_of_csi_decom_off hs' (by simp [hign']) (by simp [hpriv']) (by simp [hpar'])
     hhave' (by simp [hint']) (by rw [hcur']; decide)
 
-/-- **DECOM reset is `Quiet` because it makes the conclusion true outright.** The
-`≠ 6` family says a mode replay cannot turn origin *on*; this says `?6l` turns it
-*off*, which is what the repaint's prologue needs. -/
 theorem quiet_modeSet_decom_off : Quiet (modeSet 6 false) := fun v hg _ => decom_off_any v hg
 
-/-- Anything that ends in ground, then DECOM reset, is `Quiet`: whatever the bytes did to origin
-mode, the reset turns it off. -/
 theorem quiet_ends_decom_off {a : Bytes} (ha : Ends a) : Quiet (a ++ modeSet 6 false) := by
   intro v hg _
   rw [feed_append]
   exact decom_off_any _ (ha v hg)
 
-/-- The flush run keeps DECOM off: it is ESC-free, so `Quiet.text` carries it. -/
 theorem quiet_crlfRun (n : Nat) : Quiet ((List.replicate n crlfB).flatten) :=
   Quiet.text (crlfRun_no_1B n)
 
-/-- The history stage keeps DECOM off: the guarded `ED 3`, ring paint and flush run are
-`Quiet`, and the trailing `4l ?6l ?7h` leave DECOM off. -/
 theorem quiet_scrollbackAnsi (v : Vt) : Quiet (scrollbackAnsi v) := by
   unfold scrollbackAnsi
   refine Quiet.append (Quiet.append (Quiet.append ?_
@@ -731,8 +606,6 @@ theorem quiet_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
     quiet_penSgr quiet_cellText (fun on => quiet_modeSet 7 on (by decide) fun _ => by decide)
     cols grid cur row pen
 
-/-- **A park and what saves it keep DECOM off.** Under a saved origin mode the park turns it on
-and the trailing reset turns it off again; otherwise every piece is `Quiet`. -/
 theorem quiet_park (cols : Nat) (grid : Array Row) (s : Saved) {x : Bytes} (hx : Quiet x)
     (hxe : Ends x) : Quiet (parkAnsi cols grid s ++ x ++ originOffAnsi s) := by
   cases ho : s.origin
@@ -760,8 +633,6 @@ theorem quiet_heldEraseAnsi (row : Row) (y : Nat) : Quiet (heldEraseAnsi row y) 
     (fun _ _ => quiet_csiNum2 _ _ 0x48 (by decide) (by decide) (by decide) (by decide))
     (quiet_csiNum 2 0x58 (by decide) (by decide) (by decide) (by decide)) row y
 
-/-- **A slot's park and save keep DECOM off**, with the cells its row holds back erased before them
-and written after them. -/
 theorem quiet_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
     (hx : Quiet (charsetsAround s save)) (hxe : Ends (charsetsAround s save)) :
     Quiet (slotAnsi cols grid s save) := by
@@ -776,8 +647,6 @@ theorem quiet_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes
     simpa only [List.append_assoc] using h
   · exact quiet_park cols grid s hx hxe
 
-/-- The kept alternate screen keeps DECOM off: its park turns it on with the kept slot's and
-`originOffAnsi` turns it off again, and `?47h`/`?47l` do not touch it. -/
 theorem quiet_keptAnsi (v : Vt) : Quiet (keptAnsi v) := by
   have h :=
     (((((quiet_csiPriv 47 0x68 (by decide) (fun h => absurd h (by decide)) (by decide)
@@ -844,7 +713,6 @@ theorem quiet_titleAnsi (v : Vt) : Quiet (titleAnsi v) := by
 theorem quiet_irm (on : Bool) : Quiet (csiNum 4 (if on then 0x68 else 0x6C)) :=
   Quiet.streamPred.irm (fun _ hf => quiet_csiNum 4 _ (by grind) (by grind) (by grind) (by grind)) on
 
-/-- DECSCUSR sets at most the cursor's shape, never origin mode. -/
 theorem quiet_shapeAnsi (n : Nat) : Quiet (shapeAnsi n) := by
   intro v hg ho
   refine ⟨ends_shapeAnsi n v hg, ?_⟩
@@ -863,11 +731,6 @@ theorem quiet_shapeAnsi (n : Nat) : Quiet (shapeAnsi n) := by
     org_step_of_csi 0x20 hs' (by decide) (by decide) hpv', hor']
   exact hob
 
-/-- The mode replay is where the DECOM hypothesis lands: with the session's origin
-off the emit at mode 6 is a *reset*, discharged outright by
-`quiet_modeSet_decom_off`. Every other private mode the emitter names is a literal
-≠ 6, or the guarded mouse mode, whose allowlist contains no 6, and none restores a saved
-cursor. -/
 theorem quiet_modesAnsi (v : Vt) (ho : v.modes.origin = false) : Quiet (modesAnsi v) :=
   Quiet.streamPred.modesAnsi v (fun n on h => quiet_modeSet n on (by omega) (fun _ => by omega))
     (fun h =>

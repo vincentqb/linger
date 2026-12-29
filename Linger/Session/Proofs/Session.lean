@@ -16,33 +16,6 @@ import all Linger.Session.Proofs.Session.Detach
 import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec
 
-/-! # The daemon state machine theorems
-
-**Friend module**: `import all Linger.Session` is
-what lets these statements name `State`'s private bookkeeping fields — the
-`outSeq`/`lookSeq` pair, `dirty` — and its private helpers, which no plain
-importer, the daemon included, can reach; a plain importer reads `clients` and `scan` but
-can never poke or forge a state. No blanket
-`public section`, for the Buf-friend reasons: statements naming private fields
-cannot be public, `Linger/Session/Proofs/Driver.lean` and `Theorems/Solution.lean` import
-them with `import all`, and module-private is what keeps the `:= rfl`
-proofs elaborating in the private scope.
-
-Proved here:
-* Sessions outlive clients (`Linger.Session.Proofs.Session.Detach`). A session with zero
-  clients still advances (output is never gated on attachment); a client detaching
-  (or `detach-all`) cannot change the screen; attach touches only the
-  dimensions, never the scrollback.
-* The session bounds — the session layer adds two bounded components on top of
-  Vt's: the label table (≤ `maxFields`) and the terminal scanner (`Bounded.scanOk`); how many
-  connections it has is its daemon's to decide (`Process.admits`). A state holds no part of a
-  frame, which each connection's framer holds, and a malformed peer is closed, not buffered.
-  `step` preserves both against any event stream; `bounded` (`Challenge.lean`, part 7)
-  states the first at every state a daemon runs (`bounds_holds`).
-* An `unknown` wire message is refused with an error reply and produces no state change
-  (`onMsg_unknown`; `writers_only`, part 2).
--/
-
 namespace Linger.Session
 
 open Terminal
@@ -51,21 +24,14 @@ open Terminal.Replay (Plan)
 
 attribute [local grind] controlResize resizeOwned resize freshen State.setClient
 
-/-! ## Unknown messages and other exact-shape facts -/
-
-/-- A message this version does not know is a request it cannot serve: the session refuses it
-and changes nothing. -/
 theorem onMsg_unknown (s : State) (c : Peer) (t : UInt8) (p : List UInt8) :
     onMsg s c (.unknown t p) = (s, [.send c.id (.err "unknown message".toUTF8.toList)]) := rfl
 
-/-- Every `info` reply reports the wire protocol level and the version the daemon runs. -/
 theorem infoFields_wire (s : State) :
     ("wire", toString Wire.protocol) ∈ infoFields s ∧
       ("version", Terminal.Mediation.versionNumber) ∈ infoFields s := by
   simp [infoFields]
 
-/-- What the name's end record publishes is what `info` reports: a summary that reads the record
-sees the daemon's own `progress`, `running`, `unseen` and `asks`. -/
 theorem infoFields_seen (s : State) :
     ("progress", progressText s.seen.progress) ∈ infoFields s ∧
       ("running", toString s.seen.running) ∈ infoFields s ∧
@@ -73,14 +39,11 @@ theorem infoFields_seen (s : State) :
       ("asks", toString s.seen.asks) ∈ infoFields s := by
   simp [infoFields, State.seen]
 
-/-- Distinct numbers print differently. -/
 theorem toString_nat_inj {a b : Nat} (h : toString a = toString b) : a = b := by
   have digits : Nat.toDigits 10 a = Nat.toDigits 10 b := by
     rw [← Nat.toList_repr, ← Nat.toList_repr, ← Nat.toString_eq_repr, ← Nat.toString_eq_repr, h]
   rw [← Nat.ofDigitChars_ten_toDigits (n := a), ← Nat.ofDigitChars_ten_toDigits (n := b), digits]
 
-/-- **Two endings never read the same in `info`**: an exit code, a signal and an ending linger
-did not see each give different fields, whatever their numbers. -/
 theorem outcomeFields_injective {o₁ o₂ : Outcome} (h : outcomeFields o₁ = outcomeFields o₂) :
     o₁ = o₂ := by
   cases o₁ <;> cases o₂ <;> simp only [outcomeFields, List.cons.injEq, Prod.mk.injEq] at h
@@ -91,8 +54,6 @@ theorem outcomeFields_injective {o₁ o₂ : Outcome} (h : outcomeFields o₁ = 
     | exact congrArg _ (UInt8.toNat_inj.mp (toString_nat_inj h.2.1.2))
     | exact absurd h (by simp)
 
-/-- **Two session endings never read the same in `info`**: a saved session's fields have no
-`exit`, which every ending of a program has, and name the signal that stopped its daemon. -/
 theorem endingFields_injective {e₁ e₂ : Ending} (h : endingFields e₁ = endingFields e₂) :
     e₁ = e₂ := by
   cases e₁ with
@@ -115,16 +76,11 @@ theorem endingFields_injective {e₁ e₂ : Ending} (h : endingFields e₁ = end
     | saved n₂ => simp [endingFields] at h
     | dismissed => rfl
 
-/-- A program's ending reads in `info` as its outcome does in a listing of end records: one
-report of how a program ended, whichever reads it. -/
 theorem endingFields_program (o : Outcome) : endingFields (.program o) = outcomeFields o := rfl
 
-/-- Every outcome reports its `exit`, so no ending of a program reads as nothing. -/
 theorem outcomeFields_ne_nil (o : Outcome) : outcomeFields o ≠ [] := by
   cases o <;> simp [outcomeFields]
 
-/-- What an ending tells a client is how its program ended or the signal that stopped the daemon:
-no rendered frame, and nothing a daemon serves. -/
 theorem told_mem {e : Ending} {m : Msg} (h : m ∈ e.told) :
     (∃ o, m = .ended o) ∨ ∃ signal, m = .saved signal := by
   cases e with
@@ -132,13 +88,11 @@ theorem told_mem {e : Ending} {m : Msg} (h : m ∈ e.told) :
   | saved n => exact .inr ⟨n, List.mem_singleton.mp h⟩
   | dismissed => simp [Ending.told] at h
 
-/-- Wrong-direction messages are no request, and are dropped. -/
 theorem onMsg_wrong_direction (s : State) (c : Peer) (bs : List UInt8) :
     onMsg s c (.output bs) = (s, []) ∧
       onMsg s c (.infoReply bs) = (s, []) ∧
       onMsg s c (.err bs) = (s, []) ∧ onMsg s c .done = (s, []) := ⟨rfl, rfl, rfl, rfl⟩
 
-/-- Info answers every request, leaves the state alone and uses the bounded reply producer. -/
 theorem onMsg_info (s : State) (c : Peer) : onMsg s c .info = (s, infoMsgs c.id (infoText s)) := rfl
 
 @[simp]
@@ -147,25 +101,13 @@ theorem infoMsgs_no_resize (id : Nat) (bs : List UInt8) (cols rows : UInt32) :
   unfold infoMsgs
   split <;> simp
 
-/-! ## The session bounds -/
-
-/-- The composite session bound: the fields within their cap, which the session's bounds state
-(`Linger.Session.Bounds`, `bounds_holds`), and, internal, the scanner within its caps. -/
 structure Bounded (s : State) : Prop where
   fieldsLe : s.fields.length ≤ maxFields
   scanOk : s.scan.Bounded
 
-/-! ### Connections at the door
-
-An identifier already open changes nothing, and a new one is admitted, however many are. -/
-
-/-- Whether an identifier is open is whether a record carries it, which the `.connected`
-handler asks. -/
 theorem client?_isSome (s : State) (id : Nat) :
     (s.client? id).isSome = s.clients.any (·.id == id) := List.isSome_find?
 
-/-- **An open identifier stays one connection**: a second `.connected` under it changes nothing
-and asks nothing, so no state holds two records under one identifier (`step_held`). -/
 theorem step_connected_open (s : State) (id : Nat) (h : (s.client? id).isSome = true) :
     step s (.connected id) = (s, []) := by
   have h' : s.clients.any (·.id == id) = true := by
@@ -174,9 +116,6 @@ theorem step_connected_open (s : State) (id : Nat) (h : (s.client? id).isSome = 
   dsimp only
   rw [ite_eq_left h']
 
-/-- **A new client is admitted, and appended.** Append rather than prepend is the
-whole of attach ordering: `attachSeq` hands out the size owner role by arrival, so a prepend
-would silently make the newest client the oldest. -/
 theorem step_connected_admitted (s : State) (id : Nat) (fresh : s.client? id = none) :
     step s (.connected id) = ({ s with clients := s.clients ++ [{ id }] }, []) := by
   have h' : s.clients.any (·.id == id) = false := by
@@ -185,25 +124,15 @@ theorem step_connected_admitted (s : State) (id : Nat) (fresh : s.client? id = n
   dsimp only
   rw [ite_eq_right (show ¬s.clients.any (·.id == id) = true by simp [h'])]
 
-/-! ### The checkpoint cadence
-
-`ckptIntervalMs` gates the periodic save. The runtime supplies `now`, but the decision is
-pure, so what the constant buys is statable here. -/
-
-/-- Below the cadence, or with nothing dirty, a tick checkpoints nothing. -/
 theorem step_tick_quiet (s : State) (now : Nat)
     (h : (s.dirty && decide (now ≥ s.lastCkptMs + ckptIntervalMs)) = false) :
     (step s (.tick now)).2 = [] := by simp [step, h]
 
-/-- When it does fire, before the session ended: exactly one checkpoint, and **the clock re-arms
-to `now`** — which is what makes the cadence a rate rather than a one-time threshold. -/
 theorem step_tick_checkpoint (s : State) (now : Nat) (unended : s.ended = none)
     (h : (s.dirty && decide (now ≥ s.lastCkptMs + ckptIntervalMs)) = true) :
     (step s (.tick now)).2 = [Effect.checkpoint] ∧ (step s (.tick now)).1.lastCkptMs = now := by
   simp_all [step]
 
-/-- Less than one interval of elapsed time preserves dirty state and the attempt
-clock, with no save. This also covers a tick older than the previous attempt. -/
 theorem step_tick_before_interval (s : State) (now : Nat)
     (h : now - s.lastCkptMs < ckptIntervalMs) :
     (step s (.tick now)).2 = [] ∧
@@ -212,8 +141,6 @@ theorem step_tick_before_interval (s : State) (now : Nat)
   have htime : ¬now ≥ s.lastCkptMs + ckptIntervalMs := by omega
   simp [step, htime, State.ticked]
 
-/-- Every periodic save has at least one full interval since its previous
-attempt, for arbitrary natural-number clocks. -/
 theorem step_tick_checkpoint_elapsed (s : State) (now : Nat)
     (h : Effect.checkpoint ∈ (step s (.tick now)).2) : ckptIntervalMs ≤ now - s.lastCkptMs := by
   by_cases early : now - s.lastCkptMs < ckptIntervalMs
@@ -221,17 +148,12 @@ theorem step_tick_checkpoint_elapsed (s : State) (now : Nat)
     simp [quiet] at h
   · omega
 
-/-- A failed save preserves the complete session and attempt clock while
-making it retryable, and the session tells it, to its attached clients where what it tells
-changes (`showSaves`). It asks for no save, so a storage failure cannot spin. -/
 theorem step_checkpointFailed (s : State) :
     step s .checkpointFailed =
       ({ s with
           dirty := true, told := s.told.hear .checkpointFailed },
         showSaves s (s.told.hear .checkpointFailed)) := rfl
 
-/-- What a session tells its clients of its saves goes to attached clients alone, as a
-`Msg.saving` of the flags, and only before the session ended. -/
 theorem mem_showSaves {s : State} {told : Saves} {eff : Effect Plan} (h : eff ∈ showSaves s told) :
     s.ended = none ∧
       ∃ c ∈ s.clients, c.attached = true ∧ eff = .send c.id (.saving told.failed told.late) := by
@@ -243,16 +165,12 @@ theorem mem_showSaves {s : State} {told : Saves} {eff : Effect Plan} (h : eff �
     exact ⟨hc.1, c, mem, att, rfl⟩
   · simp at h
 
-/-- How a save ended, a failure or a landing, and a save's deadline passing ask for nothing but
-what the session tells its attached clients of its saves (`showSaves`). -/
 theorem step_saves_effects (s : State) (ev : Event)
     (save :
       ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) :
     (step s ev).2 = showSaves s (s.saves.hear ev) := by
   rcases save with rfl | ⟨wallS, rfl⟩ | rfl <;> rfl
 
-/-- How a save ended, or its deadline passing, asks only for sends of `Msg.saving` to attached
-clients. -/
 theorem step_saves_sends (s : State) (ev : Event)
     (save : ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate)
     (eff : Effect Plan) (h : eff ∈ (step s ev).2) :
@@ -263,14 +181,6 @@ theorem step_saves_sends (s : State) (ev : Event)
   rw [step_saves_effects s ev save] at h
   exact mem_showSaves h
 
-/-! ### Work follows events
-
-A daemon sleeps until an event or its session's next tick (`State.nextTick`). These say when a
-session needs a tick: only while it has unsaved changes or fresh output, and never later than
-the cadence or the freshness window require. -/
-
-/-- A tick records when the last output it saw arrived and whether that is still fresh, and
-changes nothing else the session holds: its screen, roster, labels and unsaved changes. -/
 theorem ticked_frame (s : State) (now : Nat) :
     (s.ticked now).vt = s.vt ∧
       (s.ticked now).clients = s.clients ∧
@@ -279,24 +189,18 @@ theorem ticked_frame (s : State) (now : Nat) :
       (s.ticked now).lastOutMs = (if s.tickOutSeq < s.outSeq then some now else s.lastOutMs) :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A session needs a tick exactly while it has unsaved changes: no status waits on a clock. -/
 theorem nextTick_eq_none (s : State) : s.nextTick = none ↔ s.dirty = false := by
   unfold State.nextTick
   cases s.dirty <;> simp
 
-/-- Unsaved changes get their tick when the cadence allows a save. -/
 theorem nextTick_save (s : State) (h : s.dirty = true) :
     s.nextTick = some (s.lastCkptMs + ckptIntervalMs) := by simp [State.nextTick, h]
 
-/-- **Idle is free**: a tick that finds nothing unsaved leaves the session needing no tick, so
-its daemon sleeps until the next event. -/
 theorem step_tick_sleeps (s : State) (now : Nat) (hd : s.dirty = false) :
     (step s (.tick now)).1.nextTick = none := by
   rw [nextTick_eq_none]
   simp [step, hd, State.ticked]
 
-/-- What a tick leaves of the reasons to tick again: its unsaved changes outlive it only while
-their save is not yet due. -/
 theorem tick_facts (s : State) (now : Nat) :
     (step s (.tick now)).1.dirty = true →
       s.dirty = true ∧
@@ -304,9 +208,6 @@ theorem tick_facts (s : State) (now : Nat) :
   simp only [step, State.ticked]
   split <;> simp_all
 
-/-- **After the last event, a daemon wakes at most twice on its own.** Ticking at the deadline
-its session sets for its save, the session then needs no tick until the next event: a tick at
-the deadline saves, and a tick before it leaves the deadline where it was. -/
 theorem ticks_settle (s : State) (now t₁ : Nat)
     (h₁ : (trace step s [.tick now]).1.nextTick = some t₁) :
     (trace step s [.tick now, .tick t₁]).1.nextTick = none := by
@@ -330,7 +231,6 @@ theorem closeClient_bounded (s : State) (id : Nat) (h : Bounded s) :
   rw [e]
   exact ⟨h.fieldsLe, h.scanOk⟩
 
-/-- `onMsg` keeps the record fields within the cap. -/
 theorem onMsg_fields_le (s : State) (c : Peer) (m : Msg) (h : s.fields.length ≤ maxFields) :
     (onMsg s c m).1.fields.length ≤ maxFields := by
   unfold onMsg detachEvery freshen
@@ -340,7 +240,6 @@ theorem onMsg_scan (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.scan = s.s
   unfold onMsg detachEvery freshen
   grind
 
-/-- One message preserves both bounds. -/
 theorem onMsg_bounded {s : State} {c : Peer} (m : Msg) (h : Bounded s) : Bounded (onMsg s c m).1 :=
   ⟨onMsg_fields_le s c m h.fieldsLe, by
     rw [onMsg_scan]; exact h.scanOk⟩
@@ -348,9 +247,6 @@ theorem onMsg_bounded {s : State} {c : Peer} (m : Msg) (h : Bounded s) : Bounded
 theorem client?_mem {s : State} {id : Nat} {c : Peer} (h : s.client? id = some c) :
     c ∈ s.clients := List.mem_of_find?_eq_some h
 
-/-- Induct over the actual batch accumulator, including its effects. A handler
-needs to preserve the predicate only for messages in this batch, after the stop
-guards and sender lookup succeed. Skipped messages keep the entire accumulator. -/
 theorem feedMsgs_induct (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     {P : State × List (Effect Plan) → Prop}
     (pres :
@@ -373,14 +269,10 @@ theorem feedMsgs_induct (id : Nat) (msgs : List Msg) (acc : State × List (Effec
       · rename_i c hfind
         exact pres current c m hm hstop.1 hstop.2 hfind hc
 
-/-- Batch boundaries preserve the exact state and ordered effects, including
-pending stops. Splitting decoded messages never grants a sender new authority. -/
 theorem feedMsgs_append (id : Nat) (before after : List Msg) (acc : State × List (Effect Plan)) :
     feedMsgs id (before ++ after) acc = feedMsgs id after (feedMsgs id before acc) :=
   List.foldl_append
 
-/-- Once any prefix requests this sender's close or exit, every suffix is
-inert: the result is exactly the prefix's state and effects. -/
 theorem feedMsgs_stopped_suffix (id : Nat) (before after : List Msg)
     (acc : State × List (Effect Plan))
     (h : Effect.close id ∈ (feedMsgs id before acc).2 ∨ Effect.exit ∈ (feedMsgs id before acc).2) :
@@ -391,28 +283,20 @@ theorem feedMsgs_stopped_suffix (id : Nat) (before after : List Msg)
   subst current
   exact (h.elim hclose hexit).elim
 
-/-- Once this sender has a close pending, no remaining decoded message changes
-the state or adds an effect. Transport draining does not extend its authority. -/
 theorem feedMsgs_after_close (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (h : Effect.close id ∈ acc.2) : feedMsgs id msgs acc = acc :=
   feedMsgs_stopped_suffix id [] msgs acc (Or.inl h)
 
-/-- Exit stops every remaining decoded command, regardless of sender. -/
 theorem feedMsgs_after_exit (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (h : Effect.exit ∈ acc.2) : feedMsgs id msgs acc = acc :=
   feedMsgs_stopped_suffix id [] msgs acc (Or.inr h)
 
-/-- Lift a state invariant through the actual message batch. The lookup witness
-lets each invariant use the sender's membership and identity when needed. -/
 theorem feedMsgs_preserves (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     {P : State → Prop} (pres : ∀ s c m, s.client? id = some c → P s → P (onMsg s c m).1)
     (h : P acc.1) : P (feedMsgs id msgs acc).1 :=
   feedMsgs_induct id msgs acc (P := fun r => P r.1)
     (fun current c m _ _ _ hc hs => pres current.1 c m hc hs) h
 
-/-- Any state invariant preserved by the supplied events holds after their
-trace. Membership permits restricted alphabets, such as one client's bytes.
-The runtime instance uses its consumed trace, ending at exit. -/
 theorem run_preserves (s : State) (evs : List Event) {P : State → Prop}
     (pres : ∀ s ev, ev ∈ evs → P s → P (step s ev).1) (h : P s) : P (run s evs).1 := by
   induction evs generalizing s with
@@ -422,7 +306,6 @@ theorem run_preserves (s : State) (evs : List Event) {P : State → Prop}
       ih (step s ev).1 (fun s e he hs => pres s e (List.mem_cons_of_mem ev he) hs)
         (pres s ev List.mem_cons_self h)
 
-/-- Before the session ends, an event that does not end it leaves it unended. -/
 theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
     (quiet : (ev.ends true).isNone) : (step s ev).1.ended = none := by
   cases ev with
@@ -457,8 +340,6 @@ theorem feedMsgs_bounded (id : Nat) (msgs : List Msg) (acc : State × List (Effe
     (h : Bounded acc.1) : Bounded (feedMsgs id msgs acc).1 :=
   feedMsgs_preserves id msgs acc (fun _ _ m _ hs => onMsg_bounded m hs) h
 
-/-- The bounds at the daemon level: no event stream can grow the label table or the terminal
-scanner past their caps. -/
 theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s ev).1 := by
   obtain ⟨hlb, hscan⟩ := h
   have h' : Bounded s := ⟨hlb, hscan⟩
@@ -487,32 +368,16 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
   · exact ⟨hlb, hscan⟩
   · exact ⟨hlb, hscan⟩
 
-/-! ## Connections as a boot's trace holds them
-
-A boot holds no connection and ranks its next attach 0; an attach, and a message that makes its
-connection the one active last, rank the connection at the next attach's place, which they
-advance; and `step` admits no second connection under an open identifier. So every state a boot's
-trace reaches holds each identifier once and ranks each attached connection below the next attach
-(`run_held`), which `Handoff.load` asks of a handoff. -/
-
-/-- A connection's rank as a state whose next attach is `next` holds it: attached, it ranks below
-that attach. -/
 def Ranked (next : Nat) (c : Peer) : Prop := c.attached = true → c.seq < next
 
-/-- How every state a boot's trace reaches holds its connections (`run_held`): one record under
-each identifier, and each connection ranked as `Ranked` says. -/
 def Held (s : State) : Prop := (s.clients.map (·.id)).Nodup ∧ ∀ c ∈ s.clients, Ranked s.attachSeq c
 
-/-- A connection ranked below one attach is ranked below every later one. -/
 theorem Ranked.mono {n m : Nat} {c : Peer} (h : Ranked n c) (le : n ≤ m) : Ranked m c := fun a =>
   Nat.lt_of_lt_of_le (h a) le
 
-/-- A boot holds no connection. -/
 theorem boot_held (vt : Vt.Vt) (fields metaKv : List (String × String)) :
     Held (State.boot vt fields metaKv) := ⟨List.nodup_nil, nofun⟩
 
-/-- Rewriting a record keeps each identifier once, and keeps the roster held when the new record
-is ranked as the rest are. -/
 theorem setClient_held {s : State} {c : Peer} (h : Held s) (hc : Ranked s.attachSeq c) :
     Held (s.setClient c) := by
   refine ⟨?_, ?_⟩
@@ -534,8 +399,6 @@ theorem setClient_held {s : State} {c : Peer} (h : Held s) (hc : Ranked s.attach
       rw [pick]
       exact h.2 c'' mem
 
-/-- An attach's rewrite, which advances the next attach past the rank it gives, keeps the roster
-held. -/
 theorem setClient_next_held {s : State} {c : Peer} (h : Held s) (next : Nat)
     (le : s.attachSeq ≤ next) (hc : Ranked next c) :
     Held { s.setClient c with attachSeq := next } := by
@@ -544,7 +407,6 @@ theorem setClient_next_held {s : State} {c : Peer} (h : Held s) (next : Nat)
       ⟨h.1, fun c' mem => (h.2 c' mem).mono le⟩ hc
   exact set
 
-/-- A connection's leaving keeps the roster held. -/
 theorem closeClient_held (s : State) (id : Nat) (h : Held s) : Held (closeClient s id).1 := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   have next : (closeClient s id).1.attachSeq = s.attachSeq := by
@@ -560,7 +422,6 @@ theorem closeClient_held (s : State) (id : Nat) (h : Held s) : Held (closeClient
     rw [next]
     exact h.2 c (List.mem_filter.mp hc).1
 
-/-- Detaching every record keeps each identifier once and every connection ranked. -/
 theorem detach_held {s : State} (h : Held s) (dirty : Bool) :
     Held
       { s with
@@ -573,9 +434,6 @@ theorem detach_held {s : State} (h : Held s) (dirty : Bool) :
     intro a
     cases a
 
-/-- One message keeps the roster held: an attach, and a message that makes its connection the one
-active last, rank the connection at the next attach, which they advance; a writer's `detachAll`
-detaches every record; and every other message rewrites a record keeping its rank. -/
 theorem onMsg_held (s : State) (c : Peer) (m : Msg) (h : Held s) (hc : Ranked s.attachSeq c) :
     Held (onMsg s c m).1 := by
   have le : s.attachSeq ≤ s.nextSeq + 1 := Nat.le_succ_of_le (nextSeq_ge s)
@@ -597,8 +455,6 @@ theorem onMsg_held (s : State) (c : Peer) (m : Msg) (h : Held s) (hc : Ranked s.
     | exact setClient_next_held h _ le (attach _ _ _ _)
     | exact setClient_next_held h _ le (by exact next _ rfl)
 
-/-- A roster that keeps each record's identifier and rank, marking at most whether each connection
-attached during a string (`Peer.joined`), holds as the roster it replaces. -/
 theorem marks_held {s t : State} (h : Held s) (seq : t.attachSeq = s.attachSeq)
     (marks :
       ∃ f : Peer → Bool,
@@ -614,16 +470,12 @@ theorem marks_held {s t : State} (h : Held s) (seq : t.attachSeq = s.attachSeq)
     obtain ⟨c, mem, rfl⟩ := List.mem_map.mp hc
     exact h.2 c mem
 
-/-- Marking whether each connection attached during a string (`Peer.joined`) finds each connection
-by its identifier as before, marked. -/
 theorem client?_marks {s t : State} (f : Peer → Bool)
     (e : t.clients = s.clients.map fun c => { c with joined := f c }) (id : Nat) :
     t.client? id = (s.client? id).map fun c => { c with joined := f c } := by
   rw [State.client?, State.client?, e, List.find?_map]
   rfl
 
-/-- A roster that marks at most whether each connection attached during a string answers what
-does not read the mark (`Peer.joined`) of each connection as the roster it replaces. -/
 theorem marks_any {s t : State}
     (marks :
       ∃ f : Peer → Bool,
@@ -637,7 +489,6 @@ theorem marks_any {s t : State}
     | none => rfl
     | some c => exact inv c (f c)
 
-/-- The pty's output marks at most whether each connection attached during a string. -/
 theorem ptyOut_marks (s : State) (chunk : List UInt8) :
     ∃ f : Peer → Bool,
       (step s (.ptyOut chunk)).1.clients = s.clients ∨
@@ -647,20 +498,15 @@ theorem ptyOut_marks (s : State) (chunk : List UInt8) :
   · exact ⟨_, .inr rfl⟩
   · exact ⟨fun _ => false, .inl rfl⟩
 
-/-- An ending marks every connection as outside a string. -/
 theorem childExited_marks (s : State) (o : Outcome) :
     (step s (.childExited o)).1.clients = s.clients.map fun c => { c with joined := false } := rfl
 
-/-- A stop marks every connection as outside a string. -/
 theorem stopped_marks (s : State) (o : Outcome) :
     (step s (.stopped o)).1.clients = s.clients.map fun c => { c with joined := false } := rfl
 
-/-- A signal's ending marks every connection as outside a string. -/
 theorem signal_marks (s : State) (n : UInt8) :
     (step s (.signal n)).1.clients = s.clients.map fun c => { c with joined := false } := rfl
 
-/-- **Every state a boot's trace reaches holds its connections as a boot's trace does**, one
-event at a time. -/
 theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := by
   unfold step
   split
@@ -708,22 +554,15 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
   · exact h
   · exact h
 
-/-- …and so does every trace from a state that holds them. -/
 theorem run_held (s : State) (evs : List Event) (h : Held s) : Held (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_held s ev hs) h
 
-/-! ## VT preservation through the daemon -/
-
-/-- Every message either retains the terminal or resizes it. Any predicate
-closed under resize therefore survives, without restrictions on the message. -/
 theorem onMsg_vt_preserves {P : Vt.Vt → Prop}
     (hresize : ∀ vt cols rows, P vt → P (vt.resize cols rows)) {s : State} {c : Peer} (m : Msg)
     (h : P s.vt) : P (onMsg s c m).1.vt := by
   unfold onMsg detachEvery freshen
   grind
 
-/-- Resize and feed are the only terminal transitions a session performs.
-This lifts either kind of terminal invariant through a message and the mediator. -/
 theorem step_vt_preserves {P : Vt.Vt → Prop}
     (hresize : ∀ vt cols rows, P vt → P (vt.resize cols rows))
     (hfeed : ∀ vt bytes, P vt → P (vt.feed bytes)) (s : State) (ev : Event) (h : P s.vt) :
@@ -756,48 +595,19 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
   · exact h
 
 open Terminal.Vt (Good) in
-/-- End to end: the screen state a daemon holds stays Good
-whatever events arrive — adversarial clients and pty output included. -/
 theorem step_vt_good (s : State) (ev : Event) (h : Good s.vt) : Good (step s ev).1.vt :=
   step_vt_preserves (fun _ cols rows hv => Terminal.Vt.Good.resize cols rows hv)
     (fun _ bytes hv => Terminal.Vt.Good.feed bytes hv) s ev h
 
-/-! ## The unread counter
-
-`unseen` is "output arrived while nobody was watching", and it is a property
-of the **session**: `lookSeq` catches up on attach, on every output that
-happens while somebody is attached, and on a capture (`.screen` — a capture is
-a look), so a one-off connection from a stranger creates
-no per-client state. A counter rather than a timestamp because it is
-determined by the event list alone.
-
-Two layers here: the exact claims about the events that *write* the counters,
-and — since `.screen` made the read mark a two-writer field and `behind` an
-agent-facing API — the general honesty pair over any traffic: no client
-message moves `outSeq` (`onMsg_outSeq`: activity cannot be forged), and the
-read mark never overtakes the counter (`run_lookSeq_le`), so
-`behind = outSeq - lookSeq` is a real count over the daemon's whole life,
-never a Nat-subtraction lie.
--/
-
-/-- Pty output advances the counter by exactly one. -/
 theorem outSeq_ptyOut (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.outSeq = s.outSeq + 1 := rfl
 
-/-- Output while somebody is attached is seen as it happens; output with nobody attached that
-adds lines to the history is not, and other output leaves what was unseen. This is the whole
-mechanism behind the unread attention, `∙`. -/
 theorem unseen_ptyOut (s : State) (chunk : List UInt8) :
     unseen (step s (.ptyOut chunk)).1 =
       (!(s.clients.any (·.attached)) &&
         (unseen s || (Terminal.Mediation.feed s.vt s.scan chunk).lines)) := by
   simp only [unseen, step]
 
-/-- **A capture is a look**, from a connection that did not attach. The exact shape: the reply
-is `Render.screenText` — the grid, never the ring — chunked and closed with
-`.done`, and the ONLY state change is the read mark catching up, with what a look
-clears. An exact equation, so any smuggled side effect (a vt touch, a label
-change) breaks it. -/
 theorem onMsg_screen (s : State) (c : Peer) (free : c.attached = false) :
     onMsg s c .screen =
       ({ s with
@@ -806,35 +616,21 @@ theorem onMsg_screen (s : State) (c : Peer) (free : c.attached = false) :
         outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done]) := by
   simp only [onMsg, free, Bool.false_eq_true, ↓reduceIte]
 
-/-- …so after a capture nothing is unseen: "output arrived while nobody was
-watching" is false of a session whose screen was just delivered. `.info`
-deliberately has no such effect (`ls` polls every daemon), and `.history`
-stays an export — the line is drawn at verbs that show the current screen. -/
 theorem screen_marks_seen (s : State) (c : Peer) (free : c.attached = false) :
     unseen (onMsg s c .screen).1 = false := by simp [onMsg_screen s c free, unseen]
 
-/-- …and `behind` counts from the capture: zero at the moment of the look, so
-what an agent reads later really is "output events since I captured". -/
 theorem screen_behind_zero (s : State) (c : Peer) (free : c.attached = false) :
     behind (onMsg s c .screen).1 = 0 := by simp [onMsg_screen s c free, behind]
 
-/-- **No client message moves the output counter.** `outSeq` advances only on
-`.ptyOut` — real child output — so no connection, whatever it sends, can
-forge activity: `unseen`, `fresh` and `behind` can be *caught up* by a look
-(attach, capture) but never inflated by traffic. -/
 theorem onMsg_outSeq (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.outSeq = s.outSeq := by
   unfold onMsg detachEvery freshen
   grind
 
-/-- The read mark never overtakes the counter through any message: every arm
-leaves `lookSeq` alone or catches it up to `outSeq` (attach and capture — the
-looks), and none touches `outSeq`. -/
 theorem onMsg_lookSeq_le (s : State) (c : Peer) (m : Msg) (h : s.lookSeq ≤ s.outSeq) :
     (onMsg s c m).1.lookSeq ≤ (onMsg s c m).1.outSeq := by
   unfold onMsg detachEvery freshen
   grind
 
-/-- One event keeps `behind` honest, whatever it is. -/
 theorem step_lookSeq_le (s : State) (ev : Event) (h : s.lookSeq ≤ s.outSeq) :
     (step s ev).1.lookSeq ≤ (step s ev).1.outSeq := by
   unfold step
@@ -847,38 +643,15 @@ theorem step_lookSeq_le (s : State) (ev : Event) (h : s.lookSeq ≤ s.outSeq) :
     | (rw [(closeClient_seqs s _).1, (closeClient_seqs s _).2]; exact h)
     | (dsimp only; omega)
 
-/-- **The unread counter over the daemon's whole life**: no event trace of any length —
-adversarial clients, captures, attaches, hostile pty bytes, any interleaving —
-makes the read mark overtake the output counter. `behind = outSeq - lookSeq`
-is therefore a real count forever (a fresh daemon starts at `0 ≤ 0`), and the
-agent loop "capture, then poll `behind`/`outseq`" rests on this rather than on
-Nat subtraction clamping a lie to zero. -/
 theorem run_lookSeq_le (s : State) (evs : List Event) (h : s.lookSeq ≤ s.outSeq) :
     (run s evs).1.lookSeq ≤ (run s evs).1.outSeq :=
   run_preserves s evs (P := fun s => s.lookSeq ≤ s.outSeq)
     (fun s ev _ hs => step_lookSeq_le s ev hs) h
 
-/-! ## Isolation — one client cannot reach another client's state
-
-The concurrency question, at the layer where it is answerable. The
-daemon is single-threaded: `poll` reports several ready fds, the
-runtime feeds each read to its connection's own framer, and `step` serializes
-the `.msg` and `.malformed` events the framers release — so there are no data races by
-construction. What remains is *interleaving*, and the hazard is cross-talk: could bytes from
-client A corrupt client B's frame boundaries, or rewrite B's record?
-
-It cannot: each connection's bytes feed its own framer, and `.msg id` and `.malformed id` touch
-only client `id`'s record. Every other client's record is bit-identical afterwards, whatever
-messages arrive (the framer's stream law, `Framer.run_stream`, supplies the per-connection half:
-any split of A's stream yields the same messages in the same order).
--/
-
 theorem client?_id {s : State} {id : Nat} {c : Peer} (h : s.client? id = some c) : c.id = id := by
   have hp := (List.find?_eq_some_iff_append.mp h).1
   simpa using hp
 
-/-- Rewriting one element of a client list cannot change what a lookup
-for a *different* id finds. -/
 theorem find?_map_set (c : Peer) (other : Nat) (hne : other ≠ c.id) :
     ∀ (l : List Peer),
       (l.map (fun c' => if c'.id == c.id then c else c')).find? (·.id == other) =
@@ -886,8 +659,6 @@ theorem find?_map_set (c : Peer) (other : Nat) (hne : other ≠ c.id) :
   intro l
   induction l <;> grind
 
-/-- Dropping one client cannot change what a lookup for a different id
-finds. -/
 theorem find?_filter_drop (id other : Nat) (hne : other ≠ id) :
     ∀ (l : List Peer), (l.filter (·.id != id)).find? (·.id == other) = l.find? (·.id == other) := by
   intro l
@@ -904,8 +675,6 @@ theorem setClient_other {s : State} {c : Peer} {other : Nat} (h : other ≠ c.id
 theorem dropClient_other {s : State} {id other : Nat} (h : other ≠ id) :
     (s.dropClient id).client? other = s.client? other := find?_filter_drop id other h s.clients
 
-/-- One message from `c` other than a `detachAll`, which a writer's detaches every record, leaves
-every other client's record alone. -/
 theorem onMsg_other (s : State) (c : Peer) (m : Msg) {other : Nat} (h : other ≠ c.id)
     (kept : m ≠ .detachAll) : (onMsg s c m).1.client? other = s.client? other := by
   have fresh : ∀ c' : Peer, c'.id = c.id → (freshen s c').1.client? other = s.client? other :=
@@ -924,7 +693,6 @@ theorem onMsg_other (s : State) (c : Peer) (m : Msg) {other : Nat} (h : other �
     | exact setClient_other h
     | exact fresh _ rfl
 
-/-- …and so does a whole batch of them that holds no `detachAll`. -/
 theorem feedMsgs_other (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) {other : Nat}
     (h : other ≠ id) (kept : Msg.detachAll ∉ msgs) :
     (feedMsgs id msgs acc).1.client? other = acc.1.client? other := by
@@ -936,14 +704,10 @@ theorem feedMsgs_other (id : Nat) (msgs : List Msg) (acc : State × List (Effect
       (fun e => kept (e ▸ mem))]
   exact hs
 
-/-- Isolation: a message from one client other than a `detachAll`, which a writer's detaches
-every record, cannot alter another client's record. Daemon-level concurrency safety is this, plus
-the framer's per-connection ordering, plus single-threadedness. -/
 theorem step_msg_isolates (s : State) (id : Nat) (m : Msg) {other : Nat} (h : other ≠ id)
     (kept : m ≠ .detachAll) : (step s (.msg id m)).1.client? other = s.client? other := by
   rw [step_msg, feedMsgs_other id _ _ h (by simpa using Ne.symm kept)]
 
-/-- …nor can bytes its framer cannot read, which close its connection alone. -/
 theorem step_malformed_isolates (s : State) (id : Nat) {other : Nat} (h : other ≠ id) :
     (step s (.malformed id)).1.client? other = s.client? other := by
   unfold step
@@ -954,18 +718,6 @@ theorem step_malformed_isolates (s : State) (id : Nat) {other : Nat} (h : other 
     rw [e]
     exact dropClient_other h
 
-/-! ## Trace lift — the per-step theorems over the daemon's whole life
-
-`run` folds the events actually consumed, including effect feedback; the runtime
-pump chooses that trace and stops at exit. These theorems cover every such trace,
-without asserting that queued events after exit are consumed. `run_preserves`
-supplies the common induction; the exact fold law also pins state threading and
-effect order.
--/
-
-/-- `run` is exactly the effect-accumulating fold of `step` — state
-threading and effect order both. Pins the definition: any deviation
-(dropped effects, unthreaded state) breaks this. -/
 theorem run_eq_foldl (s : State) (evs : List Event) :
     run s evs =
       evs.foldl
@@ -987,21 +739,14 @@ theorem run_eq_foldl (s : State) (evs : List Event) :
       intros; simp [run, List.foldl_cons, ih, List.append_assoc]
   simpa using (hfold evs s []).symm
 
-/-- The daemon's composite invariant: everything the per-step theorems
-preserve, as one predicate. -/
 def WF (s : State) : Prop := Bounded s ∧ Terminal.Vt.Good s.vt
 
 theorem step_wf (s : State) (ev : Event) (h : WF s) : WF (step s ev).1 :=
   ⟨step_bounded s ev h.1, step_vt_good s ev h.2⟩
 
-/-- The bounds and the screen invariant over the daemon's whole life: no event trace of any
-length — adversarial clients, hostile pty bytes, any interleaving — can
-break the bounds or the screen invariant. -/
 theorem run_wf (s : State) (evs : List Event) (h : WF s) : WF (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_wf s ev hs) h
 
-/-- Isolation over a whole trace: one client's every message, however many, but a `detachAll`,
-leaves every other client's record bit-identical. -/
 theorem run_msgs_isolates (s : State) (id : Nat) (msgs : List Msg) {other : Nat} (h : other ≠ id)
     (kept : Msg.detachAll ∉ msgs) :
     (run s (msgs.map (Event.msg id))).1.client? other = s.client? other := by
@@ -1011,94 +756,31 @@ theorem run_msgs_isolates (s : State) (id : Nat) (msgs : List Msg) {other : Nat}
   rw [step_msg_isolates t id m h (fun e => kept (e ▸ mem))]
   exact ht
 
-/-! ## Renderability lifted to the daemon's whole life
-
-The emulator-level invariant is only useful if the *daemon's* terminal satisfies
-it, for any event trace. A session does exactly three things to its `Vt`: feeds
-it pty bytes (through the mediator, whose VT projection is `Vt.feed` —
-`Mediation.feed_vt`), resizes it on attach or resize, and nothing else. Those are
-precisely `LiveReachableVt`'s constructors, so the lift is an induction with no
-new content — which is the point: the replay theorem may assume a *reachable*
-grid without that assumption smuggling in a side condition.
--/
-
 open Terminal.Vt (Live LiveReachableVt Renderable)
 
-/-- The daemon's terminal is one a live session can hold. -/
 def LiveVt (s : State) : Prop := LiveReachableVt s.vt
 
-/-- `LiveVt` holds exactly when the terminal the state shows is one a live session can hold. -/
 theorem liveVt_iff (s : State) : LiveVt s ↔ LiveReachableVt s.terminal := Iff.rfl
 
-/-- One event keeps the terminal reachable. -/
 theorem step_vt_live (s : State) (ev : Event) (h : LiveVt s) : LiveVt (step s ev).1 :=
   step_vt_preserves (P := LiveReachableVt) (fun _ cols rows hv => hv.resize cols rows)
     (fun _ bytes hv => hv.feed bytes) s ev h
 
-/-- …and so does a trace of any length. -/
 theorem run_vt_live (s : State) (evs : List Event) (h : LiveVt s) : LiveVt (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_vt_live s ev hs) h
 
-/-- **The shape hypothesis, discharged at the daemon level.** Whatever a session
-has been through — adversarial clients, hostile pty bytes, resizes, any
-interleaving — the grid it holds is one `Render.restore` can express. -/
 theorem run_vt_renderable (s : State) (evs : List Event) (h : LiveVt s) :
     Renderable (run s evs).1.vt := Terminal.Vt.renderable_of_liveReachable (run_vt_live s evs h)
 
-/-- A fresh boot through `State.boot`, the one door the runtime walks through,
-satisfies the hypothesis, so the statement above is not conditional in practice. -/
 theorem liveVt_boot (cols rows : Nat) (ls mk : List (String × String)) :
     LiveVt (State.boot (Vt.Vt.init cols rows) ls mk) := Live.init cols rows
 
-/-! ## Resume at the daemon — the other door into `State.boot`
-
-`liveVt_boot` covers a *fresh* boot. `Linger/Session/WorldCode/Daemon.lean` has a second
-source for the `vt0` it boots with:
-
-```
-let vt0 := Linger.Session.bootVt (restore.map (·.1))
-```
-
-where `restore` is what the daemon recovered, as `Linger.App.Recovery.decide` answers from the
-name's checkpoint file — `ck.vt` for a
-`Checkpoint.loadBytes bytes = some ck`, which `Checkpoint.loadBytes_eq` turns into
-`Checkpoint.load bytes.data.toList = some ck`. The decoder's `ofDecoded` rung says `LiveVt`
-of that half (`Checkpoint.loadBytes_live`), and the claims below carry it through the
-daemon's life. The shape to mirror is `boot_wf`/`run_boot_wf`
-in the next section: a door lemma per source, one hypothesised whole-life claim, and
-then the hypothesis-free form over the term the daemon actually computes. -/
-
-/-- **The resume door.** A daemon booting from any byte string that loads at all holds a
-state a live session can hold. `Checkpoint.load_live` is the whole content; what this adds
-is that `State.boot` does not disturb it — the `take maxFields` `boot` performs touches the
-labels, never the `Vt`. -/
 theorem liveVt_boot_of_load {l : List UInt8} {c : Checkpoint.Ckpt Vt.Vt}
     (h : Checkpoint.load l = some c) (ls mk : List (String × String)) :
     LiveVt (State.boot c.vt ls mk) := Checkpoint.load_live h
 
-/-- **`Daemon.lean`'s `vt0`, as a pure function of the bytes on disk.** The runtime writes
-
-```
-let vt0 := Linger.Session.bootVt (restore.map (·.1))
-```
-
-with `restore` from the daemon's recovery (`Linger.App.Recovery.decide`), whose `some` case is
-`(ck.vt, …)` for a `Checkpoint.loadBytes bytes = some ck`; it is `none` for a missing file when a
-new session may start, bytes that do not decode (torn write, foreign tag, corrupt payload) start
-nothing, and an existing file that cannot be read throws before the boot. So this is that
-expression with the `IO` peeled off, and `b` ranges over every byte string that could be on
-disk; for bytes that do not decode it is the fresh screen, though the daemon then boots none.
-
-**Named rather than inlined**, for the reason `Vt.decodedOk` and `stripMagic` are named:
-the two claims below repeat it six times between them and would be unreadable spelled out.
-The daemon calls `bootVt` itself, so the model and the runtime share the fallback by
-construction. -/
 def resumeVt (b : ByteArray) : Vt.Vt := bootVt ((Checkpoint.loadBytes b).map (·.vt))
 
-/-- **Both doors, in one step.** `bootVt`'s two branches are exactly the daemon's two
-sources for `vt0`: `none` is a fresh `Vt.init 80 24`, `some` is a decoded checkpoint. This
-is where the `ofDecoded` rung is load-bearing — the `some` branch has no other witness.
-Stated over `bootVt` itself, the term `Daemon.lean` calls. -/
 theorem liveReachableVt_resumeVt (b : ByteArray) :
     Terminal.Vt.LiveReachableVt (bootVt ((Checkpoint.loadBytes b).map (·.vt))) := by
   unfold bootVt
@@ -1106,22 +788,10 @@ theorem liveReachableVt_resumeVt (b : ByteArray) :
   · exact Live.init 80 24
   · exact .feed (.feed (Checkpoint.loadBytes_live hl) _) _
 
-/-- **A live terminal over the daemon's whole life, from either door.** The `LiveVt` analogue
-of `run_boot_wf`: whatever a session has been through — adversarial clients, hostile pty
-bytes, resizes, any interleaving — its terminal is still one a live session can hold,
-whether it booted fresh (`liveVt_boot`) or resumed (`liveVt_boot_of_load`). -/
 theorem run_boot_vt_live (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event)
     (h : Terminal.Vt.LiveReachableVt vt) :
     LiveVt (run (State.boot vt labels metaKv) evs).1 := run_vt_live _ _ h
 
-/-- **The screen's shape, made structural.** Every state the daemon can *possess*
-— every state reachable from any boot, which by the `State` seal is all of them — has a
-grid `Render.restore` can express and a tab ruler the width of it.
-
-Stated as one theorem rather than as a chain for a reader to assemble: `run_vt_renderable`
-needs `LiveVt s`, which for a decoded `vt0` comes from the resume door. `TabsOk` rides along
-because it is the second hypothesis `Render.restore_tabs_any` and `Resume.resume_tabs` ask
-for and `Renderable` does not carry. -/
 theorem run_boot_vt_shape (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event)
     (h : Terminal.Vt.LiveReachableVt vt) :
     Renderable (run (State.boot vt labels metaKv) evs).1.vt ∧
@@ -1129,29 +799,12 @@ theorem run_boot_vt_shape (vt : Vt.Vt) (labels metaKv : List (String × String))
   ⟨Terminal.Vt.renderable_of_liveReachable (run_boot_vt_live vt labels metaKv evs h),
     Terminal.Vt.tabsOk_of_liveReachable (run_boot_vt_live vt labels metaKv evs h)⟩
 
-/-- **The same claim with no hypothesis at all, over the term the daemon computes.** `b` is
-an arbitrary `ByteArray` — a corrupt file, a truncated one, a hostile one, or a real
-checkpoint — and `resumeVt b` is `Daemon.lean`'s `vt0`. Both doors are the two branches of
-`bootVt`, so this is the whole of "every screen the daemon can possess is one the emitter
-can repaint, and every ruler is the width of its screen", quantified over every byte string
-that could be on disk and every event trace.
-
-The `some` branch rests on the `ofDecoded` rung, its only `LiveVt` witness. -/
 theorem run_resume_vt_shape (b : ByteArray) (labels metaKv : List (String × String))
     (evs : List Event) :
     Renderable (run (State.boot (resumeVt b) labels metaKv) evs).1.vt ∧
       Terminal.Vt.TabsOk (run (State.boot (resumeVt b) labels metaKv) evs).1.vt :=
   run_boot_vt_shape _ labels metaKv evs (liveReachableVt_resumeVt b)
 
-/-- **The checkpoint round trip across a *second* reboot.** The checkpoint a resumed session
-writes loads back exactly, for any bytes it was resumed from and any trace it then ran.
-`Checkpoint.load_save`'s three hypotheses are discharged in one step by the same reachability
-(`Checkpoint.loadBytes_saveBytes_live`), which is the point: reboot-resume is idempotent
-rather than one-shot.
-
-The `.quiesce` on the right is content, not decoration — the round trip is exact *modulo*
-the parser state a checkpoint deliberately forgets (`Checkpoint.wVt`). A poll boundary
-can split an escape or UTF-8 sequence, so it does not establish parser quiescence. -/
 theorem run_resume_load_save (b : ByteArray) (labels metaKv : List (String × String))
     (evs : List Event) (cwd : String) :
     Checkpoint.loadBytes
@@ -1164,34 +817,13 @@ theorem run_resume_load_save (b : ByteArray) (labels metaKv : List (String × St
   Checkpoint.loadBytes_saveBytes_live _
     (run_boot_vt_live _ labels metaKv evs (liveReachableVt_resumeVt b))
 
-/-! ## The bounds at the door — boot is well-formed, so every daemon state is
-
-With the constructor private, `State.boot` is the only
-way a `State` comes to exist outside this module's friends, and `step` the
-only way forward — so `boot_wf ∘ run_wf` stops being "the invariant holds if
-the runtime starts politely" and covers every state the daemon can possess.
-The labels conjunct is what `boot`'s `take` buys: without it, a corrupt
-checkpoint's label list would boot straight past `maxFields` and `Bounded` would
-be false of a resumed daemon. The `Good vt`
-hypothesis is honest: a fresh boot has `Good (Vt.init …)`, and the resume
-path's decoded emulator carries it from the checkpoint theorems' side. -/
-
 theorem boot_wf (vt : Vt.Vt) (labels metaKv : List (String × String)) (h : Terminal.Vt.Good vt) :
     WF (State.boot vt labels metaKv) := ⟨⟨List.length_take_le _ _, trivial⟩, h⟩
 
-/-- **Well-formedness made structural**: every state reachable from any boot —
-which, by the seal, is every state the daemon can possess — is well-formed,
-whatever the trace: adversarial clients, hostile pty bytes, forged
-checkpoints' label lists, any interleaving. -/
 theorem run_boot_wf (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event)
     (h : Terminal.Vt.Good vt) :
     WF (run (State.boot vt labels metaKv) evs).1 := run_wf _ _ (boot_wf vt labels metaKv h)
 
-/-- **Only the size owner resizes the pty** — as a theorem rather than a
-convention. `resizeOwned` emits a `resizePty` only for the client the size-ownership
-cascade (`sizeOwner`: the newest attached writable client whose terminal has a size) actually
-selected — a watcher or an older mirror never moves the pty out from under the active
-user. -/
 theorem resizeOwned_owner_only (s : State) (c : Peer) :
     (resizeOwned s c).2 ≠ [] → (sizeOwner s).any (·.id == c.id) = true := by
   intro hne
@@ -1202,9 +834,6 @@ theorem resizeOwned_owner_only (s : State) (c : Peer) :
     exact h.2
   · exact (hne rfl).elim
 
-/-- A resize emits nothing, or one pty resize, using the resulting emulator dimensions, then the
-restarts of the connections that follow the session's size, from the counts of the terminal before
-it. -/
 theorem resize_snd_eq_nil_or (s : State) (cols rows : UInt32) :
     (resize s cols rows).2 = [] ∨
       (resize s cols rows).2 =
@@ -1216,8 +845,6 @@ theorem resize_snd_eq_nil_or (s : State) (cols rows : UInt32) :
   · exact Or.inl rfl
   · exact Or.inr rfl
 
-/-- The conversion to the syscall's integer representation loses no geometry:
-the effective dimensions are clamped before they become a pty effect. -/
 theorem resize_agrees (s : State) (cols rows ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (resize s cols rows).2) :
     ec.toNat = (resize s cols rows).1.vt.colCount ∧
@@ -1243,8 +870,6 @@ theorem resize_agrees (s : State) (cols rows ec er : UInt32)
     · obtain ⟨_, _, h⟩ := List.mem_map.mp h
       cases h
 
-/-- The actual message handler preserves the geometry correspondence on every
-path; restoration bytes and replies cannot introduce another resize effect. -/
 theorem onMsg_resizePty_agrees (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (onMsg s c m).2) :
     ec.toNat = (onMsg s c m).1.vt.colCount ∧ er.toNat = (onMsg s c m).1.vt.rowCount := by
@@ -1256,35 +881,21 @@ theorem onMsg_resizePty_agrees (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
   all_goals try simp [outputMsgs] at h
   all_goals exact resize_agrees _ _ _ _ _ h
 
-/-- Equal effective dimensions preserve the entire state, including region,
-tabs and the checkpoint's dirty bit. -/
 theorem resize_same_effective (s : State) (cols rows : UInt32)
     (hsame :
       (s.vt.colCount == Vt.clampDim cols.toNat && s.vt.rowCount == Vt.clampDim rows.toNat) = true) :
     resize s cols rows = (s, []) := by simp only [resize, hsame, Bool.or_true, ite_true]
 
-/-- Every actual geometry change schedules persistence, even in a quiet session. -/
 theorem resize_changed_dirty (s : State) (cols rows : UInt32)
     (h : (resize s cols rows).1.vt ≠ s.vt) : (resize s cols rows).1.dirty = true := by
   unfold resize at *
   split <;> simp_all
 
-/-- All successful label changes schedule persistence; rejected messages leave
-the store alone and cannot satisfy the premise. -/
 theorem onMsg_labels_changed_dirty (s : State) (c : Peer) (m : Msg)
     (h : (onMsg s c m).1.fields ≠ s.fields) : (onMsg s c m).1.dirty = true := by
   unfold onMsg detachEvery freshen at *
   grind
 
-/-! ## Size ownership — a control resize never overrides an attached client that sizes it
-
-`linger resize` lets an agent size a *detached* session
-so wrap is deterministic before a capture. The size-owner rule extends rather than
-bends: an attached client that sizes the session always wins, and the refusal is loud — an
-agent must not believe a size it never got. -/
-
-/-- **The invariant.** While anybody attached owns the size, a control resize
-changes nothing — not the emulator, not the pty — and says so. -/
 theorem controlResize_never_overrides (s : State) (c : Peer) (cols rows : UInt32)
     (h : (sizeOwner s).isSome = true) :
     controlResize s c cols rows =
@@ -1292,9 +903,6 @@ theorem controlResize_never_overrides (s : State) (c : Peer) (cols rows : UInt32
   unfold controlResize
   rw [ite_eq_left h]
 
-/-- With nobody to fight, a genuine new size applies: exactly one `resizePty`
-at the effective size, the emulator resized with it, the restarts of the connections that follow
-the session's size, from the counts of the terminal before it, then `.done`. -/
 theorem controlResize_applies (s : State) (c : Peer) (cols rows : UInt32)
     (hown : (sizeOwner s).isSome = false) (hnz : (cols == 0 || rows == 0) = false)
     (hdiff :
@@ -1313,10 +921,6 @@ theorem controlResize_applies (s : State) (c : Peer) (cols rows : UInt32)
   rw [ite_eq_right (by simp [hown]), ite_eq_right (by simp [hnz])]
   simp only [resize, hdiff, Bool.false_eq_true, ite_false]
 
-/-- The same-size branch is inert on purpose: the emulator — scroll region and
-tab ruler included — is untouched, as `Vt.resize` leaves it at the same size, no pty
-resize is sent, and the reply is still `.done`: idempotent success, the pty already IS that
-size. -/
 theorem controlResize_same_size (s : State) (c : Peer) (cols rows : UInt32)
     (hown : (sizeOwner s).isSome = false) (hnz : (cols == 0 || rows == 0) = false)
     (hsame : (s.vt.colCount == cols.toNat && s.vt.rowCount == rows.toNat) = true) :
@@ -1326,21 +930,11 @@ theorem controlResize_same_size (s : State) (c : Peer) (cols rows : UInt32)
   simp only [resize, hsame, Bool.true_or, ite_true]
   rfl
 
-/-- The `.resize` arm routes a non-attached connection's request, before the session ended, to the
-stage above, its record kept as it was, so the three claims are about what the daemon actually
-runs. -/
 theorem onMsg_resize_control (s : State) (c : Peer) (cols rows : UInt32) (hc : c.attached = false)
     (unended : s.ended = none) : onMsg s c (.resize cols rows) = controlResize s c cols rows := by
   unfold onMsg
   simp [hc, unended]
 
-/-- **Every control resize answers the requester** — `.done` or `.err`, never
-silence. The three shape theorems above each show a reply *under their guard*;
-this is the guard-free totality that makes the reply a contract: the branches
-are exhaustive, so a future branch that silently drops (the attached path's
-`(s, [])` shape) cannot appear here without failing this. It is the pure half
-of the no-hang story — `Client.drainReplies` with `Client.replySilenceMs` owns
-the other half, against a daemon that says nothing. -/
 theorem controlResize_replies (s : State) (c : Peer) (cols rows : UInt32) :
     (controlResize s c cols rows).2.any
         (fun e =>
@@ -1353,11 +947,6 @@ theorem controlResize_replies (s : State) (c : Peer) (cols rows : UInt32) :
   repeat' split
   all_goals simp
 
-/-! ## A sender's record
-
-Rewriting a client's record makes it the record its identifier finds, and a resize keeps the
-roster. -/
-
 theorem find?_map_set_self (c : Peer) :
     ∀ (l : List Peer),
       (l.find? (·.id == c.id)).isSome →
@@ -1365,7 +954,6 @@ theorem find?_map_set_self (c : Peer) :
   intro l
   induction l <;> grind
 
-/-- Rewriting a client's record makes it the record its id finds. -/
 theorem client?_setClient {s : State} {c c0 : Peer} (h : s.client? c.id = some c0) :
     (s.setClient c).client? c.id = some c := by
   unfold State.client? at h
@@ -1375,10 +963,6 @@ theorem resize_clients (s : State) (cols rows : UInt32) :
     (resize s cols rows).1.clients = s.clients := by
   unfold resize; split <;> rfl
 
-/-! ### Focus follows typing -/
-
-/-- A resize by the size owner changes the terminal's geometry, never the roster or the modes
-the program set but a synchronized update, which a change of size closes. -/
 theorem resizeOwned_frame (s : State) (c : Peer) :
     (resizeOwned s c).1.clients = s.clients ∧
       { (resizeOwned s c).1.vt.getModes with synchronized := s.vt.getModes.synchronized } =
@@ -1390,7 +974,6 @@ theorem resizeOwned_frame (s : State) (c : Peer) :
     | exact ⟨rfl, rfl⟩
     | exact ⟨rfl, (Vt.resize_observed _ _ _).2.2.1⟩
 
-/-- Attaching a record that can type, under an identifier the roster holds, focuses the session. -/
 theorem focused_setClient {s : State} {c c0 : Peer} (h : s.client? c.id = some c0)
     (ha : c.attached = true) (hs : c.mode = .writable) : (s.setClient c).focused = true := by
   have h1 := client?_setClient (c := c) h
@@ -1398,9 +981,6 @@ theorem focused_setClient {s : State} {c c0 : Peer} (h : s.client? c.id = some c
   simp only [State.focused, List.any_eq_true]
   exact ⟨c, List.mem_of_find?_eq_some h1, by simp [ha, hs]⟩
 
-/-- **Focus follows typing**: when a writable client attaches to a session nobody could type
-into, before the session ended, whatever its terminal's size, a program that enabled focus
-reporting hears that it gained focus. -/
 theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
     (hc : s.client? c.id = some c) (h : c.attached = false) (hunfocused : s.focused = false)
     (hmode : s.vt.getModes.focusEvents = true) (unended : s.ended = none) :
@@ -1438,7 +1018,6 @@ theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
     rw [key]
     simp
 
-/-- …and when the last client that could type leaves, the program hears that it lost focus. -/
 theorem closeClient_focus (s : State) (id : Nat) {c : Peer} (hc : s.client? id = some c)
     (hs : c.mode = .writable) (hfocused : s.focused = true)
     (hlast : (s.dropClient id).focused = false) (hmode : s.vt.getModes.focusEvents = true) :
@@ -1456,16 +1035,12 @@ theorem closeClient_focus (s : State) (id : Nat) {c : Peer} (hc : s.client? id =
   rw [key]
   split <;> simp
 
-/-- A program that did not enable focus reporting never hears a focus report, whoever attaches
-or leaves. -/
 theorem focusEffects_off (typist before : Bool) (s : State)
     (h : s.vt.getModes.focusEvents = false) : focusEffects typist before s = [] := by
   unfold focusEffects
   rw [h]
   simp
 
-/-- Making a connection the one active last finds its record by its identifier, at its new place
-in the activity order. -/
 theorem freshen_found {s : State} {c c' : Peer} (hc : s.client? c.id = some c)
     (same : c'.id = c.id) : (freshen s c').1.client? c.id = some { c' with seq := s.nextSeq } := by
   rw [freshen_client?]
@@ -1473,7 +1048,6 @@ theorem freshen_found {s : State} {c c' : Peer} (hc : s.client? c.id = some c)
     client?_setClient (s := s) (c := { c' with seq := s.nextSeq }) (by simpa [same] using hc)
   simpa [same] using found
 
-/-- The sender's record after one message: still a record its identifier finds. -/
 theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some c) :
     ∃ c', (onMsg s c m).1.client? c.id = some c' := by
   cases m with
@@ -1543,26 +1117,6 @@ theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = som
     repeat' split
     all_goals exact hc
 
-/-! ## Listing integrity — a listing record cannot be forged
-
-`Status.name_clean` proves the *status* column carries neither framing byte, which is
-what lets the porcelain be tab-separated with no escaping pass. This is the same
-promise for every **other** column.
-
-`.labelSet` applies no filter and `linger set` passes a value through, so a label value
-containing a newline, as `linger set s x=$'a\nstatus\tlive'` sets, would otherwise forge an
-extra record: a `status`/`state` pair in the listing that `Status.classify`'s consumers would
-read as the session's state. The guard is at the **emit site**, which is why the claims
-below need no hypothesis about where a field came from.
-
-`infoText` builds `List UInt8` directly, which is what makes them provable at all: a
-`String` does not reduce in the kernel — the argument
-`packages/terminal/Terminal/CoreCode/Render.lean`'s header makes, and the reason `Render.history`'s
-`rowText` is built on `List UInt8`, which earns it `history_framing`/`history_lines`.
-`Verify/Coverage.lean` classifies emitted streams. -/
-
-/-- Scrubbed glyph bytes are ≥ 0x20, so neither framing byte can come out of a key or
-a value. `Render.utf8s` maps a C0 control — tab and newline included — to U+FFFD. -/
 theorem utf8s_no_frame (cs : List Char) : ∀ b ∈ Render.utf8s cs, b ≠ 0x09 ∧ b ≠ 0x0A := by
   intro b hb
   obtain ⟨hge, -⟩ := Render.utf8s_no_ctl cs b hb
@@ -1571,16 +1125,12 @@ theorem utf8s_no_frame (cs : List Char) : ∀ b ∈ Render.utf8s cs, b ≠ 0x09 
       rw [he] at hge; exact absurd hge (by decide), fun he => by
       rw [he] at hge; exact absurd hge (by decide)⟩
 
-/-- **Every byte of a listing is a framing byte or printable content.** -/
 theorem infoText_framing (s : State) :
     ∀ b ∈ infoText s, b = 0x09 ∨ b = 0x0A ∨ (0x20 ≤ b ∧ b ≠ 0x7F) := by
   intro b hb
   simp only [infoText, List.mem_flatMap, List.mem_append, List.mem_singleton] at hb
   grind [Render.utf8s_no_ctl]
 
-/-- **`info` text, character by character**: every reply byte belongs to the UTF-8 encoding
-of a field separator, a record terminator or a codepoint that is no C0 control, DEL or C1
-control. `infoText_framing` is the byte-level half, which an encoded C1 control satisfies. -/
 theorem infoText_text (s : State) :
     ∃ cs : List Char,
       infoText s = cs.flatMap Render.utf8 ∧
@@ -1611,8 +1161,6 @@ theorem infoText_text (s : State) :
     · rw [(safe d).1]; exact Or.inr (Or.inr (safe d).2)
     · exact Or.inr (Or.inl rfl)
 
-/-- The UTF-8 linger writes of a key's or a value's characters is that of each of them scrubbed
-(`Render.scrub`). -/
 theorem utf8s_textChar (cs : List Char) :
     Render.utf8s (cs.map Render.textChar) =
       (cs.map Render.scrub).flatMap String.utf8EncodeChar := by
@@ -1624,8 +1172,6 @@ theorem utf8s_textChar (cs : List Char) :
   rw [Render.utf8s_eq_flatMap, List.map_map, scrubbed]
   exact congrArg ((cs.map Render.scrub).flatMap ·) (funext Render.utf8_eq_utf8EncodeChar)
 
-/-- **A session's `info` text is its record's** (`Info.text`): a line of each field the answer
-lists, in order, its key and value scrubbed, in UTF-8. -/
 theorem infoText_eq_text (s : State) : infoText s = Info.text (infoFields s) := by
   unfold infoText Info.text
   induction infoFields s with
@@ -1664,28 +1210,11 @@ theorem count_frame :
     simp only [List.count_append, hz]
     rcases hb with h | h <;> subst h <;> simp <;> omega
 
-/-- **One record per field, structurally.** As many newlines as fields and as many tabs
-as fields — so a field *cannot* forge a record, however it was set. This is the
-anti-forgery claim: an injected newline would make the newline count exceed the field
-count, and `Remote.parseRecord` reads one record per line. -/
 theorem infoText_records (s : State) :
     (infoText s).count 0x0A = (infoFields s).length ∧
       (infoText s).count 0x09 = (infoFields s).length := by
   unfold infoText
   exact ⟨count_frame (infoFields s) 0x0A (Or.inr rfl), count_frame (infoFields s) 0x09 (Or.inl rfl)⟩
-
-/-! ## Chunking at the session layer — what a client receives is what was sent
-
-The wire's round trip composed with re-chunking invariance (`decode_encode_chunked`) says the
-*transport* is invisible:
-any re-chunking of an encoded stream decodes to exactly that stream. The session does its own
-framing on top of that — `outputMsgs` splits a payload into ≤ 64 KiB `output` frames, with
-`frames`, which cuts no UTF-8 character and no OSC that fits a frame
-(`Linger/Session/Proofs/Frames.lean`).
-
-Two claims, and they are the two properties the runtime depends on: the split loses
-nothing (so program output, a capture and a history export arrive whole) and no frame exceeds
-the cap (so `Msg.WF` holds of what the daemon actually sends). -/
 
 theorem chunksOf_flatten {α : Type} (n : Nat) (l : List α) : (chunksOf n l).flatten = l := by
   induction l using chunksOf.induct n with
@@ -1708,7 +1237,6 @@ theorem chunksOf_le {α : Type} (n : Nat) (hn : 0 < n) (l : List α) :
     · simpa only [List.length_take] using Nat.min_le_left n l.length
     · exact ih c hc
 
-/-- Cutting a nonempty list gives no empty piece. -/
 theorem chunksOf_ne_nil {α : Type} (n : Nat) (l : List α) (hl : l ≠ []) :
     ∀ c ∈ chunksOf n l, c ≠ [] := by
   induction l using chunksOf.induct n with
@@ -1728,13 +1256,6 @@ theorem chunksOf_ne_nil {α : Type} (n : Nat) (l : List α) (hl : l ≠ []) :
         omega
       exact ih hrest c hc
 
-/-- The payloads of the frames `outputMsgs` produces are exactly its bytes' `frames`.
-
-Factored out because *both* claims below have to be stated about `outputMsgs` rather
-than about its chunker, and the break-verify is what showed why: a bound stated on
-the chunker does not notice `outputMsgs` changing its chunk size —
-doubling it left such a claim green. That is the difference between a claim about the
-code and a claim sitting next to it. -/
 theorem outputMsgs_payloads (id : Nat) (bs : List UInt8) :
     (outputMsgs id bs).filterMap
         (fun e =>
@@ -1744,9 +1265,6 @@ theorem outputMsgs_payloads (id : Nat) (bs : List UInt8) :
       frames bs := by
   simp [outputMsgs, List.filterMap_map, Function.comp_def]
 
-/-- **The session's framing loses nothing.** Concatenating the payloads of the frames
-`outputMsgs` produces gives back exactly the ordinary output bytes it was handed.
-Replay has its own incremental cursor with the same exact concatenation promise. -/
 theorem outputMsgs_faithful (id : Nat) (bs : List UInt8) :
     ((outputMsgs id bs).filterMap
           (fun e =>
@@ -1757,8 +1275,6 @@ theorem outputMsgs_faithful (id : Nat) (bs : List UInt8) :
   rw [outputMsgs_payloads id bs]
   exact Frames.frames_flatten bs
 
-/-- **…and no frame exceeds the cap**, which is what makes every `output` message the
-daemon sends well-formed by `Msg.WF`'s payload bound. -/
 theorem outputMsgs_bounded (id : Nat) (bs : List UInt8) :
     ∀
       c ∈
@@ -1771,9 +1287,6 @@ theorem outputMsgs_bounded (id : Nat) (bs : List UInt8) :
   rw [outputMsgs_payloads id bs]
   exact Frames.frames_le bs
 
-/-- The frames presentation bytes are sent in are output frames of them (`Output.Frames`): their
-payloads give the bytes, each nonempty and at most 64 KiB, with no cut within a UTF-8 character
-or an OSC that fits one. -/
 theorem outFrames_frames (bytes : List UInt8) : Output.Frames bytes (outFrames bytes) := by
   unfold outFrames
   refine ⟨?_, ?_, ?_⟩
@@ -1793,8 +1306,6 @@ theorem outFrames_frames (bytes : List UInt8) : Output.Frames bytes (outFrames b
     · intro n _ hlt
       simp at hlt
 
-/-- With no connection attached during a string, a broadcast sends nobody what it would send a
-joiner. -/
 theorem broadcast_unjoined (s : State) (bytes after after' : List UInt8)
     (h : ¬(s.clients.any (·.joined)) = true) :
     broadcast s bytes after = broadcast s bytes after' := by
@@ -1809,14 +1320,6 @@ theorem broadcast_unjoined (s : State) (bytes after after' : List UInt8)
     · exact absurd (List.any_eq_true.mpr ⟨c, (List.mem_filter.mp hc).1, hj⟩) h
   simp [unjoined]
 
-/-- **Output reaches the terminal and every attached client, exactly**: before the session ended, a
-chunk of program output feeds the session's terminal exactly that chunk, writes the program the
-replies its queries ask, then sends every client attached to the session, writable or read-only,
-in roster order, the same frames, whose payloads are, in order, exactly the bytes the mediator
-releases, each nonempty and at most `outputChunk` bytes, 64 KiB, with no cut between two within a
-UTF-8 character or an OSC that fits one (`Output.Frames`), but to each client that attached while
-the scanner passed a string (`Peer.joined`) the same frames of what the mediator releases outside
-it (`Output.outside`), and asks for nothing else. -/
 theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) (unended : s.ended = none) :
     (step s (.ptyOut chunk)).1.terminal = s.terminal.feed chunk ∧
       ∃ answers frames joined : List (List UInt8),
@@ -1856,17 +1359,14 @@ theorem step_ptyOut_delivered (s : State) (chunk : List UInt8) (unended : s.ende
     · simp
     · simp [List.isEmpty_iff.mp hr]
 
-/-- The cap is inclusive, with exactly one completion after all info chunks. -/
 theorem infoMsgs_accepted (id : Nat) (bs : List UInt8) (h : bs.length ≤ infoReplyCap) :
     infoMsgs id bs =
       (chunksOf outputChunk bs).map (fun c => .send id (.infoReply c)) ++ [.send id .done] := by
   simp only [infoMsgs, Nat.not_lt.mpr h, ite_false]
 
-/-- Overflow is refused before any prefix or completion can escape. -/
 theorem infoMsgs_refused (id : Nat) (bs : List UInt8) (h : infoReplyCap < bs.length) :
     infoMsgs id bs = [.send id (.err Wire.infoRefusal)] := by simp only [infoMsgs, h, ite_true]
 
-/-- The refusal of an `info` past the cap fits one output chunk. -/
 theorem infoRefusal_length : Wire.infoRefusal.length ≤ outputChunk := by
   rw [Wire.infoRefusal, Wire.toUTF8_length]
   decide
@@ -1881,7 +1381,6 @@ theorem infoMsgs_payloads (id : Nat) (bs : List UInt8) (h : bs.length ≤ infoRe
   rw [infoMsgs_accepted id bs h]
   simp [List.filterMap_map, Function.comp_def]
 
-/-- Concatenation preserves every encoded byte, including records spanning frames. -/
 theorem infoMsgs_faithful (id : Nat) (bs : List UInt8) (h : bs.length ≤ infoReplyCap) :
     ((infoMsgs id bs).filterMap
           (fun e =>
@@ -1892,7 +1391,6 @@ theorem infoMsgs_faithful (id : Nat) (bs : List UInt8) (h : bs.length ≤ infoRe
   rw [infoMsgs_payloads id bs h]
   exact chunksOf_flatten outputChunk bs
 
-/-- Every emitted frame, including an error, fits both the chunk and wire bounds. -/
 theorem infoMsgs_bounded (id : Nat) (bs : List UInt8) (dest : Nat) (m : Msg)
     (h : Effect.send dest m ∈ infoMsgs id bs) :
     dest = id ∧ m.payload.length ≤ outputChunk ∧ m.WF := by
@@ -1912,7 +1410,6 @@ theorem infoMsgs_bounded (id : Nat) (bs : List UInt8) (dest : Nat) (m : Msg)
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨rfl, Nat.zero_le _, Nat.zero_le _, trivial⟩
 
-/-- Carry the bounds through the actual info arm that the daemon executes. -/
 theorem onMsg_info_bounded (s : State) (c : Peer) (dest : Nat) (m : Msg)
     (h : Effect.send dest m ∈ (onMsg s c .info).2) :
     dest = c.id ∧ m.payload.length ≤ outputChunk ∧ m.WF := by
@@ -1920,7 +1417,6 @@ theorem onMsg_info_bounded (s : State) (c : Peer) (dest : Nat) (m : Msg)
   generalize infoText s = bytes at h
   exact infoMsgs_bounded c.id bytes dest m h
 
-/-- An accepted info request delivers the complete serialized fields and labels. -/
 theorem onMsg_info_faithful (s : State) (c : Peer) (h : (infoText s).length ≤ infoReplyCap) :
     (((onMsg s c .info).2).filterMap
           (fun e =>
@@ -1932,15 +1428,6 @@ theorem onMsg_info_faithful (s : State) (c : Peer) (h : (infoText s).length ≤ 
   generalize infoText s = bytes at h ⊢
   exact infoMsgs_faithful c.id bytes h
 
-/-! ## What a session shows
-
-The observations the headline theorems read, pinned for `Challenge.lean`: what a daemon boots
-with, how `run` composes single events and finds a client, and what connecting, closing and pty
-output do to them. -/
-
-/-- A daemon boots with the terminal its checkpoint restored, made ready for the program a resume
-starts (`renewed`), or a fresh 80×24 one, no clients, the first `maxFields` of its restored fields
-that are the record's own, and an idle scanner. -/
 theorem boot_observed (vt : Vt.Vt) (fields metaKv : List (String × String)) :
     bootVt none = Vt.Vt.init 80 24 ∧
       bootVt (some vt) = renewed Terminal.ops vt ∧
@@ -1949,8 +1436,6 @@ theorem boot_observed (vt : Vt.Vt) (fields metaKv : List (String × String)) :
       (State.boot vt fields metaKv).fieldList = (fields.filter (recordField ·.1)).take maxFields ∧
       (State.boot vt fields metaKv).scanner = .ground := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `run` handles a trace one event at a time, and a client's record is the first in the
-roster with its identifier. -/
 theorem run_observed (s : State) (ev : Event) (evs : List Event) (id : Nat) :
     run s [] = (s, []) ∧
       run s (ev :: evs) =
@@ -1959,14 +1444,11 @@ theorem run_observed (s : State) (ev : Event) (evs : List Event) (id : Nat) :
   refine ⟨rfl, ?_, rfl⟩
   simp [run]
 
-/-- Tracing events through `step` is `run`: the headline theorems' fold over the transition
-the driver calls is the one the session theorems are stated over. -/
 theorem trace_step (s : State) (evs : List Event) : trace step s evs = run s evs := by
   induction evs generalizing s with
   | nil => rfl
   | cons ev evs ih => simp only [trace, run, ih]
 
-/-- Events that end nothing leave a session that has not ended unended. -/
 theorem trace_unended_from (s : State) (unended : s.ended = none) (evs : List Event)
     (quiet : ∀ e ∈ evs, (e.ends true).isNone) : (trace step s evs).1.ended = none := by
   rw [trace_step]
@@ -1974,34 +1456,26 @@ theorem trace_unended_from (s : State) (unended : s.ended = none) (evs : List Ev
     run_preserves _ evs (P := (·.ended = none))
       (fun s ev member h => step_unended s ev h (quiet ev member)) unended
 
-/-- A booted session has not ended, and events that end nothing leave it so. -/
 theorem trace_unended (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event)
     (quiet : ∀ e ∈ evs, (e.ends true).isNone) :
     (trace step (State.boot vt fields metadata) evs).1.ended = none :=
   trace_unended_from _ rfl evs quiet
 
-/-- A connection joins a booted session's roster as a fresh record, and a booted session holds
-no record. -/
 theorem connected_client_witness :
     (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1.client? 1 = some { id := 1 } ∧
       (State.boot (Vt.Vt.init 1 1) [] []).client? 1 = none := ⟨rfl, rfl⟩
 
-/-- Closing a connection removes every record with its identifier. -/
 theorem closeClient_clients (s : State) (id : Nat) :
     (closeClient s id).1.clients = s.clients.filter (·.id != id) := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   rw [e]
   rfl
 
-/-- After a close, no record has the closed identifier. -/
 theorem closeClient_client? (s : State) (id : Nat) : (closeClient s id).1.client? id = none := by
   simp only [State.client?, closeClient_clients, List.find?_eq_none, List.mem_filter]
   intro c hc
   simpa using hc.2
 
-/-- A new connection joins the end of the roster as a fresh record; a connection already open stays
-as it was; a closed connection leaves no record; pty output reaches the terminal byte for byte; and
-a lone ESC from the child puts an idle scanner inside an escape sequence. -/
 theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
     (s.client? id = none → (run s [.connected id]).1.peers = s.peers ++ [({ id } : Peer)]) ∧
       ((s.client? id).isSome = true → run s [.connected id] = (s, [])) ∧
@@ -2018,30 +1492,22 @@ theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
       Mediation.Scan.resumed, Mediation.Scan.step, Mediation.Scan.folds, Mediation.Scan.stepLow,
       Mediation.groundStep, Mediation.ESC]
 
-/-! ## Connections that attached during a string -/
-
-/-- **While the scanner passes no string, no connection is marked as attached during one**
-(`Peer.joined`): a state marks a connection only while its scanner passes a string. -/
 def Gated (s : State) : Prop := Output.passes s.scan = false → ∀ c ∈ s.clients, c.joined = false
 
-/-- A boot holds no connection. -/
 theorem boot_gated (vt : Vt.Vt) (fields metaKv : List (String × String)) :
     Gated (State.boot vt fields metaKv) := fun _ _ => nofun
 
-/-- A disconnect leaves the scanner as it was. -/
 theorem closeClient_scan (s : State) (id : Nat) : (closeClient s id).1.scan = s.scan := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   rw [e]
   rfl
 
-/-- A disconnect keeps the marks of the records it leaves. -/
 theorem closeClient_gated (s : State) (id : Nat) (g : Gated s) : Gated (closeClient s id).1 := by
   intro quiet c mem
   rw [closeClient_scan] at quiet
   rw [closeClient_clients, List.mem_filter] at mem
   exact g quiet c mem.1
 
-/-- Rewriting a record with one that is not marked keeps every record unmarked. -/
 theorem setClient_unjoined {s : State} {c : Peer} (h : ∀ r ∈ s.clients, r.joined = false)
     (hc : c.joined = false) : ∀ r ∈ (s.setClient c).clients, r.joined = false := by
   intro r mem
@@ -2051,8 +1517,6 @@ theorem setClient_unjoined {s : State} {c : Peer} (h : ∀ r ∈ s.clients, r.jo
   · exact hc
   · exact h r mem
 
-/-- While the scanner passes no string, a message marks no record: an attach marks its connection
-only while the scanner passes one. -/
 theorem onMsg_unjoined (s : State) (c : Peer) (m : Msg) (h : ∀ r ∈ s.clients, r.joined = false)
     (hc : c.joined = false) (quiet : Output.passes s.scan = false) :
     ∀ r ∈ (onMsg s c m).1.clients, r.joined = false := by
@@ -2069,9 +1533,6 @@ theorem onMsg_unjoined (s : State) (c : Peer) (m : Msg) (h : ∀ r ∈ s.clients
         obtain ⟨r0, mem0, rfl⟩ := List.mem_map.mp mem
         exact h r0 mem0
 
-/-- An event keeps a connection marked only while the scanner passes a string: an attach marks
-its connection while the scanner passes one, a chunk of output keeps a mark while the string goes
-on through it, and an ending clears every mark. -/
 theorem step_gated (s : State) (ev : Event) (g : Gated s) : Gated (step s ev).1 := by
   unfold step
   split
@@ -2121,30 +1582,17 @@ theorem step_gated (s : State) (ev : Event) (g : Gated s) : Gated (step s ev).1 
   · exact g
   · exact g
 
-/-- …and so does every trace from a state that marks a connection only so. -/
 theorem run_gated (s : State) (evs : List Event) (g : Gated s) : Gated (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_gated s ev hs) g
 
-/-! ## Read-only clients
-
-A client that attached read-only is a watcher, whatever its terminal's size. Whatever messages it
-sends, however many, leave the terminal and the labels alone, and every effect they cause is a
-message to it, its own disconnection or a checkpoint: it can look and leave, and nothing else.
-Its records stay watchers' across the trace: no message detaches it or makes it writable, and
-bytes its framer cannot read remove every record with its identifier. -/
-
-/-- An effect a watcher's messages may cause: a message to it, its own disconnection, or a
-checkpoint. -/
 def watcherEffect (id : Nat) : Effect Plan → Bool
   | .send to _ | .close to => to == id
   | .checkpoint => true
   | _ => false
 
-/-- Every record the identifier finds is attached read-only. -/
 def Watches (s : State) (id : Nat) : Prop :=
   ∀ c, s.client? id = some c → c.attached = true ∧ c.mode = .readOnly
 
-/-- The record an identifier finds decides `Watches` for it. -/
 theorem watches_of_client? {s : State} {c : Peer} (hc : s.client? c.id = some c)
     (ha : c.attached = true) (hs : c.mode = .readOnly) : Watches s c.id := by
   intro c' h
@@ -2152,14 +1600,12 @@ theorem watches_of_client? {s : State} {c : Peer} (hc : s.client? c.id = some c)
   cases h
   exact ⟨ha, hs⟩
 
-/-- Rewriting a found record with a watcher's makes the identifier a watcher's. -/
 theorem watches_setClient {s : State} {c c0 : Peer} {id : Nat} (hid : c.id = id)
     (hc : s.client? id = some c0) (ha : c.attached = true) (hs : c.mode = .readOnly) :
     Watches (s.setClient c) id := by
   subst hid
   exact watches_of_client? (client?_setClient hc) ha hs
 
-/-- A message from a watcher keeps its record attached and its mode as it was. -/
 theorem onMsg_watcher_record (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some c)
     (ha : c.attached = true) (hs : c.mode = .readOnly) :
     ∃ c', (onMsg s c m).1.client? c.id = some c' ∧ c'.attached = c.attached ∧ c'.mode = c.mode := by
@@ -2211,7 +1657,6 @@ theorem onMsg_watcher_record (s : State) (c : Peer) (m : Msg) (hc : s.client? c.
     repeat' split
     all_goals exact hc
 
-/-- Every effect of a watcher's message is a message to it. -/
 theorem onMsg_watcher_own (s : State) (c : Peer) (m : Msg) (ha : c.attached = true)
     (hs : c.mode = .readOnly) : (onMsg s c m).2.all (watcherEffect c.id) = true := by
   cases m
@@ -2221,7 +1666,6 @@ theorem onMsg_watcher_own (s : State) (c : Peer) (m : Msg) (ha : c.attached = tr
     repeat' split
   all_goals simp_all [watcherEffect, Peer.sizes]
 
-/-- A message from a watcher leaves the terminal alone. -/
 theorem onMsg_watcher_vt (s : State) (c : Peer) (m : Msg) (ha : c.attached = true)
     (hs : c.mode = .readOnly) : (onMsg s c m).1.vt = s.vt := by
   cases m
@@ -2231,7 +1675,6 @@ theorem onMsg_watcher_vt (s : State) (c : Peer) (m : Msg) (ha : c.attached = tru
     repeat' split
   all_goals simp_all [State.setClient, Peer.sizes]
 
-/-- A message from a watcher leaves the labels alone. -/
 theorem onMsg_watcher_labels (s : State) (c : Peer) (m : Msg) (ha : c.attached = true)
     (hs : c.mode = .readOnly) : (onMsg s c m).1.fields = s.fields := by
   cases m
@@ -2241,8 +1684,6 @@ theorem onMsg_watcher_labels (s : State) (c : Peer) (m : Msg) (ha : c.attached =
     repeat' split
   all_goals simp_all [State.setClient, Peer.sizes]
 
-/-- A message batch from a watcher keeps its records watchers', leaves the terminal and the
-labels alone, and adds only effects a watcher may cause. -/
 theorem feedMsgs_watcher (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (hw : Watches acc.1 id) (hq : acc.2.all (watcherEffect id) = true) :
     Watches (feedMsgs id msgs acc).1 id ∧
@@ -2268,8 +1709,6 @@ theorem feedMsgs_watcher (id : Nat) (msgs : List Msg) (acc : State × List (Effe
   · rw [onMsg_watcher_labels r.1 c m ha hs, hlb]
   · simp [List.all_append, hq', onMsg_watcher_own r.1 c m ha hs]
 
-/-- Messages from a watcher, however many, leave the terminal and the labels alone and add only
-effects a watcher may cause. -/
 theorem run_msgs_watcher (s : State) (id : Nat) (msgs : List Msg) (hw : Watches s id) :
     (run s (msgs.map (Event.msg id))).1.vt = s.vt ∧
       (run s (msgs.map (Event.msg id))).1.fields = s.fields ∧
@@ -2283,9 +1722,6 @@ theorem run_msgs_watcher (s : State) (id : Nat) (msgs : List Msg) (hw : Watches 
     simp only [List.map_cons, run]
     exact ⟨hvt'.trans hvt, hlb'.trans hlb, by simp [List.all_append, hq, hq']⟩
 
-/-- **A watcher can look and leave, and nothing else**: whatever messages it sends, however many,
-and whatever its terminal's size, leave the terminal and the labels unchanged, and every effect
-they cause is a message to the watcher, its own disconnection or a checkpoint. -/
 theorem run_readonly (s : State) (id : Nat) (msgs : List Msg) {c : Peer}
     (hc : s.client? id = some c) (attached : c.attached = true) (watcher : c.mode = .readOnly) :
     (run s (msgs.map (Event.msg id))).1.terminal = s.terminal ∧
@@ -2306,14 +1742,6 @@ theorem run_readonly (s : State) (id : Nat) (msgs : List Msg) {c : Peer}
   | checkpoint => exact .inr (.inr rfl)
   | _ => simp [watcherEffect] at own
 
-/-! ## One message and one close, as the headlines state them
-
-The headline theorems name `step`, not the handlers it calls. A message from a connection the
-session holds a record of is its answer from that record (`step_msg_some`), so the focus reports
-restate as `step` events. -/
-
-/-- A resize by the size owner asks the runtime for nothing but a pty resize and the restarts it
-owes the connections that follow the session's size. -/
 theorem resizeOwned_effects (s : State) (c : Peer) :
     ∀ e ∈ (resizeOwned s c).2, e.resizes = true ∨ e.restarts = true := by
   unfold resizeOwned resize
@@ -2322,8 +1750,6 @@ theorem resizeOwned_effects (s : State) (c : Peer) :
   all_goals simp only [List.mem_cons, List.mem_map, List.mem_filter, List.mem_nil_iff] at mem
   all_goals rcases mem with rfl | ⟨_, _, rfl⟩ <;> simp [Effect.resizes, Effect.restarts]
 
-/-- Recording a connection that is not attached leaves someone able to type exactly when someone
-under another identifier could. -/
 theorem focused_setClient_unattached (s : State) (c : Peer) (ha : c.attached = false) :
     (s.setClient c).focused =
       s.clients.any (fun x => x.id != c.id && (x.attached && x.mode == .writable)) := by
@@ -2340,7 +1766,6 @@ theorem focused_setClient_unattached (s : State) (c : Peer) (ha : c.attached = f
       have hbeq : (x.id == c.id) = false := by simpa using hx
       simp only [hbeq, Bool.false_eq_true, ↓reduceIte, hne, Bool.true_and]
 
-/-- An attach, before the session ended, writes to the program only the focus report it owes. -/
 theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (bytes : List UInt8) (unended : t.ended = none) :
     Effect.writePty bytes ∈ (onMsg t c (.attach mode cols rows)).2 ↔
@@ -2387,9 +1812,6 @@ theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : 
         exact Or.inr hm
   · simp
 
-/-- **…and on close**: closing a connection, before the session ended, writes to the program only
-`CSI O`, and exactly when the program enabled focus reporting and the connection, which was
-writable, was the last through which someone could type. -/
 theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) (unended : s.ended = none) :
     Effect.writePty bytes ∈ (step s (.closed id)).2 ↔
       bytes = [0x1B, 0x5B, 0x4F] ∧
@@ -2446,7 +1868,6 @@ theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) (unended :
     rw [htyp, hb, ha, hm]
     rfl
 
-/-- No message stops the daemon: only the end of its program does. -/
 theorem onMsg_no_exit (s : State) (c : Peer) (m : Msg) : Effect.exit ∉ (onMsg s c m).2 := by
   cases m
   all_goals
@@ -2455,9 +1876,6 @@ theorem onMsg_no_exit (s : State) (c : Peer) (m : Msg) : Effect.exit ∉ (onMsg 
     repeat' split
   all_goals simp
 
-/-- **Only an ending stops the daemon**: an event stops the daemon only when it ends the session
-(`Event.ends`): the end of the program, by itself or once the daemon stopped it, or a stop signal
-to the daemon. -/
 theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
     Effect.exit ∈ (step s ev).2 → (ev.ends seen).isSome := by
   intro h
@@ -2500,9 +1918,6 @@ theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
   | observed o => simp [step] at h
   | notified d => simp [step] at h
 
-/-- **A session ends only through an ending**: before the session ended, an event stops the daemon
-exactly when it ends the session (`Event.ends`): the end of the program, by itself or once the
-daemon stopped it, or a stop signal to the daemon. -/
 theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) (unended : s.ended = none) :
     Effect.exit ∈ (step s ev).2 ↔ (ev.ends seen).isSome := by
   refine ⟨step_exit_ends s ev seen, fun h => ?_⟩
@@ -2512,12 +1927,6 @@ theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) (unended : s.ended 
   | signal n => simp [step_signal_effects s n unended, conclude_effects]
   | _ => simp [Event.ends] at h
 
-/-- **Every ending is told, and one ending ends every session**: before the session ended, an
-event stops the daemon exactly when it ends the session, and then its effects end with one tail,
-the end record saying how it ended and then the save that keeps the session or the delete that
-discards it, as the ending decides, and the exit; before the tail nothing saves or deletes the
-checkpoint, every client attached or waiting hears how the session ended, and the terminal the
-ending saves is the one it found. -/
 theorem step_ended_reports (s : State) (ev : Event) (unended : s.ended = none) :
     (Effect.exit ∈ (step s ev).2 ↔ (ev.ends (seenBy s.peers)).isSome) ∧
       ∀ e keep,
@@ -2568,7 +1977,6 @@ theorem step_ended_reports (s : State) (ev : Event) (unended : s.ended = none) :
     · exact (heard c hc listening).trans (List.suffix_cons _ _).isInfix
   | _ => simp [Event.ends] at ends
 
-/-- Each message's answer renders frames only as one reply: a run of frames, then `done`. -/
 theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).2.all (!·.rendered) ∨
       ∃ frames, (onMsg s c m).2 = frames ++ [.send c.id .done] ∧ frames.all (·.rendered) := by
@@ -2601,11 +2009,9 @@ theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
     intro m told
     rcases told_mem told with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
 
-/-- Filtering by a test that holds nowhere keeps nothing. -/
 theorem filter_false_nil {α : Type} (l : List α) : l.filter (fun _ => false) = [] :=
   List.filter_eq_nil_iff.mpr (by simp)
 
-/-- Each message's answer resizes the pty at most once. -/
 theorem onMsg_resizes_le (s : State) (c : Peer) (m : Msg) :
     ((onMsg s c m).2.filter (·.resizes)).length ≤ 1 := by
   cases m
@@ -2617,8 +2023,6 @@ theorem onMsg_resizes_le (s : State) (c : Peer) (m : Msg) :
     simp_all [Effect.resizes, List.filter_append, List.filter_map, List.filter_flatMap,
       List.map_const', Function.comp_def, filter_false_nil]
 
-/-- **One reply per message, as the headline states it**: the frames one message's step renders
-are one run closed by `done`, and it resizes the pty at most once. -/
 theorem step_msg_one_reply (s : State) (id : Nat) (m : Msg) :
     Effect.OneReply id (step s (.msg id m)).2 ∧
       ((step s (.msg id m)).2.filter (·.resizes)).length ≤ 1 := by
@@ -2635,8 +2039,6 @@ theorem step_msg_one_reply (s : State) (id : Nat) (m : Msg) :
           ⟨[], frames, [], by
             rw [hfr, hid]; simp, hall, rfl⟩
 
-/-- Effects whose last is a rendered frame answer no message once: the `done` that ends a reply's
-run comes after its frames. -/
 theorem not_oneReply_of_last_rendered {Plan : Type} {id : Nat} {effs : List (Effect Plan)}
     (last : effs.getLast?.map Effect.rendered = some true) : ¬Effect.OneReply id effs := by
   obtain ⟨e, he, rendered⟩ := Option.map_eq_some_iff.mp last
@@ -2654,10 +2056,6 @@ theorem not_oneReply_of_last_rendered {Plan : Type} {id : Nat} {effs : List (Eff
       · have := List.all_eq_true.mp quiet _ (List.mem_append_right _ inPost)
         simp [rendered] at this
 
-/-! ## Records under distinct identifiers -/
-
-/-- A roster that holds one record under each identifier holds no other record with a member's
-identifier. -/
 theorem eq_of_id_eq {l : List Peer} (nodup : (l.map (·.id)).Nodup) {a b : Peer} (ha : a ∈ l)
     (hb : b ∈ l) (same : a.id = b.id) : a = b := by
   induction l with
@@ -2670,8 +2068,6 @@ theorem eq_of_id_eq {l : List Peer} (nodup : (l.map (·.id)).Nodup) {a b : Peer}
     · exact absurd (List.mem_map.mpr ⟨a, ha', same⟩) nodup.1
     · exact ih nodup.2 ha' hb'
 
-/-- Replacing the record the session holds of a connection by itself changes nothing, when no two
-records share an identifier. -/
 theorem setClient_found {s : State} {id : Nat} {c : Peer} (nodup : (s.clients.map (·.id)).Nodup)
     (hc : s.client? id = some c) : s.setClient c = s := by
   have mem := client?_mem hc
@@ -2687,8 +2083,6 @@ theorem setClient_found {s : State} {id : Nat} {c : Peer} (nodup : (s.clients.ma
     exact List.map_congr_left keep
   simp only [State.setClient, kept]
 
-/-- A watcher's disconnect, when no two records share an identifier, owes the program no focus
-report, since it could not type, and the pty no size, since it owned none. -/
 theorem closeClient_watcher (s : State) (id : Nat) {c : Peer} (hc : s.client? id = some c)
     (hs : c.mode = .readOnly) (nodup : (s.clients.map (·.id)).Nodup) :
     ∀ e ∈ (closeClient s id).2, e = .checkpoint := by
@@ -2709,13 +2103,6 @@ theorem closeClient_watcher (s : State) (id : Nat) {c : Peer} (hc : s.client? id
     Bool.false_eq_true, ↓reduceIte, List.nil_append, List.append_nil]
   split <;> simp
 
-/-! ## One source for what a session reports
-
-No event changes the session record's fields, which a restored checkpoint gave it, the boot
-metadata never changes, and only program output feeds the terminal: every other event keeps it
-or resizes it. -/
-
-/-- No message changes the fields. -/
 theorem onMsg_fields (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.fields = s.fields := by
   cases m
   all_goals
@@ -2725,8 +2112,6 @@ theorem onMsg_fields (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.fields =
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- **The fields have one source, the checkpoint the session booted from**: no event changes
-them. -/
 theorem step_fields_kept (s : State) (ev : Event) : (step s ev).1.fieldList = s.fieldList := by
   simp only [State.fieldList]
   cases ev with
@@ -2749,13 +2134,11 @@ theorem step_fields_kept (s : State) (ev : Event) : (step s ev).1.fieldList = s.
     split <;> rfl
   | _ => rfl
 
-/-- Closing a connection keeps the boot metadata. -/
 theorem closeClient_metaKv (s : State) (id : Nat) : (closeClient s id).1.metaKv = s.metaKv := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   rw [e]
   rfl
 
-/-- No message changes the boot metadata. -/
 theorem onMsg_metaKv (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.metaKv = s.metaKv := by
   cases m
   all_goals
@@ -2765,7 +2148,6 @@ theorem onMsg_metaKv (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.metaKv =
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- No event changes the boot metadata. -/
 theorem step_metaKv (s : State) (ev : Event) : (step s ev).1.metaKv = s.metaKv := by
   cases ev with
   | msg id m =>
@@ -2787,29 +2169,19 @@ theorem step_metaKv (s : State) (ev : Event) : (step s ev).1.metaKv = s.metaKv :
     split <;> rfl
   | _ => rfl
 
-/-- A daemon boots with the metadata it is given. -/
 theorem boot_metaKv (vt : Vt.Vt) (labels metaKv : List (String × String)) :
     (State.boot vt labels metaKv).metaKv = metaKv := rfl
 
-/-- No trace of events changes the metadata (`step_metaKv`). -/
 theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaKv = s.metaKv := by
   induction evs generalizing s with
   | nil => rfl
   | cons ev evs ih => exact (ih _).trans (step_metaKv s ev)
 
-/-! ## What a session tells of its saves
-
-Only a save's end and its deadline, which the runtime feeds the session, change what it tells of
-its saves, each as `Saves.hear` says; and its record tells exactly that, under the keys of its
-saves, past the metadata that begins it. -/
-
-/-- Closing a connection keeps what the session tells of its saves. -/
 theorem closeClient_told (s : State) (id : Nat) : (closeClient s id).1.told = s.told := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   rw [e]
   rfl
 
-/-- No message changes what the session tells of its saves. -/
 theorem onMsg_told (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.told = s.told := by
   cases m
   all_goals
@@ -2819,8 +2191,6 @@ theorem onMsg_told (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.told = s.t
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- **A session tells its saves as they went**: each event changes what it tells of them as
-`Saves.hear` says, so that a save's end and its deadline change it, and no other event. -/
 theorem step_saves (s : State) (ev : Event) : (step s ev).1.saves = s.saves.hear ev := by
   simp only [State.saves]
   cases ev with
@@ -2843,19 +2213,15 @@ theorem step_saves (s : State) (ev : Event) : (step s ev).1.saves = s.saves.hear
     split <;> rfl
   | _ => rfl
 
-/-- A boot tells no save. -/
 theorem boot_saves (vt : Vt.Vt) (labels metaKv : List (String × String)) :
     (State.boot vt labels metaKv).saves = {} := rfl
 
-/-- The keys of a session's saves are none of a record's own. -/
 theorem recordField_saves {key : String} (h : Saves.keys.contains key = true) :
     recordField key = false := by
   simp only [Saves.keys, List.contains_cons, List.contains_nil, Bool.or_false, Bool.or_eq_true,
     beq_iff_eq] at h
   rcases h with rfl | rfl | rfl <;> simp [recordField]
 
-/-- **A session's record tells its saves**: past the metadata that begins it, `info` reports under
-the keys of its saves exactly what the session tells of them. -/
 theorem infoFields_saves (s : State) :
     ∃ rest,
       infoFields s = s.metadata ++ rest ∧
@@ -2918,15 +2284,11 @@ theorem infoFields_saves (s : State) :
       hending, State.saves]
     simp [Saves.keys]
 
-/-- **A checkpoint saves the directory the session started in**: at every state a boot's trace
-reaches, its snapshot's directory is the `"start_dir"` of the metadata the boot was given, which no
-event changes (`trace_metaKv`). -/
 theorem snapshot_cwd (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event) :
     (snapshot (trace step (State.boot vt labels metaKv) evs).1).cwd =
       (metaKv.lookup "start_dir").getD "" := by
   simp only [snapshot, trace_metaKv, boot_metaKv]
 
-/-- `info` starts with the boot metadata, then the number of attached clients. -/
 theorem infoFields_metaKv (s : State) :
     ∃ rest,
       infoFields s =
@@ -2936,8 +2298,6 @@ theorem infoFields_metaKv (s : State) :
     simp only [infoFields, List.append_assoc, List.cons_append, List.nil_append]
     rfl
 
-/-- **The terminal has one source, the program**: only program output feeds it, and every other
-event keeps it or resizes it. -/
 theorem step_vt_sources (s : State) (ev : Event) :
     (∃ chunk, ev = .ptyOut chunk ∧ (step s ev).1.vt = s.vt.feed chunk) ∨
       ∃ sizes : List (Nat × Nat),
@@ -2989,14 +2349,6 @@ theorem step_vt_sources (s : State) (ev : Event) :
   | checkpointSaved w => exact .inr kept
   | checkpointLate => exact .inr kept
 
-/-! ## Rights follow the mode, and only a real size reaches the pty
-
-A connection's rights are the mode it attached with: an attach records the mode it asks for,
-whatever size it gives, and a resize records its size and leaves the mode alone. A client sizes
-the session only while its terminal has a size, so every pty resize has positive dimensions. -/
-
-/-- An attach from a connection not yet attached records the mode, size and attach order it
-gives, whatever that size. -/
 theorem onMsg_attach_record (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (hc : s.client? c.id = some c) (fresh : c.attached = false) :
     (onMsg s c (.attach mode cols rows)).1.client? c.id =
@@ -3018,7 +2370,6 @@ theorem onMsg_attach_record (s : State) (c : Peer) (mode : Mode) (cols rows : UI
     · simp only [State.client?, resize_clients]; exact h1
     · exact h1
 
-/-- A resize asks the pty for the size it is given, clamped by `Vt.clampDim`. -/
 theorem resize_source (s : State) (cols rows ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (resize s cols rows).2) :
     ec.toNat = Vt.clampDim cols.toNat ∧ er.toNat = Vt.clampDim rows.toNat := by
@@ -3031,7 +2382,6 @@ theorem resize_source (s : State) (cols rows ec er : UInt32)
     obtain ⟨hdc, hdr⟩ := Vt.resize_dims s.vt cols.toNat rows.toNat
     exact ⟨agrees.1.trans hdc, agrees.2.trans hdr⟩
 
-/-- The size owner's resize is its own size, clamped, and a real one. -/
 theorem resizeOwned_source (s : State) (c : Peer) (ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (resizeOwned s c).2) :
     c.cols ≠ 0 ∧
@@ -3043,7 +2393,6 @@ theorem resizeOwned_source (s : State) (c : Peer) (ec er : UInt32)
     refine ⟨fun zero => ?_, fun zero => ?_, hc, hr⟩ <;> simp [Peer.sizes, zero] at owner
   · simp at h
 
-/-- A control resize asks the pty for the size it gives, clamped, and only a real one. -/
 theorem controlResize_source (s : State) (c : Peer) (cols rows ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (controlResize s c cols rows).2) :
     cols ≠ 0 ∧
@@ -3060,8 +2409,6 @@ theorem controlResize_source (s : State) (c : Peer) (cols rows ec er : UInt32)
         refine ⟨fun zero => ?_, fun zero => ?_, hc, hr⟩ <;> simp [zero] at real
       · simp at h
 
-/-- Making a record the one active last asks the pty for its record's size, clamped, and only a
-real one. -/
 theorem freshen_source (s : State) (c : Peer) (ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (freshen s c).2.2) :
     c.cols ≠ 0 ∧
@@ -3074,8 +2421,6 @@ theorem freshen_source (s : State) (c : Peer) (ec er : UInt32)
     refine ⟨fun zero => ?_, fun zero => ?_, hc, hr⟩ <;> simp [Peer.sizes, zero] at sized
   · simp at h
 
-/-- **Every pty resize a message asks for is a real size, clamped**: an attach's or a resize's
-own, or, at a person's typing, the sender's record's; and only with no zero in it. -/
 theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (onMsg s c m).2) :
     ∃ mode width height,
@@ -3146,7 +2491,6 @@ theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     repeat' split
     all_goals simp
 
-/-- An ending asks for no pty resize. -/
 theorem conclude_no_resize (s : State) (ending : Ending) (keep : Bool) (cols rows : UInt32) :
     Effect.resizePty cols rows ∉ (conclude s ending keep).2 := by
   obtain ⟨front, effects, only, -⟩ := conclude_shape s ending keep
@@ -3156,8 +2500,6 @@ theorem conclude_no_resize (s : State) (ending : Ending) (keep : Bool) (cols row
   · exact (front_quiet only).2.2.2.2.2 cols rows h
   · cases keep <;> simp at h
 
-/-- A disconnect's resize is, before the session ended, the size, clamped, of a record of another
-connection, which sizes the session. -/
 theorem closeClient_resizePty_source (s : State) (id : Nat) (cols rows : UInt32)
     (h : Effect.resizePty cols rows ∈ (closeClient s id).2) :
     s.ended = none ∧
@@ -3176,10 +2518,6 @@ theorem closeClient_resizePty_source (s : State) (id : Nat) (cols rows : UInt32)
       rw [dropConnection_clients, List.mem_filter, bne_iff_ne] at mem
       exact ⟨ended, o, mem.1, mem.2, sized, resize_source _ _ _ _ _ h⟩
 
-/-- Only a message or a leaving asks for a pty resize, and each is a real size, clamped: from a
-connection the session holds a record of, an attach's or a resize's own, or, at a person's typing,
-the record's of the connection that sent it; and, as a connection leaves before the session
-ended, the record's of another connection, which sizes the session. -/
 theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     (∃ id c,
@@ -3258,11 +2596,6 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | observed o => simp [step] at resized
   | notified d => simp [step] at resized
 
-/-- **No pty resize has a zero dimension**: whatever event arrives, every resize the session asks
-for has positive dimensions, and is a size with no zero, clamped: the attach's or the resize's
-that asked for it, the record's of the connection whose typing did, or, as a connection leaves, the
-record's of another connection, which sizes the session, so a terminal with no size yet never
-reaches the pty. -/
 theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     0 < cols ∧
@@ -3298,8 +2631,6 @@ theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
     constructor <;> rw [UInt32.lt_iff_toNat_lt] <;> simp only [UInt32.toNat_zero] <;> omega
   exact ⟨sized.1, sized.2, source⟩
 
-/-- A booted session's first connection, once it attached writable at 80×24, holds that record:
-the witness the kill of a resize that drops typing starts from. -/
 theorem attached_client_witness :
     (trace step (State.boot (Vt.Vt.init 1 1) [] [])
             [.connected 1, .msg 1 (.attach .writable 80 24)]).1.client?
@@ -3313,8 +2644,6 @@ theorem attached_client_witness :
   simp only [step, connected_client_witness.1]
   exact onMsg_attach_record _ _ .writable 80 24 connected_client_witness.1 rfl
 
-/-- A booted session's first connection, once its attach at 80×24 is stepped, leaves the scanner
-idle. -/
 theorem attached_witness_ground :
     (trace step (State.boot (Vt.Vt.init 1 1) [] [])
           [.connected 1, .msg 1 (.attach .writable 80 24)]).1.scanner =
@@ -3327,9 +2656,6 @@ theorem attached_witness_ground :
   rw [onMsg_scan]
   rfl
 
-/-- A booted session's first connection, once its attach at 80×24 is stepped, is attached, inside
-every string the scanner passes, and the scanner idle, so a plain byte of program output is
-released as it is: the witness the kill of a step that drops output starts from. -/
 theorem attached_output_witness :
     let s :=
       (trace step (State.boot (Vt.Vt.init 1 1) [] [])
@@ -3357,8 +2683,6 @@ theorem attached_output_witness :
   simp [Mediation.feed, Mediation.Scan.advance, Mediation.Scan.resumed, Mediation.Scan.step,
     Mediation.Scan.folds, Mediation.Scan.stepLow, Mediation.groundStep, Mediation.ESC]
 
-/-- A booted session's first connection, once its attach at 80×24 is stepped, is its one
-connection, attached, and inside every string the scanner passes. -/
 theorem attached_alone :
     ∃ c,
       (trace step (State.boot (Vt.Vt.init 1 1) [] [])
@@ -3384,28 +2708,18 @@ theorem attached_alone :
       exact ⟨c, rfl, roster.2.1, roster.2.2⟩
     | cons _ _ => simp at roster
 
-/-! ## How a session's program is asked to end -/
-
-/-- A session's first kill hangs its program's process group up with SIGHUP, and every later one
-ends it with SIGKILL. -/
 theorem askOf_signal (killed : Bool) : (Stop.askOf killed).signal = if killed then 9 else 1 := by
   cases killed <;> rfl
 
-/-! ## Work follows events -/
-
-/-- A daemon's poll sleeps until the earliest deadline it holds, at once for one already past,
-and for an event however long that takes, `-1`, when it holds none. -/
 theorem pollTimeout_eq (now : Nat) (deadlines : List Nat) :
     pollTimeout now deadlines =
       (deadlines.min?.map fun due => Int32.ofNat (min (due - now) 2147483647)).getD (-1) := rfl
 
-/-- While a write runs, a write asked for waits, in place of any that waited. -/
 theorem run_ask_running {R W : Type} (start : W → R) (o : Offloop R W) (w : W)
     (h : o.running.isSome = true) :
     Offloop.run Offloop.ask start o w = { o with waiting := some w } := by
   simp [Offloop.run, Offloop.ask, h]
 
-/-- While a write runs, the writes asked for leave it running and the last of them waiting. -/
 theorem foldl_ask_running {R W : Type} (start : W → R) (o : Offloop R W)
     (h : o.running.isSome = true) (ws : List W) :
     (ws.foldl (Offloop.run Offloop.ask start) o).running = o.running ∧
@@ -3423,8 +2737,6 @@ theorem foldl_ask_running {R W : Type} (start : W → R) (o : Offloop R W)
     | nil => simp
     | cons x xs => simp [List.getLast?_cons]
 
-/-- **Off-loop writes never queue**: of the writes a daemon asks for while none ends, the first
-runs and only the last waits. -/
 theorem offloop_coalesces {R W : Type} (start : W → R) (ws : List W) :
     (ws.foldl (Offloop.run Offloop.ask start) {}).running = ws.head?.map start ∧
       (ws.foldl (Offloop.run Offloop.ask start) {}).waiting =
@@ -3443,15 +2755,6 @@ theorem offloop_coalesces {R W : Type} (start : W → R) (ws : List W) :
     | nil => simp
     | cons x xs => simp [List.getLast?_cons]
 
-/-! ## What a crash costs
-
-What a save holds of a session is its terminal and its labels. Every change to either marks the
-session unsaved; only a step that asks for a save clears the mark, and only a periodic save moves
-the save clock, to its tick's time. So once a session holds a change no save holds, a save falls
-due within `ckptIntervalMs` of the clock at that change, and the session wakes for it. -/
-
-/-- A message keeps the save clock, and one that asks for no save never clears the unsaved
-mark. -/
 theorem onMsg_unsaved_kept (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.lastCkptMs = s.lastCkptMs ∧
       (Effect.checkpoint ∉ (onMsg s c m).2 → s.dirty = true → (onMsg s c m).1.dirty = true) := by
@@ -3469,14 +2772,11 @@ theorem onMsg_unsaved_kept (s : State) (c : Peer) (m : Msg) :
     unfold onMsg freshen
     grind
 
-/-- A message that changes the terminal marks the session unsaved. -/
 theorem onMsg_vt_changed_dirty (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.vt ≠ s.vt) :
     (onMsg s c m).1.dirty = true := by
   unfold onMsg detachEvery freshen at *
   grind
 
-/-- An event that changes what a save holds, the terminal or the labels, marks the session
-unsaved. -/
 theorem step_changed_dirty (s : State) (ev : Event)
     (h : (step s ev).1.vt ≠ s.vt ∨ (step s ev).1.fields ≠ s.fields) :
     (step s ev).1.dirty = true := by
@@ -3525,8 +2825,6 @@ theorem step_changed_dirty (s : State) (ev : Event)
     simp only [step] at h
     split at h <;> simp [State.ticked] at h
 
-/-- A step that asks for no save, before the session ended, keeps the save clock and does not clear
-the unsaved mark. -/
 theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
     (h : Effect.checkpoint ∉ (step s ev).2) :
     (step s ev).1.lastCkptMs = s.lastCkptMs ∧ (s.dirty = true → (step s ev).1.dirty = true) := by
@@ -3565,7 +2863,6 @@ theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
     simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
     exact closeClient_unsaved_kept s i h
 
-/-- Only a periodic save moves the save clock, to its tick's time. -/
 theorem step_lastCkptMs (s : State) (ev : Event) :
     (step s ev).1.lastCkptMs = s.lastCkptMs ∨
       ∃ now, ev = .tick now ∧ (step s ev).1.lastCkptMs = now := by
@@ -3606,7 +2903,6 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
   | checkpointSaved w => exact .inl rfl
   | checkpointLate => exact .inl rfl
 
-/-- The save clock is the boot's or a tick's time: never later than the clock the events give. -/
 theorem trace_lastCkptMs_le (s : State) (evs : List Event) :
     (trace step s evs).1.lastCkptMs ≤ max s.lastCkptMs (clock evs) := by
   induction evs generalizing s with
@@ -3622,15 +2918,12 @@ theorem trace_lastCkptMs_le (s : State) (evs : List Event) :
       simp only [clock] at tail ⊢
       omega
 
-/-- A booted session's save clock is never later than the clock its events give. -/
 theorem boot_lastCkptMs_le (vt : Vt.Vt) (labels metaKv : List (String × String))
     (evs : List Event) :
     (trace step (State.boot vt labels metaKv) evs).1.lastCkptMs ≤ clock evs := by
   have := trace_lastCkptMs_le (State.boot vt labels metaKv) evs
   simpa [State.boot] using this
 
-/-- A trace that asks for no save, from a session that has not ended, keeps the save clock and does
-not clear the unsaved mark while no event of it ends the session. -/
 theorem trace_unsaved_kept (s : State) (evs : List Event) (unended : s.ended = none)
     (quiet : Trace.unended evs = true) (h : Effect.checkpoint ∉ (trace step s evs).2) :
     (trace step s evs).1.lastCkptMs = s.lastCkptMs ∧
@@ -3645,11 +2938,6 @@ theorem trace_unsaved_kept (s : State) (evs : List Event) (unended : s.ended = n
     obtain ⟨clock', mark'⟩ := ih (step s ev).1 (step_unended s ev unended quiet.1) quiet.2 rest
     exact ⟨clock'.trans clock, fun dirty => mark' (mark dirty)⟩
 
-/-- **A change no save holds falls due within the interval.** Once an event changes what a save
-holds and no step since asked for a save, the session's save falls due no later than
-`ckptIntervalMs` after any time no earlier than the save clock before that change, the session
-wakes no later than that, and a tick then asks for the save, while no event since the session
-last stood unended ended it. -/
 theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
     (clocked : s.lastCkptMs ≤ t) (unended : s.ended = none)
     (quiet : Trace.unended (ev :: post) = true)
@@ -3676,11 +2964,6 @@ theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
 
-/-- **A failed save falls due again within the interval.** A save that failed leaves the session
-unsaved: while no step since asked for a save, its save falls due no later than `ckptIntervalMs`
-after any time no earlier than the save clock before the failure, the session wakes no later than
-that, and a tick then asks for the save, while no event since the session last stood unended ended
-it. -/
 theorem failed_due (s : State) (post : List Event) {t : Nat} (clocked : s.lastCkptMs ≤ t)
     (unended : s.ended = none) (quiet : Trace.unended (.checkpointFailed :: post) = true)
     (unsaved : Effect.checkpoint ∉ (trace step s (.checkpointFailed :: post)).2) :
@@ -3706,10 +2989,6 @@ theorem failed_due (s : State) (post : List Event) {t : Nat} (clocked : s.lastCk
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
 
-/-- **A boot no save holds falls due within the interval.** A boot counts as unsaved work: while
-no step since it asked for a save, the session's save falls due no later than `ckptIntervalMs`,
-its save clock reading 0, the session wakes no later than that, and a tick then asks for the
-save, while no event since the boot ended the session. -/
 theorem boot_due (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event)
     (quiet : Trace.unended evs = true)
     (unsaved : Effect.checkpoint ∉ (trace step (State.boot vt labels metaKv) evs).2) :
@@ -3731,22 +3010,10 @@ theorem boot_due (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : L
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
 
-/-! ## Asking for someone
-
-`asking` is "the program rang the bell or posted a notification since the session was last
-looked at", a property of the session, as `unseen` is: output with nobody attached raises it as
-the mediator hears it, every look — an attach, a capture, output while a client is attached —
-clears it, and no other event changes it. The last notification's text since then, `notice`,
-follows it: raised with it, cleared with it, and within the OSC buffer's cap. -/
-
-/-- A bell from ground asks, whatever the terminal: the fact a kill needs of the mediator. -/
 theorem feed_bel_asks (v : Terminal.Vt.Vt) :
     (Terminal.Mediation.feed v .ground [0x07]).asks = true :=
   Terminal.Mediation.feed_bell v [] [] (by simp)
 
-/-- **Output asks as it is heard**: output with nobody attached asks when it rang the bell or
-posted a notification, or when the session asked already; output while a client is attached is
-seen as it arrives, and asks nothing. -/
 theorem step_ptyOut_asking (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.seen.asks =
       (!seenBy s.peers &&
@@ -3754,14 +3021,12 @@ theorem step_ptyOut_asking (s : State) (chunk : List UInt8) :
   simp only [step, State.seen, seenBy, State.peers, State.terminal, State.scanner]
   cases s.clients.any (·.attached) <;> simp [Bool.or_comm]
 
-/-- Resizing on behalf of the size owner leaves the ask and its text alone. -/
 theorem resizeOwned_asking (s : State) (c : Peer) :
     (resizeOwned s c).1.asking = s.asking ∧ (resizeOwned s c).1.notice = s.notice := by
   unfold resizeOwned resize
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
-/-- A message that is no look leaves the ask and its text as they were. -/
 theorem onMsg_asking_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     (onMsg s c m).1.asking = s.asking ∧ (onMsg s c m).1.notice = s.notice := by
   cases m
@@ -3773,7 +3038,6 @@ theorem onMsg_asking_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- Every message leaves the ask and its text as they were, or clears both. -/
 theorem onMsg_asking (s : State) (c : Peer) (m : Msg) :
     ((onMsg s c m).1.asking = s.asking ∧ (onMsg s c m).1.notice = s.notice) ∨
       ((onMsg s c m).1.asking = false ∧ (onMsg s c m).1.notice = none) := by
@@ -3785,7 +3049,6 @@ theorem onMsg_asking (s : State) (c : Peer) (m : Msg) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- No message raises an ask: a look clears it, and any other leaves it. -/
 theorem onMsg_asking_le (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.asking = true) :
     s.asking = true := by
   rcases onMsg_asking s c m with ⟨ha, -⟩ | ⟨ha, -⟩
@@ -3793,7 +3056,6 @@ theorem onMsg_asking_le (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.as
   · rw [ha] at h
     exact absurd h (by decide)
 
-/-- …nor posts a notification's text. -/
 theorem onMsg_notice_le (s : State) (c : Peer) (m : Msg) (text : List UInt8)
     (h : (onMsg s c m).1.notice = some text) : s.notice = some text := by
   rcases onMsg_asking s c m with ⟨-, hn⟩ | ⟨-, hn⟩
@@ -3801,21 +3063,17 @@ theorem onMsg_notice_le (s : State) (c : Peer) (m : Msg) (text : List UInt8)
   · rw [hn] at h
     cases h
 
-/-- No batch of messages raises an ask. -/
 theorem feedMsgs_asking_le (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (h : (feedMsgs id msgs acc).1.asking = true) : acc.1.asking = true :=
   feedMsgs_induct id msgs acc (P := fun r => r.1.asking = true → acc.1.asking = true)
     (fun current c m _ _ _ _ hs hr => hs (onMsg_asking_le current.1 c m hr)) (fun h => h) h
 
-/-- …nor posts a notification's text. -/
 theorem feedMsgs_notice_le (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (text : List UInt8) (h : (feedMsgs id msgs acc).1.notice = some text) :
     acc.1.notice = some text :=
   feedMsgs_induct id msgs acc (P := fun r => r.1.notice = some text → acc.1.notice = some text)
     (fun current c m _ _ _ _ hs hr => hs (onMsg_notice_le current.1 c m text hr)) (fun h => h) h
 
-/-- **Only output raises an ask**: an event after which the session asks is output, or the session
-asked already. -/
 theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks = true) :
     s.seen.asks = true ∨ ∃ chunk, ev = .ptyOut chunk := by
   simp only [State.seen] at h ⊢
@@ -3856,16 +3114,12 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
   | checkpointSaved w => exact .inl h
   | checkpointLate => exact .inl h
 
-/-- A batch with no look leaves the ask and its text as they were. -/
 theorem feedMsgs_asking (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (none : ∀ m ∈ msgs, ¬m.Looks) : (feedMsgs id msgs acc).1.asking = acc.1.asking := by
   exact
     feedMsgs_induct id msgs acc (P := fun r => r.1.asking = acc.1.asking)
       (fun current c m hm _ _ _ hs => (onMsg_asking_kept current.1 c m (none m hm)).1.trans hs) rfl
 
-/-- **Only a look clears an ask**: an event after which a session that asked asks no longer is
-output, which a client attached saw, or an attach or a capture from a connection the session
-holds. -/
 theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
     (cleared : (step s ev).1.seen.asks = false) :
     (∃ chunk, ev = .ptyOut chunk) ∨ ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks := by
@@ -3911,8 +3165,6 @@ theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
   | checkpointSaved w => exact absurd rfl kept
   | checkpointLate => exact absurd rfl kept
 
-/-- **A notification's text is bounded**: from a state whose scanner is within its caps and whose
-notification's text fits the OSC buffer's cap, every event leaves a text that fits it. -/
 theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
     (hn : ∀ text, s.notice = some text → text.length ≤ Terminal.Mediation.oscCap) :
     ∀ text, (step s ev).1.notice = some text → text.length ≤ Terminal.Mediation.oscCap := by
@@ -3958,16 +3210,6 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
   | checkpointSaved w => exact hn
   | checkpointLate => exact hn
 
-/-! ## A shell's commands
-
-`running` and `finished` are what the session heard of its shell's commands, from the marks the
-mediator hears, each as `Commands.hear` says it tells. The ending is told until seen, as an ask
-is: output with nobody attached sets it as its marks tell, every look clears it, and no other
-event changes it; the running command changes only with output. Both command lines stay within
-the OSC buffer's cap. -/
-
-/-- A `C` mark alone, ended by BEL, from ground, is heard as a command that runs with no command
-line given, whatever the terminal: the fact a kill needs of the mediator. -/
 theorem feed_mark_runs (v : Terminal.Vt.Vt) :
     (Terminal.Mediation.feed v .ground [0x1B, 0x5D, 0x31, 0x33, 0x33, 0x3B, 0x43, 0x07]).marks =
       [.runs {}] :=
@@ -3976,14 +3218,12 @@ theorem feed_mark_runs (v : Terminal.Vt.Vt) :
       unfold Terminal.Mediation.Plain; decide)
     (by decide) [0x07] (.inl rfl)
 
-/-- What the session hears in a mark is what `Commands.hear` says the mark tells. -/
 theorem hearMark_hear (c : Commands) (m : Terminal.Mediation.Mark) :
     hearMark (c.running, c.finished) m = ((c.hear m).running, (c.hear m).finished) := by
   cases m with
   | finished status => cases h : c.running <;> simp [hearMark, Commands.hear, h]
   | _ => rfl
 
-/-- …and so in every mark of a chunk, in order. -/
 theorem foldl_hearMark (marks : List Terminal.Mediation.Mark) (c : Commands) :
     marks.foldl hearMark (c.running, c.finished) =
       ((marks.foldl Commands.hear c).running, (marks.foldl Commands.hear c).finished) := by
@@ -3991,9 +3231,6 @@ theorem foldl_hearMark (marks : List Terminal.Mediation.Mark) (c : Commands) :
   | nil => rfl
   | cons m ms ih => simp only [List.foldl_cons, hearMark_hear, ih]
 
-/-- **Output tells the commands as its marks do**: output hears each of its marks as
-`Commands.hear` says it tells, and an ending in output an attached client saw is seen as it
-arrives. -/
 theorem step_ptyOut_commands (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.commands.running =
         ((Terminal.Mediation.feed s.terminal s.scanner chunk).marks.foldl Commands.hear
@@ -4010,14 +3247,12 @@ theorem step_ptyOut_commands (s : State) (chunk : List UInt8) :
   · simp only [step, State.commands, seenBy, State.peers, State.terminal, State.scanner, h]
     rfl
 
-/-- Resizing on behalf of the size owner leaves the commands alone. -/
 theorem resizeOwned_commands (s : State) (c : Peer) :
     (resizeOwned s c).1.running = s.running ∧ (resizeOwned s c).1.finished = s.finished := by
   unfold resizeOwned resize
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
-/-- A message that is no look leaves the commands as they were. -/
 theorem onMsg_commands_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     (onMsg s c m).1.running = s.running ∧ (onMsg s c m).1.finished = s.finished := by
   cases m
@@ -4029,7 +3264,6 @@ theorem onMsg_commands_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- Every message leaves the running command as it was, and the ending as it was or cleared. -/
 theorem onMsg_commands (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.running = s.running ∧
       ((onMsg s c m).1.finished = s.finished ∨ (onMsg s c m).1.finished = none) := by
@@ -4041,7 +3275,6 @@ theorem onMsg_commands (s : State) (c : Peer) (m : Msg) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- No batch of messages changes the running command, nor tells an ending. -/
 theorem feedMsgs_commands (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
     (feedMsgs id msgs acc).1.running = acc.1.running ∧
       ((feedMsgs id msgs acc).1.finished = acc.1.finished ∨
@@ -4057,13 +3290,11 @@ theorem feedMsgs_commands (id : Nat) (msgs : List Msg) (acc : State × List (Eff
       · exact .inr hf)
     ⟨rfl, .inl rfl⟩
 
-/-- A batch with no look leaves the ending as it was. -/
 theorem feedMsgs_finished (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (none : ∀ m ∈ msgs, ¬m.Looks) : (feedMsgs id msgs acc).1.finished = acc.1.finished :=
   feedMsgs_induct id msgs acc (P := fun r => r.1.finished = acc.1.finished)
     (fun current c m hm _ _ _ hs => (onMsg_commands_kept current.1 c m (none m hm)).2.trans hs) rfl
 
-/-- **Only output changes the running command.** -/
 theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOut chunk) :
     (step s ev).1.commands.running = s.commands.running := by
   simp only [State.commands]
@@ -4094,9 +3325,6 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
   | checkpointSaved w => rfl
   | checkpointLate => rfl
 
-/-- **Only output and looks change the ending, and a look clears it**: an event after which the
-ending differs is output, or an attach or a capture from a connection the session holds, after
-which no ending is told. -/
 theorem step_finished_changed (s : State) (ev : Event)
     (changed : (step s ev).1.commands.finished ≠ s.commands.finished) :
     (∃ chunk, ev = .ptyOut chunk) ∨
@@ -4145,8 +3373,6 @@ theorem step_finished_changed (s : State) (ev : Event)
   | checkpointSaved w => exact absurd rfl changed
   | checkpointLate => exact absurd rfl changed
 
-/-- Hearing marks whose command lines fit the OSC buffer's cap, from commands whose command lines
-fit it, leaves command lines that fit it. -/
 theorem foldl_hearMark_le (marks : List Terminal.Mediation.Mark)
     (heard : Option Terminal.Mediation.Cmdline × Option Finished)
     (hm : ∀ c, .runs c ∈ marks → c.bytes.length ≤ Terminal.Mediation.oscCap)
@@ -4193,8 +3419,6 @@ theorem foldl_hearMark_le (marks : List Terminal.Mediation.Mark)
           subst hfin
           exact hr d h
 
-/-- **A command line is bounded**: from a state whose scanner is within its caps and whose command
-lines fit the OSC buffer's cap, every event leaves command lines that fit it. -/
 theorem step_cmdline_le (s : State) (ev : Event) (hs : s.scan.Bounded)
     (hr : ∀ c, s.running = some c → c.bytes.length ≤ Terminal.Mediation.oscCap)
     (hf : ∀ f, s.finished = some f → f.cmdline.bytes.length ≤ Terminal.Mediation.oscCap) :
@@ -4222,14 +3446,6 @@ theorem step_cmdline_le (s : State) (ev : Event) (hs : s.scan.Bounded)
         rw [hnone] at hfin
         cases hfin
 
-/-! ## What the program owns
-
-Each field of `Owned` has one source, and the session machine reads each from it alone: output,
-as the mediator hears it, changes the title, the ask, its text and the commands; the daemon's
-reading of the world changes what it observed; a look clears what is told until someone sees it;
-and no other event changes any. -/
-
-/-- A resize keeps the window's title. -/
 theorem windowTitle_resize (v : Vt.Vt) (cols rows : Nat) :
     (v.resize cols rows).windowTitle = v.windowTitle := by
   unfold Vt.Vt.resize
@@ -4238,16 +3454,13 @@ theorem windowTitle_resize (v : Vt.Vt) (cols rows : Nat) :
   · rfl
   · split <;> rfl
 
-/-- Replacing a client's record keeps what the program owns. -/
 theorem owned_setClient (s : State) (c : Peer) : (s.setClient c).owned = s.owned := rfl
 
-/-- Every message keeps the window's title. -/
 theorem onMsg_title (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.vt.windowTitle = s.vt.windowTitle :=
   onMsg_vt_preserves (P := fun vt => vt.windowTitle = s.vt.windowTitle)
     (fun v cols rows h => (windowTitle_resize v cols rows).trans h) m rfl
 
-/-- Every message keeps the latest reading of the world. -/
 theorem onMsg_observed (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.observed = s.observed := by
   cases m
@@ -4258,7 +3471,6 @@ theorem onMsg_observed (s : State) (c : Peer) (m : Msg) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- Every message keeps the progress the program declared. -/
 theorem onMsg_progress (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.progress = s.progress := by
   cases m
@@ -4269,7 +3481,6 @@ theorem onMsg_progress (s : State) (c : Peer) (m : Msg) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- Resizing on behalf of the size owner keeps what the program owns. -/
 theorem resizeOwned_owned (s : State) (c : Peer) : (resizeOwned s c).1.owned = s.owned := by
   unfold resizeOwned resize
   repeat' split
@@ -4278,7 +3489,6 @@ theorem resizeOwned_owned (s : State) (c : Peer) : (resizeOwned s c).1.owned = s
     | rfl
     | simp only [State.owned, State.commands, windowTitle_resize]
 
-/-- Every message keeps what the program said through `sd_notify`. -/
 theorem onMsg_notified (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.ready = s.ready ∧ (onMsg s c m).1.status = s.status := by
   cases m
@@ -4289,7 +3499,6 @@ theorem onMsg_notified (s : State) (c : Peer) (m : Msg) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-/-- A message that is no look keeps what the program owns. -/
 theorem onMsg_owned_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     (onMsg s c m).1.owned = s.owned := by
   obtain ⟨ha, hn⟩ := onMsg_asking_kept s c m h
@@ -4297,8 +3506,6 @@ theorem onMsg_owned_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
   simp only [State.owned, State.commands, ha, hn, hr, hf, onMsg_title, onMsg_observed,
     (onMsg_notified s c m).1, (onMsg_notified s c m).2, onMsg_progress]
 
-/-- An attach or a capture from a connection not yet attached is a look; every other message
-keeps what the program owns. -/
 theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.owned = s.owned ∨ ((onMsg s c m).1.owned = s.owned.look ∧ m.Looks) := by
   by_cases hl : m.Looks
@@ -4323,10 +3530,8 @@ theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
         exact ⟨rfl, trivial⟩
   · exact .inl (onMsg_owned_kept s c m hl)
 
-/-- A look twice is a look once. -/
 theorem Owned.look_look (o : Owned) : o.look.look = o.look := rfl
 
-/-- Closing a connection keeps what the program owns. -/
 theorem closeClient_owned (s : State) (id : Nat) : (closeClient s id).1.owned = s.owned := by
   obtain ⟨vt, dirty, e⟩ := closeClient_fst s id
   have title : vt.windowTitle = s.vt.windowTitle := by
@@ -4340,8 +3545,6 @@ theorem closeClient_owned (s : State) (id : Nat) : (closeClient s id).1.owned = 
   rw [title]
   rfl
 
-/-- A message keeps what the program owns, or is a look, which only a message that looks, from a
-connection the session holds, makes. -/
 theorem step_msg_owned (s : State) (id : Nat) (m : Msg) :
     (step s (.msg id m)).1.owned = s.owned ∨
       (step s (.msg id m)).1.owned = s.owned.look ∧ (∃ c, s.client? id = some c) ∧ m.Looks := by
@@ -4353,7 +3556,6 @@ theorem step_msg_owned (s : State) (id : Nat) (m : Msg) :
     · exact .inl h
     · exact .inr ⟨h, ⟨c, rfl⟩, hl⟩
 
-/-- A look, from a connection not yet attached, is a look. -/
 theorem step_msg_look_owned (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.client? id = some c)
     (fresh : c.attached = false) (looks : m.Looks) :
     (step s (.msg id m)).1.owned = s.owned.look := by
@@ -4367,7 +3569,6 @@ theorem step_msg_look_owned (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.
   · rw [onMsg_screen s c fresh]
     rfl
 
-/-- Output tells what the program owns as the mediator heard it. -/
 theorem step_ptyOut_owned (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.owned =
       s.owned.hear (Terminal.Mediation.feed s.terminal s.scanner chunk).vt.windowTitle
@@ -4381,15 +3582,12 @@ theorem step_ptyOut_owned (s : State) (chunk : List UInt8) :
     State.scanner, h]
   rfl
 
-/-- A notification is what the program sent. -/
 theorem step_notified_owned (s : State) (d : List UInt8) :
     (step s (.notified d)).1.owned = s.owned.notify d := rfl
 
-/-- The daemon's reading of the world is what it observed. -/
 theorem step_observed_owned (s : State) (o : Observation) :
     (step s (.observed o)).1.owned = s.owned.observe o := rfl
 
-/-- No other event changes what the program owns. -/
 theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOut chunk)
     (seen : ∀ o, ev ≠ .observed o) (message : ∀ id m, ev ≠ .msg id m)
     (heard : ∀ d, ev ≠ .notified d) : (step s ev).1.owned = s.owned := by
@@ -4420,7 +3618,6 @@ theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOu
   | checkpointSaved w => rfl
   | checkpointLate => rfl
 
-/-- A bell rung on its own, with nobody attached, makes a fresh session ask. -/
 theorem rung_asks :
     (step (State.boot (Vt.Vt.init 80 24) [] []) (.ptyOut [0x07])).1.owned.asks = true := by
   have := step_ptyOut_asking (State.boot (Vt.Vt.init 80 24) [] []) [0x07]

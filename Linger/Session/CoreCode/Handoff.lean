@@ -2,53 +2,24 @@ module
 
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
--- A friend import: the handoff carries every field of the sealed `State`, so it reads them all and
--- builds the state its new image resumes from out of what it decoded. It assigns no `Vt` field:
--- the terminal goes through the checkpoint codec, whose decoder validates it.
 import all Linger.Session.CoreCode
 
 public section
-
-/-! # Linger.Session.Handoff — a session packed for the process that serves it next
-
-A session's worker packs the session for its holder, which starts the next worker from it, and for
-the newer linger's image that replaces the worker's own at an upgrade, by `execve`, which keeps its
-process and its descriptors (the world claim `Os.Exec.Keeps`). The next one resumes from the
-handoff: the session's whole state and the descriptors and connections the worker kept for it
-(`World`), so the session goes on where the last left it, carried rather than rebuilt. The terminal
-goes through the checkpoint codec, which keeps every field the emulator keeps but its partial parser
-state, and that state, what it holds of a sequence or a character begun and not ended (`Vt.begun`),
-goes after it (`wTerminal`); every other field is written here, the mediator's scanner within a
-sequence too, and the round trip is exact (`decode_encode`), so a session goes over between any two
-events. A handoff begins with its format (`Handoff.header`): a binary decodes the one it writes and
-refuses any other (`decode_unknown`). A daemon packs only through `save`, which refuses an ended
-session, whose effects its holder's notes hold; and the handoff lies in no file, but in the holder's
-memory. A state holds no part of a frame: each connection's framer holds it in front of the session,
-and a worker starts no upgrade while one holds any, so the handoff writes each connection's decoder
-empty. The next one resumes only from a session a daemon hands over (`load`): one within the bounds
-every state keeps, unended, and holding its connections as a boot's trace holds them, none partway
-through a frame. A worker hands its session only to a binary whose probe lists the format it packs
-in (`Upgrade.proceeds`). -/
 
 namespace Linger.Session.Handoff
 
 open Terminal
 open Linger.Session.Checkpoint
 
-/-- One byte as itself. -/
 def wByte (b : UInt8) : List UInt8 := [b]
 
-/-- Inverse of `wByte`. -/
 def rByte : R UInt8 := fun l =>
   match l with
   | [] => none
   | b :: rest => some (b, rest)
 
-/-- Bytes as their count, then each. -/
 def wBytes (bs : List UInt8) : List UInt8 := wList wByte bs
 
-/-- Inverse of `wBytes`. It takes the bytes in a loop, so that no number of them, as those a
-connection that reads nothing is owed, needs a stack as deep as they are many. -/
 def rBytes : R (List UInt8) := fun l => do
   let (n, rest) ← rNat l
   if n ≤ rest.length then
@@ -56,21 +27,17 @@ def rBytes : R (List UInt8) := fun l => do
   else
     none
 
-/-- A 32-bit number as a `Nat`. -/
 def wU32 (n : UInt32) : List UInt8 := wNat n.toNat
 
-/-- Inverse of `wU32`. -/
 def rU32 : R UInt32 := fun l => do
   let (n, rest) ← rNat l
   some (UInt32.ofNat n, rest)
 
-/-- How a program ended: its kind, then its code or signal. -/
 def wOutcome : Outcome → List UInt8
   | .exited code => [0, code]
   | .signaled signal => [1, signal]
   | .unknown => [2]
 
-/-- Inverse of `wOutcome`. -/
 def rOutcome : R Outcome := fun l =>
   match l with
   | 0 :: code :: rest => some (.exited code, rest)
@@ -78,14 +45,11 @@ def rOutcome : R Outcome := fun l =>
   | 2 :: rest => some (.unknown, rest)
   | _ => none
 
-/-- How a session ended: its kind, then the program's ending or the signal; 2 alone for a dismissed
-tmux pane, which no daemon carries. -/
 def wEnding : Ending → List UInt8
   | .program outcome => 0 :: wOutcome outcome
   | .saved signal => [1, signal]
   | .dismissed => [2]
 
-/-- Inverse of `wEnding`. -/
 def rEnding : R Ending := fun l =>
   match l with
   | 0 :: rest => (rOutcome rest).map fun (o, rest) => (.program o, rest)
@@ -93,33 +57,23 @@ def rEnding : R Ending := fun l =>
   | 2 :: rest => some (.dismissed, rest)
   | _ => none
 
-/-- A client's mode, as the wire writes it: 0 writable, 1 read-only. -/
 def wMode : Mode → List UInt8
   | .writable => [0]
   | .readOnly => [1]
 
-/-- Inverse of `wMode`. -/
 def rMode : R Mode := fun l =>
   match l with
   | 0 :: rest => some (.writable, rest)
   | 1 :: rest => some (.readOnly, rest)
   | _ => none
 
-/-- A decoder's incomplete frame and whether it errored. -/
 def wDecoder (d : Wire.Decoder) : List UInt8 := wBytes d.buf ++ wBool d.errored
 
-/-- Inverse of `wDecoder`. -/
 def rDecoder : R Wire.Decoder := fun l => do
   let (buf, l) ← rBytes l
   let (errored, l) ← rBool l
   some ({ buf, errored }, l)
 
-/-- A connection's record, field by field, with a byte that once said whether the connection's last
-read had a request answered, written false, since a session answers every request, and the empty
-decoder, since a state holds no part of a frame, which the connection's framer holds in front of the
-session, before whether it attached while the scanner passed a string (`Peer.joined`), between a
-count and a text that once said what the daemon dropped and what it held of the connection's input,
-written 0 and empty, since nothing a person types reaches a session. -/
 def wClient (c : Peer) : List UInt8 :=
   wNat c.id ++ wU32 c.cols ++ wU32 c.rows ++ wBool c.attached ++ wMode c.mode ++ wNat c.seq ++
     wBool c.waiting ++
@@ -129,9 +83,6 @@ def wClient (c : Peer) : List UInt8 :=
     wBool c.joined ++
     wStr ""
 
-/-- Inverse of `wClient`: the byte before the decoder and the count and the text around
-`Peer.joined` are read and dropped, whatever they say, and a decoder that holds part of a frame or
-failed is refused, as no daemon hands one over. -/
 def rClient : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
@@ -150,14 +101,11 @@ def rClient : R Peer := fun l => do
   else
     none
 
-/-- What an OSC the scanner holds whole is, as a byte: a title (0), a data string (1) or a control
-string (2). -/
 def wHeld : Mediation.Held → List UInt8
   | .title => [0]
   | .data => [1]
   | .control => [2]
 
-/-- Inverse of `wHeld`. -/
 def rHeld : R Mediation.Held := fun l =>
   match l with
   | 0 :: rest => some (.title, rest)
@@ -165,9 +113,6 @@ def rHeld : R Mediation.Held := fun l =>
   | 2 :: rest => some (.control, rest)
   | _ => none
 
-/-- The mediator's scanner, as its kind and what it holds. No state has the kinds 3, 5 to 7, 9 to 11
-and 16, and the kinds 15, 20 and 24 end with a byte for each flag their states once had, written 0
-and ignored when read. -/
 def wScan : Mediation.Scan → List UInt8
   | .ground => [0]
   | .esc => [1]
@@ -188,7 +133,6 @@ def wScan : Mediation.Scan → List UInt8
   | .strPass escSeen rang => 23 :: (wBool escSeen ++ wBool rang)
   | .strDrop sos escSeen => 24 :: (wBool sos ++ wBool escSeen ++ wBool false ++ wBool false)
 
-/-- Inverse of `wScan`; an unknown kind fails. -/
 def rScan : R Mediation.Scan := fun l =>
   match l with
   | 0 :: rest => some (.ground, rest)
@@ -232,17 +176,14 @@ def rScan : R Mediation.Scan := fun l =>
     some (.strDrop sos escSeen, rest)
   | _ => none
 
-/-- A command line as the mediator read it. -/
 def wCmdline (c : Mediation.Cmdline) : List UInt8 := wBytes c.bytes ++ wBool c.whole
 
-/-- A declared progress state as its number in ConEmu's report, 1 to 4. -/
 def wProgress : Mediation.Progress → List UInt8
   | .normal => [1]
   | .error => [2]
   | .indeterminate => [3]
   | .paused => [4]
 
-/-- Inverse of `wProgress`. -/
 def rProgress : R Mediation.Progress := fun l =>
   match l with
   | 1 :: rest => some (.normal, rest)
@@ -251,37 +192,30 @@ def rProgress : R Mediation.Progress := fun l =>
   | 4 :: rest => some (.paused, rest)
   | _ => none
 
-/-- Inverse of `wCmdline`. -/
 def rCmdline : R Mediation.Cmdline := fun l => do
   let (bytes, l) ← rBytes l
   let (whole, l) ← rBool l
   some ({ bytes, whole }, l)
 
-/-- The ending of a shell's command. -/
 def wFinished (f : Finished) : List UInt8 := wCmdline f.cmdline ++ wOpt wNat f.status
 
-/-- Inverse of `wFinished`. -/
 def rFinished : R Finished := fun l => do
   let (cmdline, l) ← rCmdline l
   let (status, l) ← rOpt rNat l
   some ({ cmdline, status }, l)
 
-/-- A terminal's foreground, as the operating system reported it. -/
 def wForeground (f : Foreground) : List UInt8 := wNat f.pid ++ wList wStr f.argv ++ wStr f.dir
 
-/-- Inverse of `wForeground`. -/
 def rForeground : R Foreground := fun l => do
   let (pid, l) ← rNat l
   let (argv, l) ← rList rStr l
   let (dir, l) ← rStr l
   some ({ pid, argv, dir }, l)
 
-/-- What the daemon last read of the world. -/
 def wObservation (o : Observation) : List UInt8 :=
   wNat o.nowMs ++ wNat o.wallS ++ wBool o.login ++ wOpt wForeground o.foreground ++
     wOpt wBool o.echo
 
-/-- Inverse of `wObservation`. -/
 def rObservation : R Observation := fun l => do
   let (nowMs, l) ← rNat l
   let (wallS, l) ← rNat l
@@ -290,20 +224,16 @@ def rObservation : R Observation := fun l => do
   let (echo, l) ← rOpt rBool l
   some ({ nowMs, wallS, login, foreground, echo }, l)
 
-/-- The record's fields or the metadata of a session, as a checkpoint writes its fields. -/
 def wFields (kvs : List (String × String)) : List UInt8 := wList (wPair wStr wStr) kvs
 
-/-- Inverse of `wFields`. -/
 def rFields : R (List (String × String)) := fun l => rList (rPair rStr rStr) l
 
-/-- A control sequence's collection, field by field. -/
 def wCsi (s : Vt.CsiState) : List UInt8 :=
   wByte s.priv ++ wList (wPair wNat wBool) s.params.toList ++ wNat s.cur ++ wBool s.curSub ++
     wBool s.haveCur ++
     wByte s.inter ++
     wBool s.ignore
 
-/-- Inverse of `wCsi`. -/
 def rCsi : R Vt.CsiState := fun l => do
   let (priv, l) ← rByte l
   let (params, l) ← rList (rPair rNat rBool) l
@@ -314,7 +244,6 @@ def rCsi : R Vt.CsiState := fun l => do
   let (ignore, l) ← rBool l
   some ({ priv, params := params.toArray, cur, curSub, haveCur, inter, ignore }, l)
 
-/-- A parser's state, as its kind and what it holds. -/
 def wParser : Vt.PState → List UInt8
   | .ground => [0]
   | .esc => [1]
@@ -324,7 +253,6 @@ def wParser : Vt.PState → List UInt8
   | .str sos esc => 5 :: (wBool sos ++ wBool esc)
   | .c1 inner => 6 :: wParser inner
 
-/-- Inverse of `wParser`. -/
 def rParser : R Vt.PState := fun l =>
   match l with
   | 0 :: rest => some (.ground, rest)
@@ -342,24 +270,17 @@ def rParser : R Vt.PState := fun l =>
   | 6 :: rest => (rParser rest).map fun (inner, rest) => (.c1 inner, rest)
   | _ => none
 
-/-- What a terminal holds of a sequence or a character begun and not ended. -/
 def wBegun (b : Vt.Begun) : List UInt8 := wParser b.parser ++ wNat b.need ++ wNat b.bits
 
-/-- Inverse of `wBegun`. -/
 def rBegun : R Vt.Begun := fun l => do
   let (parser, l) ← rParser l
   let (need, l) ← rNat l
   let (bits, l) ← rNat l
   some ({ parser, need, bits }, l)
 
-/-- The terminal, as the session's checkpoint with no directory and no fields, whose codec keeps
-every field of the emulator but the partial parser state, and then that state, what the terminal
-holds of a sequence or a character begun (`Vt.begun`). -/
 def wTerminal (vt : Vt.Vt) : List UInt8 :=
   wBytes (Checkpoint.saveBytes { vt, cwd := "", fields := [] }).data.toList ++ wBegun vt.begun
 
-/-- Inverse of `wTerminal` (`rTerminal_wTerminal`): what no terminal holds of a sequence begun
-(`Vt.recall`) is refused. -/
 def rTerminal : R Vt.Vt := fun l => do
   let (blob, l) ← rBytes l
   let c ← Checkpoint.loadBytes ⟨blob.toArray⟩
@@ -367,18 +288,14 @@ def rTerminal : R Vt.Vt := fun l => do
   let vt ← c.vt.recall begun
   some (vt, l)
 
-/-- What a session tells of the saves of its checkpoint: whether its last save failed, whether
-the one that runs is late, and when the last that landed was asked. -/
 def wSaves (v : Saves) : List UInt8 := wBool v.failed ++ wBool v.late ++ wOpt wNat v.landed
 
-/-- Inverse of `wSaves`. -/
 def rSaves : R Saves := fun l => do
   let (failed, l) ← rBool l
   let (late, l) ← rBool l
   let (landed, l) ← rOpt rNat l
   some ({ failed, late, landed }, l)
 
-/-- Every field of the session's state but its terminal, in the order the state declares them. -/
 def wRest (s : State) : List UInt8 :=
   wScan s.scan ++ wList wClient s.clients ++ wFields s.fields ++ wFields s.metaKv ++
     wOpt (wPair wEnding wBool) s.ended ++
@@ -400,10 +317,8 @@ def wRest (s : State) : List UInt8 :=
     wOpt wProgress s.progress ++
     wSaves s.told
 
-/-- The session's state: its terminal, then the rest. -/
 def wState (s : State) : List UInt8 := wTerminal s.vt ++ wRest s
 
-/-- Inverse of `wRest`, of the terminal `vt`. -/
 def rRest (vt : Vt.Vt) : R State := fun l => do
   let (scan, l) ← rScan l
   let (clients, l) ← rList rClient l
@@ -433,23 +348,18 @@ def rRest (vt : Vt.Vt) : R State := fun l => do
         unseenLines, progress, told },
       l)
 
-/-- Inverse of `wState`. -/
 def rState : R State := fun l => do
   let (vt, l) ← rTerminal l
   rRest vt l
 
-/-- One connection a daemon hands over. -/
 def wConn (c : Conn) : List UInt8 := wNat c.fd ++ wBytes c.owed ++ wOpt wNat c.closeBy
 
-/-- Inverse of `wConn`. -/
 def rConn : R Conn := fun l => do
   let (fd, l) ← rNat l
   let (owed, l) ← rBytes l
   let (closeBy, l) ← rOpt rNat l
   some ({ fd, owed, closeBy }, l)
 
-/-- What the daemon hands over beside the state, field by field, and after them a byte that once
-said whether the program's pidfd followed, written false, since a holder keeps its program. -/
 def wWorld (w : World) : List UInt8 :=
   wNat w.listenFd ++ wNat w.ptyFd ++ wNat w.childPid ++ wPair wNat wNat w.signals ++
     wList wNat w.locks ++
@@ -459,8 +369,6 @@ def wWorld (w : World) : List UInt8 :=
     wNat w.asker ++
     wBool false
 
-/-- Inverse of `wWorld`: the byte after the last field is read and dropped, and a pidfd after it is
-refused, as every byte past a handoff's end is (`decode`). -/
 def rWorld : R World := fun l => do
   let (listenFd, l) ← rNat l
   let (ptyFd, l) ← rNat l
@@ -474,16 +382,10 @@ def rWorld : R World := fun l => do
   let (_, l) ← rBool l
   some ({ listenFd, ptyFd, childPid, signals, locks, conns, ptyIn, login, asker }, l)
 
-/-- The handoff of a session: the header of the format this version writes, the state, then what
-the daemon kept for it. -/
 def encode (s : State) (w : World) : List UInt8 := header version ++ wState s ++ wWorld w
 
-/-- What follows a handoff's header, when it begins with the header of the format this version
-writes. -/
 def stripHeader (l : List UInt8) : Option (List UInt8) := (header version).isPrefixOf? l
 
-/-- The session and what the daemon kept for it, from a handoff of the format this version writes:
-`none` for one of another format, one cut short, or one with bytes after its end. -/
 def decode (l : List UInt8) : Option (State × World) := do
   let l ← stripHeader l
   let (s, l) ← rState l
@@ -493,8 +395,6 @@ def decode (l : List UInt8) : Option (State × World) := do
   else
     none
 
-/-- Whether the scanner holds no more of a pending sequence than its cap, as every state keeps it
-(`Mediation.Scan.Bounded`, `scanFits_iff`). -/
 def scanFits : Mediation.Scan → Bool
   | .lead rev => decide (rev.length ≤ 3)
   | .csi rev => decide (rev.length ≤ Mediation.csiCap)
@@ -509,60 +409,30 @@ def scanFits : Mediation.Scan → Bool
   | .c1 inner => scanFits inner
   | _ => true
 
-/-- Whether a session keeps the bounds every state a daemon runs keeps (`bounded_iff`): at most
-`maxFields` fields, and the scanner within its caps. -/
 def bounded (s : State) : Bool := decide (s.fields.length ≤ maxFields) && scanFits s.scan
 
-/-- Whether a session holds its connections as every state a boot's trace holds them
-(`held_iff`): one record under each identifier, each attached one ranked below the next attach. -/
 def held (s : State) : Bool :=
   decide (s.clients.map (·.id)).Nodup &&
     s.clients.all fun c => !c.attached || decide (c.seq < s.attachSeq)
 
-/-- Whether a decoded session is one a daemon hands over: within the bounds every state keeps,
-unended, and holding its connections as a boot's trace holds them. What its terminal holds of a
-sequence begun is something a terminal holds already (`rTerminal`), and no connection's record
-holds part of a frame, which `rClient` refuses. -/
 def valid (s : State) : Bool := bounded s && s.ended.isNone && held s
 
-/-- The session and what the daemon kept for it, from a handoff that decodes (`decode`) to a
-session a daemon hands over (`valid`), `none` for any other: a new image resumes only from a
-state some boot's trace holds (`load_valid`), and every handoff a daemon writes loads
-(`load_encode`). -/
 def load (l : List UInt8) : Option (State × World) := (decode l).filter fun r => valid r.1
 
-/-- The descriptors an upgrade's exec keeps open for the new image: the listening socket, the pty,
-both ends of the signal pipe, the locks and every connection, each one the handoff names
-(`upgrade_continues`). -/
 def kept (w : World) : List Nat :=
   [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd)
 
-/-- The handoff of a session `s`, with what its daemon keeps for it (`w`), between any two bytes its
-program wrote: of an unended session, and none of one that ended. A state holds no part of a frame:
-a connection's framer holds it. A new image loads it as the very state saved (`saveAt_load`), so it
-goes on as the old one would (`upgrade_continues`). -/
 def save (s : State) (w : World) : Option (List UInt8) :=
   if s.ended.isNone then some (encode s w) else none
 
-/-! ## The handoff as a byte array
-
-`save` and `load` are the specification, over a list of bytes, a heap cell each. A worker packs its
-session again and again, for its holder, so `pack` and `unpack` read and write the same bytes in a
-`ByteArray`: the terminal's record, nearly all of them, through the checkpoint's own (`saveBytes`,
-`loadBytes`), and what little is left through the lists. `pack_eq` and `unpack_eq` prove that they
-are `save` and `load`. -/
-
-/-- `encode`, into a byte array (`encodeB_eq`). -/
 def encodeB (s : State) (w : World) : ByteArray :=
   let terminal := Checkpoint.saveBytes { vt := s.vt, cwd := "", fields := [] }
   natB (header version).toByteArray terminal.size ++ terminal ++
     (wBegun s.vt.begun ++ wRest s ++ wWorld w).toByteArray
 
-/-- `save`, into a byte array (`pack_eq`). -/
 def pack (s : State) (w : World) : Option ByteArray :=
   if s.ended.isNone then some (encodeB s w) else none
 
-/-- `load`, from a byte array (`unpack_eq`). -/
 def unpack (b : ByteArray) : Option (State × World) := do
   let l ← stripHeader (b.extract 0 (magic.length + 1)).data.toList
   guard l.isEmpty
@@ -583,9 +453,6 @@ end Linger.Session.Handoff
 
 namespace Linger.Session.Upgrade
 
-/-- Whether a daemon hands its session to a binary whose probe answered `reported`, the formats it
-reads, `none` when it gave no such answer: exactly when it reads the format this version packs a
-session in (`proceeds_iff`). -/
 def proceeds (reported : Option (List Nat)) : Bool := reported.any (·.contains Handoff.version)
 
 end Linger.Session.Upgrade

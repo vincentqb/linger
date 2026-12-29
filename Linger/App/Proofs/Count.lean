@@ -6,64 +6,41 @@ import all Linger.App.CoreCode.Serve
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Frame
 
-/-! # A connection's counts: what an event writes once, performs and answers
-
-An event writes each subject at most once, performs only requests its calls ask for, each at most
-once and in their order, and answers only controls the links of distinct watches it names await,
-each at most once and oldest first (`EffectsCounted`). A line's calls each write at most one effect
-of a subject, the answer of a watch the call ends or a write of a call that is its line's only
-message, perform at most the request the call asks for, and answer no control or those the link of
-the watch the call ends awaits (`Counted`), and the line is answered once; any other event writes
-each subject at most once, of the watch it names, and answers only the controls that watch's link
-awaits. It holds at every state, reached or not (`count_step`). -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
 
-/-! ## Counting effects -/
-
-/-- A list of at most one element holds it once. -/
 theorem nodup_short {α : Type} : ∀ {l : List α}, l.length ≤ 1 → l.Nodup
   | [], _ => List.nodup_nil
   | [_], _ => List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
   | _ :: _ :: _, h => by simp at h
 
-/-- The requests effects one after another perform. -/
 theorem performed_append (a b : List Effect) : performed (a ++ b) = performed a ++ performed b :=
   List.filterMap_append
 
-/-- The controls effects one after another answer. -/
 theorem replies_append (a b : List Effect) : replies (a ++ b) = replies a ++ replies b :=
   List.filterMap_append
 
-/-- A notification is of the subscription its params name. -/
 theorem subjects_notify (method : String) (params : Value) :
     [Effect.notify method params].filterMap Effect.subject? =
       [.notification (member? "subscription" params)] := rfl
 
-/-- A notification performs nothing. -/
 theorem performed_notify (method : String) (params : Value) :
     performed [Effect.notify method params] = [] := rfl
 
-/-- A notification answers no control. -/
 theorem replies_notify (method : String) (params : Value) :
     replies [Effect.notify method params] = [] := rfl
 
-/-- An answer to a subscription's request is of that request. -/
 theorem subjects_answer_cons (key : Id) (r : Value) (rest : List Effect) :
     (Effect.answer key r :: rest).filterMap Effect.subject? =
       .answer key :: rest.filterMap Effect.subject? := rfl
 
-/-- An answer to a subscription's request performs nothing. -/
 theorem performed_answer_cons (key : Id) (r : Value) (rest : List Effect) :
     performed (Effect.answer key r :: rest) = performed rest := rfl
 
-/-- An answer to a subscription's request answers no control. -/
 theorem replies_answer_cons (key : Id) (r : Value) (rest : List Effect) :
     replies (Effect.answer key r :: rest) = replies rest := rfl
 
-/-- Answers of controls are of no subject and perform nothing. -/
 theorem replying {effects : List Effect} (h : ∀ e ∈ effects, ∃ n answer, e = .reply n answer) :
     effects.filterMap Effect.subject? = [] ∧ performed effects = [] := by
   refine
@@ -73,7 +50,6 @@ theorem replying {effects : List Effect} (h : ∀ e ∈ effects, ∃ n answer, e
   · obtain ⟨n, a, rfl⟩ := h e held
     rfl
 
-/-- The controls the answers of a list's elements answer, in its order. -/
 theorem replies_map {β : Type} (f : β → Id) (g : β → Except ExactJSON.RPC.Error Value) :
     ∀ l : List β, replies (l.map fun b => .reply (f b) (g b)) = l.map f
   | [] => rfl
@@ -83,22 +59,18 @@ theorem replies_map {β : Type} (f : β → Id) (g : β → Except ExactJSON.RPC
     rw [List.map_cons, List.filterMap_cons, ih]
     rfl
 
-/-- What a link's end writes is of no subject. -/
 theorem settle_subjects (link : Link) : link.settle.filterMap Effect.subject? = [] :=
   (replying fun e held => by
       obtain ⟨n, a, h, -⟩ := settle_awaits link e held
       exact ⟨n, a, h⟩).1
 
-/-- A link's end performs nothing. -/
 theorem settle_performed (link : Link) : performed link.settle = [] :=
   (replying fun e held => by
       obtain ⟨n, a, h, -⟩ := settle_awaits link e held
       exact ⟨n, a, h⟩).2
 
-/-- **A link's end answers every control it awaits, oldest first.** -/
 theorem replies_settle (link : Link) : replies link.settle = link.awaits := replies_map _ _ _
 
-/-- A session's answer answers at most the control it answers, which the link awaits. -/
 theorem hear_replied (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error) :
     ∀ awaiting : List Awaiting,
       (replies (Awaiting.hear done asker fault awaiting).2).Sublist (awaiting.map (·.asker))
@@ -113,8 +85,6 @@ theorem hear_replied (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.E
       · exact List.nil_sublist _
     · exact (hear_replied done asker fault rest).cons _
 
-/-- **What a session's answer does to a link's controls**: it answers at most the one it answers,
-which the link awaits, writes nothing of any subject and performs nothing. -/
 theorem hear_counts (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Error)
     (awaiting : List Awaiting) :
     (Awaiting.hear done asker fault awaiting).2.filterMap Effect.subject? = [] ∧
@@ -126,68 +96,46 @@ theorem hear_counts (done : Value) (asker : Id) (fault : Option ExactJSON.RPC.Er
       exact ⟨asker, answer, h⟩
   exact ⟨subjects, quiet, hear_replied done asker fault awaiting⟩
 
-/-! ## A call's counts -/
-
-/-- The request a call asks to perform: its method, its command line's request and its standard
-input, when its params read as them (`Call.request?`). -/
 def asks (m : Method) : Option (String × Api.Request × List UInt8) :=
   m.call?.bind fun call => (Call.request? call).toOption.map fun r => (call.method, r.1, r.2)
 
-/-- The controls the link of the watch `id` awaits at `s`: none when `s` holds no such watch or the
-watch has no link. -/
 def awaitsAt (s : State) (id : Id) : List Id :=
   (((s.watching id).bind Watch.link?).map Link.awaits).getD []
 
-/-- The controls a watch's link awaits, of a watch held with that link. -/
 theorem awaitsAt_link {s : State} {id : Id} {w : Watch} {link : Link}
     (held : s.watching id = some w) (linked : w.link? = some link) :
     awaitsAt s id = link.awaits := by simp [awaitsAt, held, linked]
 
-/-- What a call writes, counted, from a connection at `s` to `s'`, the line holding it as `ctx`
-says: at most one effect of a subject (`Effect.subject?`), which answers the request of a watch
-held at `s` and not at `s'`, or writes to an attach or a table for a call not in a batch; at most
-the request it asks for (`asks`); and the answers of no control, or of every control the link of a
-watch it ends, held at `s` and not at `s'`, awaits, oldest first. -/
 structure Counted (ctx : Option (Option Id)) (m : Method) (s s' : State) (effects : List Effect) :
     Prop where
-  /-- At most one effect is of a subject. -/
   short : (effects.filterMap Effect.subject?).length ≤ 1
-  /-- That subject: the answer of a watch held before the call and not after, or a write of a call
-  not in a batch. -/
   subjects :
     ∀ x ∈ effects.filterMap Effect.subject?,
       (∃ k, x = .answer k ∧ (s.watching k).isSome ∧ s'.watching k = none) ∨
         ∃ k, x = .write k ∧ ctx ≠ none
-  /-- What it performs is at most the request it asks for. -/
   performs : (performed effects).Sublist (asks m).toList
-  /-- What it answers of controls. -/
   answers :
     replies effects = [] ∨
       ∃ k,
         m.ends? = some k ∧
           (s.watching k).isSome ∧ s'.watching k = none ∧ replies effects = awaitsAt s k
 
-/-- A call that writes nothing is counted. -/
 theorem Counted.quiet {ctx : Option (Option Id)} {m : Method} {s s' : State} :
     Counted ctx m s s' [] :=
   ⟨Nat.zero_le _, (fun _ held => by cases held), List.nil_sublist _, .inl rfl⟩
 
-/-- A call that answers the request of a watch held before it and not after is counted. -/
 theorem Counted.answer {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id} {r : Value}
     (held : (s.watching key).isSome) (gone : s'.watching key = none) :
     Counted ctx m s s' [.answer key r] :=
   ⟨Nat.le_refl 1, (fun _ sent => .inl ⟨key, List.mem_singleton.mp sent, held, gone⟩),
     List.nil_sublist _, .inl rfl⟩
 
-/-- A call that hands the session of an attach or a table anything, not in a batch, is counted. -/
 theorem Counted.forward {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id}
     {asker : Option Id} {handed : List Handed} (alone : ctx ≠ none) :
     Counted ctx m s s' [.forward key asker handed] :=
   ⟨Nat.le_refl 1, (fun _ sent => .inr ⟨key, List.mem_singleton.mp sent, alone⟩), List.nil_sublist _,
     .inl rfl⟩
 
-/-- A call that ends a watch held before it and not after, answering every control its link
-awaits, is counted. -/
 theorem Counted.settle {ctx : Option (Option Id)} {m : Method} {s s' : State} {key : Id} {w : Watch}
     {link : Link} (ends : m.ends? = some key) (held : s.watching key = some w)
     (linked : w.link? = some link) (gone : s'.watching key = none) :
@@ -204,7 +152,6 @@ theorem Counted.settle {ctx : Option (Option Id)} {m : Method} {s s' : State} {k
           rw [held]; rfl),
         gone, (by rw [replies_settle, awaitsAt_link held linked])⟩⟩
 
-/-- `sessions/unsubscribe` of a key the call ends, counted. -/
 theorem unsubscribe_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
     (ends : m.ends? = some key) :
     Counted ctx m s (unsubscribe s key).1 (unsubscribe s key).2.1 := by
@@ -233,7 +180,6 @@ theorem unsubscribe_counted (ctx : Option (Option Id)) (m : Method) (s : State) 
       · exact Counted.quiet
   · exact Counted.quiet
 
-/-- A control of a writable attach or table, counted. -/
 theorem forward_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id) (w : Watch)
     (link : Link) (control : Control) :
     Counted ctx m s (forward s ctx key w link control).1
@@ -251,8 +197,6 @@ theorem forward_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key
     | some messages => exact Counted.forward (by simp)
   · exact Counted.quiet
 
-/-- A request of an attach's or a table's conversation, of a call that ends the attach or the table
-when it detaches, counted. -/
 theorem converse_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
     (detach : Bool) (control : Except String Control) (ends : detach = true → m.ends? = some key) :
     Counted ctx m s (converse s ctx key detach control).1
@@ -285,7 +229,6 @@ theorem converse_counted (ctx : Option (Option Id)) (m : Method) (s : State) (ke
           · exact forward_counted ctx m s key _ link control
       | _ => exact Counted.quiet
 
-/-- A call of a method `methods` lists, performed as its command line's request, counted. -/
 theorem performs_counted (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
     (call : Call) (called : m.call? = some call) (req : Api.Request) (bytes : List UInt8)
     (parsed : Call.request? call = .ok (req, bytes)) (host : Option String) :
@@ -318,7 +261,6 @@ theorem performs_counted (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
     · exact one _ _
     · exact Counted.quiet
 
-/-- A ready connection's call, counted. -/
 theorem readyCall_counted (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
     Counted ctx m s (readyCall ctx limit s m).1 (readyCall ctx limit s m).2.1 := by
   unfold readyCall
@@ -338,7 +280,6 @@ theorem readyCall_counted (ctx : Option (Option Id)) (limit : Nat) (s : State) (
     · exact Counted.quiet
   · exact Counted.quiet
 
-/-- **A call, counted.** -/
 theorem handleCall_counted (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
     Counted ctx m s (handleCall ctx limit s m).1 (handleCall ctx limit s m).2.1 := by
   unfold handleCall
@@ -349,7 +290,6 @@ theorem handleCall_counted (ctx : Option (Option Id)) (limit : Nat) (s : State) 
     · exact readyCall_counted ctx limit s _
     · exact Counted.quiet
 
-/-- What a list's elements' images join to, of two functions that agree on its elements. -/
 theorem flatMap_agree {α β : Type} {f g : α → List β} :
     ∀ {l : List α}, (∀ a ∈ l, f a = g a) → l.flatMap f = l.flatMap g
   | [], _ => rfl
@@ -357,12 +297,10 @@ theorem flatMap_agree {α β : Type} {f g : α → List β} :
     rw [List.flatMap_cons, List.flatMap_cons, h a List.mem_cons_self,
       flatMap_agree fun b held => h b (List.mem_cons_of_mem _ held)]
 
-/-- The requests calls ask for, of a call and those after it. -/
 theorem asks_cons (m : Method) (ms : List Method) :
     (m :: ms).filterMap asks = (asks m).toList ++ ms.filterMap asks := by
   cases h : asks m <;> simp [h]
 
-/-- A line's calls, the first handled, then the rest from the state it leaves. -/
 theorem handleCalls_cons (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method)
     (ms : List Method) :
     handleCalls ctx limit s (m :: ms) =
@@ -371,10 +309,6 @@ theorem handleCalls_cons (ctx : Option (Option Id)) (limit : Nat) (s : State) (m
         (handleCall ctx limit s m).2.2 :: (handleCalls ctx limit (handleCall ctx limit s m).1 ms).2.2) :=
   rfl
 
-/-- **A batch's calls, counted**: each subject is the answer of a watch held before them and not
-after, each once; what they perform is among what they ask for, in order; and the controls they
-answer are those the links of distinct watches they end await, each held before them and not after,
-oldest first. -/
 theorem handleCalls_counted (limit : Nat) :
     ∀ (s : State) (ms : List Method),
       (∀ x ∈ (handleCalls none limit s ms).2.1.filterMap Effect.subject?,
@@ -473,9 +407,6 @@ theorem handleCalls_counted (limit : Nat) :
               agree id (held id named).1]
           exact (List.Sublist.refl _).append bound
 
-/-- **A line's calls, counted**: each subject once, none the line's response; what they perform is
-among what they ask for, in order; and the controls they answer are those the links of distinct
-watches the line names await, oldest first. -/
 theorem calls_counted (s : State) (read : Except ExactJSON.ReadError Value) (limit : Nat) :
     ((handleCalls (single read) limit s (Calls Method.reader read)).2.1.filterMap
         Effect.subject?).Nodup ∧
@@ -532,7 +463,6 @@ theorem calls_counted (s : State) (read : Except ExactJSON.ReadError Value) (lim
           · rw [replied, List.flatMap_cons, List.flatMap_nil, List.append_nil]
             exact List.Sublist.refl _
 
-/-- A line's handling writes what its calls write, then at most its response. -/
 theorem handleLine_effects (s : State) (read : Except ExactJSON.ReadError Value) :
     ∃ r : Option Value,
       (handleLine s read).2 =
@@ -546,7 +476,6 @@ theorem handleLine_effects (s : State) (read : Except ExactJSON.ReadError Value)
     · exact ⟨none, (List.append_nil _).symm⟩
     · exact ⟨_, rfl⟩
 
-/-- **A line's counts.** -/
 theorem line_counted (s : State) (read : Except ExactJSON.ReadError Value) :
     EffectsCounted Method.reader Call.request? State.watching step s (.received read) := by
   rcases received_line s read with ⟨asked, m, -, -, -, hstep⟩ | hstep
@@ -583,10 +512,6 @@ theorem line_counted (s : State) (read : Except ExactJSON.ReadError Value) :
     · rw [replies_append, still, List.append_nil]
       exact bound
 
-/-! ## Every other event's counts -/
-
-/-- An event whose effects are of distinct subjects, perform nothing and answer at most the controls
-the link of one watch it names awaits, oldest first, is counted. -/
 theorem counted_one {s : State} {ev : Event} {id : Id} (named : ev.Names Method.reader id)
     (nodup : ((step s ev).2.filterMap Effect.subject?).Nodup)
     (quiet : performed (step s ev).2 = [])
@@ -600,8 +525,6 @@ theorem counted_one {s : State} {ev : Event} {id : Id} (named : ev.Names Method.
   · rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]
     exact bound
 
-/-- An event that writes at most one effect, an answer to a request or a notification, is counted.
--/
 theorem counted_short {s : State} {ev : Event} (short : (step s ev).2.length ≤ 1)
     (told :
       ∀ e ∈ (step s ev).2, (∃ id r, e = .answer id r) ∨ ∃ method params, e = .notify method params) :
@@ -619,7 +542,6 @@ theorem counted_short {s : State} {ev : Event} (short : (step s ev).2.length ≤
   · rw [still]
     exact List.nil_sublist _
 
-/-- Effects that are responses each are of the response. -/
 theorem subjects_responds :
     ∀ effects : List Effect, (∀ e ∈ effects, ∃ r, e = .respond r) →
       effects.filterMap Effect.subject? = (responses effects).map fun _ => Effect.Subject.response
@@ -631,14 +553,12 @@ theorem subjects_responds :
     rw [rest]
     rfl
 
-/-- The input's end writes nothing. -/
 theorem ended_counted (s : State) :
     EffectsCounted Method.reader Call.request? State.watching step s .ended :=
   counted_short (by simp [step]) fun e held => by
     simp only [step] at held
     cases held
 
-/-- A request's answer, counted: at most one response, or the answer to a subscription's request. -/
 theorem answered_counted (s : State) (asker : Asker) (found : Api.Found) (shows : Shows) :
     EffectsCounted Method.reader Call.request? State.watching step s
       (.answered asker found shows) := by
@@ -674,7 +594,6 @@ theorem answered_counted (s : State) (asker : Asker) (found : Api.Found) (shows 
         · cases held
       · cases held
 
-/-- A listing's opening writes nothing. -/
 theorem opened_counted (s : State) (id : Id) (rows : List Record) :
     EffectsCounted Method.reader Call.request? State.watching step s (.opened id rows) := by
   refine counted_short ?_ fun e held => ?_
@@ -687,7 +606,6 @@ theorem opened_counted (s : State) (id : Id) (rows : List Record) :
     · split at held <;> cases held
     · cases held
 
-/-- A later listing writes nothing. -/
 theorem sampled_counted (s : State) (rows : List Record) :
     EffectsCounted Method.reader Call.request? State.watching step s (.sampled rows) := by
   refine counted_short ?_ fun e held => ?_
@@ -700,7 +618,6 @@ theorem sampled_counted (s : State) (rows : List Record) :
     · split at held <;> cases held
     · cases held
 
-/-- The writer's being free writes at most `sessions/changed`. -/
 theorem writable_counted (s : State) :
     EffectsCounted Method.reader Call.request? State.watching step s .writable := by
   refine counted_short ?_ fun e held => ?_
@@ -716,8 +633,6 @@ theorem writable_counted (s : State) :
         exact .inr ⟨_, _, rfl⟩
     · cases held
 
-/-- A clock's tick writes at most that the connection still works on its requests, a
-notification of no subscription. -/
 theorem ticked_counted (s : State) :
     EffectsCounted Method.reader Call.request? State.watching step s .ticked := by
   refine counted_short ?_ fun e held => ?_
@@ -728,7 +643,6 @@ theorem ticked_counted (s : State) :
   · obtain rfl := step_ticked_mem held
     exact .inr ⟨_, _, rfl⟩
 
-/-- A watch's look writes at most the answer to its request. -/
 theorem watched_counted (s : State) (id : Id) (screen : Screen) (left : Log Line) :
     EffectsCounted Method.reader Call.request? State.watching step s (.watched id screen left) := by
   refine counted_short ?_ fun e held => ?_
@@ -743,7 +657,6 @@ theorem watched_counted (s : State) (id : Id) (screen : Screen) (left : Log Line
       | (cases held; done)
       | (rw [List.mem_singleton.mp held]; exact .inl ⟨_, _, rfl⟩)
 
-/-- A table's look writes at most the answer to its request. -/
 theorem tabled_counted (s : State) (id : Id) (look : Table.Look) :
     EffectsCounted Method.reader Call.request? State.watching step s (.tabled id look) := by
   refine counted_short ?_ fun e held => ?_
@@ -758,7 +671,6 @@ theorem tabled_counted (s : State) (id : Id) (look : Table.Look) :
       | (cases held; done)
       | (rw [List.mem_singleton.mp held]; exact .inl ⟨_, _, rfl⟩)
 
-/-- A free writer's update of a watch writes at most that update. -/
 theorem flush_counted (s : State) (id : Id) :
     EffectsCounted Method.reader Call.request? State.watching step s (.flush id) := by
   refine counted_short ?_ fun e held => ?_
@@ -780,8 +692,6 @@ theorem flush_counted (s : State) (id : Id) :
          · rw [List.mem_singleton.mp held]
            exact .inr ⟨_, _, rfl⟩)
 
-/-- A watch's end writes the answer to its request, or its last update after the answers of every
-control its link awaits, oldest first. -/
 theorem unwatched_counted (s : State) (id : Id) (found : Api.Found) (said : Log String) :
     EffectsCounted Method.reader Call.request? State.watching step s
       (.unwatched id found said) := by
@@ -805,7 +715,6 @@ theorem unwatched_counted (s : State) (id : Id) (found : Api.Found) (said : Log 
             exact List.Sublist.refl _)
   exact counted_one rfl facts.1 facts.2.1 facts.2.2
 
-/-- What an attach client writes of an attach's session writes at most the answer to its request. -/
 theorem read_counted (s : State) (id : Id) (bytes : List UInt8) :
     EffectsCounted Method.reader Call.request? State.watching step s (.read id bytes) := by
   refine counted_short ?_ fun e held => .inl ⟨id, _, read_effects s id bytes e held⟩
@@ -813,8 +722,6 @@ theorem read_counted (s : State) (id : Id) (bytes : List UInt8) :
   unfold readAttach
   split <;> simp
 
-/-- A parting writes at most the answer to a table's request, or the answers of every control the
-link awaits, oldest first. -/
 theorem parted_counted (s : State) (id : Id) (last : Option Table.Look) :
     EffectsCounted Method.reader Call.request? State.watching step s (.parted id last) := by
   have facts :
@@ -838,7 +745,6 @@ theorem parted_counted (s : State) (id : Id) (last : Option Table.Look) :
     · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
   exact counted_one rfl facts.1 facts.2.1 facts.2.2
 
-/-- A session's answer writes at most the answer of the control it answers, one its link awaits. -/
 theorem replied_counted (s : State) (id asker : Id)
     (answer : Except ExactJSON.RPC.Error Value) :
     EffectsCounted Method.reader Call.request? State.watching step s
@@ -861,9 +767,6 @@ theorem replied_counted (s : State) (id asker : Id)
     · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
   exact counted_one rfl facts.1 facts.2.1 facts.2.2
 
-/-- **linger's connection writes each subject at most once, performs only what its calls ask for,
-each at most once and in order, and answers only the controls the watches an event names await,
-each at most once and oldest first**, at every state. -/
 theorem count_step (s : State) (ev : Event) :
     EffectsCounted Method.reader Call.request? State.watching step s ev := by
   cases ev with
@@ -882,7 +785,6 @@ theorem count_step (s : State) (ev : Event) :
   | replied id asker answer => exact replied_counted s id asker answer
   | ticked => exact ticked_counted s
 
-/-- **linger's connection meets the effects' counts** at every state it holds. -/
 theorem count_reached :
     Reached State.init step fun s =>
       ∀ ev, EffectsCounted Method.reader Call.request? State.watching step s ev :=

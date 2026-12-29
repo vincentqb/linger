@@ -12,24 +12,10 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Controls
 public import Terminal.CoreSpec.Controls
 
-/-! # Bytes from 0x80 read as the characters they decode to
-
-Between characters, the emulator reads a run of bytes from 0x80 as the reference decoder
-(`Ref.decode`) reads them, as Unicode §3.9 has a decoder read them, so that the run and the
-characters it decodes to, each encoded in UTF-8, leave the terminal alike once an ASCII byte
-follows (`feed_decodes`). The emulator holds what the decoder holds (`DecInv`): the bytes the
-character still needs and the bits read of it, with the bounds Table 3-7 sets its next byte in
-the emulator's `Vt.fits`. A lead byte, a continuation and a byte that ends a character each move
-both alike (`lead_step`, `cont_more`, `cont_last`), and a byte that cannot continue the character
-ends it as one U+FFFD, then is read afresh (`step_abort`). -/
-
 namespace Terminal.Vt.Decode
 
 open Terminal.Render
 
-/-- What the reference decoder holds where the emulator holds the same: nothing between
-characters, and within one the bytes the character still needs, the bits read of it and the
-bounds of its next byte, as each lead byte and continuation leaves them. -/
 def DecInv (d : Ref.Decoding) : Prop :=
   (d.need = 0 ∧ d.acc = 0) ∨
     (d.need = 1 ∧
@@ -42,7 +28,6 @@ def DecInv (d : Ref.Decoding) : Prop :=
     (d.need = 3 ∧ d.acc = 4 ∧ d.lo.toNat = 0x80 ∧ d.hi.toNat = 0x8F) ∨
     (d.need = 3 ∧ 1 ≤ d.acc ∧ d.acc ≤ 3 ∧ d.lo.toNat = 0x80 ∧ d.hi.toNat = 0xBF)
 
-/-- A state between characters is itself with its decoder cleared. -/
 theorem quiet_eq {Q : Vt} (hu : Q.u8need = 0) (ha : Q.u8acc = 0) :
     ({ Q with
           u8need := 0, u8acc := 0 } :
@@ -51,8 +36,6 @@ theorem quiet_eq {Q : Vt} (hu : Q.u8need = 0) (ha : Q.u8acc = 0) :
   cases Q
   simp_all
 
-/-- A state between characters, after one that held a character and dropped it with REP's
-character set, is the first with that character. -/
 theorem quiet_last {Q : Vt} (hu : Q.u8need = 0) (ha : Q.u8acc = 0) (n a : Nat) (l : Option Char) :
     ({
           ({ Q with
@@ -64,7 +47,6 @@ theorem quiet_last {Q : Vt} (hu : Q.u8need = 0) (ha : Q.u8acc = 0) (n a : Nat) (
   cases Q
   simp_all
 
-/-- A character's codepoint that is a scalar value is the character's. -/
 theorem toNat_ofNat_valid {n : Nat} (h : n < 0xD800 ∨ 0xDFFF < n ∧ n < 0x110000) :
     (Char.ofNat n).toNat = n := by
   unfold Char.ofNat
@@ -72,13 +54,11 @@ theorem toNat_ofNat_valid {n : Nat} (h : n < 0xD800 ∨ 0xDFFF < n ∧ n < 0x110
   · rfl
   · next hv => exact absurd h hv
 
-/-- U+FFFD feeds as itself printed, from between characters. -/
 theorem replacement_feed {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q.u8acc = 0) :
     Q.feed (String.utf8EncodeChar '\uFFFD') = Q.print '\uFFFD' := by
   rw [← utf8_eq_utf8EncodeChar]
   exact utf8_feed '\uFFFD' (by decide) hg hu ha
 
-/-- A byte below 0x80 continues no character. -/
 theorem fits_low (W : Vt) {x : UInt8} (hx : x.toNat < 0x80) : W.fits x = false := by
   unfold Vt.fits
   split <;> (try split) <;> (try split) <;> (try split) <;>
@@ -86,7 +66,6 @@ theorem fits_low (W : Vt) {x : UInt8} (hx : x.toNat < 0x80) : W.fits x = false :
       UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] <;>
     omega
 
-/-- A byte the emulator lets continue a character lies within the bounds Table 3-7 sets. -/
 theorem fits_nat {W : Vt} {x : UInt8} (hf : W.fits x = true) :
     0x80 ≤ x.toNat ∧
       x.toNat < 0xC0 ∧
@@ -100,7 +79,6 @@ theorem fits_nat {W : Vt} {x : UInt8} (hf : W.fits x = true) :
       UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at * <;>
     omega
 
-/-- Within a character, a byte the emulator lets continue it is one the decoder lets. -/
 theorem fits_bounds {Q : Vt} {d : Ref.Decoding} (hd : DecInv d) (hn : d.need ≠ 0) {x : UInt8}
     (hf :
       Vt.fits
@@ -115,8 +93,6 @@ theorem fits_bounds {Q : Vt} {d : Ref.Decoding} (hd : DecInv d) (hn : d.need ≠
   dsimp only at h
   omega
 
-/-- A byte that cannot continue the character the emulator holds ends it, as one U+FFFD, and is
-then read afresh. -/
 theorem step_abort {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q.u8acc = 0)
     {n a : Nat} (hn : n ≠ 0) {x : UInt8}
     (hf :
@@ -153,9 +129,6 @@ theorem step_abort {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : 
         rw [ps_print]; exact hg),
     abortUtf8_of_uz x hpu]
 
-/-- A byte from 0x80 read between characters: the characters the reference decoder gives for it,
-U+FFFD for one that begins no character and none for a lead byte, feed as the emulator reads it,
-which then holds the lead byte as the decoder does. -/
 theorem lead_step {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q.u8acc = 0)
     {x : UInt8} (hx : 0x80 ≤ x) :
     ∃ R : Vt,
@@ -292,8 +265,6 @@ theorem lead_step {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q
           simp only [UInt8.reduceToNat, true_and, and_true]
           omega
 
-/-- A byte that continues a character with more to come: the emulator folds its six bits in as
-the decoder does, which then holds what Table 3-7 lets follow. -/
 theorem cont_more {Q : Vt} (hg : Q.pstate = .ground) {d : Ref.Decoding} (hd : DecInv d)
     (h2 : 2 ≤ d.need) {x : UInt8} (hlo : d.lo ≤ x) (hhi : x ≤ d.hi) :
     Vt.step
@@ -337,8 +308,6 @@ theorem cont_more {Q : Vt} (hg : Q.pstate = .ground) {d : Ref.Decoding} (hd : De
     · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (by omega)))))
     · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (by omega)))))
 
-/-- A byte that ends a character: the emulator reads the character as its UTF-8 encoding feeds,
-and is then between characters. -/
 theorem cont_last {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q.u8acc = 0)
     {d : Ref.Decoding} (hd : DecInv d) (h1 : d.need = 1) {x : UInt8} (hlo : d.lo ≤ x)
     (hhi : x ≤ d.hi) :
@@ -402,8 +371,6 @@ theorem cont_last {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q
     · rw [← utf8_eq_utf8EncodeChar]
       exact utf8_feed _ hp hg hu ha
 
-/-- From between characters, a run of bytes from 0x80 and the ASCII byte after it feed as the
-characters the reference decoder reads them as, each encoded in UTF-8, and that byte. -/
 theorem decode_feed {b : UInt8} (hb : b.toNat < 0x80) :
     ∀ (xs : List UInt8) (Q : Vt) (d : Ref.Decoding),
       Q.pstate = .ground →
@@ -497,8 +464,6 @@ theorem decode_feed {b : UInt8} (hb : b.toNat < 0x80) :
       rw [Vt.feed_append Q, h1feed, Vt.feed_append Q1, hRfeed]
       exact ih R _ hRg hRu hRa hRd hxs
 
-/-- **Between characters, a run of bytes from 0x80 reads as the characters it decodes to**, each
-encoded in UTF-8, once an ASCII byte follows. -/
 theorem feed_decodes (v : Vt) (bytes : List UInt8) (b : UInt8) (hv : LiveReachableVt v)
     (between : v.atBoundary = true) (high : ∀ x ∈ bytes, 0x80 ≤ x) (ascii : b < 0x80) :
     v.feed (bytes ++ [b]) = v.feed ((Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by

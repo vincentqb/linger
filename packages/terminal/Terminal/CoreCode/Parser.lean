@@ -3,22 +3,12 @@ module
 public import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Cut
 import Terminal.CoreSpec.Modes
--- The parser reads a terminal's parser fields; it builds no terminal.
 import all Terminal.CoreCode.Vt
 
 public section
 
-/-! # Terminal.Vt.Parser — the emulator's parser alone
-
-`Parser` holds the fields of a terminal that its parser reads and writes, with the window title and
-the modes a key event is read under (`Modes.ofKeys`), which only sequences set, and `Parser.step` is
-`Vt.step` on them (`Vt.Parser.of_step`), so that whoever passes a terminal's output on can write the
-bytes of its keys without a screen of their own. -/
-
 namespace Terminal.Vt
 
-/-- What XTSAVE saved of the modes a key event is read under (`Modes.ofKeys`), every other slot as a
-terminal starts with it. -/
 private def Slots.ofKeys (s : Slots) : Slots where
   appCursor := s.appCursor
   bracketedPaste := s.bracketedPaste
@@ -26,8 +16,6 @@ private def Slots.ofKeys (s : Slots) : Slots where
   mouse := s.mouse
   mouseEncoding := s.mouseEncoding
 
-/-- A terminal's parser state between bytes, the UTF-8 character it holds, its window title, and the
-modes a key event is read under with what XTSAVE saved of them. -/
 structure ParserRec where
   private pstate : PState := .ground
   private u8need : Nat := 0
@@ -36,18 +24,14 @@ structure ParserRec where
   private modes : Modes := {}
   private slots : Slots := {}
 
-/-- A terminal's parser, as the headline theorems name it: a definition over the sealed record
-`ParserRec`. -/
 abbrev Parser : Type := ParserRec
 
 namespace Parser
 
-/-- The parser of the terminal `v`. -/
 def of (v : Vt) : Parser :=
   { pstate := v.pstate, u8need := v.u8need, u8acc := v.u8acc, title := v.title,
     modes := v.modes.ofKeys, slots := v.slots.ofKeys }
 
-/-- Whether `b` continues the character `p` holds, as `Vt.fits` reads it. -/
 private def fits (p : Parser) (b : UInt8) : Bool :=
   if p.u8need == 3 && p.u8acc == 0 then 0x90 ≤ b && b < 0xC0
   else
@@ -56,27 +40,22 @@ private def fits (p : Parser) (b : UInt8) : Bool :=
       if p.u8need == 2 && p.u8acc == 0 then 0xA0 ≤ b && b < 0xC0
       else if p.u8need == 2 && p.u8acc == 0xD then 0x80 ≤ b && b < 0xA0 else 0x80 ≤ b && b < 0xC0
 
-/-- `Vt.abortUtf8` on the parser: a byte that does not continue the character held ends it. -/
 private def abortUtf8 (p : Parser) (b : UInt8) : Parser :=
   if p.u8need > 0 && !p.fits b then
     { p with
       u8need := 0, u8acc := 0 }
   else p
 
-/-- `Vt.resume` on the parser: a held C1 byte meets the byte after it. -/
 private def resume (p : Parser) (b : UInt8) : Parser :=
   match p.pstate with
   | .c1 inner => { p with pstate := if 0x21 ≤ b && b ≤ 0x7F then inner else .ground }
   | _ => p
 
-/-- `Vt.high` on the parser: a byte from 0x80 that the sequence `q` meets. -/
 private def high (p : Parser) (q : PState) (b : UInt8) : Parser :=
   { p with pstate := if b < 0xA0 then .c1 q else .ground }
 
-/-- `Vt.cancel` on the parser: back in ground. -/
 private def cancel (p : Parser) : Parser := { p with pstate := .ground }
 
-/-- `Vt.stepGround` on the parser. -/
 private def stepGround (p : Parser) (b : UInt8) : Parser :=
   if b == 0x1B then { p with pstate := .esc }
   else
@@ -109,7 +88,6 @@ private def stepGround (p : Parser) (b : UInt8) : Parser :=
                       u8need := 3, u8acc := b.toNat - 0xF0 }
                   else p
 
-/-- `Vt.stepEsc` on the parser. -/
 private def stepEsc (p : Parser) (b : UInt8) : Parser :=
   let b := fold b
   if b == 0x18 || b == 0x1A then p.cancel
@@ -135,7 +113,6 @@ private def stepEsc (p : Parser) (b : UInt8) : Parser :=
         if b ≥ 0x20 && b ≤ 0x2F then { p with pstate := .escInter b }
         else if b ≥ 0x30 && b ≤ 0x7E then { p with pstate := .ground } else p
 
-/-- `Vt.stepEscInter` on the parser. -/
 private def stepEscInter (p : Parser) (i b : UInt8) : Parser :=
   let b := fold b
   if b == 0x18 || b == 0x1A then p.cancel
@@ -149,7 +126,6 @@ private def stepEscInter (p : Parser) (i b : UInt8) : Parser :=
           if b ≥ 0x20 && b ≤ 0x2F then { p with pstate := .escInter 0 }
           else if b < 0x20 then p else { p with pstate := .escInter i }
 
-/-- `Vt.setMode` on the modes the parser keeps. -/
 private def setMode (p : Parser) (priv : Bool) (n : Nat) (on : Bool) : Parser :=
   if priv then
     match n with
@@ -173,11 +149,9 @@ private def setMode (p : Parser) (priv : Bool) (n : Nat) (on : Bool) : Parser :=
     | _ => p
   else p
 
-/-- `Vt.saveMode` on what the parser keeps of the slots. -/
 private def saveMode (p : Parser) (n : Nat) : Parser :=
   { p with slots := (Ref.saveSlot p.modes p.slots n).ofKeys }
 
-/-- `Vt.restoreMode` on the modes the parser keeps. -/
 private def restoreMode (p : Parser) (n : Nat) : Parser :=
   match n with
   | 1 => { p with modes := { p.modes with appCursor := p.slots.appCursor } }
@@ -189,8 +163,6 @@ private def restoreMode (p : Parser) (n : Nat) : Parser :=
   | 2004 => { p with modes := { p.modes with bracketedPaste := p.slots.bracketedPaste } }
   | _ => p
 
-/-- `Vt.csiDispatch` on the parser: SM and RM, and with `?` XTSAVE and XTRESTORE, change the modes
-and the slots it keeps, and no other final byte does. -/
 private def csiDispatch (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
   if s.ignore || !s.takes final then p
   else
@@ -201,16 +173,13 @@ private def csiDispatch (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
     | 0x73 => if s.priv == 0x3F then s.params.toList.foldl (fun q n => q.saveMode n.1) p else p
     | _ => p
 
-/-- `Vt.csiFinish` on the parser. -/
 private def csiFinish (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
   { p.csiDispatch s.close final with pstate := .ground }
 
-/-- `Vt.csiInterEnd` on the parser: DECSTR resets DECCKM. -/
 private def csiInterEnd (p : Parser) (s : CsiState) (final : UInt8) : Parser :=
   let p := { p with pstate := .ground }
   if s.close.softResets final then { p with modes := { p.modes with appCursor := false } } else p
 
-/-- `Vt.stepCsi` on the parser. -/
 private def stepCsi (p : Parser) (s : CsiState) (b : UInt8) : Parser :=
   let b := fold b
   if b == 0x18 || b == 0x1A then p.cancel
@@ -238,8 +207,6 @@ private def stepCsi (p : Parser) (s : CsiState) (b : UInt8) : Parser :=
                   if b == 0x1B then { p with pstate := .esc }
                   else if b == 0x7F then p else if b < 0x20 then p else { p with pstate := .ground }
 
-/-- `Vt.oscFinish` on the parser: OSC 0 and OSC 2 set the title, cut as a run sets one
-(`Cut.title`). -/
 private def oscFinish (p : Parser) (acc : Array UInt8) : Parser :=
   let p := { p with pstate := .ground }
   match acc.toList with
@@ -250,7 +217,6 @@ private def oscFinish (p : Parser) (acc : Array UInt8) : Parser :=
     | none => p
   | _ => p
 
-/-- `Vt.oscEscape` on the parser: an OSC's ESC meets the byte after it. -/
 private def oscEscape (p : Parser) (acc : Array UInt8) (b : UInt8) : Parser :=
   if 0x80 ≤ b then p.high (.osc acc true) b
   else
@@ -259,7 +225,6 @@ private def oscEscape (p : Parser) (acc : Array UInt8) (b : UInt8) : Parser :=
       if b == 0x1B || b == 0x7F then p
       else if b < 0x20 then p else stepEsc { p with pstate := .esc } b
 
-/-- `Vt.stepOsc` on the parser. -/
 private def stepOsc (p : Parser) (acc : Array UInt8) (esc : Bool) (b : UInt8) : Parser :=
   if b == 0x18 || b == 0x1A then p.cancel
   else
@@ -272,7 +237,6 @@ private def stepOsc (p : Parser) (acc : Array UInt8) (esc : Bool) (b : UInt8) : 
           if acc.size ≥ 2048 then { p with pstate := .osc acc false }
           else { p with pstate := .osc (acc.push b) false }
 
-/-- `Vt.strEscape` on the parser: a string's ESC meets the byte after it. -/
 private def strEscape (p : Parser) (sos : Bool) (b : UInt8) : Parser :=
   if 0x80 ≤ b then p.high (.str sos true) b
   else
@@ -281,7 +245,6 @@ private def strEscape (p : Parser) (sos : Bool) (b : UInt8) : Parser :=
       if b == 0x1B || b == 0x7F then p
       else if b < 0x20 then p else stepEsc { p with pstate := .esc } b
 
-/-- `Vt.stepStr` on the parser. -/
 private def stepStr (p : Parser) (sos esc : Bool) (b : UInt8) : Parser :=
   if b == 0x18 || b == 0x1A then p.cancel
   else
@@ -290,7 +253,6 @@ private def stepStr (p : Parser) (sos esc : Bool) (b : UInt8) : Parser :=
       if b == 0x1B then { p with pstate := .str sos true }
       else if b == 0x07 && !sos then p else { p with pstate := .str sos false }
 
-/-- One byte: `Vt.step` on the parser. -/
 def step (p : Parser) (b : UInt8) : Parser :=
   let p := (p.resume b).abortUtf8 b
   match p.pstate with
@@ -302,17 +264,12 @@ def step (p : Parser) (b : UInt8) : Parser :=
   | .str sos esc => p.stepStr sos esc b
   | .c1 _ => { p with pstate := .ground }
 
-/-- A read: `step` for each of its bytes. -/
 def feed (p : Parser) (bytes : List UInt8) : Parser := bytes.foldl step p
 
-/-- Whether the parser holds no partial sequence and no partial character. -/
 def atBoundary (p : Parser) : Bool := p.pstate == .ground && p.u8need == 0
 
-/-- The window title. -/
 def windowTitle (p : Parser) : String := p.title
 
-/-- The modes a key event is read under (`Modes.ofKeys`), every other as a terminal starts with
-it. -/
 def keyModes (p : Parser) : Modes := p.modes
 
 end Parser

@@ -9,20 +9,6 @@ import all Linger.Import.WorldCode
 
 public section
 
-/-! # Linger.Import.Suites.Interop — a tmux-resurrect save as a read-only source
-
-Each check owns fresh state below a new directory under `socketRoot`, since its
-sessions put their sockets there. Its saves sit where tmux-resurrect keeps them for the fixture's
-home and data directories, and every linger command it runs is bracketed by a digest of each
-directory a save or archive was written to (`Fixture.cli`): a command that writes, moves or
-deletes anything there fails the check. Foreign commands only write a fixture marker if
-accidentally executed; a subsequent shell command is the completion barrier. No tmux server or
-user save is involved.
-
-The parser supplies the common-field projection. Checkpoint fixtures use the
-production codec, and the crash check also exercises an actual last detach.
--/
-
 namespace Linger.Import.Suites.Interop
 
 open Verify.Harness
@@ -47,17 +33,10 @@ private structure Fixture where
   env : Env
   owned : IO.Ref (List (Env × String))
   tmuxEnv : Array (String × Option String)
-  /-- The directories a save or a capture archive was written to, which no command may change. -/
   saveDirs : IO.Ref (List System.FilePath)
-  /-- What the check found where it asserted otherwise, in the order found, which its `FAIL` line
-  says (`Fixture.holds`). -/
   notes : IO.Ref (List String)
-  /-- Whether this host measured what the check claims: a check whose claim rests on what the host
-  lacks (`Os.Shell.lacks`) clears it, and then says SKIP where it holds (`expectMeasured`). -/
   measured : IO.Ref Bool
 
-/-- Whether `cond` holds; when it does not, `what`, what the check found instead, goes to its
-`FAIL` line. -/
 private def Fixture.holds (f : Fixture) (cond : Bool) (what : String) : IO Bool := do
   unless cond do
     f.notes.modify (· ++ [what])
@@ -69,8 +48,6 @@ private def Fixture.procEnv (f : Fixture) : Array (String × Option String) :=
       ("LINGER_SESSION", none), ("ENV", none), ("BASH_ENV", none)] ++
     f.tmuxEnv
 
-/-- What a directory holds, as a digest of each entry's name, type, size, modification time and,
-for a file, its bytes; `none` for no directory. -/
 private def digest (dir : System.FilePath) : IO (Option UInt64) := do
   let some entries ← (dir.readDir).toBaseIO.map (·.toOption) | return none
   let mut acc : UInt64 := 7
@@ -88,13 +65,9 @@ private def digest (dir : System.FilePath) : IO (Option UInt64) := do
             toString metadata.modified.sec, metadata.modified.nsec, bytes))
   return some acc
 
-/-- The digests of every directory a save or archive was written to. -/
 private def Fixture.saveState (f : Fixture) : IO (List (System.FilePath × Option UInt64)) := do
   (← f.saveDirs.get).mapM fun dir => return (dir, ← digest dir)
 
-/-- Run linger with the fixture's environment, failing the check when the command changed a
-directory a save or archive was written to: linger writes, moves and deletes nothing in tmux's
-directory. -/
 private def Fixture.cli (f : Fixture) (args : Array String)
     (extra : Array (String × Option String) := #[]) (cwd : Option System.FilePath := none) :
     IO (UInt32 × String × String) := do
@@ -111,8 +84,6 @@ private def Fixture.own (f : Fixture) (name : String) : IO Unit :=
     if names.any (fun (e, n) => e.dir == f.env.dir && n == name) then names
     else (f.env, name) :: names
 
-/-- One field of `ls NAME --porcelain`, from a listing in which the daemon of `name` answered
-(`readThrough`, `recordsLate`); `none` when the listing fails. -/
 private def Fixture.info (f : Fixture) (name field : String) : IO (Option String) := do
   let ((code, out, _), _) ←
     readThrough [name] (f.cli #["ls", "--porcelain", name]) (recordsLate [name] ·.2.1)
@@ -134,7 +105,6 @@ private def Fixture.cwdIs (f : Fixture) (name : String) (dir : System.FilePath) 
     | some pid =>
       return (← Os.Shell.getcwdOf pid) == dir.toString
 
-/-- The field `key` that session `name`'s checkpoint holds. -/
 private def Fixture.savedLabel (f : Fixture) (name key : String) : IO (Option String) := do
   match ← (IO.FS.readBinFile (System.FilePath.mk f.env.dir / s!"{name}.ckpt")).toBaseIO with
   | .ok bytes =>
@@ -142,15 +112,9 @@ private def Fixture.savedLabel (f : Fixture) (name key : String) : IO (Option St
   | .error _ =>
     return none
 
-/-- Run a saved session's shell again, as an attach would: whether `resume` succeeded. -/
 private def Fixture.resume (f : Fixture) (name : String) : IO Bool := do
   return (← f.cli #["resume", name]).1 == 0
 
-/-- Start `name`'s shell in `dir` and wait for its daemon's first checkpoint, which it saves at its
-first tick, its boot counting as unsaved work and `lastCkptMs` starting at 0: a name the state
-directory did not hold. It saves again only a minute on, or as its last client leaves, over that
-file (`Os.Shell.replaceFile`), so every name the session keeps in the directory is there once this
-returns. -/
 private def Fixture.start (f : Fixture) (name : String) (dir : System.FilePath) : IO Unit := do
   f.own name
   let (code, _, err) ← f.cli #["start", name, "/bin/sh"] (cwd := some dir)
@@ -164,19 +128,14 @@ private def Fixture.seed (f : Fixture) (name cwd : String) : IO Unit := do
   let ck : Ckpt Terminal.Vt.Vt := { vt := Terminal.Vt.Vt.init 20 5, cwd, fields := [] }
   IO.FS.writeBinFile (System.FilePath.mk f.env.dir / s!"{name}.ckpt") (saveBytes ck)
 
-/-- Where tmux-resurrect keeps the latest save for the fixture's data directory. -/
 private def Fixture.latest (f : Fixture) : System.FilePath := f.root / "data/tmux/resurrect/last"
 
-/-- The panes of the save `text`, named as `ls` names them (`Resurrect.named`); none for a save
-that does not parse. -/
 private def savedPanes (f : Fixture) (text : String) : List Linger.Import.Resurrect.Pane :=
   match Linger.Import.Resurrect.parseSave (f.root / "home").toString text with
   | .ok raw =>
     Linger.Import.Resurrect.named (raw.map (Linger.Import.Resurrect.preparePane text raw))
   | .error _ => []
 
-/-- Write `text` as the save at `path`, with its file's UTC mtime fixed, and own its panes'
-names. Its directory is one no command may change. -/
 private def Fixture.writeSave (f : Fixture) (text : String) (path : System.FilePath := f.latest) :
     IO Unit := do
   let dir := path.parent.getD f.root
@@ -192,8 +151,6 @@ private def Fixture.writeSave (f : Fixture) (text : String) (path : System.FileP
   for pane in savedPanes f text do
     f.own pane.name
 
-/-- Make `text` the latest save and resume each of its panes, as an attach would: the first
-failing resume's result, or, for a save that does not parse, what `ls` says of it. -/
 private def Fixture.importText (f : Fixture) (text : String) : IO (UInt32 × String × String) := do
   f.writeSave text
   match Linger.Import.Resurrect.parseSave (f.root / "home").toString text with
@@ -225,36 +182,17 @@ private def sameFields (a b : List (String × String)) : Bool :=
   a.toArray.qsort (fun x y => x.1 < y.1 || (x.1 == y.1 && x.2 < y.2)) ==
     b.toArray.qsort (fun x y => x.1 < y.1 || (x.1 == y.1 && x.2 < y.2))
 
-/-- What `ls --resurrect` did: its exit status, what it wrote to standard output and to standard
-error, what the state directory held after it, and whether the output directory held what it
-held before. -/
 private structure Export where
   code : UInt32
   out : String
   err : String
-  /-- The names of the state directory after the export. -/
   after : List String
-  /-- The names of the state directory after the export that it did not hold before. -/
   added : List String
-  /-- Whether the output directory holds the names it held before the export. -/
   outsKept : Bool
 
-/-- Whether `name` is the temporary of a daemon's write: a live session's daemon replaces its
-checkpoint (`Paths.ckptPath`) and its end record (`Paths.recordPath`) on its own schedule, by
-writing a file of the same name and `.tmp` and renaming it over the one it replaces
-(`Os.Shell.replaceFile`). -/
 private def daemonTemporary (name : String) : Bool :=
   name.endsWith ".ckpt.tmp" || name.endsWith ".end.tmp"
 
-/-- `ls --resurrect`, which writes no file: its one run is the verdict, which no retry replaces,
-since it waits for each live session's daemon up to the hang bound (`patient`), which no load
-outlasts. A live session's daemon writes on its own schedule: its end record whenever what
-it sees of the output changes, and its checkpoint at its first tick and then every minute while
-output comes, or as the last client leaves, each through a temporary (`daemonTemporary`) over a
-file the state directory holds, a new session's first checkpoint once `Fixture.start` has returned.
-So the listing after the export is the first that holds no daemon's temporary the listing before
-did not: every write that began while the export ran has ended, and the names the export left read
-apart from the daemons'. -/
 private def Fixture.export (f : Fixture) (extra : Array (String × Option String) := #[])
     (cwd : Option System.FilePath := none) : IO Export := do
   let state ← namesIn (System.FilePath.mk f.env.dir)
@@ -270,27 +208,19 @@ private def Fixture.export (f : Fixture) (extra : Array (String × Option String
   return { code, out, err, after, added := after.filter (!state.contains ·),
            outsKept := (← namesIn (f.root / "out")) == outs }
 
-/-- Whether the export `what` exited 0, noting its exit status and what it said when not. -/
 private def Fixture.ran (f : Fixture) (what : String) (e : Export) : IO Bool :=
   f.holds (e.code == 0) s!"{what} exited {e.code}: {e.err.quote}"
 
-/-- Whether the export `what` left the state directory as it was, but for the locks of the saved
-sessions it reads, whose lock files may appear, and the output directory as it was, noting the
-names it left when not. -/
 private def Fixture.kept (f : Fixture) (what : String) (e : Export) : IO Bool := do
   let left := e.added.filter fun name => !(name.endsWith ".lock" || name == ".locks")
   return (← f.holds left.isEmpty s!"{what} left {left} in the state directory") &&
       (← f.holds e.outsKept s!"{what} changed the output directory")
 
-/-- Whether the save the export `what` wrote reads, a relative directory from `home`, as exactly
-the common fields `expected`, noting what it reads as when not. -/
 private def Fixture.wrote (f : Fixture) (what home : String) (e : Export)
     (expected : List (String × String)) : IO Bool := do
   let fields := commonFields home e.out
   f.holds (fields.any (sameFields · expected)) s!"{what} wrote the fields {fields}, not {expected}"
 
-/-- `ls --resurrect` writes, to standard output alone, a save of exactly `expected`; the check
-keeps that save as `out/file`. -/
 private def Fixture.exportFields (f : Fixture) (file : String) (expected : List (String × String)) :
     IO Bool := do
   let e ← f.export
@@ -299,7 +229,6 @@ private def Fixture.exportFields (f : Fixture) (file : String) (expected : List 
   return (← f.ran what e) && (← f.kept what e) &&
       (← f.wrote what (f.root / "home").toString e expected)
 
-/-- `ls --resurrect` refuses, writing nothing to standard output and saying why. -/
 private def Fixture.refused (f : Fixture) : IO Bool := do
   let e ← f.export
   return (← f.holds (e.code == 1) s!"the export exited {e.code}, not 1") &&
@@ -318,13 +247,9 @@ private def Fixture.queries (f : Fixture) : IO String := IO.FS.readFile (f.root 
 
 private def field (row : List (String × String)) (key : String) : String := (row.lookup key).getD ""
 
-/-- The source rows of a porcelain listing, as records. -/
 private def sourceRecords (listing : String) : List (List (String × String)) :=
   (listingRecords listing).filter (·.lookup "source" == some Linger.Import.Resurrect.sourceName)
 
-/-- The porcelain rows of the saved panes `ls` lists match the save's panes `expected`, by name
-order, each with its source, its status and state, the window's name as its description, its
-directory and the provenance an import records, by increasing key. -/
 private def Fixture.rowsMatch (f : Fixture) (text out : String) (expected : List String) : Bool :=
   match Linger.Import.Resurrect.parseSave (f.root / "home").toString text with
   | .error _ => false
@@ -341,7 +266,6 @@ private def Fixture.rowsMatch (f : Fixture) (text out : String) (expected : List
             if pane.dir.isEmpty || (System.FilePath.mk pane.dir).isAbsolute then pane.dir
             else (f.root / pane.dir).toString
           let shown := Linger.Import.Resurrect.diagnostic
-          -- a canonical object lists its keys in increasing order
           row.map (·.1) ==
               (if pane.details.windowTitle.isEmpty then [] else ["description"]) ++
                 ["directory", "name", "source", "state", "status", "tmux.command", "tmux.pane",
@@ -387,10 +311,6 @@ private def sourceOrder (f : Fixture) : IO Bool := do
       (← f.queries) == queryCall ++ queryCall &&
       (← namesIn (System.FilePath.mk f.env.dir)).isEmpty
 
-/-- A pane takes its name from its window, as a key, and a later pane whose window's name an
-earlier pane took gets the next natural-order suffix, so two windows of one name and two panes of
-one window each get their own; a pane of a window the save names nothing keeps the name its record
-projects. -/
 private def windowNames (f : Fixture) : IO Bool := do
   let home := (f.root / "home").toString
   f.writeSave
@@ -453,10 +373,6 @@ private def sourceReadOnly (f : Fixture) : IO Bool := do
       "state\tforeign\tignored\nfuture-record\tignored\x00metadata\n"
   f.writeSave text
   let (rc, out, err) ← f.cli #["ls", "--porcelain"]
-  -- the window of the check that no listing ran the saved command ends with the listings, not
-  -- after a time: `Fixture.cli` reads each one's output to its end, so a command a listing ran,
-  -- waited for or holding its output, has ended, and a session a listing started answered
-  -- before the listing returned, so its socket is among the entries compared below
   let (humanRc, human, humanErr) ← f.cli #["ls"]
   let after ← f.cli #["ls", "--porcelain", "native.only"]
   return rc == 0 && err.isEmpty && f.rowsMatch text out ["Original_title"] && humanRc == 0 &&
@@ -472,9 +388,6 @@ private def sourceReadOnly (f : Fixture) : IO Bool := do
       (← readBytes (System.FilePath.mk f.env.dir / "native.only.ckpt")) == checkpoint &&
       (← namesIn (System.FilePath.mk f.env.dir)) == entries
 
-/-- A pane is listed exactly while linger keeps no record of its name: a live session's socket, a
-saved one's checkpoint and an ended one's end record each hide the pane of that name, and
-`ls NAME` lists the pane of a name no record names. -/
 private def listedUnrecorded (f : Fixture) : IO Bool := do
   let home := (f.root / "home").toString
   f.start "live-w0-p0" (f.root / "home")
@@ -497,7 +410,6 @@ private def listedUnrecorded (f : Fixture) : IO Bool := do
       has ended "\"name\":\"ended-w0-p0\"" &&
       (← (System.FilePath.mk f.env.dir / "ended-w0-p0.end").pathExists)
 
-/-- The saved panes sort last within `~`: after a saved session whose name sorts after theirs. -/
 private def sourceLast (f : Fixture) : IO Bool := do
   f.seed "zzz" (f.root / "home").toString
   f.writeSave (paneLine "aaa" "0" "0" (f.root / "home").toString "")
@@ -505,8 +417,6 @@ private def sourceLast (f : Fixture) : IO Bool := do
   let names := (lines human).map rowName
   return rc == 0 && names == ["zzz", "aaa-w0-p0"]
 
-/-- An attach of a saved pane through a terminal writes its checkpoint and attaches to the fresh
-shell in its directory, and the pane is no longer listed as saved. -/
 private def attachPane (f : Fixture) : IO Bool := do
   let dir := f.root / "attached cwd"
   IO.FS.createDirAll dir
@@ -526,8 +436,6 @@ private def attachPane (f : Fixture) : IO Bool := do
           return (← f.info "Pty_window" "clients") == some "1"
     let here ← f.cwdIs "Pty_window" dir
     let description ← f.info "Pty_window" "description"
-    -- the completion barrier: the shell runs a line typed now after anything the attach had it
-    -- run; Ctrl-U first clears the pane's command, which may stand at the prompt by now
     let barrier := f.root / "attached-ready"
     let (sent, _, _) ← f.cli #["send", "Pty_window", s!"\x15printf ready > '{barrier}'\n"]
     let ready ←
@@ -544,9 +452,6 @@ private def attachPane (f : Fixture) : IO Bool := do
   finally
     client.bye (sendDetach := false)
 
-/-- An attach or a resume never replaces a record: a name with a checkpoint resumes that
-checkpoint, not the pane, and a name with only an end record starts no pane and writes no
-checkpoint. -/
 private def adoptExclusive (f : Fixture) : IO Bool := do
   let mine := f.root / "mine"
   IO.FS.createDirAll mine
@@ -566,10 +471,6 @@ private def adoptExclusive (f : Fixture) : IO Bool := do
   return killed == 0 && unchanged && rc == 0 && here && labels.isNone && goneRc == 127 &&
       !(← (System.FilePath.mk f.env.dir / "gone-w0-p0.ckpt").pathExists)
 
-/-- A resume of a saved pane refuses a SHELL its session would run, or a HOME the import reads,
-whose bytes are not UTF-8, on one line that names it, before it writes the pane's checkpoint, so
-the pane stays listed as saved and no file names it; a resume of a live session reads no SHELL,
-and an attach of a pane that gives a command adopts it and runs the command in its directory. -/
 private def adoptUnreadable (f : Fixture) : IO Bool := do
   let dir := f.root / "unreadable cwd"
   IO.FS.createDirAll dir
@@ -578,7 +479,6 @@ private def adoptUnreadable (f : Fixture) : IO Bool := do
       (paneLine "shell" "0" "0" dir.toString "" ++ paneLine "home" "0" "0" dir.toString "" ++
         paneLine "cmd" "0" "0" dir.toString "" ++
         paneLine "live" "0" "0" dir.toString "")
-  -- linger with `name` set to the bytes / and 0xFF, which no Lean string holds
   let raw (name : String) (args : Array String) : IO (UInt32 × String × String) :=
     { f with env := { f.env with bin := "/bin/sh" } }.cli
       (#["-c", s!"{name}=\"$(printf '/\\377')\"; export {name}; exec \"$0\" \"$@\"", f.env.bin] ++
@@ -620,15 +520,9 @@ private def adoptUnreadable (f : Fixture) : IO Bool := do
   finally
     client.bye (sendDetach := false)
 
-/-- The fixture's tmux, asked for its `@resurrect-dir`, names the directory of the fixture's latest
-save (`Fixture.latest`), so that a linger whose home is not the fixture's, as the account's, reads
-the fixture's save and no save of that home. -/
 private def Fixture.configured (f : Fixture) : String × Option String :=
   ("LINGER_TMUX_DIRECTORY", some (f.latest.parent.getD f.root).toString)
 
-/-- The account's home, the one home where HOME is unset, empty or relative (`Env.homeDir`), and
-the directory a program that runs there reports as its own, which no link spells; none, noting it,
-for an account whose home is not an absolute path. -/
 private def Fixture.accountHome (f : Fixture) : IO (Option (String × System.FilePath)) := do
   let account ← Os.Shell.accountHome
   match Linger.Os.Env.homeDir none (some account) with
@@ -638,9 +532,6 @@ private def Fixture.accountHome (f : Fixture) : IO (Option (String × System.Fil
     discard <| f.holds false s!"the account's home {account.quote} is not an absolute path"
     return none
 
-/-- A resume of a saved pane whose directory is gone, with HOME unset, empty or relative, runs its
-session in the account's home, the one home (`Paths.home`), where its daemon runs it
-(`Env.resumeIn`), and says so. -/
 private def adoptHomeless (f : Fixture) : IO Bool := do
   let gone := f.root / "homeless gone"
   let some (home, cwd) ← f.accountHome | return false
@@ -669,13 +560,6 @@ private def adoptHomeless (f : Fixture) : IO Bool := do
     ok := ok && resumed
   return ok
 
-/-- A kill of a saved pane writes an end record and nothing else, which says only that a kill
-discarded what the name kept, so `wait` answers for it, as before the kill, that no session has
-the name, and no signal: before the kill, as `capture` does, that the latest tmux-resurrect save
-has a pane of the name, which `linger resume NAME` runs, and after it, that a kill discarded
-what the name kept. `ls` of its name lists no row and finds no session (`named_as_listed`); the
-pane stays hidden, even once the save is written again; a kill of a name neither linger nor the
-save knows finds nothing. -/
 private def killDismisses (f : Fixture) : IO Bool := do
   let text := paneLine "dismissed" "0" "0" (f.root / "home").toString ""
   f.writeSave text
@@ -714,8 +598,6 @@ private def killDismisses (f : Fixture) : IO Bool := do
       !(← (System.FilePath.mk f.env.dir / "unknown-w0-p0.end").pathExists) &&
       !(← (System.FilePath.mk f.env.dir / "dismissed-w0-p0.ckpt").pathExists)
 
-/-- `tmux`, a word no command has, gets the usage error any unknown word gets, saying nothing of
-what it once was, and reads no save. -/
 private def retiredSpellings (f : Fixture) : IO Bool := do
   f.writeSave (paneLine "mustnot" "0" "0" (f.root / "home").toString "")
   let (_, _, unknown) ← f.cli #["no-such-word"]
@@ -732,8 +614,6 @@ private structure Discovery where
   directory : System.FilePath → String := fun _ => ""
   source : String := "data/tmux/resurrect/last"
   legacy : Bool := false
-  /-- XDG_DATA_HOME: a directory below the fixture's root, there as an absolute path unless
-  `relative`, which passes it as written, from the invocation's directory, the root. -/
   xdg : Option String := some "data"
   relative : Bool := false
   rc : String := "0"
@@ -765,7 +645,6 @@ private def discovery (f : Fixture) (config : Discovery) : IO Bool := do
 
 private def missingDiscovery (f : Fixture) (configured : Bool) : IO Bool := do
   let dir := if configured then f.root / "configured" else f.root / "data/tmux/resurrect"
-  -- Historical files are never merged or substituted for a missing last.
   f.writeSave (paneLine "historical" "0" "0" (f.root / "home").toString "")
       (dir / "tmux_resurrect_20010203T040506.txt")
   if configured then
@@ -777,9 +656,6 @@ private def missingDiscovery (f : Fixture) (configured : Bool) : IO Bool := do
   return rc == 0 && sourceNames out == [] && err.isEmpty && (← f.queries) == queryCall &&
       (← namesIn (System.FilePath.mk f.env.dir)).isEmpty
 
-/-- The fixture's tmux answers only after twice `hangMs`, and `Fixture.cli` gives up at `hangMs`:
-a query that timed out but was then waited for, rather than retired, cannot end in time, however
-fast the host. The listing still lists the sessions, and says why it lists no pane. -/
 private def discoveryTimeout (f : Fixture) : IO Bool := do
   f.writeSave (paneLine "fallback" "0" "0" (f.root / "home").toString "")
   f.seed "native" (f.root / "home").toString
@@ -788,16 +664,12 @@ private def discoveryTimeout (f : Fixture) : IO Bool := do
       has err "tmux configuration query timed out" &&
       (← f.queries) == queryCall
 
-/-- Run linger while the fixture's tmux answers its query after `slowMs`: what the command gave,
-and how long it took, at least `slowMs` for a command that asked tmux. -/
 private def Fixture.slowCli (f : Fixture) (args : Array String) :
     IO ((UInt32 × String × String) × Nat) := do
   let start ← Os.Shell.monotonicMs
   let result ← f.cli args #[("LINGER_TMUX_WAIT", some "slow")]
   return (result, (← Os.Shell.monotonicMs) - start)
 
-/-- The latest save of two panes of one window, `Slow window`, in `first dir`, `Slow_window`, and
-`second dir`, `Slow_window-2`: its text and the first pane's directory. -/
 private def Fixture.slowSave (f : Fixture) : IO (String × System.FilePath) := do
   let first := f.root / "first dir"
   let second := f.root / "second dir"
@@ -809,9 +681,6 @@ private def Fixture.slowSave (f : Fixture) : IO (String × System.FilePath) := d
   f.writeSave text
   return (text, first)
 
-/-- A tmux that answers its query after `slowMs`, later than the second the import once waited for
-it, changes nothing `ls` lists: the save's panes, saying nothing on standard error. Load slows an
-answer; it never changes what the answer is. -/
 private def slowListing (f : Fixture) : IO Bool := do
   let (text, _) ← f.slowSave
   let ((rc, out, err), took) ← f.slowCli #["ls", "--porcelain"]
@@ -820,14 +689,11 @@ private def slowListing (f : Fixture) : IO Bool := do
   return slow && listed && f.rowsMatch text out ["Slow_window", "Slow_window-2"] &&
       (← f.queries) == queryCall
 
-/-- A tmux that answers its query after `slowMs` changes nothing a resume of a saved pane runs: the
-pane's fresh shell, in its directory. -/
 private def slowResume (f : Fixture) : IO Bool := do
   let (_, first) ← f.slowSave
   let ((rc, _, err), took) ← f.slowCli #["resume", "Slow_window"]
   let slow ← f.holds (took ≥ slowMs) s!"the resume asked tmux and ended in {took} ms"
   let resumed ← f.holds (rc == 0 && err.isEmpty) s!"the resume answered {rc}: {err}"
-  -- a resume that failed started no program to look for
   let here ←
     if resumed then
       f.cwdIs "Slow_window" first
@@ -835,9 +701,6 @@ private def slowResume (f : Fixture) : IO Bool := do
       pure false
   return slow && resumed && here
 
-/-- A tmux that answers its query after `slowMs` changes nothing an attach of a saved pane attaches
-to: the pane's fresh shell, described by its window's name, in its directory, which the attach
-draws. -/
 private def slowAttach (f : Fixture) : IO Bool := do
   let (_, first) ← f.slowSave
   let start ← Os.Shell.monotonicMs
@@ -847,12 +710,10 @@ private def slowAttach (f : Fixture) : IO Bool := do
           f.tmuxEnv.filterMap fun (k, v) => v.map (s!"{k}={·}"))
         #["attach", "Slow_window"]
   try
-    -- an attach that failed ends before it draws, so this returns at once
     let drawn ← client.awaitFrame "the attach of Slow_window to draw"
     let took := (← Os.Shell.monotonicMs) - start
     let attached ← f.holds drawn "the attach of Slow_window ended before it drew"
     let slow ← f.holds (took ≥ slowMs) s!"the attach asked tmux and drew in {took} ms"
-    -- a session started in the pane's place has no window's name, and runs elsewhere
     let description ←
       if drawn then
         f.info "Slow_window" "description"
@@ -1006,8 +867,6 @@ private def resumableCwd (f : Fixture) : IO Bool := do
   let (code, _, _) ← f.cli #["send", name, s!"cd '{changed}'\n"]
   unless code == 0 && (← f.cwdIs name changed) do
     throw (IO.userError "live fixture cwd did not change")
-  -- without `/proc` a checkpoint keeps the directory its session started in
-  -- (`Os.Lack.directory`), which the check then finds in place of the changed one, and says SKIP
   let kept ←
     if (← Os.Shell.lacks).contains .directory then
       do
@@ -1058,10 +917,6 @@ private def incompleteSnapshot (f : Fixture) : IO Bool := do
     Os.Shell.close fd
     IO.FS.removeFile socket
 
-/-- A live session whose daemon is stopped for longer than a listing's provisional window, and
-well within the hang bound, is exported once its daemon answers again: `ls --resurrect` waits for
-each live daemon up to the hang bound (`patient`), and refuses only one that does not answer by
-then (`incompleteSnapshot`). The first export is the verdict, which no retry replaces. -/
 private def stoppedExport (f : Fixture) : IO Bool := do
   let dir := f.root / "home"
   let name := "stopped.name"
@@ -1079,10 +934,6 @@ private def stoppedExport (f : Fixture) : IO Bool := do
         f.holds (fields.any (sameFields · [(name, dir.toString)]))
             s!"the export wrote the fields {fields}")
 
-/-- A saved session whose name another process holds for longer than a listing's provisional
-window, and well within the hang bound, as an offline reader holds it while it reads, is exported
-once the name is let go: `ls --resurrect` waits for the name's locks up to the hang bound
-(`patient`). -/
 private def heldExport (f : Fixture) : IO Bool := do
   let dir := f.root / "home"
   let name := "held.name"
@@ -1098,16 +949,11 @@ private def heldExport (f : Fixture) : IO Bool := do
         f.holds (fields.any (sameFields · [(name, dir.toString)]))
             s!"the export wrote the fields {fields}")
 
-/-- A saved session whose daemon died and left its socket, whose name another process holds as
-`heldExport`'s does, is exported once the name is let go: the export's listing waits for the
-socket's lock up to the hang bound (`patient`) before it removes the dead socket, and then reads
-the session's checkpoint. -/
 private def heldStaleExport (f : Fixture) : IO Bool := do
   let dir := f.root / "home"
   let name := "heldstale.name"
   f.seed name dir.toString
   let socket := System.FilePath.mk f.env.dir / s!"{name}.sock"
-  -- a socket nothing listens on, as a daemon that was killed leaves it
   closeEverywhere (← Os.Shell.unixListen socket.toString)
   let (hold, release) ← nameHold f.env.dir name
   let held ← whileHeld hold release stopMs (f.cli #["ls", "--resurrect"])
@@ -1122,9 +968,6 @@ private def heldStaleExport (f : Fixture) : IO Bool := do
             s!"the export wrote the fields {fields}") &&
       (← f.holds (!left) s!"the export left the dead socket of {name}")
 
-/-- A resume of a saved pane whose name another process holds for a while, as an offline reader
-holds it, adopts the pane once the name is let go and runs it in its directory: the adoption waits
-for the name's locks up to the hang bound (`patient`). -/
 private def heldAdopt (f : Fixture) : IO Bool := do
   let home := f.root / "home"
   let name := "heldpane-w0-p0"
@@ -1141,9 +984,6 @@ private def heldAdopt (f : Fixture) : IO Bool := do
     return false
   f.holds (← f.cwdIs name home) s!"{name} does not run in {home}"
 
-/-- A kill of a saved pane whose name another process holds for a while, as an offline reader
-holds it, dismisses the pane once the name is let go: the kill waits for the name's locks up to
-the hang bound (`patient`), and then writes the end record a kill leaves. -/
 private def heldDismiss (f : Fixture) : IO Bool := do
   let name := "helddismiss-w0-p0"
   f.writeSave (paneLine "helddismiss" "0" "0" (f.root / "home").toString "")
@@ -1180,9 +1020,6 @@ private def discardedCommands (f : Fixture) : IO Bool := do
         return (← readBytes barrier) == some "ready".toUTF8
   return code == 0 && ready && !(← (f.root / "saved-command-ran").pathExists)
 
-/-- `ls --resurrect` writes its save to standard output alone, a private file of no one's: no file
-appears in the state or output directory, no temporary file is there but a daemon's write's, and
-the save it writes reads back as the sessions. -/
 private def exportStdout (f : Fixture) : IO Bool := do
   setupRaw f
   let e ← f.export
@@ -1194,10 +1031,6 @@ private def exportStdout (f : Fixture) : IO Bool := do
       (← f.wrote "the export" (f.root / "home").toString e expected) &&
       (← f.holds temporary.isEmpty s!"the state directory holds {temporary}")
 
-/-- A relative LINGER_DIR is taken from the invocation's directory and a relative HOME names no
-home, so a save's `~` is the account's home, the one home (`Paths.home`), by a resume and an export
-alike; and without LINGER_DIR, a relative XDG_STATE_HOME is ignored, as the XDG Base Directory
-Specification says, so the resumed session's state is where HOME's is. -/
 private def relativeEnvironment (f : Fixture) : IO Bool := do
   let origin := f.root / "invoke"
   IO.FS.createDirAll origin
@@ -1210,8 +1043,6 @@ private def relativeEnvironment (f : Fixture) : IO Bool := do
   let shared :=
     resumed && (← f.ran "the export" e) && (← f.cwdIs "relative-w0-p0" cwd) &&
       (← f.wrote "the export" "" e [("relative-w0-p0", cwd.toString)])
-  -- the sockets go where the absolute XDG_RUNTIME_DIR names them, below the fixture, and the
-  -- state where the fixture's absolute HOME keeps it
   let xdg :=
     #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some (f.root / "runtime").toString),
       ("XDG_STATE_HOME", some "../persistent")]
@@ -1228,8 +1059,6 @@ private def relativeEnvironment (f : Fixture) : IO Bool := do
   finally
     discard <| f.cli #["kill", "relative-w0-p0"] xdg (some origin)
 
-/-- A resume and an export read a save's `~` as the one home (`Paths.home`), the account's where
-HOME, `home`, is unset, empty or relative (`Env.homeDir`). -/
 private def fallbackHome (f : Fixture) (home : Option String) : IO Bool := do
   f.writeSave (paneLine "fallback" "0" "0" "~" "")
   let some (_, cwd) ← f.accountHome | return false
@@ -1240,8 +1069,6 @@ private def fallbackHome (f : Fixture) (home : Option String) : IO Bool := do
   return resumed && (← f.ran "the export" e) && (← f.cwdIs "fallback-w0-p0" cwd) &&
       (← f.wrote "the export" "" e [("fallback-w0-p0", cwd.toString)])
 
-/-- Build the same relative archive members tmux-resurrect saves, without a server, beside the
-latest save. Its directory is one no command may change. -/
 private def Fixture.archive (f : Fixture) (captures : List (String × ByteArray)) :
     IO System.FilePath := do
   let staging := f.root / "archive-source"
@@ -1286,7 +1113,6 @@ private def captureImport (f : Fixture) : IO Bool := do
   let rows ←
     f.holds (f.rowsMatch text catalog ["Build_window", "Build_window-2"])
         s!"ls listed {catalog.quote}"
-  -- a resume that failed started no program to look for
   unless resumed && listedOk && rows do
     return false
   unless (← f.cwdIs "Build_window-2" first) && (← f.cwdIs "Build_window" second) do
@@ -1338,13 +1164,8 @@ private def captureImport (f : Fixture) : IO Bool := do
       (← readBytes f.latest) == savedBytes &&
       (← readBytes archive) == archiveBytes
 
-/-- How long the slow `tar` takes to extract a pane's capture (`Fixture.slowTar`), a multiple of
-100 ms: longer than the five seconds the import once waited for it, and inside the import's hang
-bound (`Linger.Import.Shell.commandMs`), so that a slow answer is one a loaded host gives. -/
 private def slowTarMs : Nat := 5500
 
-/-- PATH with a directory first whose `tar` extracts a member, `-xOzf`, after `slowTarMs`, and runs
-the `tar` the suite's PATH finds for the rest, at once. -/
 private def Fixture.slowTar (f : Fixture) : IO String := do
   let search := (← IO.getEnv "PATH").getD "/usr/bin:/bin"
   let found ← (search.splitOn ":").findM? fun dir => (System.FilePath.mk dir / "tar").pathExists
@@ -1361,9 +1182,6 @@ if [ "$1" = -xOzf ]; then
   let path := ((f.tmuxEnv.find? (·.1 == "PATH")).bind (·.2)).getD search
   return s!"{bin}:{path}"
 
-/-- A `tar` that extracts a pane's capture after `slowTarMs`, later than the five seconds the import
-once waited for it, changes nothing a resume of the pane reads: its fresh shell, in its directory,
-with its capture in its history. -/
 private def slowCapture (f : Fixture) : IO Bool := do
   let dir := f.root / "captured dir"
   IO.FS.createDirAll dir
@@ -1375,7 +1193,6 @@ private def slowCapture (f : Fixture) : IO Bool := do
   let took := (← Os.Shell.monotonicMs) - start
   let slow ← f.holds (took ≥ slowTarMs) s!"the resume read the capture in {took} ms"
   let resumed ← f.holds (rc == 0 && err.isEmpty) s!"the resume answered {rc}: {err}"
-  -- a resume that failed started no program to look for
   let here ←
     if resumed then
       f.cwdIs "Tar_window" dir
@@ -1436,7 +1253,6 @@ private def badCapture (f : Fixture) (kind : String) : IO Bool := do
         (fun name => name.endsWith ".lock" || name == ".locks") &&
       (← readBytes archive) == archiveBytes
 
-/-- Overflow must drain both pipes, and collection must release ownership even on error. -/
 private def boundedCommand (f : Fixture) (stderr : Bool) : IO Bool := do
   let reached := f.root / "output-finished"
   let redirect := if stderr then " >&2" else ""
@@ -1461,9 +1277,6 @@ private def boundedCommand (f : Fixture) (stderr : Bool) : IO Bool := do
   finally
     Os.Shell.Command.stop pending
 
-/-- An exited leader must still own and retire a descendant holding its pipes open. The descendant
-sleeps past the hang guard (`outlastMs`), so the check finds it running however long the wait for
-its pid took, and only the stop the check makes retires it. -/
 private def heldPipeCommand (f : Fixture) : IO Bool := do
   let reached := f.root / "descendant-pid"
   let script := s!"sleep {outlastMs / 1000} & printf '%s' \"$!\" > '{reached}'"
@@ -1484,11 +1297,6 @@ private def heldPipeCommand (f : Fixture) : IO Bool := do
   finally
     Os.Shell.Command.stop pending
 
-/-- Observe the real default namespace without opening it. Only after that
-observation does the capture callback redirect checkpoint IO into a fixture.
-The live socket remains visible in both namespaces, so the wrong context can
-produce a successful but incomplete save. These probes change the process's environment, so they
-run alone, one after another, before the suite's other cases start (`withVariables`). -/
 private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) : IO Bool := do
   let runtime := f.root / "runtime"
   let sockets := runtime / "linger"
@@ -1519,8 +1327,6 @@ private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) :
         observed.set (some observedDir)
         let selected := if observedDir == native then original else alternate
         withVariables #[("XDG_STATE_HOME", some selected.toString)] Linger.Import.Shell.snapshot
-      -- one export, in the namespace it observes, is the verdict: it waits for the live daemon
-      -- up to the hang bound (`patient`)
       let outcome ←
         (withVariables #[("XDG_STATE_HOME", none)]
               (do
@@ -1554,7 +1360,6 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
   let notes ← IO.mkRef []
   let measured ← IO.mkRef true
   let tmuxEnv ← tmuxFixtureEnv root
-  -- the fixture's home, which its checks count apart from its state directory's entries
   let f : Fixture :=
     { root, env := ← Env.at bin (root / "state").toString (root / "home").toString, owned, tmuxEnv,
       saveDirs, notes, measured }
@@ -1563,7 +1368,6 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
       pure (← body f, none)
     catch error =>
       pure (false, some (toString error))
-  -- what the check found where it asserted otherwise, and what it threw, say why it failed
   let why := (← notes.get) ++ thrown.toList
   let detail := if ok || why.isEmpty then label else s!"{label}: {"; ".intercalate why}"
   let mut clean := true
@@ -1581,11 +1385,8 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
   expectMeasured (← measured.get) (ok && clean)
       (if clean then detail else detail ++ " (fixture cleanup failed)")
 
-/-- Exercise a selected build from an isolated probe runner. -/
 def runWith (binary : String) : IO UInt32 := do
   let bin ← IO.FS.realPath binary
-  -- named with this suite's pid, as `Env.make` names a state directory, so that a run's check
-  -- of what it leaves (`Verify.Runner.run`) knows it
   let (code, temp, err) ←
     process
         { cmd := "mktemp",
@@ -1708,8 +1509,6 @@ def runWith (binary : String) : IO UInt32 := do
       cases ++
         [(s!"ls discovers {label} using only the read-only current-server query", fun f =>
             discovery f config)]
-  -- the probes that change the process's environment, which every case running beside them would
-  -- read, run alone (`withVariables`): one after another, before the rest start
   let alone : List (String × (Fixture → IO Bool)) :=
     [("export preserves the native resumable namespace without HOME or state overrides", fun f =>
         nativeFallback f none false),
@@ -1719,9 +1518,6 @@ def runWith (binary : String) : IO UInt32 := do
         nativeFallback f none true),
       ("export includes live and resumable sessions with empty HOME and no state overrides",
         fun f => nativeFallback f (some "") true)]
-  -- the cases that wait out an unresponsive or stopped daemon, a held name, a slow tool or a
-  -- tool's timeout, each in a fixture of its own as every case is, run beside the rest
-  -- (`together`), each on a thread of its own
   let waits : List (String × (Fixture → IO Bool)) :=
     [("an unresponsive live socket refuses a partial export", incompleteSnapshot),
       ("a live session whose daemon is stopped for a while is exported once it answers",
@@ -1741,8 +1537,6 @@ def runWith (binary : String) : IO UInt32 := do
       ("an attach of a saved pane attaches to it in its directory when tmux answers its query slowly",
         slowAttach),
       ("a resume of a captured pane reads its capture when tar extracts it slowly", slowCapture)]
-  -- This run created the fixture root with `mktemp`, so it removes it, green or red, whatever
-  -- `LINGER_TEST_DIR` says, a red run once it has printed what its daemons logged.
   let before ← failureCount
   try
     let indexed := (alone ++ cases ++ waits).zipIdx
@@ -1751,7 +1545,6 @@ def runWith (binary : String) : IO UInt32 := do
     for case in indexed.take alone.length do
       one case
     let rest := indexed.drop alone.length
-    -- the rest in two lanes beside them, each lane every other case in turn
     together
         ((rest.drop cases.length).map one ++
           [0, 1].map fun lane => do
@@ -1764,8 +1557,6 @@ def runWith (binary : String) : IO UInt32 := do
     IO.FS.removeDirAll root
   finish
 
-/-- The interop suite: a tmux-resurrect save as a read-only source, against `LINGER_EXE` when it is set
-and the built `linger` otherwise. -/
 def run : IO UInt32 := do
   let binary :=
     (← IO.getEnv "LINGER_EXE").getD ((← IO.currentDir) / ".lake/build/bin/linger").toString

@@ -15,31 +15,17 @@ import Linger.Session.CoreCode.Build
 import Terminal.CoreCode.Mediation
 import Linger.App.Proofs.InFlight
 
-/-! # What each call of a line comes to
-
-A line that opens no subscription and hands no control to a session for it to answer performs
-exactly the requests its calls come to (`Line.slots`), and gets, once they answered, the response
-JSON-RPC gives it with each call's answer at its own place (`Line.answers`). Of any connection, a
-line's calls come each to one slot, its answers are as many, and the results of the requests it
-performs are among them, in ticket order. Of linger's, what a connection does with a line agrees
-with what its calls come to, call by call, unless the line is answered later (`Later`). -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value)
 
-/-! ## Of any connection -/
-
 public section
 
-/-- A line's calls come each to one slot. -/
 theorem Line.calls_length (J : Json) (phase : Phase) (ctx : Option (Option Id)) :
     ∀ (h : Line.Held) (ms : List Method), (Line.calls J phase ctx h ms).length = ms.length
   | _, [] => rfl
   | h, m :: ms => by simp only [Line.calls, List.length_cons, Line.calls_length J phase ctx _ ms]
 
-/-- **What each call of a line comes to**: the handshake's call, alone, gets its answer, and each
-call of any other line comes to what `Line.calls` says. -/
 theorem Line.slots_cases (J : Json) (linger : String) (build : Nat) (phase : Phase)
     (subscription : Option Id) (watching : Id → Option Watch)
     (read : Except ExactJSON.ReadError Value) :
@@ -66,7 +52,6 @@ theorem Line.slots_cases (J : Json) (linger : String) (build : Nat) (phase : Pha
         · exact .inl ⟨asked, m, rfl, rfl, hg, by simp [hg]⟩
         · exact .inr (by simp [hg])
 
-/-- A line's calls come each to one slot: as many slots as calls. -/
 theorem Line.slots_length (J : Json) (linger : String) (build : Nat) (phase : Phase)
     (subscription : Option Id) (watching : Id → Option Watch)
     (read : Except ExactJSON.ReadError Value) :
@@ -78,7 +63,6 @@ theorem Line.slots_length (J : Json) (linger : String) (build : Nat) (phase : Ph
     rfl
   · rw [h, Line.calls_length]
 
-/-- A line's answers are as many as its slots. -/
 theorem Line.answers_length (result : Api.Found → Shows → Value)
     (results : Nat → Api.Found × Shows) :
     ∀ (slots : List Line.Slot) (tickets : List Nat),
@@ -91,13 +75,10 @@ theorem Line.answers_length (result : Api.Found → Shows → Value)
   | .performs .. :: slots, [] => by
     simp only [Line.answers, List.length_cons, Line.answers_length result results slots []]
 
-/-- The requests of a slot, then of those after it. -/
 theorem Line.requests_cons (slot : Line.Slot) (slots : List Line.Slot) :
     Line.requests (slot :: slots) = Line.requests [slot] ++ Line.requests slots := by
   cases slot <;> simp [Line.requests]
 
-/-- **The results of a line's tickets are among its answers, in order**, when its calls perform as
-many requests as it has tickets, or more. -/
 theorem Line.answers_sublist (result : Api.Found → Shows → Value)
     (results : Nat → Api.Found × Shows) :
     ∀ (slots : List Line.Slot) (tickets : List Nat),
@@ -124,7 +105,6 @@ theorem Line.answers_sublist (result : Api.Found → Shows → Value)
     simp only [List.map_nil]
     exact List.nil_sublist _
 
-/-- A line's effects perform a request for each of its tickets, and maybe more. -/
 theorem tickets_length_le :
     ∀ effects : List Effect, (tickets effects).length ≤ (performed effects).length
   | [] => Nat.le_refl 0
@@ -137,45 +117,26 @@ theorem tickets_length_le :
 
 end
 
-/-! ## Of linger's connection -/
-
-/-- How a connection's state stands to what the calls of a line before a call left (`Line.Held`),
-the line's first ticket `start`: the same subscription and watches, and its next ticket past the
-requests the line performed. -/
 structure Holds (start : Nat) (s : State) (h : Line.Held) : Prop where
-  /-- The same subscription. -/
   subscription : h.subscription = s.subscription
-  /-- The same watches. -/
   watching : h.watching = s.watching
-  /-- The next ticket past the requests the line performed. -/
   next : s.nextTicket = start + h.performed
 
-/-- How a call's slot stands to what the call comes to: the same answer at once, or a request
-performed under a ticket. -/
 inductive Agrees : Slot → Line.Slot → Prop where
-  /-- The same result at once. -/
   |
   ok (found : Api.Found) (shows : Shows) :
     Agrees (.now (.ok (found, shows))) (.now (.ok (result found shows)))
-  /-- The same error at once. -/
   | error (e : ExactJSON.RPC.Error) : Agrees (.now (.error e)) (.now (.error e))
-  /-- A request performed under a ticket. -/
   |
   later (ticket : Nat) (method : String) (request : Api.Request) (input : List UInt8) :
     Agrees (.later ticket) (.performs method request input)
 
-/-- How a line's slots stand to what its calls come to: each as `Agrees` says, in order. -/
 inductive AllAgree : List Slot → List Line.Slot → Prop where
-  /-- No slots. -/
   | nil : AllAgree [] []
-  /-- A slot, then the others. -/
   |
   cons {slot : Slot} {model : Line.Slot} {slots : List Slot} {models : List Line.Slot} :
     Agrees slot model → AllAgree slots models → AllAgree (slot :: slots) (model :: models)
 
-/-- What a call does agrees with what it comes to, unless it is answered later (`Later`), which
-`Line.slots` leaves out: the connection stands to what it leaves as before, the call's slot to what
-it comes to, and the requests it performs are those it comes to. -/
 abbrev CallAgrees (start : Nat) (r : State × List Effect × Slot) (l : Line.Slot × Line.Held) :
     Prop :=
   Later r.2.1 ∨ Holds start r.1 l.2 ∧ Agrees r.2.2 l.1 ∧ performed r.2.1 = Line.requests [l.1]
@@ -199,9 +160,6 @@ theorem performed_respond (l : List Value) : performed (l.map Effect.respond) = 
 theorem performed_settle (link : Link) : performed link.settle = [] := by
   simp [Link.settle, performed]
 
-/-- What a control is to its session, what it carries and whether it fits stand to each other: the
-same refusal of its params, or, as a request to the session of a link, handed on exactly when it
-fits, and something exactly when it carries any. -/
 def Frames (control : Except String Control) (carries : Except String Bool) (fits : Link → Bool) :
     Prop :=
   (∃ why, control = .error why ∧ carries = .error why) ∨
@@ -244,7 +202,6 @@ theorem size_frames (cols rows : Nat) :
   · rw [sizeControl_unsizable sizable, ite_eq_right sizable]
     exact .inl ⟨_, rfl, rfl⟩
 
-/-- `sessions/unsubscribe`, as its call comes to it. -/
 theorem unsubscribe_agrees {start : Nat} {s : State} {h : Line.Held} (hold : Holds start s h)
     (key : Id) :
     CallAgrees start (unsubscribe s key)
@@ -297,7 +254,6 @@ theorem unsubscribe_agrees {start : Nat} {s : State} {h : Line.Held} (hold : Hol
           rw [hs, hw]; exact named)]
     exact .inr ⟨hold, .error _, rfl⟩
 
-/-- **A control of a writable attach or table, as its call comes to it.** -/
 theorem forward_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
     (hold : Holds start s h) (key : Id) (w : Watch) (link : Link) {control : Control}
     {carry fit : Bool}
@@ -335,8 +291,6 @@ theorem forward_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h :
         · exact .inl (.inr ⟨key, n, first :: rest, List.mem_singleton.mpr rfl⟩)
         · exact .inr ⟨hold, .error _, rfl⟩
 
-/-- **A control of an attach's conversation, as its call comes to it**, which stands to what it
-carries and whether it fits as `Frames` says. -/
 theorem converse_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
     (hold : Holds start s h) (key : Id) (detach : Bool) {control : Except String Control}
     {carries : Except String Bool} {fits : Link → Bool} (frames : Frames control carries fits) :
@@ -368,7 +322,6 @@ theorem converse_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h 
           · exact .inr ⟨hold, .error _, rfl⟩
         · exact .inr ⟨hold.drop key, .ok _ _, performed_settle link⟩
 
-/-- A call its method reads, whose params `J.request?` refuses, comes to invalid params. -/
 theorem Line.ready_unparsed (J : Json) (ctx : Option (Option Id)) (h : Line.Held) {m : Method}
     {call : Call} (called : m.call? = some call) {why : String}
     (refused : J.request? call = .error why) :
@@ -380,7 +333,6 @@ theorem Line.ready_unparsed (J : Json) (ctx : Option (Option Id)) (h : Line.Held
     | (simp [Method.call?] at called; done)
     | (rw [called]; simp only [refused])
 
-/-- A call its method reads, whose request `J.request?` reads, comes to its request's branch. -/
 theorem Line.ready_request (J : Json) (ctx : Option (Option Id)) (h : Line.Held) {m : Method}
     {call : Call} (called : m.call? = some call) {request : Api.Request} {input : List UInt8}
     (parsed : J.request? call = .ok (request, input)) :
@@ -400,7 +352,6 @@ theorem Line.ready_request (J : Json) (ctx : Option (Option Id)) (h : Line.Held)
     | (simp [Method.call?] at called; done)
     | (rw [called]; simp only [parsed]; rfl)
 
-/-- A call its method reads, whose params its command line refuses, is refused as invalid params. -/
 theorem readyCall_unparsed {ctx : Option (Option Id)} {limit : Nat} {s : State} {m : Method}
     {c : Call} (called : m.call? = some c) {why : String} (refused : c.request? = .error why) :
     readyCall ctx limit s m = (s, [], .now (.error (ExactJSON.RPC.invalidParams why))) := by
@@ -411,7 +362,6 @@ theorem readyCall_unparsed {ctx : Option (Option Id)} {limit : Nat} {s : State} 
     | (simp [Method.call?] at called; done)
     | (rw [called]; simp only [refused])
 
-/-- **A request of a call its method reads, as its call comes to it.** -/
 theorem performs_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
     (hold : Holds start s h) {m : Method} {call : Call} (called : m.call? = some call)
     {req : Api.Request} {bytes : List UInt8} (parsed : call.request? = .ok (req, bytes)) :
@@ -459,7 +409,6 @@ theorem performs_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h 
           · rw [ite_eq_right room]
             exact .inr ⟨hold, .ok _ _, rfl⟩
 
-/-- **A call of a ready connection, as it comes to it** (`Line.ready`). -/
 theorem ready_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
     (hold : Holds start s h) (m : Method) :
     CallAgrees start (readyCall ctx (start + maxAsks) s m) (Line.ready json ctx h m) := by
@@ -500,7 +449,6 @@ theorem ready_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : L
     case initialized => exact .inr ⟨hold, .error _, rfl⟩
     all_goals simp [Method.call?] at called
 
-/-- **A call of a line, as it comes to it** (`Line.call`). -/
 theorem call_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Line.Held}
     (hold : Holds start s h) {phase : Phase} (staged : s.phase = phase) (m : Method) :
     CallAgrees start (handleCall ctx (start + maxAsks) s m) (Line.call json phase ctx h m) := by
@@ -538,7 +486,6 @@ theorem call_agrees {start : Nat} (ctx : Option (Option Id)) {s : State} {h : Li
     rw [code, model]
     exact .inr ⟨hold, .error _, rfl⟩
 
-/-- **A line's calls, each as it comes to it** (`Line.calls`), unless one is answered later. -/
 theorem calls_agree {start : Nat} (ctx : Option (Option Id)) (phase : Phase) :
     ∀ (ms : List Method) (s : State) (h : Line.Held),
       Holds start s h →
@@ -568,7 +515,6 @@ theorem AllAgree.streams {slots : List Slot} {models : List Line.Slot}
   | nil => rfl
   | cons head _ ih => cases head <;> simpa [Slot.streams] using ih
 
-/-- A line's answers, each at its call's place, of slots that agree with what the calls come to. -/
 theorem answers_agree (results : Nat → Api.Found × Shows) {slots : List Slot}
     {models : List Line.Slot} (agrees : AllAgree slots models) :
     Line.answers result results models (slots.filterMap Slot.ticket?) =
@@ -580,7 +526,6 @@ theorem answers_agree (results : Nat → Api.Found × Shows) {slots : List Slot}
       simp only [List.filterMap_cons, Slot.ticket?, List.map_cons, Slot.settle, Slot.answer?,
         Line.answers, ih]
 
-/-- The handshake's answer, as its call comes to it (`Line.greet`). -/
 theorem greet_agrees (s : State) (asked : Option Id) (m : Method) :
     (greet s asked m).2 =
       Line.greet Terminal.Mediation.versionNumber Linger.Session.Build.number s.phase asked m := by
@@ -612,8 +557,6 @@ theorem greet_agrees (s : State) (asked : Option Id) (m : Method) :
       | ready v => simp only [greet, Line.greet, State.phase, stage]
   all_goals rfl
 
-/-- What a connection does with a line, as what its calls come to: the handshake's call, alone,
-answered as `greet` answers it, or the line handled (`handleLine`). -/
 theorem received_slots (s : State) (read : Except ExactJSON.ReadError Value) (linger : String)
     (build : Nat) (phase : Phase) (subscription : Option Id) (watching : Id → Option Watch) :
     (∃ asked m,
@@ -648,7 +591,6 @@ theorem received_slots (s : State) (read : Except ExactJSON.ReadError Value) (li
         · exact .inl ⟨asked, m, by simp [hg], by simp [hg]⟩
         · exact .inr ⟨by simp [hg], by simp [hg]⟩
 
-/-- A line's effects begin with those of its calls. -/
 theorem handleLine_effects (s : State) (read : Except ExactJSON.ReadError Value) :
     ∃ extra,
       (handleLine s read).2 =
@@ -662,10 +604,6 @@ theorem handleLine_effects (s : State) (read : Except ExactJSON.ReadError Value)
     · exact ⟨[], (List.append_nil _).symm⟩
     · exact ⟨_, rfl⟩
 
-/-- **What a connection does with a line agrees with what its calls come to** (`Line.slots`), when
-the line opens no subscription and hands no control to a session for it to answer: it performs
-exactly the requests its calls come to, in order, and gets, once they answered, one at a time in any
-order, the response JSON-RPC gives it with each call's answer at its own place (`Line.answers`). -/
 theorem responds_line (s : State) (read : Except ExactJSON.ReadError Value)
     (results : Nat → Api.Found × Shows) (order : List Nat)
     (asks :

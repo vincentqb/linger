@@ -2,10 +2,6 @@ module
 
 import Terminal.CoreCode.Vt
 
-/-! Ordinary imports expose the checked VT operations, without granting the
-raw mutators that can bypass their invariants. Keep this separate from the
-friend-import fixtures in `Terminal.Tests.Vt`. -/
-
 open Terminal.Vt
 
 example : Nat := (((Vt.init 2 1).feed [0x61]).step 0x62 |>.resize 3 2 |>.quiesce).colCount

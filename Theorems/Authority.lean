@@ -82,11 +82,6 @@ import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 import all Linger.App.Proofs.Json
 
-/-! # Part 2 of `Challenge.lean`, authority and attribution: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -947,8 +942,6 @@ theorem fields_from_owners_rejects_status_untold :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.statusUntold Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_status_untold_parts
 
-/-- Of entries whose texts are scrubbed, those under the keys of the program's texts are the
-scrubbed entries of those under them. -/
 private theorem filter_scrubbed (l : List (String × String)) :
     (l.map fun kv =>
           if Session.Owned.textKeys.contains kv.1 then

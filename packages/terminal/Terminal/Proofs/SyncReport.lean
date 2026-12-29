@@ -11,18 +11,10 @@ import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Modes
 
-/-! # What DECRQM reports of a synchronized update
-
-A program's DECRQM for private mode 2026 (`Render.syncAsk`) changes nothing it asks about, from
-any terminal (`syncAsk_sync`), so the copy answers it with whether an update is open. A resize
-that changes the size closes one (`resize_sync`), so the copy then answers that none is
-(`Render.syncReset`), as the client's terminal, resized with the session, does. -/
-
 namespace Terminal.Vt.Conform
 
 open Terminal.Vt Terminal.Render
 
-/-- From any terminal, ESC keeps the modes. -/
 theorem esc_modes (v : Vt) : (v.step 0x1B).modes = v.modes := by
   have hm := Render.modes_abortUtf8 v 0x1B
   cases h : v.pstate with
@@ -73,7 +65,6 @@ theorem esc_modes (v : Vt) : (v.step 0x1B).modes = v.modes := by
     rw [e]
     exact (Render.modes_abortUtf8 _ _).trans hr
 
-/-- …and so do ESC and `[`, which open a fresh collector. -/
 theorem esc_open_modes (v : Vt) : ((v.step 0x1B).step 0x5B).modes = v.modes := by
   rw [← esc_modes v]
   obtain ⟨hz, he | ⟨acc, he⟩ | ⟨sos, he⟩⟩ := step_esc_any v
@@ -85,7 +76,6 @@ theorem esc_open_modes (v : Vt) : ((v.step 0x1B).step 0x5B).modes = v.modes := b
       stepStr_esc _ _ (x := 0x5B) (by decide)]
     rfl
 
-/-- `?` in a fresh collector marks it private. -/
 theorem priv_step {w : Vt} (hg : w.pstate = .csi {}) (hu : w.u8need = 0) :
     w.step 0x3F = { w with pstate := .csi ({ priv := 0x3F } : CsiState) } := by
   rw [Render.step_of_csi_quiet 0x3F hg hu]
@@ -99,7 +89,6 @@ theorem priv_step {w : Vt} (hg : w.pstate = .csi {}) (hu : w.u8need = 0) :
     ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
     ite_eq_left (by decide), CsiState.mark_fresh]
 
-/-- `$ p` ends a collected CSI as `csiInterEnd` does. -/
 theorem dollar_p_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : w.u8need = 0) :
     w.feed [0x24, 0x70] =
       { Vt.csiInterEnd { w with pstate := .csi (s.withInter 0x24) } (s.withInter 0x24) 0x70 with
@@ -131,20 +120,17 @@ theorem dollar_p_feed_eq {w : Vt} {s : CsiState} (hg : w.pstate = .csi s) (hu : 
   · rw [un_csiInterEnd]
     exact hu
 
-/-- A sequence with an intermediate byte keeps whether an update is open. -/
 theorem sync_csiInterEnd (w : Vt) (s : CsiState) (f : UInt8) :
     (w.csiInterEnd s f).modes.synchronized = w.modes.synchronized := by
   unfold Vt.csiInterEnd Vt.softReset
   dsimp only
   split <;> rfl
 
-/-- `$ p` keeps whether an update is open. -/
 theorem sync_dollar_p {x : Vt} {s : CsiState} (hg : x.pstate = .csi s) (hu : x.u8need = 0) :
     (x.feed [0x24, 0x70]).modes.synchronized = x.modes.synchronized := by
   rw [dollar_p_feed_eq hg hu]
   exact sync_csiInterEnd _ _ _
 
-/-- **DECRQM of 2026 keeps whether an update is open**, from any terminal. -/
 theorem syncAsk_sync (v : Vt) :
     (v.feed Render.syncAsk).modes.synchronized = v.modes.synchronized := by
   obtain ⟨hz, hp⟩ := esc_open_csi v
@@ -173,11 +159,8 @@ namespace Terminal.Mediation
 
 open Terminal.Vt
 
-/-- DECRQM of 2026 as a token: `Render.syncAsk`'s. -/
 abbrev syncAsked : Stream.Token := .seq [0x3F, 0x32, 0x30, 0x32, 0x36] [0x24] 0x70
 
-/-- At a terminal with no synchronized update open, DECRQM of 2026 is answered with the mode
-reset, `Render.syncReset`. -/
 theorem syncAsked_reply (s : Stream.Seen) (h : s.modes.synchronized = false) :
     syncAsked.reply versionNumber s = Render.syncReset := by
   have hc :
@@ -195,8 +178,6 @@ theorem syncAsked_reply (s : Stream.Seen) (h : s.modes.synchronized = false) :
   rw [show (some (0x3F : UInt8) == some 0x3F) = true from rfl, hm]
   decide +kernel
 
-/-- **After a resize that changes the size, a program that asks whether a synchronized update is
-open hears that none is**, as from the client's terminal, resized with the session. -/
 theorem resize_ends_update (v : Vt) (cols rows : Nat)
     (resized : clampDim cols ≠ v.colCount ∨ clampDim rows ≠ v.rowCount) :
     (feed (v.resize cols rows) .ground Render.syncAsk).replies = Render.syncReset := by

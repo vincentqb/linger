@@ -4,16 +4,9 @@ import all Terminal.CoreCode.Parser
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Blind
 
-/-! # The parser keeps step with the terminal
-
-The parser of a terminal after a byte is the parser of the terminal before it after that byte
-(`Parser.of_step`), and so after a read (`Parser.of_feed`). -/
-
 namespace Terminal.Vt
 
 namespace Parser
-
-/-! ## The operations that keep the parser -/
 
 theorem of_foldl {α : Type} {f : Vt → α → Vt} {g : Parser → α → Parser}
     (h : ∀ v a, of (f v a) = g (of v) a) :
@@ -113,8 +106,6 @@ theorem of_acceptChar (v : Vt) (n : Nat) : of (v.acceptChar n) = of v := by
   · rfl
   · split <;> exact of_print _ _
 
-/-! ## The modes, which SM, RM and XTRESTORE set, and the slots, which XTSAVE sets -/
-
 theorem of_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) :
     of (v.setMode priv n on) = (of v).setMode priv n on := by
   fun_cases Vt.setMode v priv n on
@@ -150,7 +141,6 @@ theorem of_restoreMode (v : Vt) (n : Nat) : of (v.restoreMode n) = (of v).restor
          | rfl
          | contradiction)
 
-/-- A final byte but SM's, RM's, XTRESTORE's and XTSAVE's keeps the parser. -/
 theorem of_csiDispatch_keeps (v : Vt) (s : CsiState) (final : UInt8) (hsm : final ≠ 0x68)
     (hrm : final ≠ 0x6C) (hr : final ≠ 0x72) (hs : final ≠ 0x73) :
     of (v.csiDispatch s final) = of v := by
@@ -207,8 +197,6 @@ theorem of_csiDispatch (v : Vt) (s : CsiState) (final : UInt8) :
         refine (congrArg of (ite_eq_right hp)).trans ?_
         split <;> rfl
     · exact of_csiDispatch_keeps v s final ‹_› ‹_› ‹_› ‹_›
-
-/-! ## Each stage keeps the parser's step -/
 
 theorem of_ctl (v : Vt) (b : UInt8) : of (v.ctl b) = of v := by
   unfold Vt.ctl
@@ -330,8 +318,6 @@ theorem of_stepStr (v : Vt) (sos esc : Bool) (b : UInt8) :
   simp only [apply_ite of, of_cancel, of_strEscape, of_ctl]
   rfl
 
-/-- **The parser keeps step with the terminal**: the parser of a terminal after a byte is the
-parser of the terminal before it after that byte. -/
 theorem of_step (v : Vt) (b : UInt8) : of (v.step b) = (of v).step b := by
   unfold Vt.step step
   rw [of_settle, ← of_resume, ← of_abortUtf8]
@@ -355,8 +341,6 @@ theorem of_step (v : Vt) (b : UInt8) : of (v.step b) = (of v).step b := by
   | str sos esc => exact of_stepStr w sos esc b
   | c1 _ => rfl
 
-/-- The parser of a terminal after a read is the parser of the terminal before it after that
-read. -/
 theorem of_feed (v : Vt) (bytes : List UInt8) : of (v.feed bytes) = (of v).feed bytes := by
   induction bytes generalizing v with
   | nil => rfl
@@ -364,7 +348,6 @@ theorem of_feed (v : Vt) (bytes : List UInt8) : of (v.feed bytes) = (of v).feed 
     show of ((v.step b).feed rest) = ((of v).step b).feed rest
     rw [ih, of_step]
 
-/-- …and after reads, one after another. -/
 theorem of_feeds (chunks : List (List UInt8)) (v : Vt) :
     chunks.foldl feed (of v) = of (chunks.foldl Vt.feed v) := (of_foldl of_feed chunks v).symm
 

@@ -3,11 +3,8 @@ module
 import all Linger.App.CoreCode.Entry
 import Std.Data.DTreeMap.Internal.Operations
 
-/-! Entry selection and exact command forwarding. -/
-
 namespace Linger.App.Entry
 
-/-- **Where every command line goes** is where `Route.of` says. -/
 theorem route_eq (args : List String) : route args = Route.of args := by
   unfold route Route.of
   split <;> simp_all
@@ -46,7 +43,6 @@ theorem route_daemon_argv (rest : List String) :
 theorem route_ls_argv (rest : List String) : route ("ls" :: rest) = .session ("ls" :: rest) :=
   route_session_argv "ls" rest (.inl (by decide))
 
-/-- A `tmux` command line reaches the session CLI, which refuses it as a word it does not know. -/
 theorem route_tmux_argv (rest : List String) : route ("tmux" :: rest) = .session ("tmux" :: rest) :=
   route_session_argv "tmux" rest (.inl (by decide))
 

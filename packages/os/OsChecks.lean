@@ -6,19 +6,6 @@ meta import SoftwareChallenge.Attributes -- shake: keep
 
 public section
 
-/-! # OsChecks — the checks of the OS boundary's world claims
-
-Runs every check of the boundary's world claims, the tests that `Os.WorldCode.Checks` marks
-`@[tests claim]`, as the challenge library's `SoftwareChallenge.testsMain` runs them: each with
-its place, its name and its claim, and how many passed, exiting 1 when one failed. It is the
-package's test driver, so `lake test` runs it. Its checks start it again as the program they
-observe: `--environ OUT` lists its environment to `OUT` (`Os.Checks.environHelper`), `--piped DIR`
-reads its signal pipe (`Os.Checks.pipedHelper`), `--piped-exec DIR` execs it as `--piped-held DIR`,
-which makes one with signals pending (`Os.Checks.pipedExec`, `Os.Checks.pipedHeld`), and
-`--channel FD OUT` fills a socket and kills itself (`Os.Checks.channelHelper`). -/
-
-/-- Run every check of the boundary's world claims, or, with the words a check starts it with,
-the program that check observes. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["--environ", out] =>

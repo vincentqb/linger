@@ -19,15 +19,6 @@ import all Linger.App.Proofs.RemoteClient
 import all Linger.App.Proofs.HostLines
 import ExactJSON.Solution.Write
 
-/-! # A call names one request and gets one answer
-
-`one_request` states how `serve` reads a call as the request of its words and renders its result,
-performs each request as its client at every state a connection holds (`Serve.Reached`), how a
-remote call and a host's rows read, and how linger reads a host's lines (`remote_hostLines`), as
-`Linger.App.Serve.OneRequest`. The headlines it took the
-place of are derived here of any parts that meet it, `remote_exact` under the world claim
-`Remote.Transport.Delivers`, which it took as a hypothesis, and it is proved of linger's own. -/
-
 public section
 
 namespace Linger.App.Serve
@@ -37,8 +28,6 @@ open ExactJSON (Value FromValue)
 variable {J : Json} {C : Cli} {M : Machine} {R : RemoteClient} {T : Linger.Target.Targets}
   {S : Linger.Display.Statuses}
 
-/-- Of any parts that name one request, a call reads as the request its words parse as, with its
-input, exactly when it carries that input. -/
 theorem OneRequest.request?_iff (h : OneRequest J C M R T S) (c : Call) (request : Api.Request)
     (bytes : List UInt8) :
     J.request? c = .ok (request, bytes) ↔
@@ -47,10 +36,6 @@ theorem OneRequest.request?_iff (h : OneRequest J C M R T S) (c : Call) (request
   unfold Call.requestOf
   split <;> simp_all
 
-/-- **`serve_renders_api`, which `one_request` replaced**: of any parts that name one request, a
-call reads as the request its words parse as, with its input, exactly when it carries that input,
-its method names the request's operation, and a result says the answer's name and code and what
-the request shows. -/
 theorem OneRequest.serve_renders_api (h : OneRequest J C M R T S) (c : Call) (request : Api.Request)
     (bytes : List UInt8) (f : Api.Found) (shows : Shows) :
     (J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
@@ -62,11 +47,6 @@ theorem OneRequest.serve_renders_api (h : OneRequest J C M R T S) (c : Call) (re
             code := (C.code (C.answer f)).toNat } :=
   ⟨h.request?_iff c request bytes, h.2.1 c request bytes, h.2.2.1 f shows⟩
 
-/-- **`serve_performs_as_client`, which `one_request` replaced**: of any parts that name one
-request, at every state a connection holds, it performs each request as its client, whose name
-becomes the one an `initialize` it takes gives (`Initialize.named?`) and stays the same at every
-other event, and an `initialize` with a name that is not clean is refused with invalid params and
-changes nothing. -/
 theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T S) (evs : List Event)
     (ev : Event) :
     (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
@@ -90,17 +70,11 @@ theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T S) (evs : 
                   (ExactJSON.RPC.response id (.error (ExactJSON.RPC.invalidParams unclean)))]) :=
   h.2.2.2.1 evs ev
 
-/-- **`remote_rows_exact`, which `one_request` replaced**: of any parts that name one request, a
-host's rows are what its `sessions/list` returns. -/
 theorem OneRequest.remote_rows_exact (h : OneRequest J C M R T S) (host : String)
     (messages : List Value) (status : UInt32) (records : List Record) :
     Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records :=
   h.2.2.2.2.2.1.1 host messages status records
 
-/-- **`remote_exact`, which `one_request` replaced**: of any parts that name one request, a remote
-call is exact and runs `linger serve` after its transport's command, and so, under the world claim
-that the transport delivers bytes exactly or runs nothing, the bytes it writes arrive as they are
-or not at all. -/
 theorem OneRequest.remote_exact (h : OneRequest J C M R T S) (request : Api.Request) (name : String)
     (input : List UInt8) (messages : List Value) (status : UInt32) (replied : Os.Answer)
     (shows : Shows) (host : String) (t : Linger.Target.Remote.Transport)
@@ -122,9 +96,6 @@ namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 
-/-- **A host's rows are what its `sessions/list` returns**: linger reads records of a host's
-answer exactly when the host shook hands and listed them, and the host's rows are its records whose
-names a target takes, in order, each the spec's row of its record, so named `name@host`. -/
 theorem Remote.rows_exact (host : String) (messages : List ExactJSON.Value) (status : UInt32)
     (records : List Record) :
     Remote.Rows Remote.heard Remote.rows Linger.Target.Name.accept Os.Answer.code
@@ -138,12 +109,9 @@ theorem Remote.rows_exact (host : String) (messages : List ExactJSON.Value) (sta
   · rintro ⟨shook, shows, answered, listed⟩
     exact ⟨shows, (Remote.heard_answered messages status .done shows).mpr ⟨shook, answered⟩, listed⟩
 
-/-- A step that renames the client of what it performs reaches the states the step reaches. -/
 theorem reach_asCli {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) (evs : List Event) :
     reach init (asCli step) evs = reach init step evs := rfl
 
-/-- A handshake with a clean client name, `leanvim`'s: `initialize`, in the version `serve` speaks,
-then `initialized`. -/
 def cleanHandshake : List Event :=
   [.received
       (.ok
@@ -153,7 +121,6 @@ def cleanHandshake : List Event :=
               Initialize).json)),
     .received (.ok (notification "initialized" (.tableOf [])))]
 
-/-- **A connection that heard `leanvim`'s handshake is ready, as `leanvim`.** -/
 theorem reach_cleanHandshake :
     reach State.init step cleanHandshake =
       ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec) := by
@@ -170,10 +137,6 @@ theorem reach_cleanHandshake :
   simp only [greet, State.phase]
   rfl
 
-/-! ## The calls of a batch -/
-
-/-- The calls `respond` makes of a request object or a notification whose call `reader` reads:
-that call, after the calls made before it. -/
 theorem respondTo_calls (reader : ExactJSON.FromValue Method) {v : ExactJSON.Value}
     {asked : Option Id} {method : String} {params : ExactJSON.Value} {m : Method}
     (h : ExactJSON.RPC.request? v = some (asked, method, params))
@@ -185,8 +148,6 @@ theorem respondTo_calls (reader : ExactJSON.FromValue Method) {v : ExactJSON.Val
   unfold ExactJSON.RPC.respondTo ExactJSON.RPC.call
   cases asked <;> simp only [h, read] <;> rfl
 
-/-- **The call of a batch of one request object or notification**: the one `reader` reads of
-it. -/
 theorem Calls_one (reader : ExactJSON.FromValue Method) {v : ExactJSON.Value} {asked : Option Id}
     {method : String} {params : ExactJSON.Value} {m : Method}
     (h : ExactJSON.RPC.request? v = some (asked, method, params))
@@ -201,8 +162,6 @@ theorem Calls_one (reader : ExactJSON.FromValue Method) {v : ExactJSON.Value} {a
   rewrite [unfolded, respondTo_calls reader h read]
   rfl
 
-/-- **The calls of a batch of two request objects or notifications**: the one `reader` reads of
-each, in order. -/
 theorem Calls_two (reader : ExactJSON.FromValue Method) {v w : ExactJSON.Value}
     {asked asked' : Option Id} {method method' : String} {params params' : ExactJSON.Value}
     {m m' : Method} (h : ExactJSON.RPC.request? v = some (asked, method, params))
@@ -221,15 +180,12 @@ theorem Calls_two (reader : ExactJSON.FromValue Method) {v w : ExactJSON.Value}
   rewrite [unfolded, respondTo_calls reader h read, respondTo_calls reader h' read']
   rfl
 
-/-- **A line in a batch** is handled as `handleLine` handles it. -/
 theorem received_none {s : State} {read : Except ExactJSON.ReadError ExactJSON.Value}
     (alone : single read = none) : received s read = handleLine s read := by
   unfold received
   rewrite [alone]
   rfl
 
-/-- **What a watch's request asks for is the watch its call opens** (`Call.watch?`), of the
-command line's request it reads as. -/
 theorem asking_watch? {c : Call} (watches : c.watches = true) (req : Api.Request) :
     some (Watch.asking c.method (readsOnly req) c.host) = c.watch? req := by
   cases c <;>
@@ -237,7 +193,6 @@ theorem asking_watch? {c : Call} (watches : c.watches = true) (req : Api.Request
     | (simp [Call.watches] at watches; done)
     | rfl
 
-/-- **The ids of the watches a connection holds, distinct, are at most as many as its watches.** -/
 theorem held_length {s : State} {ids : List Id} (nodup : ids.Nodup)
     (held : ∀ i ∈ ids, (s.watching i).isSome) : ids.length ≤ s.watches.length := by
   have within : ids ⊆ s.watches.map Prod.fst := fun i mem => by
@@ -248,18 +203,14 @@ theorem held_length {s : State} {ids : List Id} (nodup : ids.Nodup)
   have le := nodup.length_le_of_subset within
   rwa [List.length_map] at le
 
-/-- **A connection holds at most `maxWatches` watches**, when no two share an id (`Keyed`): no list
-of distinct ids it holds a watch under is longer. -/
 theorem Keyed.bounded {s : State} (keyed : Keyed s) (ids : List Id) (nodup : ids.Nodup)
     (held : ∀ i ∈ ids, (s.watching i).isSome) : ids.length ≤ maxWatches :=
   Nat.le_trans (held_length nodup held) keyed.2
 
-/-- `sessions/subscribe` is the one call that opens a subscription and asks for no watch. -/
 theorem subscribe_call_method {c : Call} (subscribing : c.subscribes = true)
     (unwatched : c.watches = false) : c.method = "sessions/subscribe" := by
   cases c <;> simp_all [Call.subscribes, Call.watches, Call.method]
 
-/-- A watch's request opens a subscription, by a method other than `sessions/subscribe`. -/
 theorem watch_call_method {c : Call} (watches : c.watches = true) :
     subscribes c.method = true ∧ c.method ≠ "sessions/subscribe" := by
   refine ⟨?_, ?_⟩
@@ -273,14 +224,6 @@ theorem watch_call_method {c : Call} (watches : c.watches = true) :
       | (simp [Call.watches] at watches; done)
       | simp [Call.method]
 
-/-- **A ready connection performs a request alone on its line as that request, as its only
-effect, or refuses it, changing nothing**: under the line's first ticket, when its call opens no
-subscription; `sessions/subscribe` under the request's id, opening the sessions table under it,
-when the connection holds no subscription and no watch under that id, and otherwise answered
-`refused`; and a watch's request under the request's id, opening the watch its call asks for, when
-the connection holds no subscription and no watch under that id, and fewer than `maxWatches`
-watches, which no two of its watches sharing an id (`Keyed`) counts, and otherwise answered
-`refused`. -/
 theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : ExactJSON.Value)
     (id : Id) (params : ExactJSON.Value) (m : Method) (c : Call) (req : Api.Request)
     (bytes : List UInt8) (ready : s.phase = .ready version)
@@ -393,9 +336,6 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
     exact
       line_now s v id c.method params m asked read notGreet version ready .refused {} (rc.trans hp)
 
-/-- What `Initialize.named?` gives some name of: a line that holds a request alone, in a fresh
-connection, that `reader` reads as `initialize` in a version `serve` speaks with a clean name, that
-name. -/
 theorem named?_some {reader : ExactJSON.FromValue Method} {phase : Phase} {ev : Event}
     {name : String} (h : Initialize.named? reader phase ev = some name) :
     ∃ v id method params capabilities clientInfo version,
@@ -438,8 +378,6 @@ theorem named?_some {reader : ExactJSON.FromValue Method} {phase : Phase} {ev : 
       | ready _ => simp [Initialize.named?] at h
   | _ => simp [Initialize.named?] at h
 
-/-- **`initialize` alone on its line names a fresh connection's client** when it asks for a version
-`serve` speaks with a clean name (`Initialize.named?`). -/
 theorem named?_initialize (id : Id) (asked : Initialize) (spoken : asked.protocolVersion ∈ versions)
     (named : ClientName asked.clientInfo.name) :
     Initialize.named? Method.reader .fresh (.received (.ok (request id "initialize" asked.json))) =
@@ -447,8 +385,6 @@ theorem named?_initialize (id : Id) (asked : Initialize) (spoken : asked.protoco
   simp only [Initialize.named?, request?_initialize, read_initialize, spoken, named, and_self,
     ↓reduceIte]
 
-/-- **A connection's client is the name an `initialize` it takes gives** (`Initialize.named?`), and
-stays the same at every other event. -/
 theorem client_named (s : State) (ev : Event) :
     (step s ev).1.client = (Initialize.named? Method.reader s.phase ev).getD s.client := by
   cases h : Initialize.named? Method.reader s.phase ev with
@@ -474,7 +410,6 @@ theorem client_named (s : State) (ev : Event) :
       have clean' : cleanName clientInfo.name = true := (cleanName_iff _).mpr clean
       simp only [Option.getD_none, greet, fresh, clean', unspoken, ↓reduceIte]
 
-/-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
     OneRequest json cli impl remote Linger.Target.impl Linger.Display.status := by
   have written : ExactJSON.Value.render = ExactJSON.write := funext ExactJSON.Value.render_eq_write

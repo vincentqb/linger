@@ -5,21 +5,11 @@ import all Input.CoreCode
 
 public section
 
-/-! Decoder contracts for arbitrary states and input bytes.
-
-The state has finite control tags and at most three stored byte fields. Lean's
-UTF-8 validator interprets a completed prefix of at most four bytes; the
-theorems characterize that boundary and prove the subsequent control filter.
-No claim is made about terminal IO, poll timing or a pasted end marker's origin.
--/
-
 namespace Input
 
 private theorem stored_bound (mode : Mode) : (stored mode).size ≤ 3 := by
   cases mode <;> simp [stored]
 
-/-- The actual buffer passed to UTF-8 conversion is bounded independently of
-how many bytes have already arrived. CSI never stores parameter text. -/
 private theorem completed_bound (mode : Mode) (byte : UInt8) :
     ((stored mode).push byte).size ≤ 4 := by
   have := stored_bound mode
@@ -35,8 +25,6 @@ theorem init_idle : pending init = false ∧ init.paste = false := by simp [pend
 
 private theorem advance_other (byte : UInt8) : advance .other byte = .other := by simp [advance]
 
-/-- A paste marker's parameter cannot be recognized as a subsequence of a
-longer, malformed or overflowing parameter. -/
 private theorem advance_pasteStart (parameter : Parameter) (byte : UInt8) :
     advance parameter byte = .pasteStart ↔ parameter = .twenty ∧ byte = 0x30 := by
   cases parameter <;> unfold advance <;> split <;> simp_all
@@ -89,8 +77,6 @@ private theorem utf8Step_paste (state : State) (byte : UInt8) :
   · cases state.mode <;> rfl
   · exact idle_paste _ _
 
-/-- Completing a scalar invokes the validator with exactly the retained bytes
-and the new continuation; the scalar is never assembled by unchecked casts. -/
 private theorem utf8Step_completed (paste : Bool) (mode : Mode) (byte : UInt8)
     (hbyte : 0x80 ≤ byte ∧ byte ≤ 0xbf)
     (hmode :
@@ -119,7 +105,6 @@ private theorem leadStep_paste (paste : Bool) (left : Fin 3) (byte : UInt8) :
     · exact idle_paste _ _
     · exact mouseStep_paste _ _ _
 
-/-- Only the final byte of a recognized bracket marker changes paste mode. -/
 private theorem step_paste (state : State) (byte : UInt8) :
     (step state byte).1.paste =
       if state.mode = .csi .pasteEnd ∧ byte = 0x7e then false
@@ -134,8 +119,6 @@ theorem printable_iff (char : Char) :
     printable char = true ↔ 32 ≤ char.toNat ∧ (char.toNat < 127 ∨ 160 ≤ char.toNat) := by
   simp [printable]
 
-/-- Delivery preserves the decoded key exactly and drops precisely the forbidden
-events. Printable text remains available in either paste mode. -/
 private theorem deliver_mem (paste : Bool) (event : Option Key) (key : Key) :
     key ∈ deliver paste event ↔
       event = some key ∧
@@ -157,7 +140,6 @@ private theorem deliver_paste (event : Option Key) (key : Key) (h : key ∈ deli
   have allowed := ((deliver_mem true event key).mp h).2
   cases key <;> simp_all
 
-/-- At most one key is emitted per byte, including malformed input. -/
 theorem feed_length (state : State) (byte : UInt8) : (feed state byte).2.length ≤ 1 := by
   unfold feed
   exact deliver_length _ _
@@ -165,15 +147,12 @@ theorem feed_length (state : State) (byte : UInt8) : (feed state byte).2.length 
 private theorem feed_storage_bound (state : State) (byte : UInt8) :
     (stored (feed state byte).1.mode).size ≤ 3 := stored_bound _
 
-/-- Text crossing the decoder boundary cannot contain C0, DEL or C1 controls. -/
 theorem feed_text_valid (state : State) (byte : UInt8) (char : Char)
     (h : .text char ∈ (feed state byte).2) :
     32 ≤ char.toNat ∧ (char.toNat < 127 ∨ 160 ≤ char.toNat) := by
   unfold feed at h
   exact deliver_text _ _ _ h
 
-/-- The filter consults the state before the byte, so a pasted control key is
-suppressed even on a byte that finishes a control sequence. -/
 theorem feed_paste_only_text (state : State) (byte : UInt8) (key : Key)
     (hpaste : state.paste = true) (h : key ∈ (feed state byte).2) : ∃ char, key = .text char := by
   unfold feed at h
@@ -211,8 +190,6 @@ theorem feed_paste_start (paste : Bool) :
     feed { paste, mode := .csi .pasteStart } 0x7e = ({ paste := true }, []) := by
   simp [feed, step, deliver]
 
-/-- Dedicated ASCII keys retain their physical meanings, without application
-commands. Escape waits for a continuation or an explicit flush. -/
 theorem feed_special (byte : UInt8) (key : Key)
     (h :
       (byte, key) ∈ [(8, .backspace), (127, .backspace), (9, .tab), (13, .enter), (10, .enter)]) :
@@ -221,9 +198,6 @@ theorem feed_special (byte : UInt8) (key : Key)
   rcases h with h | h | h | h | h
   all_goals rcases h with ⟨rfl, rfl⟩; rfl
 
-/-- At idle, every byte has its physical meaning before any application binds it: Backspace,
-Tab, Enter, another control byte or printable ASCII text. Escape and the lead byte of a longer
-scalar wait for the bytes after them, and any other byte is dropped. -/
 theorem feed_init_keys (byte : UInt8) :
     (feed init byte).2 =
       match byte with
@@ -244,8 +218,6 @@ theorem feed_init_keys (byte : UInt8) :
   all_goals try simp_all [Option.filter]
   all_goals omega
 
-/-- Every other C0 byte is reported unchanged, including unbound controls.
-Paste suppresses these events without changing decoder state. -/
 theorem feed_control (paste : Bool) (byte : UInt8) (hbyte : byte < 32)
     (hspecial : byte ≠ 8 ∧ byte ≠ 9 ∧ byte ≠ 10 ∧ byte ≠ 13 ∧ byte ≠ 27) :
     feed { paste } byte = ({ paste }, if paste then [] else [.control byte]) := by
@@ -270,9 +242,6 @@ theorem feed_ascii (paste : Bool) (byte : UInt8) (h : 32 ≤ byte ∧ byte < 127
   have hi : byte.toNat < 127 := by simpa [UInt8.lt_iff_toNat_lt] using h.2
   simp [feed, step, idle_ascii paste byte h, deliver, printable, Char.ofUInt8, lo, hi]
 
-/-- Completing any UTF-8 prefix validates at most four bytes and returns to idle.
-A character is emitted exactly when those bytes validate as that single scalar
-and it passes the printable-text filter. This holds in either paste mode. -/
 theorem feed_utf8_complete (paste : Bool) (mode : Mode) (bytes : Array UInt8) (byte : UInt8)
     (hmode :
       (∃ a, mode = .utf2 a ∧ bytes = #[a]) ∨
@@ -308,8 +277,6 @@ theorem feed_utf8_complete (paste : Bool) (mode : Mode) (bytes : Array UInt8) (b
     simp only [feed, hstep, deliver_mem]
     simp [validated]
 
-/-- CSI and SS3 navigation have the same physical meaning. A pasted navigation
-sequence completes normally, with its event suppressed. -/
 theorem feed_navigation (paste : Bool) (mode : Mode) (byte : UInt8) (key : Key)
     (hmode : mode = .csi .empty ∨ mode = .ss3)
     (hkey : (byte, key) ∈ [(0x41, .up), (0x42, .down), (0x48, .home), (0x46, .end)]) :
@@ -325,14 +292,11 @@ theorem feed_numeric_navigation (paste : Bool) (parameter : Parameter) (key : Ke
   rcases hkey with h | h | h | h
   all_goals rcases h with ⟨rfl, rfl⟩; cases paste <;> rfl
 
-/-- A CSI parameter that has become unsupported stays in discard mode until a
-final byte arrives, including when a control byte occurs inside it. -/
 theorem feed_csi_discard (paste : Bool) (byte : UInt8) (hescape : byte ≠ 0x1b)
     (hfinal : ¬(0x40 ≤ byte ∧ byte ≤ 0x7e)) :
     feed { paste, mode := .csi .other } byte = ({ paste, mode := .csi .other }, []) := by
   simp [feed, step, advance_other, deliver, hescape, hfinal]
 
-/-- A flush inside a paste changes nothing: the decoder keeps what it holds, and no key comes. -/
 theorem flush_pasting (state : State) (pasting : state.paste = true) :
     flush state = (state, []) := by simp [flush, pasting]
 
@@ -349,7 +313,6 @@ theorem flush_state (state : State) :
   cases state with
   | mk paste mode => cases paste <;> simp [flush, pending]
 
-/-- A timeout can only report a lone escape outside paste. -/
 theorem flush_emits (state : State) (key : Key) (h : key ∈ (flush state).2) :
     key = .escape ∧ state.mode = .escape ∧ state.paste = false := by
   cases state with
@@ -381,13 +344,6 @@ theorem flush_idempotent (state : State) : flush (flush state).1 = ((flush state
   cases state with
   | mk paste mode => cases paste <;> simp [flush]
 
-/-! ## Mouse reports
-
-A mouse report is `CSI M` and three values, each one byte, or two as one UTF-8 scalar (private
-mode 1005); the decoder counts the values it awaits and keeps none of their bytes, and reports
-no key. -/
-
-/-- A decoder's steps over two lists of bytes are its steps over the first and then the second. -/
 theorem run_append (f : State → UInt8 → State × List Key) (s : State) (xs ys : List UInt8) :
     run f s (xs ++ ys) =
       ((run f (run f s xs).1 ys).1, (run f s xs).2 ++ (run f (run f s xs).1 ys).2) := by
@@ -395,7 +351,6 @@ theorem run_append (f : State → UInt8 → State × List Key) (s : State) (xs y
   | nil => simp [run]
   | cons b bs ih => simp [run, ih, List.append_assoc]
 
-/-- A byte of a mouse report that neither is ESC nor leads a two-byte scalar is a value. -/
 private theorem feed_mouse_value (left : Fin 3) (byte : UInt8) (h : 0x1b < byte ∧ byte < 0xc2) :
     feed { mode := .mouse left } byte = (valued false left, []) := by
   have h1 : byte ≠ 0x1b := by
@@ -407,7 +362,6 @@ private theorem feed_mouse_value (left : Fin 3) (byte : UInt8) (h : 0x1b < byte 
     omega
   simp [feed, step, mouseStep, deliver, h1, h2]
 
-/-- A lead and a continuation are one value of a mouse report. -/
 private theorem run_mouse_two (left : Fin 3) (lead cont : UInt8) (hl : 0xc2 ≤ lead ∧ lead ≤ 0xdf)
     (hc : 0x80 ≤ cont ∧ cont ≤ 0xbf) :
     run feed { mode := .mouse left } [lead, cont] = (valued false left, []) := by
@@ -417,7 +371,6 @@ private theorem run_mouse_two (left : Fin 3) (lead cont : UInt8) (hl : 0xc2 ≤ 
     simp at hl
   simp [run, feed, step, mouseStep, leadStep, deliver, h1, hl, hc]
 
-/-- A value in UTF-8 (private mode 1005) is one value of a mouse report. -/
 private theorem run_wide (left : Fin 3) (v : Nat) (hv : v < 2016) :
     run feed { mode := .mouse left } (Seq.wide v) = (valued false left, []) := by
   unfold Seq.wide
@@ -433,10 +386,8 @@ private theorem run_wide (left : Fin 3) (v : Nat) (hv : v < 2016) :
     · simp [UInt8.le_iff_toNat_le]
       omega
 
-/-- `CSI M` outside paste begins a mouse report, its three values awaited. -/
 theorem run_csi_mouse : run feed {} [0x1B, 0x5B, 0x4D] = ({ mode := .mouse 2 }, []) := by rfl
 
-/-- A mouse report in X10's encoding is no key, and leaves the decoder idle. -/
 theorem reads_mouse (b x y : Fin 162) : reads feed flush (.mouse b x y) = ({}, []) := by
   have hv : ∀ v : Fin 162, 0x1b < UInt8.ofNat (32 + v.val) ∧ UInt8.ofNat (32 + v.val) < 0xc2 := by
     intro v
@@ -460,7 +411,6 @@ theorem reads_mouse (b x y : Fin 162) : reads feed flush (.mouse b x y) = ({}, [
   rw [feed_mouse_value ⟨0, by omega⟩ _ (hv y)]
   simp [valued]
 
-/-- A mouse report in UTF-8 (private mode 1005) is no key, and leaves the decoder idle. -/
 theorem reads_mouseWide (b x y : Fin 2016) : reads feed flush (.mouseWide b x y) = ({}, []) := by
   simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
   rw [List.append_assoc, List.append_assoc, run_append, run_csi_mouse, run_append,
@@ -471,8 +421,6 @@ theorem reads_mouseWide (b x y : Fin 2016) : reads feed flush (.mouseWide b x y)
   rw [run_wide ⟨0, by omega⟩ _ y.isLt]
   simp [valued]
 
-/-- How many more bytes a mouse report can hold the decoder: two for each value it awaits, one
-less when the lead of the next has come, and none outside a report. -/
 def Mode.reportLeft : Mode → Nat
   | .mouse k => 2 * k.val + 2
   | .mouseLead k => 2 * k.val + 1
@@ -504,8 +452,6 @@ private theorem idle_left (paste : Bool) (byte : UInt8) :
       | rfl
       | split)
 
-/-- **A mouse report holds the decoder at most six bytes after its `CSI M`**: each byte of one
-lowers `Mode.reportLeft`, which is 6 once `CSI M` has come and 0 outside a report. -/
 theorem feed_report_bounded (state : State) (byte : UInt8) (h : 0 < state.mode.reportLeft) :
     (feed state byte).1.mode.reportLeft < state.mode.reportLeft := by
   rcases state with ⟨paste, mode⟩
@@ -526,14 +472,6 @@ theorem feed_report_bounded (state : State) (byte : UInt8) (h : 0 < state.mode.r
         simp [Mode.reportLeft] at this ⊢
         omega
 
-/-! ## Control sequences no key sends
-
-A control sequence with a private marker, a mouse report in urxvt's encoding and a focus report
-deliver no key and leave the decoder idle: their parameter and intermediate bytes keep a parameter
-it no longer recognizes unrecognized (`run_csi_other`). -/
-
-/-- A parameter or intermediate byte of a control sequence, 0x20 to 0x3F, advances its parameter
-and delivers no key. -/
 private theorem feed_csi_param (paste : Bool) (p : Parameter) (byte : UInt8)
     (h : 0x20 ≤ byte ∧ byte ≤ 0x3F) :
     feed { paste, mode := .csi p } byte = ({ paste, mode := .csi (advance p byte) }, []) := by
@@ -547,8 +485,6 @@ private theorem feed_csi_param (paste : Bool) (p : Parameter) (byte : UInt8)
     omega
   simp [feed, step, deliver, h1, h2]
 
-/-- A run of parameter and intermediate bytes advances a control sequence's parameter over each
-and delivers no key. -/
 private theorem run_csi_params (paste : Bool) (p : Parameter) (bytes : List UInt8)
     (h : ∀ b ∈ bytes, 0x20 ≤ b ∧ b ≤ 0x3F) :
     run feed { paste, mode := .csi p } bytes =
@@ -566,18 +502,12 @@ private theorem foldl_advance_other (bytes : List UInt8) : bytes.foldl advance .
   | nil => rfl
   | cons b bs ih => simp [List.foldl_cons, advance_other, ih]
 
-/-- **A control sequence's parameter and intermediate bytes, 0x20 to 0x3F, keep a parameter it no
-longer recognizes unrecognized**: from `.csi .other`, any run of them stays there and delivers no
-key. -/
 theorem run_csi_other (paste : Bool) (bytes : List UInt8) (h : ∀ b ∈ bytes, 0x20 ≤ b ∧ b ≤ 0x3F) :
     run feed { paste, mode := .csi .other } bytes = ({ paste, mode := .csi .other }, []) := by
   rw [run_csi_params paste .other bytes h, foldl_advance_other]
 
-/-- `;` makes any parameter unrecognized. -/
 private theorem advance_semicolon (p : Parameter) : advance p 0x3B = .other := by cases p <;> rfl
 
-/-- A final byte, `@` to `~`, ends a control sequence whose parameter is unrecognized and delivers
-no key. -/
 private theorem feed_csi_other_final (paste : Bool) (byte : UInt8) (h : 0x40 ≤ byte ∧ byte ≤ 0x7e) :
     feed { paste, mode := .csi .other } byte = ({ paste }, []) := by
   have h1 : byte ≠ 0x1b := by
@@ -586,7 +516,6 @@ private theorem feed_csi_other_final (paste : Bool) (byte : UInt8) (h : 0x40 ≤
     simp at h
   simp [feed, step, deliver, h1, h]
 
-/-- The bytes of a decimal number are digits, parameter bytes of a control sequence. -/
 private theorem decimal_params (n : Nat) : ∀ b ∈ Seq.decimal n, 0x20 ≤ b ∧ b ≤ 0x3F := by
   intro b hb
   simp only [Seq.decimal, List.mem_map] at hb
@@ -598,13 +527,11 @@ private theorem decimal_params (n : Nat) : ∀ b ∈ Seq.decimal n, 0x20 ≤ b �
   simp only [UInt8.le_iff_toNat_le, UInt8.toNat_ofNat, UInt8.toNat_ofNat', Nat.reducePow]
   omega
 
-/-- A run of steps that delivers no key, followed by more bytes. -/
 private theorem run_append_quiet (s s' : State) (xs ys : List UInt8)
     (h : run feed s xs = (s', [])) : run feed s (xs ++ ys) = run feed s' ys := by
   rw [run_append, h]
   simp
 
-/-- A control sequence with a private marker is no key, and leaves the decoder idle. -/
 theorem reads_privateCsi (m : Fin 4) (body : List (Fin 32)) (f : Fin 63) :
     reads feed flush (.privateCsi m body f) = ({}, []) := by
   simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
@@ -650,8 +577,6 @@ theorem reads_privateCsi (m : Fin 4) (body : List (Fin 32)) (f : Fin 63) :
   simp only [run, feed_csi_other_final false _ hf]
   rfl
 
-/-- A mouse report in urxvt's encoding (private mode 1015) is no key, and leaves the decoder
-idle. -/
 theorem reads_mouseDecimal (b x y : Nat) : reads feed flush (.mouseDecimal b x y) = ({}, []) := by
   simp only [reads, Seq.waits, Seq.pasting, Seq.bytes, Bool.false_eq_true, ↓reduceIte]
   have hmid :

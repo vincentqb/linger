@@ -1,22 +1,9 @@
 #!/bin/sh
-# scripts/gates.sh — the SOURCE-TREE gates, and the only place the ratchet numbers live: this
-# file and its parts, scripts/gates/*.sh, which it sources in the order below, as one shell.
-#
-# The `pre-commit` hook and the full verifier both run this file through
-# scripts/lint.sh, so a cap can never disagree between the hook and the gate.
-#
-# Every number here only ever goes DOWN without discussion. Raising one is a
-# deliberate, reviewable edit, and that review is the whole point of the ratchet.
-#
-# Run standalone:  sh scripts/gates.sh
 set -e
 cd "$(dirname "$0")/.."
-# fail() inside $(...) or a pipeline still stops the gates: it signals this shell. The
-# EXIT trap keeps status 1 where ksh93 would report the interrupted pipeline's status.
 trap 'gates_failed=1; exit 1' TERM
 trap '[ -z "${gates_failed-}" ] || exit 1' EXIT
 fail() { printf 'GATE FAIL: %s\n' "$1" >&2; kill -s TERM "$$"; exit 1; }
-# Every part runs once: the `.` lines below name each part tracked under scripts/gates/, once.
 [ "$(git ls-files -- 'scripts/gates/*' | sort)" \
   = "$(sed -n 's/^[.] \(scripts[/]gates[/].*\)$/\1/p' scripts/gates.sh | sort)" ] \
   || fail "scripts/gates.sh must source each part tracked under scripts/gates/ once, and no other"
@@ -48,4 +35,4 @@ fail() { printf 'GATE FAIL: %s\n' "$1" >&2; kill -s TERM "$$"; exit 1; }
 . scripts/gates/deadlines.sh
 . scripts/gates/stamp.sh
 
-printf 'gates OK — purity, roles, the OS and unsafe surfaces, the Vt friend set, declaration citations, and the ratchets\n'
+printf 'gates OK\n'

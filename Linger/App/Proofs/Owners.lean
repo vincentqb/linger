@@ -12,24 +12,10 @@ import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Status
 import Linger.Session.Proofs.Machine
 
-/-! # Where a session's fields come from
-
-A session's own fields are the start's and no event changes them, its record begins with the
-metadata it holds, which a boot takes from the start and no event changes, and past it holds them
-under their keys and its program's texts as what its program owns gives them, what its program owns changes only by the program's own signals and reads the
-world the operating system reported, and the field table gives each key one owner
-(`App.FieldsFromOwners`); `fields_from_owners` takes the place of the headlines that stated each of
-them over every state, which are derived here at every state a machine that meets it reaches, those
-that read a status with `status_declared`, and the one that a record keeps who started it with
-`runs_what_was_asked`. -/
-
 namespace Linger.App
 
 open Linger.Session
 
-/-- **A session's fields come from their owners** (`fields_from_owners`), of linger's session,
-whatever the operating system reports of a terminal's foreground and echo and whatever a
-notification socket reads, as the world claims say. -/
 theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foreground}
     (foreground : Pty.Foreground reportedFg seenFg) {reportedEcho setEcho : UInt32 → Option Bool}
     (echo : Pty.Echo reportedEcho setEcho) {received : Nat → List (List UInt8) → List (List UInt8)}
@@ -97,9 +83,6 @@ variable {V S H P : Type} {C : Cli} {boot : V → List (String × String) → Li
   {reportedEcho setEcho : UInt32 → Option Bool}
   {received : Nat → List (List UInt8) → List (List UInt8)}
 
-/-- A machine that meets `fields_from_owners` under every behaviour its world claims admit meets it
-in a world that reports no foreground and no echo and reads every datagram whole, the world the
-kills read. -/
 theorem quiet
     (h :
       ∀ reportedFg seenFg : UInt32 → Option Foreground,
@@ -116,8 +99,6 @@ theorem quiet
       (fun _ sent => sent) :=
   h _ _ (fun _ _ found => found) _ _ (fun _ _ found => found) _ fun _ _ _ => rfl
 
-/-- **`step_fields_kept`, which `fields_from_owners` replaced, at every state the machine
-reaches**: no event changes the session's own fields. -/
 theorem step_fields_kept
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -126,10 +107,6 @@ theorem step_fields_kept
     (ev : Event) : fieldList (step s ev).1 = fieldList s :=
   ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).1
 
-/-- **`started_by_kept`, which `fields_from_owners` and `runs_what_was_asked` replaced**: of a
-machine that meets the first and a start that meets the second, the record of a session started
-new names who started it through every trace, and so does the record of a session booted with the
-fields that one kept, as a resume boots, through every trace of its own. -/
 theorem started_by_kept
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -188,9 +165,6 @@ theorem started_by_kept
   · rw [reads _ _ _ _ (unstarted pid' created' saved'), kept, asked.2.2.2.1]
     simp [recordField, maxFields]
 
-/-- **`info_foreground`, which `fields_from_owners` replaced, at every state the machine
-reaches**: once the daemon reads the world, `info` names the foreground the operating system
-reported, as the process sees it. -/
 theorem info_foreground
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -205,9 +179,6 @@ theorem info_foreground
         ("fgdir", process.dir) ∈ infoFields (step s (.observed ob)).1 :=
   (h.2.2.2.2.2.2.1 o pre s reached).2.2.2.1 master ob fg read found
 
-/-- **`info_echo`, which `fields_from_owners` replaced, at every state the machine reaches**:
-once the daemon reads the world, `info` says whether the terminal echoes, as the program set it.
--/
 theorem info_echo
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -219,10 +190,6 @@ theorem info_echo
       setEcho master = some set ∧ ("echo", toString set) ∈ infoFields (step s (.observed ob)).1 :=
   (h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.1 master ob on read found
 
-/-- **`unseen_lines`, which `fields_from_owners` replaced, at every state the machine reaches**:
-output while nobody is attached raises the unseen lines exactly when it adds lines to the
-history, a look from a connection not yet attached clears them, and no other event raises them.
--/
 theorem unseen_lines
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -242,9 +209,6 @@ theorem unseen_lines
         (seen (step s ev).1).unseen = true → (seen s).unseen = true) :=
   ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).2.2.2.2.2.2.2
 
-/-- **`step_owned`, which `fields_from_owners` replaced, at every state the machine reaches**:
-what the program owns changes only by its own signals, and a status that declares what it shows
-asks exactly when the program asked since the last look. -/
 theorem step_owned
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -284,9 +248,6 @@ theorem step_owned
   rw [← hb.2.2.1]
   exact Iff.rfl
 
-/-- **`working_declared`, which `fields_from_owners` replaced, at every state the machine
-reaches**: a session works exactly while its program declares progress under way, or declares
-none while its shell's marks say a command runs, of a status that declares what it shows. -/
 theorem working_declared
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -308,10 +269,6 @@ theorem working_declared
   rw [hb.1, hb.2.1]
   simp [Display.Status.State.Is]
 
-/-- **`progress_status`, which `fields_from_owners` replaced, at every state the machine
-reaches**: the progress a session sees is the last its program declared, no event but output
-changes it, and each declared state has its own status, of a status that declares what it
-shows. -/
 theorem progress_status
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner

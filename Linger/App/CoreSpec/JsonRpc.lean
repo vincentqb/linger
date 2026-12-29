@@ -4,91 +4,51 @@ public import Linger.App.CoreSpec.Serve
 
 public section
 
-/-! # What a line's calls come to, and `serve` speaks JSON-RPC 2.0
-
-What each call of a line comes to (`Line.slots`), an answer at once or a request performed under
-the line's next ticket, a function of what the call reads; the requests a line performs
-(`Line.requests`) and its answers, each at its call's place (`Line.answers`); and that a connection
-speaks JSON-RPC 2.0 (`IsJsonRpc`), which `serve_is_jsonrpc` states of linger's, over what `serve`
-reads and writes, which `Linger.App.CoreSpec` states. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON (Value)
 open ExactJSON.RPC (request notification)
 
-/-- Whether `session/resize` takes a size is decided. -/
 instance Sizable.decidable (cols rows : Nat) : Decidable (Sizable cols rows) :=
   inferInstanceAs (Decidable (1 ≤ cols ∧ cols ≤ 1000 ∧ 1 ≤ rows ∧ rows ≤ 1000))
 
-/-- **What a line's call comes to at once**: the answer it gets, or the request it performs, a
-method, a command line's request and a standard input, whose result answers it. -/
 inductive Line.Slot where
-  /-- The answer it gets at once: an error, or a result. -/
   | now (answer : Except ExactJSON.RPC.Error Value)
-  /-- The request it performs, under the next ticket of its line. -/
   | performs (method : String) (request : Api.Request) (input : List UInt8)
 
-/-- What the calls of a line before a call left of its connection: the subscription open, the
-watches, by id, and how many requests the line performed. -/
 structure Line.Held where
-  /-- The subscription open, by the id of the request that opened it. -/
   subscription : Option Id
-  /-- The watch held under each id. -/
   watching : Id → Option Watch
-  /-- How many requests the line performed. -/
   performed : Nat
 
-/-- What a line's calls leave once one ended the watch under `key`. -/
 @[expose]
 def Line.Held.drop (h : Line.Held) (key : Id) : Line.Held :=
   { h with watching := fun id => if id = key then none else h.watching id }
 
-/-- What a line's calls leave once one closed the subscription `key` names: the sessions table's,
-when it is open under `key`, and the watch under `key`. -/
 @[expose]
 def Line.Held.close (h : Line.Held) (key : Id) : Line.Held :=
   { h.drop key with subscription := if h.subscription = some key then none else h.subscription }
 
-/-- Whether `session/input`'s keys are any, when its `data` is base64, or why its params are not
-taken (`notBase64`). -/
 @[expose]
 def Line.keys (data : String) : Except String Bool :=
   match Base64.decode data.toList with
   | some bytes => .ok !bytes.isEmpty
   | none => .error notBase64
 
-/-- Whether `session/keys`'s events are any, when each names an event (`Stroke.events?`), or why
-its params are not taken (`unreadStroke`). -/
 @[expose]
 def Line.strokes (strokes : List Stroke) : Except String Bool :=
   match Stroke.events? strokes with
   | some events => .ok !events.isEmpty
   | none => .error unreadStroke
 
-/-- Whether each of `session/keys`'s events, when `Stroke.events?` reads them, goes in one message
-to the session of `link`, as a request (`Link.fits`). -/
 @[expose]
 def Line.fits (strokes : List Stroke) (link : Link) : Bool :=
   (Stroke.events? strokes).all fun events => events.all fun e => link.fits true [e]
 
-/-- That `session/resize`'s size is a message, when `serve` takes it (`Sizable`), or why its params
-are not taken (`sizeRange`). -/
 @[expose]
 def Line.size (cols rows : Nat) : Except String Bool :=
   if Sizable cols rows then .ok true else .error sizeRange
 
-/-- **What a control of an attach's conversation comes to**, of a line that hands no control to a
-session for it to answer, its call held as `ctx` says, its results `result`, after the calls before
-it left `h`, for the attach or the table `key`, `session/detach` (`detach`) or a control with a
-message or none (`carries`), or why its params are not taken, and whether its message goes to the
-session of a link (`fits`): its params refused, as invalid params; a detach of an attach or a table
-asked for or open answered `done`, ending it; any other control of one asked for, or of no attach
-or table open, refused as naming no subscription (`noSuchSubscription`), and of a read-only one
-refused (`readOnlyRefused`); then a request of its own whose message does not go to its session
-refused as invalid params (`keysTooLong`), one with no message answered `done`, and one with a
-message, which was handed to no session, refused at its link's cap (`Link.full`); a notification
-answered `done`; and a control in a batch refused (`controlAlone`). -/
 @[expose]
 def Line.converse (result : Api.Found → Shows → Value) (ctx : Option (Option Id)) (h : Line.Held)
     (key : Id) (detach : Bool) (carries : Except String Bool) (fits : Link → Bool) :
@@ -117,19 +77,6 @@ def Line.converse (result : Api.Found → Shows → Value) (ctx : Option (Option
       | _, _ => (.now (.error noSuchSubscription), h)
     | none => (.now (.error noSuchSubscription), h)
 
-/-- **What a call of a ready connection comes to**, of a line that opens no subscription and hands
-no control to a session for it to answer, whose calls' requests `J.request?` reads and whose
-results are `J.result`, its call held as `ctx` says, after the calls before it left
-`h`: `sessions/unsubscribe` answered `done` when it names the subscription or a watch, closing
-them, and else refused as naming none (`noSuchSubscription`); a control of an attach's
-conversation as `Line.converse` says, its keys', its key events' or its size's params as
-`Line.keys`, `Line.strokes` and `Line.size` take them, and its key events' fit as `Line.fits`
-measures it; `session/resize` or `session/detach` naming
-both a session and a subscription, or neither, refused (`oneTarget`); a call whose request
-`J.request?` refuses, refused as invalid params; a subscription's request, which opened nothing,
-refused, a request of its own as its `refused` result, and else as no message of its own (`alone`);
-any other call performed as its request, unless its line performed `maxAsks` already, when it is
-refused (`tooMany`); and a call with no request, refused (`notInitialized`). -/
 @[expose]
 def Line.ready (J : Json) (ctx : Option (Option Id)) (h : Line.Held) :
     Method → Line.Slot × Line.Held
@@ -164,9 +111,6 @@ def Line.ready (J : Json) (ctx : Option (Option Id)) (h : Line.Held) :
       | .error why => (.now (.error (ExactJSON.RPC.invalidParams why)), h)
     | none => (.now (.error notInitialized), h)
 
-/-- **What a call that is no handshake of its own comes to**, in a connection at `phase`: the
-handshake's calls refused, as no message of its own (`alone`); once the connection is ready, any
-other as `Line.ready` says; and before, refused (`notInitialized`). -/
 @[expose]
 def Line.call (J : Json) (phase : Phase) (ctx : Option (Option Id)) (h : Line.Held) :
     Method → Line.Slot × Line.Held
@@ -176,7 +120,6 @@ def Line.call (J : Json) (phase : Phase) (ctx : Option (Option Id)) (h : Line.He
     | .ready _ => Line.ready J ctx h m
     | _ => (.now (.error notInitialized), h)
 
-/-- What a line's calls come to, each in turn (`Line.call`), from what the calls before it left. -/
 @[expose]
 def Line.calls (J : Json) (phase : Phase) (ctx : Option (Option Id)) :
     Line.Held → List Method → List Line.Slot
@@ -184,15 +127,6 @@ def Line.calls (J : Json) (phase : Phase) (ctx : Option (Option Id)) :
   | h, m :: ms =>
     (Line.call J phase ctx h m).1 :: Line.calls J phase ctx (Line.call J phase ctx h m).2 ms
 
-/-- **The handshake's answer**, of a call of a message of its own, a request with an id (`some`)
-or a notification (`none`), as `asked` says, in a connection at `phase`, `serve` being `linger` of
-the build `build`: `initialize`, a request, before anything else, with a clean client name
-(`ClientName`) and a version `serve` speaks, gets the welcome that names that version, linger's
-version and the build, with a version it does not speak `unsupported`, and with a name that is not
-clean invalid params (`unclean`); a later one is refused (`alreadyInitialized`), and one that is a
-notification as no request (`alone`); `initialized`, a notification, once `initialize` was
-answered, gets JSON-RPC's `null`, before it is refused (`notInitialized`), and as a request
-refused (`alone`). -/
 @[expose]
 def Line.greet (linger : String) (build : Nat) (phase : Phase) (asked : Option Id) :
     Method → Except ExactJSON.RPC.Error Value
@@ -212,12 +146,6 @@ def Line.greet (linger : String) (build : Nat) (phase : Phase) (asked : Option I
     | some _, _ => .error (refused alone)
   | _ => .error notInitialized
 
-/-- **What each call of a line comes to**, of a line read as `read` that opens no subscription and
-hands no control to a session for it to answer, whose calls `J.reader` reads, in a connection at
-`phase` that holds the subscription `subscription` and the watches `watching`,
-`serve` being `linger` of the build `build`: the handshake's call, a message of its own, gets its
-answer (`Line.greet`); and each call of any other line comes to what `Line.calls` says, from the
-connection as it holds them, the line having performed nothing. -/
 @[expose]
 def Line.slots (J : Json) (linger : String) (build : Nat) (phase : Phase) (subscription : Option Id)
     (watching : Id → Option Watch) (read : Except ExactJSON.ReadError Value) : List Line.Slot :=
@@ -227,19 +155,12 @@ def Line.slots (J : Json) (linger : String) (build : Nat) (phase : Phase) (subsc
     else Line.calls J phase (some asked) { subscription, watching, performed := 0 } [m]
   | ctx, calls => Line.calls J phase ctx { subscription, watching, performed := 0 } calls
 
-/-- **The requests a line's calls perform**, in order: each method, command line's request and
-standard input. -/
 @[expose]
 def Line.requests (slots : List Line.Slot) : List (String × Api.Request × List UInt8) :=
   slots.filterMap fun
     | .performs method request input => some (method, request, input)
     | .now _ => none
 
-/-- **A line's answers, each at its call's place**, its results `result`, the requests performed
-under `tickets` having found and shown `results`: a call answered at once keeps its answer, and the
-k-th call that performs gets the result of the request performed under the k-th ticket; a call
-that performs past the tickets, which the requests a line performs never leave it, is refused
-(`notInitialized`). -/
 @[expose]
 def Line.answers (result : Api.Found → Shows → Value) (results : Nat → Api.Found × Shows) :
     List Line.Slot → List Nat → List (Except ExactJSON.RPC.Error Value)
@@ -249,36 +170,7 @@ def Line.answers (result : Api.Found → Shows → Value) (results : Nat → Api
     .ok (result (results ticket).1 (results ticket).2) :: Line.answers result results slots tickets
   | .performs .. :: slots, [] => .error notInitialized :: Line.answers result results slots []
 
-/-- **`serve` speaks JSON-RPC 2.0**, given how it reads its lines and what it reads and writes as
-JSON, `J`, whose `reader` reads a method's call, whose `feed` reads the lines of its input from its
-`start`, whose `readLine` reads a line and whose `result` gives its results, JSON's reader of any
-spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first state, how its
-states read as a phase, a subscription, watches and the listings it waits on, and its transition,
-linger's version and the command line `C`, whose build is this binary's: it reads methods as
-`Method.params` states them (`Params.Reads`): lawfully (`ExactJSON.LawfulValue`), seeing of a value
-what their params see, and refusing a call of a method `serve` answers saying why as
-`Params.callWhy` does; it reads a line's JSON text in any spelling, nested at most
-`Listing.depth` deep; it reads its input, in whatever chunks it comes (`Json.run`), as the lines of
-the stream they make (`Received.lines`): each up to its newline, a line of at most `lineCap` bytes
-as its bytes and a longer one as overlong, each once the chunk that ends it is read, and the bytes
-after the last newline as no line, and what it then holds is what it holds once it read, from its
-`start`, only what it holds of the stream (`Received.held`): the bytes of the line the stream leaves
-unended, at most a byte more than `lineCap`: nothing of a line a newline ended, and of a longer
-line no more than tells it is longer; and at every state it holds (`Reached`), a line that holds no
-call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
-opens no subscription and hands no control to a session for it to answer, performs exactly the
-requests its calls come to (`Line.slots`), in order, and gets, once they answered, one at a time in
-any order, the response JSON-RPC gives it with each call's answer at its own place (`Line.answers`),
-the k-th call that performs answered with the result of the request performed under the k-th ticket,
-whatever other events come between the line and its answers, its input's end among them
-(`Event.ended`), so long as none answers one of its tickets (`Responses.amid`); it negotiates before
-it acts and notifies only subscriptions open (`Negotiated`); before its handshake, `initialize`, a
-request of its own with a version it speaks and a clean client name, gets the welcome that names
-that version, linger's version and this build, and negotiates that version; once it negotiated a
-version, `initialized`, a notification of its own that its reader reads, makes it ready in that
-version; and once it is ready, the reply of a subscription's listing it waits on
-(`Machine.listings`) answers the request that opened it, with its results (`J.result`), and nothing
-else. -/
+-- \cite{jsonrpc}
 @[expose, reducible]
 def IsJsonRpc (J : Json) (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value)
     (M : Machine) (versionNumber : String) (C : Cli) : Prop :=

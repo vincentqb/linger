@@ -100,11 +100,6 @@ import Std.Data.String.ToNat
 import Theorems.Identity
 import Theorems.Accounting
 
-/-! # Part 12 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -703,8 +698,6 @@ theorem views_stable_rejects_focus_always :
     ¬App.ViewsStable.on Terminal.ops (Selector.Machine.focusAlways Selector.impl) Session.impl
         Display.listing := views_stable_rejects_focus_always_parts
 
-/-- The line of the opening frame of a chooser that offers creation, loaded, on one row: the row
-that creates `main`, reversed. -/
 private theorem opening_created_lines :
     Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
         (Selector.Picker.opening true) {} (fun _ => default) true .attributes false none
@@ -1125,7 +1118,6 @@ theorem views_stable_rejects_suffixed :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.suffixed Display.listing) := views_stable_rejects_suffixed_parts
 
-/-- Rows that are the same after the same SGR 0 are the same rows. -/
 private theorem reset_injective :
     ∀ {a b : List (List UInt8)},
       a.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) = b.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) → a = b

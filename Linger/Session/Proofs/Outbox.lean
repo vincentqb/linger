@@ -5,29 +5,9 @@ import all Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreSpec
 import Linger.Session.CoreSpec.Wrong
 
-/-! # What the daemon owes a client, proved — `outbox_exact`
-
-`Linger.Session.outbox` (`Linger/Session/CoreCode/Outbox.lean`) keeps what the daemon owes a
-client. This module proves that it meets `Outbox.Exact`, which `outbox_exact` (`Challenge.lean`)
-states, and that each wrong outbox of `Linger/Session/CoreSpec/Wrong.lean` does not.
-
-An outbox keeps four things beside its items: how many bytes they owe, how many of those are
-replies and notices, whether one of them is a restart, and whether a mark ends them. `Inv` says that
-they are what the items hold, at every outbox the daemon keeps (`reach_inv`), so that what the
-daemon asks of an outbox every round is what `Outbox.Exact` states of its items, and `aged_spec`
-that how old what it owes is, which it looks for in its front alone, is what `Outbox.oldest` says of
-them all. `Shown` carries the bound on the output an outbox holds through the operations
-(`reach_shown`): while it holds a restart, the output before it is what it held when it was last
-behind, and nothing after it is output; and else the output it holds is what it held at the last
-mark, which was within the cap, and what the events at hand sent since. That what a client is owed
-is never a second old, or it is drawn anew (`shown_in_time`), follows of any exact outbox
-(`inTime_of_exact`). -/
-
 namespace Linger.Session.Outbox
 
 open Terminal
-
-/-! ## Each kind of held item -/
 
 theorem marks_frame {Plan : Type} (b : ByteArray) (s : Bool) :
     (Held.frame b s : Held Plan).marks = false := rfl
@@ -127,8 +107,6 @@ theorem size_mk (l : List UInt8) : (ByteArray.mk l.toArray).size = l.length := r
 theorem encode_length_pos (m : Wire.Msg) : 0 < (Linger.Session.wire.encode m).length :=
   Nat.succ_pos _
 
-/-! ## Sums over held items -/
-
 theorem sum_map_append {α : Type} (f : α → Nat) (l r : List α) :
     ((l ++ r).map f).sum = (l.map f).sum + (r.map f).sum := by
   simp [List.map_append, List.sum_append]
@@ -197,8 +175,6 @@ theorem mem_takeWhile {α : Type} {p : α → Bool} {y : α} :
     · rw [List.takeWhile_cons_of_neg hz] at h
       simp at h
 
-/-- Marks weigh nothing, so a measure that gives them none sums the same over what follows the
-marks that lead a list. -/
 theorem sum_map_dropWhile_marks {f : Item → Nat} (h : ∀ c t, f (.mark c t) = 0) :
     ∀ l : List Item, ((l.dropWhile Held.marks).map f).sum = (l.map f).sum
   | [] => rfl
@@ -241,8 +217,6 @@ theorem dropWhile_restart (s : Option (Nat × Nat)) (l : List Item) :
     (Held.restart s :: l).dropWhile (!·.restarts) = Held.restart s :: l :=
   List.dropWhile_cons_of_neg (by simp)
 
-/-! ## What each item weighs -/
-
 theorem shownWeight_le (y : Item) : y.shownWeight ≤ y.weight := by
   rcases y with ⟨bytes, _ | _⟩ | ⟨plan, begun⟩ | since | ⟨counts, time⟩ <;> simp
 
@@ -269,7 +243,6 @@ theorem shownWeight_of_marks {y : Item} (h : y.marks = true) : y.shownWeight = 0
 theorem not_restarts_of_marks {Plan : Type} {y : Held Plan} (h : y.marks = true) :
     y.restarts = false := by cases y <;> simp_all
 
-/-- Every item a repaint leaves is no output its client is shown, but the repaint. -/
 theorem shownWeight_place (x : Item) (hx : x.shownWeight = 0) (l : List Item) :
     ((Held.place x l).map Held.shownWeight).sum = 0 := by
   unfold Held.place
@@ -278,8 +251,6 @@ theorem shownWeight_place (x : Item) (hx : x.shownWeight = 0) (l : List Item) :
     sum_map_takeWhile_zero (fun y hy => shownWeight_of_keeps hy),
     sum_map_filter_zero (fun y hy => shownWeight_of_keeps hy)]
 
-/-- A restart holds no output after it, and the output before it is that before the first item a
-restart may take the place of. -/
 theorem shownWeight_restartAt (l : List Item) :
     ((Outbox.restartAt l).map Held.shownWeight).sum ≤ (l.map Held.shownWeight).sum := by
   unfold Outbox.restartAt
@@ -302,34 +273,27 @@ theorem after_restartAt (l : List Item) :
     have hs : (!y.starts) = true := mem_takeWhile (p := fun x : Item => !x.starts) _ hy
     simp [restarts_of_not_starts hs]
 
-/-! ## The mark that ends held items, and the oldest of what they owe -/
-
-/-- A mark ends the items that follow one that is none when it ends all of them. -/
 theorem ends_cons {x : Item} (hx : x.marks = false) (l : List Item) :
     (x :: l).getLast?.any Held.marks = l.getLast?.any Held.marks := by
   cases l with
   | nil => simp [hx]
   | cons y l => rw [List.getLast?_cons_cons]
 
-/-- A mark ends the items a mark leads when it ends those after it, or nothing is after it. -/
 theorem ends_mark (c : Nat × Nat) (t : Nat) (l : List Item) :
     (Held.mark c t :: l).getLast?.any Held.marks = (l.getLast?.any Held.marks || l.isEmpty) := by
   cases l with
   | nil => rfl
   | cons y l => simp [List.getLast?_cons_cons]
 
-/-- The marks that lead held items, dropped, leave the mark that ends them where it is. -/
 theorem ends_dropWhile {l : List Item} (h : l.dropWhile Held.marks ≠ []) :
     (l.dropWhile Held.marks).getLast?.any Held.marks = l.getLast?.any Held.marks := by
   conv =>
     rhs; rw [← List.takeWhile_append_dropWhile (p := Held.marks) (l := l)]
   rw [List.getLast?_append, List.getLast?_eq_some_getLast h, Option.some_or]
 
-/-- What a front and a back hold is empty when both are. -/
 theorem isEmpty_joined (front back : List Item) :
     (front ++ back.reverse).isEmpty = (front.isEmpty && back.isEmpty) := by cases front <;> simp
 
-/-- What comes after held items changes nothing about when the oldest of what they owe ended. -/
 theorem oldest_append {Plan : Type} {time : Nat} (r : List (Held Plan)) :
     ∀ (owes : Bool) (l : List (Held Plan)),
       Outbox.oldest owes l = some time → Outbox.oldest owes (l ++ r) = some time
@@ -340,8 +304,6 @@ theorem oldest_append {Plan : Type} {time : Nat} (r : List (Held Plan)) :
   | _, .repaint _ _ :: l, h => oldest_append r true l h
   | _, .restart _ :: l, h => oldest_append r true l h
 
-/-- Held items that owe nothing before a mark owe nothing older than the mark that then joins
-them. -/
 theorem oldest_snoc_mark {Plan : Type} {c : Nat × Nat} {now time : Nat} :
     ∀ (owes : Bool) (l : List (Held Plan)),
       Outbox.oldest owes l = none → Outbox.oldest owes (l ++ [.mark c now]) = some time → time = now
@@ -353,8 +315,6 @@ theorem oldest_snoc_mark {Plan : Type} {c : Nat × Nat} {now time : Nat} :
   | _, .repaint _ _ :: l, hn, h => oldest_snoc_mark true l hn h
   | _, .restart _ :: l, hn, h => oldest_snoc_mark true l hn h
 
-/-- The look for the oldest of what an outbox owes finds what `Outbox.oldest` says of all it holds,
-and changes only where the outbox holds it. -/
 theorem aged_spec (b : Box) :
     b.aged.1 = Outbox.oldest (!b.committed.isEmpty) b.held ∧
       ∃ front back : List Item,
@@ -368,10 +328,6 @@ theorem aged_spec (b : Box) :
     exact ⟨(oldest_append _ _ _ h).symm, b.front, b.back, rfl, rfl⟩
   · exact ⟨rfl, b.front ++ b.back.reverse, [], rfl, List.append_nil _⟩
 
-/-! ## An outbox's counts are those of its items -/
-
-/-- What an outbox's counts mean: how many bytes its items owe, how many of them are replies and
-notices, whether one of them is a restart, and whether a mark ends them. -/
 structure Inv (b : Box) : Prop where
   weight : b.weight = (b.held.map Held.weight).sum
   kept : b.kept = (b.held.map Held.keptWeight).sum
@@ -387,8 +343,6 @@ theorem inv_ofHeld (p : ByteArray) (l : List Item) (s : Bool) : Inv (Box.ofHeld 
 
 theorem inv_owing (debt : ByteArray) (s : Bool) : Inv (Box.owing debt s) := ⟨rfl, rfl, rfl, rfl⟩
 
-/-- An outbox whose items are another's and one more after them, with the counts of the one more
-added, keeps its counts those of its items. -/
 theorem inv_snoc {b b' : Box} {x : Item} (hb : Inv b) (hh : b'.held = b.held ++ [x])
     (hw : b'.weight = b.weight + x.weight) (hk : b'.kept = b.kept + x.keptWeight)
     (hr : b'.restarting = (b.restarting || x.restarts)) (hm : b'.marked = x.marks) : Inv b' :=
@@ -427,9 +381,6 @@ theorem inv_send (b : Box) (m : Wire.Msg) (hb : Inv b) : Inv (b.send m) := by
 
 theorem inv_repaint (b : Box) (plan : Replay.Plan) : Inv (b.repaint plan) := inv_ofHeld _ _ _
 
-/-- Whether an outbox is behind, as the end of the events at hand judges it, which looks for how old
-what it owes is only once it owes more than a redraw takes, is what `Outbox.behind` says of what it
-holds. -/
 theorem behind_aged (limits : Limits) (now : Nat) (b : Box) (hb : Inv b) :
     Outbox.behind limits now (b.committed.size + b.weight)
         (if limits.redraw < b.committed.size + b.weight then b.aged else (none, b)).1 =
@@ -440,8 +391,6 @@ theorem behind_aged (limits : Limits) (now : Nat) (b : Box) (hb : Inv b) :
   · rw [ite_eq_left h, (aged_spec b).1]
   · simp [Outbox.behind, h]
 
-/-- What the end of the events at hand leaves of an outbox: the bytes it committed, its client shown
-output or not, and what `Outbox.marked` says of what it holds, its counts those of its items. -/
 theorem mark_spec (limits : Limits) (now : Nat) (b : Box) (v : Vt.Vt) (hb : Inv b) :
     (b.mark limits now v).committed = b.committed ∧
       (b.mark limits now v).showing = b.showing ∧
@@ -547,9 +496,6 @@ theorem inv_restart (b : Box) (since : Nat × Nat) (hb : Inv b) : Inv (b.restart
   · exact hb
   · exact inv_snoc (x := .restart (some since)) hb (by simp [Box.held]) rfl rfl (by simp) rfl
 
-/-! ## A fill commits what `Outbox.commit` says -/
-
-/-- `Outbox.commit` passes the marks that lead what it is given. -/
 theorem commit_dropWhile {V Plan : Type} (codec : Wire.Codec) (start : V → Plan)
     (count : V → Nat × Nat) (sized : V → Wire.Msg) (missed : Nat × Nat → V → Wire.Msg)
     (step : Plan → Option (List UInt8 × Plan)) (now : Nat) (at? : Option V) :
@@ -576,7 +522,6 @@ theorem skipMarks_spec (f bk : List Item) :
   · rename_i x rest h
     simp [h]
 
-/-- The commit the outbox makes, as `Outbox.Exact` names it. -/
 abbrev commits (step : Replay.Plan → Option (List UInt8 × Replay.Plan)) (now : Nat)
     (at? : Option Vt.Vt) : List Item → Option (ByteArray × List Item) :=
   Outbox.commit Linger.Session.wire Replay.start (Outbox.count Vt.Vt.pushes Vt.Vt.takes)
@@ -781,8 +726,6 @@ theorem inv_fill (now : Nat) (at? : Option Vt.Vt)
 theorem inv_advance (b : Box) (n : Nat) (hb : Inv b) : Inv (b.advance n) :=
   ⟨hb.weight, hb.kept, hb.restarting, hb.marked⟩
 
-/-- A write gets an outbox somewhere exactly when it committed or a fill commits a frame, whatever
-step function streams a repaint. -/
 theorem ready_eq (now : Nat) (at? : Option Vt.Vt)
     (step : Replay.Plan → Option (List UInt8 × Replay.Plan)) (b : Box) :
     b.ready at? = (!b.pending.isEmpty || (b.fill now at? step).isSome) := by
@@ -802,8 +745,6 @@ theorem ready_eq (now : Nat) (at? : Option Vt.Vt)
         | none => rfl
         | some v => cases h : step (Replay.start v) <;> simp [h]
 
-/-! ## Every outbox the daemon keeps -/
-
 theorem reach_inv (limits : Limits) :
     ∀ (ops : List (Outbox.Op Vt.Vt Replay.Plan)) (b b' : Box),
       Inv b → Outbox.reach Linger.Session.outbox limits b ops = some b' → Inv b'
@@ -822,12 +763,6 @@ theorem reach_inv (limits : Limits) :
     reach_inv limits ops ((b.fill now at? step).getD b) b' (inv_fill now at? step b hb) h
   | .write n :: ops, b, b', hb, h => reach_inv limits ops (b.advance n) b' (inv_advance b n hb) h
 
-/-! ## The output an outbox holds -/
-
-/-- What bounds the output an outbox holds, when the events at hand sent `run` bytes of output
-since the last mark, and `P` is the most they sent between two marks before it: none while its
-client is shown no output; while it holds a restart, at most the cap and `P`, and no output after
-the restart; and else at most the cap and `run`. -/
 structure Shown (cap : Nat) (b : Box) (run P : Nat) : Prop where
   inv : Inv b
   quiet : b.showing = false → (b.held.map Held.shownWeight).sum = 0
@@ -1024,8 +959,6 @@ theorem shown_restart (cap : Nat) (b : Box) (since : Nat × Nat) (run P : Nat)
       rw [hheld, List.dropWhile_append, ite_eq_left hemp]
       simp
 
-/-- What a commit leaves: the marks before the item it takes, which it then replaces with items
-that are no output and no restart. -/
 theorem commit_shape {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (count : V → Nat × Nat)
     (sized : V → Wire.Msg) (missed : Nat × Nat → V → Wire.Msg)
     (step : Plan → Option (List UInt8 × Plan)) (now : Nat) (at? : Option V) :
@@ -1259,10 +1192,6 @@ theorem reach_shown (limits : Limits) :
     have := reach_shown limits ops (b.advance n) b' run P (shown_advance limits.cap b n run P hs) h
     simpa [Outbox.burst] using this
 
-/-! ## The headline -/
-
-/-- **A client that falls behind is never cut** (`outbox_exact`): linger's outbox meets
-`Outbox.Exact`. -/
 theorem outbox_exact_holds :
     Outbox.Exact Linger.Session.outbox Linger.Session.wire Replay.start Vt.Vt.colCount
       Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1287,9 +1216,6 @@ theorem outbox_exact_holds :
     rw [Nat.zero_max] at this
     exact this
 
-/-- **What a client is owed is never a second old, or it is drawn anew**, of any exact outbox: the
-end of the events at hand leaves one whose client is shown output with a restart, with no more than
-a redraw takes, or with nothing of events that ended `staleMs` ago. -/
 theorem inTime_of_exact {V Plan R : Type} {X : Outbox V Plan} {codec : Wire.Codec}
     {start : V → Plan} {cols rows pushes takes : V → Nat} {history : V → Array R}
     (h : Outbox.Exact X codec start cols rows pushes takes history) : Outbox.InTime X := by
@@ -1331,14 +1257,9 @@ theorem inTime_of_exact {V Plan R : Type} {X : Outbox V Plan} {codec : Wire.Code
             rw [hold, Option.getD_some, Option.some.inj ht] at hyoung
             exact Nat.lt_of_not_le hyoung
 
-/-- **What a client is owed is never a second old, or it is drawn anew** (`shown_in_time`). -/
 theorem shown_in_time_holds : Outbox.InTime Linger.Session.outbox :=
   inTime_of_exact outbox_exact_holds
 
-/-! ## The wrong outboxes -/
-
-/-- An outbox that cuts a client past the cap is not exact: a client shown nothing, owing nothing,
-is cut by the first message under a cap of none. -/
 theorem outbox_exact_rejects_cutting_holds :
     ¬Outbox.Exact (Outbox.cutsPast Linger.Session.wire Linger.Session.outbox) Linger.Session.wire
         Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1359,7 +1280,6 @@ theorem outbox_exact_rejects_cutting_holds :
     exact ite_eq_left (Nat.lt_of_lt_of_le (encode_length_pos .done) (Nat.le_add_left _ _))
   exact absurd (hn.symm.trans hs) (by simp)
 
-/-- An outbox that drops all it holds past the cap is not exact: it drops the notice it holds. -/
 theorem outbox_exact_rejects_dropping_notices_holds :
     ¬Outbox.Exact (Outbox.dropsHeld Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1369,8 +1289,6 @@ theorem outbox_exact_rejects_dropping_notices_holds :
         (Vt.Vt.init 1 1)).2.2
   exact absurd (congrArg List.isEmpty hm) (by decide)
 
-/-- An outbox that marks nothing is not exact: the end of the events at hand leaves it holding
-nothing. -/
 theorem outbox_exact_rejects_resuming_holds :
     ¬Outbox.Exact (Outbox.resumes Linger.Session.wire Linger.Session.outbox) Linger.Session.wire
         Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1379,8 +1297,6 @@ theorem outbox_exact_rejects_resuming_holds :
     ((h.2 ⟨0, 0, 0⟩ .empty true [] (Box.owing .empty true) rfl).2.2.1 0 (Vt.Vt.init 1 1)).2.2
   exact absurd (congrArg List.isEmpty hm) (by decide)
 
-/-- An outbox that marks under limits as large as what it owes is not exact: past the cap, it
-holds a mark and no restart. -/
 theorem outbox_exact_rejects_hoarding_holds :
     ¬Outbox.Exact (Outbox.hoards Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1389,9 +1305,6 @@ theorem outbox_exact_rejects_hoarding_holds :
     ((h.2 ⟨0, 0, 0⟩ ⟨#[0]⟩ true [] (Box.owing ⟨#[0]⟩ true) rfl).2.2.1 0 (Vt.Vt.init 1 1)).2.2
   exact absurd (congrArg (fun l => l.any Held.restarts) hm) (by decide)
 
-/-- An outbox that draws its client anew as soon as it owes more than a redraw takes is not exact:
-within the cap, one that owes a byte of the events that just ended holds their mark and no
-restart. -/
 theorem outbox_exact_rejects_hasty_holds :
     ¬Outbox.Exact (Outbox.hasty Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1400,7 +1313,6 @@ theorem outbox_exact_rejects_hasty_holds :
     ((h.2 ⟨1, 0, 1⟩ ⟨#[0]⟩ true [] (Box.owing ⟨#[0]⟩ true) rfl).2.2.1 0 (Vt.Vt.init 1 1)).2.2
   exact absurd (congrArg (fun l => l.any Held.restarts) hm) (by decide)
 
-/-- An outbox under which the daemon reads every request is not exact: it reads past the cap. -/
 theorem outbox_exact_rejects_reading_holds :
     ¬Outbox.Exact (Outbox.readsAll Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1410,8 +1322,6 @@ theorem outbox_exact_rejects_reading_holds :
         rfl).2.2.2.2.2.2.2.2.1
   exact absurd hr (by decide)
 
-/-- The outbox the uncounted kill reaches: its client shown output, a mark, output past a cap of
-none, and the mark that restarts it from the first mark's counts. -/
 abbrev uncountedBox (v : Vt.Vt) : Box :=
   Box.mark ⟨0, 0, 0⟩ 0 ((Box.mark ⟨0, 0, 0⟩ 0 (Box.owing .empty true) v).send (.output [])) v
 
@@ -1468,8 +1378,6 @@ theorem uncounted_absurd (v : Vt.Vt)
   have := encode_length_pos (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows (Box.count v) v)
   omega
 
-/-- An outbox that tells a restart's client nothing of what it missed is not exact: once it
-commits a restart's first frame, it owes no more than the terminal's size. -/
 theorem outbox_exact_rejects_uncounted_holds :
     ¬Outbox.Exact
         (Outbox.uncounted Linger.Session.wire Vt.Vt.pushes Vt.Vt.takes Render.sbRows
@@ -1477,8 +1385,6 @@ theorem outbox_exact_rejects_uncounted_holds :
         Linger.Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
         Render.sbRows := uncounted_absurd (Vt.Vt.init 1 1)
 
-/-- The outbox the unsized kill reaches: its client shown a repaint it has not begun, output past
-a cap of none, and the mark that restarts it with no counts, in the repaint's place. -/
 abbrev unsizedBox (v : Vt.Vt) : Box :=
   Box.mark ⟨0, 0, 0⟩ 0 (((Box.owing .empty true).repaint (Replay.start v)).send (.output [])) v
 
@@ -1531,16 +1437,12 @@ theorem unsized_absurd (v : Vt.Vt)
   have := encode_length_pos (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount v)
   omega
 
-/-- An outbox that tells a restart's client nothing of the terminal's size is not exact: once it
-commits the first frame of a restart in a repaint's place, it owes nothing. -/
 theorem outbox_exact_rejects_unsized_holds :
     ¬Outbox.Exact
         (Outbox.unsized Linger.Session.wire Vt.Vt.colCount Vt.Vt.rowCount Linger.Session.outbox)
         Linger.Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
         Render.sbRows := unsized_absurd (Vt.Vt.init 1 1)
 
-/-- An outbox that a restart leaves as it is is not exact: a client shown output, owing nothing,
-holds no restart after one. -/
 theorem outbox_exact_rejects_unrestarting_holds :
     ¬Outbox.Exact (Outbox.unrestarting Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1548,8 +1450,6 @@ theorem outbox_exact_rejects_unrestarting_holds :
   have hm := ((h.2 ⟨0, 0, 0⟩ .empty true [] (Box.owing .empty true) rfl).2.2.2.1 (0, 0)).2.2
   exact absurd (congrArg List.isEmpty hm) (by decide)
 
-/-- An outbox that a write gets somewhere whenever it owes anything is not exact: one that holds a
-restart, the events at hand still running, is ready, and no fill commits a frame of it. -/
 theorem outbox_exact_rejects_asking_while_owing_holds :
     ¬Outbox.Exact (Outbox.asksWhileOwing Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1560,8 +1460,6 @@ theorem outbox_exact_rejects_asking_while_owing_holds :
       0 none (fun _ => none)
   exact absurd hr (by decide)
 
-/-- An outbox that a write gets somewhere only while it holds bytes it committed is not exact: one
-that holds a message and committed nothing is not ready, and a fill commits the message. -/
 theorem outbox_exact_rejects_asking_only_committed_holds :
     ¬Outbox.Exact (Outbox.asksOnlyCommitted Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1572,8 +1470,6 @@ theorem outbox_exact_rejects_asking_only_committed_holds :
       0 none (fun _ => none)
   exact absurd hr (by decide)
 
-/-- An outbox that a write gets somewhere only once it wrote all it committed is not exact: one
-that owes a debt is not ready. -/
 theorem outbox_exact_rejects_asking_only_fresh_holds :
     ¬Outbox.Exact (Outbox.asksOnlyFresh Linger.Session.outbox) Linger.Session.wire Replay.start
         Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
@@ -1583,11 +1479,8 @@ theorem outbox_exact_rejects_asking_only_fresh_holds :
       (fun _ => none)
   exact absurd hr (by decide)
 
-/-- The limits of an outbox that waits for the cap however old what it owes is. -/
 abbrev patientLimits : Limits := { Outbox.limits with redraw := Outbox.limits.cap }
 
-/-- Under those limits, an outbox that owes no more than the cap is not behind, however old what it
-owes is: the end of the events at hand marks it, unless a mark ends what it holds. -/
 theorem mark_patient (now : Nat) (b : Box) (v : Vt.Vt) (hb : Inv b) (hs : b.showing = true)
     (hr : b.held.any Held.restarts = false)
     (hle : b.committed.size + (b.held.map Held.weight).sum ≤ Outbox.limits.cap) :
@@ -1651,50 +1544,34 @@ theorem patient_absurd (debt : ByteArray) (v : Vt.Vt) (hsize : debt.size = 26214
             show Outbox.oldest (!debt.isEmpty) _ = _; rw [hfull]; rfl))
         (by decide)
 
-/-- An outbox that waits for the cap, however old what it owes is, lets what it owes grow a second
-old: one that owes a byte more than a redraw takes, marked as those events ended and again a second
-later, holds no restart. -/
 theorem shown_in_time_rejects_patient_holds :
     ¬Outbox.InTime (Outbox.patient Linger.Session.outbox) :=
   patient_absurd ⟨Array.replicate 262145 0⟩ (Vt.Vt.init 1 1) Array.size_replicate
 
-/-- linger's outbox's states are `Outbox.Box`'s. -/
 theorem outbox_O : outbox.O = Outbox.Box := rfl
 
-/-- linger's outbox begins owing a debt as `Outbox.Box.owing` does. -/
 theorem outbox_owing : outbox.owing = Outbox.Box.owing := rfl
 
-/-- linger's outbox holds a repaint as `Outbox.Box.repaint` does. -/
 theorem outbox_repaint : outbox.repaint = Outbox.Box.repaint := rfl
 
-/-- linger's outbox marks the session's terminal as `Outbox.Box.mark` does. -/
 theorem outbox_mark : outbox.mark = Outbox.Box.mark := rfl
 
-/-- linger's outbox restarts a client as `Outbox.Box.restart` does. -/
 theorem outbox_restart : outbox.restart = Outbox.Box.restart := rfl
 
-/-- linger's outbox commits its next frame as `Outbox.Box.fill` does. -/
 theorem outbox_fill : outbox.fill = Outbox.Box.fill := rfl
 
-/-- linger's outbox drops the bytes written as `Outbox.Box.advance` does. -/
 theorem outbox_advance : outbox.advance = Outbox.Box.advance := rfl
 
-/-- linger's outbox owes the bytes `Outbox.Box.pending` gives. -/
 theorem outbox_pending : outbox.pending = Outbox.Box.pending := rfl
 
-/-- linger's outbox owes output while `Outbox.Box.busy` says so. -/
 theorem outbox_busy : outbox.busy = Outbox.Box.busy := rfl
 
-/-- A write gets linger's outbox somewhere while `Outbox.Box.ready` says so. -/
 theorem outbox_ready : outbox.ready = Outbox.Box.ready := rfl
 
-/-- linger's outbox lets its connection be read while `Outbox.Box.reads` says so. -/
 theorem outbox_reads : outbox.reads = Outbox.Box.reads := rfl
 
-/-- linger's outbox holds the items `Outbox.Box.held` lists. -/
 theorem outbox_held : outbox.held = Outbox.Box.held := rfl
 
-/-- linger's outbox shows its client output while `Outbox.Box.shows` says so. -/
 theorem outbox_shows : outbox.shows = Outbox.Box.shows := rfl
 
 end Linger.Session.Outbox

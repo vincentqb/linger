@@ -13,38 +13,10 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Render.Sync
 
-/-! # A repaint restores its terminal
-
-A repaint restores every field of a terminal `bare` keeps (`Terminal.Proofs.Vt.Blind`): the cells,
-the cursor with its deferred wrap, the pen, the modes but the mouse protocol and a synchronized
-update, the scroll region, the tab ruler, the stashed main screen with its cursor, the DECSC slot,
-the alternate screen kept while the main one is shown, with its slot, the charsets and the shift
-state, the parser state and the UTF-8 decoder.
-`restore_bare_quiesce` says that a live receiver of the repaint of a live terminal of its size
-holds each of them as the terminal does once its partial parser state is forgotten, which between
-control sequences and characters is the terminal itself (`restore_bare`), but the wait of a cursor,
-its own or the stashed main screen's, on a row that ends joining, which a re-arm would join to the
-glyph before it and the repaint drops (`unjoin`, `unjoin_self`).
-`Terminal.Proofs.Later` reads that through the emulator's accessors, as
-`Terminal.Vt.Restores` states it, and carries it through what clients are shown of later output.
-
-The paint's lemmas give the pen and the ruler (`restore_pen_any`, `restore_tabs_any`). This module
-adds the rest: the stash and the kept screen the paint leaves (`screens_stash`, `kept_slot`), the
-parked cursors and the DECSC slot exactly (`parkAnsi_eq`, `savedAnsi_eq`), a frame that keeps the
-stash and the slot through the tail (`Stays`), the slots any receiver keeps with the session's
-origin mode and so the modes (`restore_slots_any`, `restore_modes_any`), the cursor, region and
-charsets the tail installs (`tail_shows`), and the grid and the history, a cursor outside the region
-coming back on its slot's row (`restore_lands`, `restore_grid_any`, `restore_sb_any`). Of the fields
-`bare` blanks, the history and the title differ in general, the bell, a synchronized update and what
-XTSAVE saved are the receiver's, a mouse protocol outside those a program can set is not replayed,
-and the repaint leaves no character for REP (`restore_last_any`). -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-- A margin cell of a reproducible row always repaints: deferred wrap pending at the right
-margin of a row the painter can express names a glyph that ends there. -/
 theorem pendingAnsi_ne_nil {cols rows : Nat} {grid : Array Row} {cur : Cursor} (row : Nat)
     (pen : Pen) (hg : GridOk cols rows grid) (hy : cur.y < rows) (hp : cur.pending = true)
     (hx : cur.x + 1 = cols) : pendingAnsi cols grid cur row pen ≠ [] := by
@@ -87,11 +59,6 @@ theorem pendingAnsi_ne_nil {cols rows : Nat} {grid : Array Row} {cur : Cursor} (
   rw [ite_eq_left (by simp [hp, hsize, hcx, hx, hw, hm])]
   simp [csiNum2, csiB]
 
-/-- **A park establishes its saved cursor exactly**, deferred wrap included, on a receiver in the
-paint's state whose grid can be repainted, for a cursor that waits only on a row that does not end
-joining (`endsJoining`): the cursor, the pen and origin mode, which it turns on with the saved one,
-and, its sequences, REP's character, and nothing else but how the rows and the history's rows end,
-which the reprint of a deferred wrap's margin glyph may change (`marginEnds`, rule A). -/
 theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hwrap : w.modes.wrap = true)
     (htop : w.top = 0) (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
@@ -215,8 +182,6 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
     rw [hc]
     exact ⟨w.ends, w.sb.ends, rfl⟩
 
-/-- `G0` as `charsetsAround` designates it before its save: DEC Special Graphics when the stash
-holds it, and nothing otherwise. -/
 theorem g0Pre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ l,
       X.feed (if c then escCharset 0x28 0x30 else []) =
@@ -228,7 +193,6 @@ theorem g0Pre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need 
     rw [ite_eq_left rfl, charset_feed_eq 0x28 0x30 (Or.inl rfl) (by decide) (by decide) hg hu]
     rfl
 
-/-- `G1` as `charsetsAround` designates it before its save. -/
 theorem g1Pre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ l,
       X.feed (if c then escCharset 0x29 0x30 else []) =
@@ -240,7 +204,6 @@ theorem g1Pre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need 
     rw [ite_eq_left rfl, charset_feed_eq 0x29 0x30 (Or.inr rfl) (by decide) (by decide) hg hu]
     rfl
 
-/-- The shift as `charsetsAround` sends it before its save. -/
 theorem soPre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ l,
       X.feed (if c then [0x0E] else []) =
@@ -250,8 +213,6 @@ theorem soPre_feed (c : Bool) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need 
   · exact ⟨X.last, by simp only [Bool.false_eq_true, ↓reduceIte, feed_nil, Bool.false_or]⟩
   · exact ⟨none, shift_feed_eq true hg hu⟩
 
-/-- **The designations `charsetsAround` sends before its save** add the stashed sets and shift to
-the receiver's. -/
 theorem charsets_pre_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ l,
       X.feed
@@ -275,9 +236,6 @@ theorem charsets_pre_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X
   rw [feed_append, feed_append, e0, e1, e2]
   exact ⟨l2, rfl⟩
 
-/-- **The stashed character sets around DECSC**, on a receiver in ASCII with no shift: the save
-records the stashed sets, the reset after it leaves the receiver's, and the sequences clear REP's
-character. -/
 theorem charsetsSave_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0)
     (h0 : X.g0Line = false) (h1 : X.g1Line = false) (hso : X.shiftOut = false) :
     X.feed (charsetsAround s (escSeq 0x37)) =
@@ -323,10 +281,6 @@ theorem charsetsSave_feed (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X
     obtain ⟨⟨a0, a1⟩, a2⟩ := hc
     rw [h0, h1, hso, a0, a1, a2]
 
-/-- **The switch with the stashed character sets around it stashes them**: on a receiver on the
-main screen in ASCII with no shift, `?1049h` saves the stashed sets with the cursor and shows an
-alternate screen that keeps nothing, the pop of the keyboard flags after it changes nothing
-(`charsets_switch_pop`), and the parser ends between sequences and characters. -/
 theorem charsetsSwitch_stash (s : Saved) {X : Vt} (halt : X.altGrid = none)
     (hg : X.pstate = .ground) (hu : X.u8need = 0) (h0 : X.g0Line = false) (h1 : X.g1Line = false)
     (hso : X.shiftOut = false) :
@@ -405,10 +359,6 @@ theorem charsetsSwitch_stash (s : Saved) {X : Vt} (halt : X.altGrid = none)
     show (X.setMode true 1049 true).altGrid = _
     rw [ha, h0, h1, hso, a0, a1, a2]
 
-/-- **A park and its save install the parked slot exactly** on a receiver in the paint's state,
-for a cursor that waits only on a row that does not end joining (`endsJoining`): `ESC 7` saves the
-parked cursor, pen and origin mode with the slot's character sets, and nothing else changes but
-the cursor, how the rows and the history's rows end and REP's character. -/
 theorem parkSave_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hso : w.shiftOut = false) (hins : w.modes.insert = false)
     (hwrap : w.modes.wrap = true) (ho : w.modes.origin = false) (htop : w.top = 0)
@@ -453,11 +403,6 @@ theorem parkSave_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
     · exact hps
     · exact hun
 
-/-- **A DECSC slot's replay installs the slot exactly**, cursor with its deferred wrap, pen, origin
-mode and character sets, on a receiver in the paint's state that shows the slot's grid: when the
-row of a cursor that waits ends joining, the cells it holds back are erased first and written again
-after (`slotAnsi`), and nothing else changes but the cursor, the pen, how the rows and the history's
-rows end and REP's character. -/
 theorem slotAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hso : w.shiftOut = false) (hins : w.modes.insert = false)
     (hwrap : w.modes.wrap = true) (ho : w.modes.origin = false) (htop : w.top = 0)
@@ -540,10 +485,6 @@ theorem slotAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
       parkSave_eq w sv hg hr h0 h1 hso hins hwrap ho htop hbot hps hun hua hx hy hpx hax hj
     exact ⟨c, sv.pen, none, es, se, h⟩
 
-/-- **The DECSC slot's replay installs the session's slot exactly**, cursor with its deferred
-wrap, pen, origin mode and character sets, on a receiver in the paint's state that already shows
-the session's grid (`slotAnsi_eq`); it changes nothing else but the cursor, the pen, how the rows
-and the history's rows end and REP's character. -/
 theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hgrid : w.grid = v.grid)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hso : w.shiftOut = false)
@@ -561,9 +502,6 @@ theorem savedAnsi_eq (v w : Vt) (hgv : Good v) (hg : Good w) (hr : Renderable w)
     slotAnsi_eq w v.saved hg hr h0 h1 hso hins hwrap ho htop hbot hps hun hua (hcols ▸ hgv.savX)
       (hrows ▸ hgv.savY) (fun h => hcols ▸ hgv.savPendX h) hgv.savArmHeld
 
-/-- **The kept screen's stage installs the session's kept screen and its slot exactly.** After
-`kept_paint`, the slot's replay installs the slot (`slotAnsi_eq`), and `?47l` keeps the alternate
-screen with the slot so made. -/
 theorem kept_slot {z v : Vt} (hgv : Good v) (hgood : Good z) (hren : Renderable z)
     (hcols : z.cols = v.cols) (hrows : z.rows = v.rows) (hg : z.pstate = .ground)
     (hun : z.u8need = 0) (hua : z.u8acc = 0) (hins : z.modes.insert = false)
@@ -614,20 +552,11 @@ theorem kept_slot {z v : Vt} (hgv : Good v) (hgood : Good z) (hren : Renderable 
   rw [hslot, hide47_feed Kalt Ag An]
   exact ⟨Agrid, rfl⟩
 
-/-! ### The tail keeps the stash and the slot
-
-`stash` is the stashed main screen with its cursor, the DECSC slot, and the alternate screen kept
-while the main one is shown with its slot: what the paint and the slot's replay establish and
-every later stage leaves alone. `Stays` is `Fixes` at it, built from the per-construct facts below
-the way `Keeps` is at the grid. -/
-
-/-- The stashed main screen, the DECSC slot and the kept alternate screen with its slot. -/
 def stash (v : Vt) : Option (Array Row × Saved) × Saved × Array Row × Saved :=
   (v.altGrid, v.saved, v.altKept, v.altSaved)
 
 theorem psBlind_stash : PsBlind stash := fun _ _ _ => rfl
 
-/-- From ground, `bs` returns to ground with nothing half-decoded and keeps the stash and the slot. -/
 abbrev Stays (bs : Bytes) : Prop := Fixes stash bs
 
 theorem Stays.streamPred : StreamPred Stays := Fixes.streamPred stash
@@ -652,7 +581,6 @@ theorem stash_stbm (w : Vt) (t : CsiState) : stash (w.csiDispatch t 0x72) = stas
 theorem stash_print (w : Vt) (c : Char) : stash (w.print c) = stash w := by
   exact congrArg (fun o : OffScreen => (o.alt, o.saved, o.kept, o.keptSaved)) (off_print w c)
 
-/-- `ESC =`, `ESC H`, `ESC >` and `ESC \` write a mode flag, the tab ruler or nothing. -/
 theorem stays_escSeq (b : UInt8) (hb : b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b = 0x5C) :
     Stays (escSeq b) := by
   intro v hg hu
@@ -665,7 +593,6 @@ theorem stays_escSeq (b : UInt8) (hb : b = 0x3D ∨ b = 0x48 ∨ b = 0x3E ∨ b 
     dsimp only <;>
     exact ⟨rfl, by simpa using hu, rfl⟩
 
-/-- `ESC ( x` / `ESC ) x` set a charset flag. -/
 theorem stays_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x)
     (hhi : x ≤ 0x7E) : Stays (escCharset i x) := by
   intro v hg hu
@@ -685,7 +612,6 @@ theorem stays_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 
   repeat' split
   all_goals exact ⟨rfl, by simpa using hu, rfl⟩
 
-/-- `SO` sets the shift flag. -/
 theorem stays_shiftOut : Stays [0x0E] := fun v hg hu => by
   have h :
     v.feed [0x0E] =
@@ -725,7 +651,6 @@ theorem stays_charsetAnsi (v : Vt) : Stays (charsetAnsi v) :=
         (by rcases hx with h | h <;> subst h <;> decide))
     stays_shiftOut v
 
-/-- A mode other than the screen switches and the DECSC slot's leaves the stash and the slot. -/
 theorem stash_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool) (h47 : n ≠ 47) (h1047 : n ≠ 1047)
     (h1048 : n ≠ 1048) (h1049 : n ≠ 1049) : stash (v.setMode priv n on) = stash v := by
   unfold Vt.setMode
@@ -755,7 +680,6 @@ theorem stash_csiDispatch_mode (v : Vt) (s : CsiState) (final : UInt8) (n : Nat)
     · rw [csiDispatch_rm_one v s n sub (CsiState.of_gate hi).1 hp (CsiState.of_gate hi).2]
       exact stash_setMode v _ n false h47 h1047 h1048 h1049
 
-/-- `CSI ? n h` / `CSI ? n l` for a mode `stash_setMode` names. -/
 theorem stays_modeSet (n : Nat) (on : Bool) (hlt : n < 65535) (h47 : n ≠ 47) (h1047 : n ≠ 1047)
     (h1048 : n ≠ 1048) (h1049 : n ≠ 1049) : Stays (modeSet n on) := by
   have hf :
@@ -872,7 +796,6 @@ theorem stays_cleanAnsi : Stays cleanAnsi := by
         (fixes_csiNum psBlind_stash 1 0x4A (by decide) (by decide) stash_ed))
       stays_home
 
-/-- `SI` clears the shift flag. -/
 theorem stays_shiftIn : Stays [0x0F] := fun v hg hu => by
   have h :
     v.feed [0x0F] =
@@ -913,7 +836,6 @@ theorem stays_crlfRun (n : Nat) : Stays (List.replicate n crlfB).flatten := by
     rw [List.replicate_succ, List.flatten_cons]
     exact Fixes.append stays_crlf ih
 
-/-- The history stage keeps the stash and the slot. -/
 theorem stays_scrollbackAnsi (v : Vt) : Stays (scrollbackAnsi v) := by
   unfold scrollbackAnsi
   refine
@@ -931,14 +853,6 @@ theorem stays_scrollbackAnsi (v : Vt) : Stays (scrollbackAnsi v) := by
           _))
       (stays_crlfRun _)
 
-/-! ### Any receiver keeps the origin mode of the session's slots
-
-The prologue's `?1049l` shows any receiver its main screen, so the screens' paint, the DECSC slot's
-replay and the tail leave it on the screen the session shows, with each slot of the session that
-saves origin mode saved with it (`restore_slots_any`): what the DECRC of a cursor outside the
-region (`outsideAnsi`) restores there. -/
-
-/-- A park with origin mode on turns it on. -/
 theorem park_origin (cols : Nat) (grid : Array Row) (s : Saved) {X : Vt} (hg : X.pstate = .ground)
     (hu : X.u8need = 0) (ho : s.origin = true) :
     (X.feed (parkAnsi cols grid s)).modes.origin = true := by
@@ -951,8 +865,6 @@ theorem park_origin (cols : Nat) (grid : Array Row) (s : Saved) {X : Vt} (hg : X
   rw [h]
   rfl
 
-/-- **The save around a park's character sets**, on any quiet receiver: it keeps both screens and
-the alternate screen's slot, and saves the receiver's origin mode. -/
 theorem charsetsSave_origin (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ Y,
       X.feed (charsetsAround s (escSeq 0x37)) = Y ∧
@@ -981,9 +893,6 @@ theorem charsetsSave_origin (s : Saved) {X : Vt} (hg : X.pstate = .ground) (hu :
   · rw [ite_eq_right hc, save_feed_eq X hg hu]
     exact ⟨_, rfl, hg, hu, rfl, rfl, rfl, rfl⟩
 
-/-- **The switch with the stashed character sets around it**, on any quiet receiver of the main
-screen: it shows the alternate screen, with the main screen stashed with the receiver's origin
-mode. -/
 theorem charsetsSwitch_origin (s : Saved) {X : Vt} (halt : X.altGrid = none)
     (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ Y,
@@ -1035,8 +944,6 @@ theorem charsetsSwitch_origin (s : Saved) {X : Vt} (halt : X.altGrid = none)
     rw [hZ]
     exact ⟨_, rfl, z1, z2, _, _, z3, rfl⟩
 
-/-- **A park and its save**, on any quiet receiver: they keep both screens and the alternate
-screen's slot, and save origin mode on with a slot that has it on. -/
 theorem parkSave_origin (cols : Nat) (grid : Array Row) (s : Saved) {X : Vt}
     (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ Y,
@@ -1062,8 +969,6 @@ theorem parkSave_origin (cols : Nat) (grid : Array Row) (s : Saved) {X : Vt}
   rw [r3.2.1, q6]
   exact pm ho
 
-/-- **A slot's park and save**, on any quiet receiver: they keep both screens and the alternate
-screen's slot, and save origin mode on with a slot that has it on. -/
 theorem slotAnsi_origin (cols : Nat) (grid : Array Row) (s : Saved) {X : Vt}
     (hg : X.pstate = .ground) (hu : X.u8need = 0) :
     ∃ Y,
@@ -1096,8 +1001,6 @@ theorem slotAnsi_origin (cols : Nat) (grid : Array Row) (s : Saved) {X : Vt}
   · rw [ite_eq_right hc]
     exact parkSave_origin cols grid s hg hu
 
-/-- **The kept alternate screen**, on any quiet receiver of the main screen: it leaves the main
-screen shown, with the alternate screen's slot saving origin mode on when the session's does. -/
 theorem kept_origin (v : Vt) {X : Vt} (halt : X.altGrid = none) (hg : X.pstate = .ground)
     (hu : X.u8need = 0) :
     ∃ K,
@@ -1131,8 +1034,6 @@ theorem kept_origin (v : Vt) {X : Vt} (halt : X.altGrid = none) (hg : X.pstate =
   rw [za]
   exact ⟨z1, z2, rfl, z6⟩
 
-/-- **The screens**, on any quiet receiver of the main screen: they leave it quiet on the screen
-the session shows, with the other screen's slot saving origin mode on when the session's does. -/
 theorem screens_origin (v : Vt) {X : Vt} (halt : X.altGrid = none) (hg : X.pstate = .ground)
     (hu : X.u8need = 0) :
     (X.feed (screensAnsi v)).pstate = .ground ∧
@@ -1196,8 +1097,6 @@ theorem screens_origin (v : Vt) {X : Vt} (halt : X.altGrid = none) (hg : X.pstat
           (by
             unfold unjoined; split <;> exact h)
 
-/-- **The prologue, `SGR 0` and the clean slate**, on any receiver: they leave it quiet on its main
-screen. -/
 theorem prologue_main (v w : Vt) :
     (((w.feed (prologueAnsi v)).feed (csiNum 0 0x6D)).feed cleanAnsi).pstate = .ground ∧
       (((w.feed (prologueAnsi v)).feed (csiNum 0 0x6D)).feed cleanAnsi).u8need = 0 ∧
@@ -1254,9 +1153,6 @@ theorem prologue_main (v w : Vt) :
   simp only [feed_append, stash, Prod.mk.injEq] at r1 r2 r3
   exact ⟨r1, r2, r3.1.trans a3⟩
 
-/-- **The slots, restored into any receiver**: through the final `CUP` the restore leaves it on the
-screen the session shows, with each slot of the session that saves origin mode on saved with it
-on, the DECSC slot of the screen shown and the other screen's. -/
 theorem restore_slots_any (v w : Vt) :
     (w.feed (restoreBody v ++ cursorAnsi v)).altGrid.isSome = v.altGrid.isSome ∧
       (v.saved.origin = true → (w.feed (restoreBody v ++ cursorAnsi v)).saved.origin = true) ∧
@@ -1286,15 +1182,12 @@ theorem restore_slots_any (v w : Vt) :
   rw [ht.1, ht.2.1, ht.2.2.2, c3, c5]
   exact ⟨b3, c6, b4⟩
 
-/-- A slot that keeps a row outside the region saves origin mode. -/
 theorem origin_of_anchors {top bot y : Nat} {s : Saved} (h : Vt.anchors top bot y s = true) :
     s.origin = true := by
   unfold Vt.anchors at h
   simp only [Bool.and_eq_true] at h
   exact h.1
 
-/-- The slot that brings back a cursor outside the region, on a receiver whose slots save origin
-mode on where the session's do, saves origin mode as the session has it. -/
 theorem anchorFrom_origin {v u : Vt} (ho : outsideRegion v = true)
     (hs : v.saved.origin = true → u.saved.origin = true)
     (hk :
@@ -1313,9 +1206,6 @@ theorem anchorFrom_origin {v u : Vt} (ho : outsideRegion v = true)
     · exact absurd h ha
     · exact hk (origin_of_anchors h)
 
-/-- **The modes, restored.** For any receiver, `restore` leaves the session's modes, but the mouse
-at the protocol `modesAnsi` keeps (`keptMouse`) and the synchronized update the receiver had
-through the final `CUP`. -/
 theorem restore_modes_any (v w : Vt) :
     (w.feed (restore v)).modes =
       { v.modes with
@@ -1330,9 +1220,6 @@ theorem restore_modes_any (v w : Vt) :
         rw [feed_append]; exact u8_zero_after_cursorAnsi v _)
       (restore_modes_placed v w) rfl rfl fun ho => ⟨s1, anchorFrom_origin ho s2 s3⟩
 
-/-- `v` with its cursor's hold and wait dropped where it is held on a row that ends joining
-(`endsJoining`), and the stashed main screen's cursor as `unjoined` leaves it: what a repaint
-restores of the two. -/
 def unjoin (v : Vt) : Vt :=
   { v with
     cursor :=
@@ -1343,8 +1230,6 @@ def unjoin (v : Vt) : Vt :=
             !(v.cursor.pending && endsJoining (v.grid.getD v.cursor.y #[]) v.cols) },
     altGrid := v.altGrid.map fun p => (p.1, unjoined v.cols p.1 p.2) }
 
-/-- The cursor a repaint restores: the session's, held and waiting only where its row does not end
-joining (`unjoin`). -/
 theorem unjoin_cursor (v : Vt) :
     (unjoin v).cursor =
       { v.cursor with
@@ -1353,7 +1238,6 @@ theorem unjoin_cursor (v : Vt) :
           v.cursor.armed &&
             !(v.cursor.pending && endsJoining (v.grid.getD v.cursor.y #[]) v.cols) } := rfl
 
-/-- A cursor held on a row that does not end joining is restored as it is (`unjoin`). -/
 theorem unjoin_cursor_held (v : Vt)
     (h : (v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols) = true) :
     (unjoin v).cursor = v.cursor := by
@@ -1363,8 +1247,6 @@ theorem unjoin_cursor_held (v : Vt)
   cases v.cursor with
   | mk x y p a => cases p <;> cases J <;> simp
 
-/-- A cursor not held, or held on a row that ends joining, is restored without its hold and its
-wait (`unjoin`), when its wait comes only with its hold. -/
 theorem unjoin_cursor_dropped (v : Vt) (ha : v.cursor.armed = true → v.cursor.pending = true)
     (h : (v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols) = false) :
     (unjoin v).cursor =
@@ -1376,13 +1258,9 @@ theorem unjoin_cursor_dropped (v : Vt) (ha : v.cursor.armed = true → v.cursor.
   cases v.cursor with
   | mk x y p a => cases p <;> cases a <;> cases J <;> simp
 
-/-- The stash a repaint restores: the session's stashed main screen, its cursor as `unjoined`
-leaves it (`unjoin`). -/
 theorem unjoin_altGrid (v : Vt) :
     (unjoin v).altGrid = v.altGrid.map fun p => (p.1, unjoined v.cols p.1 p.2) := rfl
 
-/-- A terminal whose cursor, and whose stashed main screen's cursor, wait only on rows that do not
-end joining (`endsJoining`) is what a repaint restores of the two (`unjoin`). -/
 theorem unjoin_self {v : Vt}
     (hc : (v.cursor.pending && endsJoining (v.grid.getD v.cursor.y #[]) v.cols) = false)
     (hs :
@@ -1416,8 +1294,6 @@ theorem unjoin_self {v : Vt}
   unfold unjoin
   rw [hcur, halt]
 
-/-- A cursor without its hold and its wait where it is held on a row that ends joining
-(`unjoined`) is the cursor so made, and the slot is otherwise unchanged. -/
 theorem unjoined_eq (cols : Nat) (grid : Array Row) (s : Saved) :
     unjoined cols grid s =
       { s with
@@ -1444,9 +1320,6 @@ theorem unjoined_eq (cols : Nat) (grid : Array Row) (s : Saved) :
           exact absurd rfl h
     rw [hb, hn, Bool.not_false, Bool.and_true]
 
-/-- The slot a cursor outside the region comes back from keeps the row of the session's
-(`anchorSlot`), on a receiver with the session's DECSC slot, the stash a repaint restores
-(`unjoin`) and the kept alternate screen's slot. -/
 theorem anchorFrom_cur_y {v c : Vt} (halt : c.altGrid = (unjoin v).altGrid) (hs : c.saved = v.saved)
     (hks : c.altSaved = v.altSaved) : (anchorFrom v c).cur.y = (anchorSlot v).cur.y := by
   unfold anchorFrom anchorSlot
@@ -1460,11 +1333,6 @@ theorem anchorFrom_cur_y {v c : Vt} (halt : c.altGrid = (unjoin v).altGrid) (hs 
       show (unjoined v.cols g s).cur.y = s.cur.y
       rw [unjoined_eq]
 
-/-- **The paint leaves the session's stash and kept screen**: on the main screen no stash, and
-the session's kept alternate screen with its slot, painted and saved between `?47h` and `?47l`;
-on the alternate screen the main screen with its cursor as `unjoined` leaves it, its pen and
-origin mode, parked and switched with `?1049h`, which keeps nothing, as the session keeps nothing
-there. -/
 theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hgv : Good v)
     (hvren : Renderable v) :
@@ -1662,8 +1530,6 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
         hst.2.2.1.trans (hzk.trans (hvren.keptEmpty mainGrid ms halt).symm),
         hst.2.2.2.trans (hzks.trans (hgv.keptBlank mainGrid ms halt).symm)⟩
 
-/-- Under origin mode the cursor of a good state that no slot keeps outside the region
-(`outsideRegion`) is inside it. -/
 theorem inside_of_not_outside {v : Vt} (hgv : Good v) (ho : v.modes.origin = true)
     (hout : outsideRegion v = false) : v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot := by
   simp only [outsideRegion, ho, Bool.true_and, Bool.or_eq_false_iff] at hout
@@ -1671,8 +1537,6 @@ theorem inside_of_not_outside {v : Vt} (hgv : Good v) (ho : v.modes.origin = tru
   simp only [Vt.originRow, hout.1, hout.2, Bool.or_false, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h
 
-/-- **The tail through the final address keeps the stash and installs the session's DECSC slot**,
-on a receiver in the state the paint leaves (`savedAnsi_eq`, `Stays`). -/
 theorem tail_stash (v u : Vt) (hgv : Good v) (hg : Good u) (hr : Renderable u)
     (hcols : u.cols = v.cols) (hrows : u.rows = v.rows) (hgrid : u.grid = v.grid) (ht : u.top = 0)
     (hb : u.bot = v.rows - 1) (h0 : u.g0Line = false) (h1 : u.g1Line = false)
@@ -1711,12 +1575,6 @@ theorem tail_stash (v u : Vt) (hgv : Good v) (hg : Good u) (hr : Renderable u)
   rw [hsplit, he.2.2, hsa]
   rfl
 
-/-- **The tail establishes the rest exactly.** On a receiver in the state the paint leaves —
-the session's grid, its stash as a repaint restores it (`unjoin`), the whole screen as the region,
-ASCII charsets with no shift, replacement and origin mode off, the decoder quiet — the tail
-installs the session's cursor with its deferred wrap where its row does not end joining
-(`unjoin`), its region, its DECSC slot and its charsets, keeps the stash, and, ending in a
-sequence, leaves no character for REP. -/
 theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u)
     (hr : Renderable u) (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
     (hgrid : u.grid = v.grid) (ht : u.top = 0) (hb : u.bot = v.rows - 1) (h0 : u.g0Line = false)
@@ -2032,9 +1890,6 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     show ({ x := v.cursor.x, y := v.cursor.y, pending := false } : Cursor) = (unjoin v).cursor
     rw [unjoin_cursor_dropped v hgv.armHeld hcf]
 
-/-- **A cursor outside the region comes back on its slot's row**: through the final address the
-restore leaves a receiver of the session's size on the screen the session shows, with the slot
-the DECRC restores keeping the row of the session's (`anchorSlot`). -/
 theorem restore_lands (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hgv : Good v)
     (hvren : Renderable v) :
@@ -2075,21 +1930,6 @@ theorem restore_lands (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
     ⟨hgv, by rw [halt, ualt, unjoin_altGrid, Option.isSome_map],
       anchorFrom_cur_y (halt.trans ualt) hsaved (hks.trans uks)⟩
 
-/-! ### The grid and the history, restored into any client
-
-The screens are painted by `screens_paint` (`Terminal.Proofs.Render.Grid`), the tail after them
-leaves the grid and the ring the history stage built alone (`restore_grid_of_paint`,
-`restore_sb_of_paint`), and a cursor outside the region comes back on its slot's row
-(`restore_lands`). `hua`/`hun` are the decoder precondition, which the reachable forms discharge
-from the stream's own first byte (`feed_restore_aborted`). -/
-
-/-- **The grid, restored into any client — both screens.** The screens are painted by
-`screens_paint`; the tail after them leaves the grid alone.
-
-Every hypothesis here is one the claim genuinely needs: the paint's column bounds are derived
-from `Good w`, the row count rides `Renderable v`, and the slot a cursor outside the region
-comes back from rides `Good v`. Same signature as `restore_sb_of_stage`, and for the same
-reason. -/
 theorem restore_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hgv : Good v)
     (hvren : Renderable v) : (w.feed (restore v)).grid = v.grid := by
@@ -2098,13 +1938,6 @@ theorem restore_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcol
     restore_grid_of_paint v w hgood hren hcols hrows hua hun hps hn hgrid hins hwrap
       (restore_lands v w hgood hren hcols hrows hua hun hgv hvren)
 
-/-- **The grid claim with every hypothesis discharged from reachability.** The receiver's
-`Good`, `Renderable` and decoder invariants are not assumptions about a *cooperative* client —
-they hold of every state a terminal can reach by being fed bytes, which is every client there
-is (`good_of_liveReachable`, `renderable_of_liveReachable`, `u8Ok_of_liveReachable`,
-`u8Ground_of_liveReachable`). What is
-left in the statement is matching dimensions, on **both** screens, main and alt. The receiver's
-`u8need` is not a hypothesis (`feed_restore_aborted`). -/
 theorem restore_grid_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) : (w.feed (restore v)).grid = v.grid := by
   rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
@@ -2116,21 +1949,6 @@ theorem restore_grid_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveRea
       (ua_abortUtf8_esc (u8Ok_of_liveReachable hw)) (un_abortUtf8_esc w) (good_of_liveReachable hv)
       (renderable_of_liveReachable hv)
 
-/-- **The ring `restore` leaves holds the rows the history stage built.** Everything after
-`scrollbackAnsi` — one or two screen paints, the alt switch, the region, the ruler, the DECSC
-slot, the title, the modes, the charsets, the pen and the final cursor address — leaves the
-receiver's scrollback's rows exactly where the history stage left them. With `push_walk` this is
-the whole of what `restore` does to the ring's rows: the walk says what goes in, and this says
-nothing else moves them, nor counts a push or an erasure, so that `restore`'s counts are the
-stage's.
-
-`Renderable v` is the load-bearing hypothesis: its `.1` pins `v.grid.size = v.rows`, and a
-target taller than the receiver keeps emitting separators past the last row, each of which
-pushes — which is why `gridAnsi` gets no `Fixes` lemma. `hcols`/`hrows` are the same fact from
-the other side: a receiver shorter than the target scrolls. The paint's column bound
-(`0 < v.cols`) is **not** a hypothesis — it follows from `Good w`'s
-`1 ≤ cols ≤ 1000` through `hcols`; the row bound `v.rows < 65535` is not stated anywhere in
-the chain any more, since `prologue_sticky` derives it the same way. -/
 theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hgv : Good v) (hvren : Renderable v) :
@@ -2144,21 +1962,6 @@ theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
     restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hcnt hgrid hins hwrap
       (restore_lands v w hgood hren hcols hrows hua hun hgv hvren)
 
-/-! ### The history claim, and the two branches the guarded `ED 3` forces -/
-
-/-- **The history, restored into any client.** Feeding `restore v` to any `Good`/`Renderable`
-receiver of the session's dimensions leaves its scrollback holding exactly the session's
-replayed history — including a receiver that arrives with a history of its own, which the
-`ED 3` discards rather than stacks onto.
-
-`.toList`, not `.sb`, and that is deliberate rather than a weakening: the session's ring may
-have wrapped (`start ≠ 0`) while the receiver's is built from index 0, so the two records differ
-in *representation* and agree as *histories*. Comparing the records would be a false claim about
-a true capability.
-
-The target is `sbRows v` rather than `v.sb.toList` because the replay is width-fitted and
-byte-budgeted; `restore_sb_exact` says when the two coincide, and `fitRow_id_of_rowOk` is why
-the fit is the identity on the rows a live session actually stores. -/
 theorem restore_sb_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hne : (sbRows v).isEmpty = false) :
@@ -2166,10 +1969,6 @@ theorem restore_sb_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : 
   rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).1.toList]
   exact restore_sb_stage v w hgood hren hgv hcols hrows hua hun hne
 
-/-- **The history, restored once.** Fed `restore v` between sequences, any `Good`/`Renderable`
-receiver of the session's dimensions erases its history once, with the `ED 3`, and pushes each row
-of the session's replayed history once, as the walk evicts it: nothing else in the stream counts
-an erasure or a push. -/
 theorem restore_counts_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hg : w.pstate = .ground) (hne : (sbRows v).isEmpty = false) :
@@ -2177,13 +1976,6 @@ theorem restore_counts_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hg
   rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).2]
   exact restore_counts_stage v w hgood hren hgv hcols hrows hua hun hg hne
 
-/-- **The other branch, hypothesis-free in the receiver's parser state.** With no history to
-replay there is no `ED 3`, so nothing from the establishing prefix onward touches the ring.
-Stated against the post-prefix state rather than against `w` precisely so it needs no
-`w.pstate = .ground`: the prefix itself is what grounds an arbitrary client, and a receiver
-mid-sequence when the stream arrives has a *pending sequence* whose effect on the ring no
-theorem here bounds. `restore_sb_keeps_of_empty` is the user-facing form, and it pays that
-hypothesis openly. -/
 theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hne : (sbRows v).isEmpty = true) :
@@ -2197,15 +1989,6 @@ theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (h
     scrollback_sb_empty (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.1
       (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.2.1 hne
 
-/-- **A session with no history leaves the client's own scrollback alone**: its rows, where they
-are. The user-facing half of the `ED 3` guard: an unconditional erase would discard the history of
-any window a session is attached in, including the common case of a session with nothing to put
-there. This is what `restore` promises being two branches rather than one buys, and it is why the
-guard is a user-facing decision and not an optimization.
-
-`hg : w.pstate = .ground` is real here and is **not** discharged by reachability — a live client
-can be mid-sequence. It buys the prefix's own invariance (`fixes_sb_paint_prefix`), which the
-grid claim never needs because the grid is overwritten regardless. -/
 theorem restore_sb_keeps_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hg : w.pstate = .ground) (hne : (sbRows v).isEmpty = true) :
@@ -2213,15 +1996,6 @@ theorem restore_sb_keeps_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable
   (restore_sb_of_empty v w hgood hren hgv hvren hcols hrows hua hun hne).trans
     (like_of_sbPlaced (fixes_sb_paint_prefix v w hg hun).2.2)
 
-/-- **The history claim with the receiver's invariants discharged from reachability.** The
-`restore_grid_reachable` shape: `Good`, `Renderable` and the decoder are not assumptions about a
-*cooperative* client but facts about every state a terminal can reach by being fed bytes. A
-receiver **mid-character** is covered — `restore` opens with `ESC`, which ends the pending
-character (`feed_restore_aborted`) — so `u8need = 0` is not a hypothesis, exactly as in the grid
-twin.
-
-`Good v` and `Renderable v` come from reachability too, so what is left in the statement is the
-genuine part: matching dimensions, and a session that has some history. -/
 theorem restore_sb_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false) :
     (w.feed (restore v)).sb.toList = (sbRows v).toList := by
@@ -2233,24 +2007,12 @@ theorem restore_sb_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReach
       ((congrArg Prod.snd (dims_abortUtf8 w 0x1B)).trans hrows)
       (ua_abortUtf8_esc (u8Ok_of_liveReachable hw)) (un_abortUtf8_esc w) hne
 
-/-- **When the budget kept everything, the client's history IS the session's.** The fitted target
-is not a weakened one: on a session whose ring fits `sbReplayBytes` and whose rows are already
-its own width — which is every ring a live session built, since `scrollUpIn` pushes `v.getRow 0`
-— the replay is `v.sb.toList` itself.
-
-`hrok` is asked for rather than derived because neither `Good` nor `Renderable` says anything
-about the *contents* of ring rows: `Good` bounds only `sb.size`, and `Renderable` speaks of the
-grid. A ring decoded from a checkpoint is exactly the case where the fit has work to do, and
-`Checkpoint.load` is total on arbitrary bytes — so this is the same shape as
-`restore_tabs_any`'s `hvtabs`, and for the same reason. -/
 theorem restore_sb_exact (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false)
     (hall : (sbRows v).size = v.sb.size) (hrok : ∀ r ∈ v.sb.toList, RowOk v.cols r) :
     (w.feed (restore v)).sb.toList = v.sb.toList := by
   rw [restore_sb_reachable v w hw hv hcols hrows hne, sbRows_toList_eq v hall hrok]
 
-/-- **The repaint replays every mode but the mouse protocol and a synchronized update as the
-session holds them** (`restore_modes_any`). -/
 theorem restore_modes_unmoused (v w : Vt) :
     ({ (w.feed (restore v)).modes with
           mouse := 0, synchronized := false } :
@@ -2265,7 +2027,6 @@ theorem restore_modes_unmoused (v w : Vt) :
         (restore_modes_any v w)).trans
     rfl
 
-/-- Two terminals are bare alike when they agree on every field `bare` keeps. -/
 theorem bare_eq {r v : Vt} (hc : r.cols = v.cols) (hr : r.rows = v.rows) (hg : r.grid = v.grid)
     (hcur : r.cursor = v.cursor) (hp : r.pen = v.pen)
     (hm :
@@ -2282,12 +2043,6 @@ theorem bare_eq {r v : Vt} (hc : r.cols = v.cols) (hr : r.rows = v.rows) (hg : r
   unfold bare
   rw [hc, hr, hg, hcur, hp, hm, ht, hb, htabs, halt, hs, hk, hks, h0, h1, hso, hps, hun, hua]
 
-/-- **The repaint reproduces everything `bare` keeps but a partial sequence.** A live receiver of
-a live terminal's size that has parsed the terminal's repaint is bare alike with the terminal with
-its partial parser state forgotten, its cursor and its stashed main screen's waiting only where
-their rows do not end joining (`unjoin`): the grid and the stashed main screen, the cursor with its
-deferred wrap, the DECSC slot, the pen, the modes but the mouse protocol and a synchronized update,
-the scroll region, the tab ruler, the charsets and shift state, and a quiet decoder. -/
 theorem restore_bare_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) :
     bare (w.feed (restore v)) = bare (unjoin v.quiesce) := by
@@ -2355,8 +2110,6 @@ theorem restore_bare_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReach
   · exact qn
   · exact u8Ok_feed (restore v) (fun _ => hua) qn
 
-/-- A terminal between control sequences and characters, whose decoder keeps no bits once it
-expects no byte, has no partial parser state to forget. -/
 theorem quiesce_of_atBoundary {v : Vt} (hu : U8Ok v) (hb : v.atBoundary = true) :
     v.quiesce = v := by
   have hvb : v.pstate = .ground ∧ v.u8need = 0 := by
@@ -2366,8 +2119,6 @@ theorem quiesce_of_atBoundary {v : Vt} (hu : U8Ok v) (hb : v.atBoundary = true) 
   cases v
   simp_all [Vt.quiesce]
 
-/-- **DEL between sequences and characters forgets REP's character and nothing else**: from
-ground with nothing half-decoded it is ignored, and it is no character. -/
 theorem feed_del_quiet {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed [0x7F] = { v with last := none } := by
   show v.step 0x7F = _
@@ -2377,24 +2128,17 @@ theorem feed_del_quiet {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left (by decide)]
   rw [h, settle_false hg hu]
 
-/-- **The repaint reproduces everything `bare` keeps.** Taken between control sequences and
-characters, the terminal has no partial parser state, and its live receiver is bare alike with
-it, its cursor and its stashed main screen's waiting only where their rows do not end joining
-(`unjoin`). -/
 theorem restore_bare (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReachableVt w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hb : v.atBoundary = true) :
     bare (w.feed (restore v)) = bare (unjoin v) := by
   rw [restore_bare_quiesce v w hv hw hcols hrows,
     quiesce_of_atBoundary (u8Ok_of_liveReachable hv) hb]
 
-/-- Two terminals bare alike show the same screen. -/
 theorem shows_bare {u v : Vt} (h : bare u = bare v) :
     Shows Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos stick v u :=
   ⟨(congrArg Vt.colCount h :), (congrArg Vt.rowCount h :), fun y _ =>
     (congrArg (Vt.getRow · y) h :), (congrArg Vt.cursorPos h :), (congrArg stick h :)⟩
 
-/-- A pen replay from ground leaves no character for REP, whatever is half-decoded: its leading
-`ESC` abandons that. -/
 theorem penSgr_last_of_ground (p : Pen) {X : Vt} (hg : X.pstate = .ground) :
     (X.feed (penSgr p)).last = none := by
   have he : penSgr p = 0x1B :: (penSgr p).drop 1 := by simp [penSgr, sgrOf, csiB]
@@ -2403,7 +2147,6 @@ theorem penSgr_last_of_ground (p : Pen) {X : Vt} (hg : X.pstate = .ground) :
     exact feed_esc_of_abort X _ hg
   rw [hf, penSgr_feed p ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc X)]
 
-/-- The final address from ground leaves no character for REP and nothing half-decoded. -/
 theorem cursorAnsi_last_of_ground (v : Vt) {X : Vt} (hg : X.pstate = .ground) :
     (X.feed (cursorAnsi v)).last = none ∧ (X.feed (cursorAnsi v)).pstate = .ground := by
   have key :
@@ -2420,8 +2163,6 @@ theorem cursorAnsi_last_of_ground (v : Vt) {X : Vt} (hg : X.pstate = .ground) :
   unfold cursorAnsi
   split <;> exact key _ _
 
-/-- The deferred wrap's stage keeps a receiver with no character for REP so: it is empty or ends
-in a pen replay. -/
 theorem cursorPendingAnsi_last (v : Vt) {Z : Vt} (hg : Z.pstate = .ground) (hl : Z.last = none) :
     (Z.feed (cursorPendingAnsi v)).last = none := by
   unfold cursorPendingAnsi
@@ -2442,23 +2183,18 @@ theorem cursorPendingAnsi_last (v : Vt) {Z : Vt} (hg : Z.pstate = .ground) (hl :
       exact penSgr_last_of_ground v.pen (((ends_anchorAnsi v).append (ends_outsideMove v)) Z hg)
     · exact hl
 
-/-- **The repaint leaves no character for REP**, on any receiver: it ends in a sequence. -/
 theorem restore_last_any (v w : Vt) : (w.feed (restore v)).last = none := by
   unfold restore
   rw [feed_append, feed_append]
   obtain ⟨hl, hg⟩ := cursorAnsi_last_of_ground v (restoreBody_grounds v w)
   exact cursorPendingAnsi_last v hg hl
 
-/-- Clearing REP's character of a terminal that holds none changes nothing. -/
 theorem with_last_none {u : Vt} (h : u.last = none) : ({ u with last := none } : Vt) = u := by
   cases u
   simp only at h
   subst h
   rfl
 
-/-- The repaint as one synchronized update: the closing bracket finds the receiver between
-control sequences and characters with no character for REP, and only ends the update
-(`feed_syncEnd`, `restore_last_any`). -/
 theorem feed_synced (v w : Vt) :
     w.feed (synced v) =
       { (w.feed syncBegin).feed (restore v) with
@@ -2475,8 +2211,6 @@ theorem feed_synced (v w : Vt) :
   subst hl
   rfl
 
-/-- The opening bracket keeps what `Restores` asks of the receiver: its size, and that a session
-holds it. -/
 theorem syncBegin_keeps (w : Vt) :
     (w.feed syncBegin).cols = w.cols ∧
       (w.feed syncBegin).rows = w.rows ∧

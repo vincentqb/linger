@@ -12,14 +12,6 @@ public import Linger.Target.CoreSpec
 
 public section
 
-/-! # Names lead to IDs one to one
-
-In a table linger keeps (`Names.Wf`), `resolve` and `nameOf` are inverse, so no two names lead
-to one ID (`resolve_iff_nameOf`, `resolve_injective`); with no entries, every valid name leads to
-itself (`resolve_nil`). A rename moves the name and keeps the ID (`rename_moves`), a start's fresh
-ID joins the table without touching another name (`claim_fresh`), a fresh ID never shows as a name
-(`nameOf_shown`), and of two placements onto one name the second fails (`call_second_fails`). -/
-
 namespace Linger.Session.Names
 
 theorem lookup_mem {t : Table} {a i : String} (h : t.lookup a = some i) : (a, i) ∈ t := by
@@ -103,7 +95,6 @@ theorem check_some {s : String} (h : (Linger.Target.Name.check s).isSome = true)
   | none => simp [hc] at h
   | some r => exact congrArg some ((Linger.Target.Name.check_eq_some_iff s r).mp hc).1
 
-/-- No key starts with `=`, which is no `Name.okChar`. -/
 theorem check_eq_none_of_eq (rest : String) : Linger.Target.Name.check ("=" ++ rest) = none := by
   cases hc : Linger.Target.Name.check ("=" ++ rest) with
   | none => rfl
@@ -111,8 +102,6 @@ theorem check_eq_none_of_eq (rest : String) : Linger.Target.Name.check ("=" ++ r
     have valid := ((Linger.Target.Name.check_eq_some_iff _ r).mp hc).2
     have := valid.2.2.1 '=' (by simp)
     simp [Linger.Target.Name.okChar] at this
-
-/-! ## A name in hexadecimal -/
 
 theorem digitValue_hexChar : ∀ n, n < 16 → digitValue (hexChar n) = some n := by decide
 
@@ -131,7 +120,6 @@ theorem unhex_hexChars (bytes done : List UInt8) :
     simp only [hexChars, List.flatMap_cons, List.cons_append, List.nil_append] at ih ⊢
     simp [unhex, digitValue_hexChar _ high, digitValue_hexChar _ low, byte, ih]
 
-/-- **A spelled word reads back as itself.** -/
 theorem decodeWord_encodeWord (word : String) : decodeWord (encodeWord word) = some word := by
   simp only [decodeWord, encodeWord, String.toList_ofList, unhex_hexChars, List.reverse_nil,
     List.nil_append, Option.bind_some, Array.toArray_toList]
@@ -139,8 +127,6 @@ theorem decodeWord_encodeWord (word : String) : decodeWord (encodeWord word) = s
   simp only [String.fromUTF8?, String.toUTF8_eq_toByteArray, word.isValidUTF8, dite_true]
   rfl
 
-/-- **A name's entry holds the name**, for every name a command takes: the entry file `entryFile`
-gives a name that is clean text or a key reads back as it. -/
 theorem entryName_entryFile (name : String) (accepted : Linger.Target.Name.Accepted name) :
     entryName (entryFile name) = some name := by
   unfold entryFile
@@ -158,9 +144,6 @@ theorem entryName_entryFile (name : String) (accepted : Linger.Target.Name.Accep
     unfold entryName
     simp [hk]
 
-/-! ## An entry's bytes -/
-
-/-- A fresh ID is one by `isFresh`. -/
 theorem isFresh_of_fresh {id : String} (fresh : Fresh id) : isFresh id = true := by
   obtain ⟨digits, spelled, nonempty, hex⟩ := fresh
   unfold isFresh
@@ -168,7 +151,6 @@ theorem isFresh_of_fresh {id : String} (fresh : Fresh id) : isFresh id = true :=
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true]
   exact ⟨nonempty, hex⟩
 
-/-- Every ID a session may have, a fresh one or a key, may key its files (`validKey`). -/
 theorem validKey_of {id : String} (h : Fresh id ∨ Linger.Target.Name.Valid id) :
     validKey id = true := by
   unfold validKey
@@ -176,13 +158,10 @@ theorem validKey_of {id : String} (h : Fresh id ∨ Linger.Target.Name.Valid id)
   · simp [isFresh_of_fresh fresh]
   · simp [valid]
 
-/-- A text's UTF-8 reads back as the text. -/
 theorem fromUTF8?_toUTF8 (text : String) : String.fromUTF8? text.toUTF8 = some text := by
   simp only [String.fromUTF8?, String.toUTF8_eq_toByteArray, text.isValidUTF8, dite_true]
   rfl
 
-/-- **An entry's bytes hold its ID**: the bytes `entryBytes` gives every ID a session may have, a
-fresh one or a key, read back as it. -/
 theorem idOf_entryBytes (id : String) (h : Fresh id ∨ Linger.Target.Name.Valid id) :
     idOf (entryBytes id) = some id := by
   unfold idOf entryBytes
@@ -190,9 +169,6 @@ theorem idOf_entryBytes (id : String) (h : Fresh id ∨ Linger.Target.Name.Valid
   rw [show String.fromUTF8? (ByteArray.mk id.toUTF8.data) = some id from fromUTF8?_toUTF8 id]
   simp [validKey_of h]
 
-/-- **A name record holds the name it carries**: the bytes `recordBytes` gives every name a new
-session can have and every key begin with the header of the format this version writes and read
-back as that name (`NameRecord.decode`). -/
 theorem decode_recordBytes (name : String) (named : Linger.Target.Name.Accepted name) :
     NameRecord.decode (recordBytes name) = some name ∧
       NameRecord.headed NameRecord.version (recordBytes name) = true := by
@@ -207,7 +183,6 @@ theorem decode_recordBytes (name : String) (named : Linger.Target.Name.Accepted 
   rw [show String.fromUTF8? (ByteArray.mk name.toUTF8.data) = some name from fromUTF8?_toUTF8 name]
   simpa using named
 
-/-- With no entries, every valid name leads to itself. -/
 theorem resolve_nil (a : String) : resolve [] a = Linger.Target.Name.check a := by
   unfold resolve
   simp only [List.lookup_nil, List.any_nil, Bool.not_false, Bool.and_true]
@@ -217,7 +192,6 @@ theorem resolve_nil (a : String) : resolve [] a = Linger.Target.Name.check a := 
     have := ((Linger.Target.Name.check_eq_some_iff a r).mp hc).1
     simp [this]
 
-/-- In a table linger keeps, a name leads to an ID exactly when that ID shows as the name. -/
 theorem resolve_iff_nameOf {t : Table} (wf : Wf t) (a id : String) :
     resolve t a = some id ↔ nameOf t id = some a := by
   obtain ⟨names, ids⟩ := wf
@@ -286,7 +260,6 @@ theorem resolve_iff_nameOf {t : Table} (wf : Wf t) (a id : String) :
         simp [hc.1, nosnd]
       · cases h
 
-/-- In a table linger keeps, no two names lead to one ID. -/
 theorem resolve_injective {t : Table} (wf : Wf t) {a b id : String} (ha : resolve t a = some id)
     (hb : resolve t b = some id) : a = b := by
   have := (resolve_iff_nameOf wf a id).mp ha
@@ -324,7 +297,6 @@ theorem any_snd_rename (t : Table) (old new id n : String) :
       (id = n ∨ ∃ x ∈ t, x.1 ≠ old ∧ x.2 = n) := by
   simp [rename, List.any_eq_true]
 
-/-- The entry `old` has, if any, holds the ID `old` leads to. -/
 theorem old_entries {t : Table} (names : (t.map (·.1)).Nodup) {old id : String}
     (found : resolve t old = some id) : ∀ x ∈ t, x.1 = old → x.2 = id := by
   intro x hx hxo
@@ -334,8 +306,6 @@ theorem old_entries {t : Table} (names : (t.map (·.1)).Nodup) {old id : String}
   rw [hl] at found
   exact Option.some.inj found
 
-/-- A rename keeps the table one a directory holds, moves the name to the same ID, leaves the
-old name leading elsewhere, and changes no other name's ID. -/
 theorem rename_moves {t : Table} (wf : Wf t) {old new id : String} (found : resolve t old = some id)
     (free : t.lookup new = none) (other : old ≠ new) :
     Wf (rename t old new id) ∧
@@ -437,8 +407,6 @@ theorem rename_moves {t : Table} (wf : Wf t) {old new id : String} (found : reso
           · exact Or.inr ⟨x, hx, hxo, hxn⟩
       rw [same]
 
-/-- A start's fresh ID, which no entry holds, for a name that leads nowhere, keeps the table one
-a directory holds, makes the name lead to the ID, and changes no other name's ID. -/
 theorem claim_fresh {t : Table} (wf : Wf t) {name id : String} (unnamed : resolve t name = none)
     (fresh : Fresh id) (unused : id ∉ t.map (·.2)) :
     Wf (claim t name id) ∧
@@ -484,8 +452,6 @@ theorem claim_fresh {t : Table} (wf : Wf t) {name id : String} (unnamed : resolv
         simp only [claim, List.any_cons, this, Bool.false_or]
       · simp [hc]
 
-/-- An ID shows as the name of its entry, or as itself only when it is a valid name: a fresh ID
-never shows. -/
 theorem nameOf_shown (t : Table) (id name : String) (shown : nameOf t id = some name) :
     (name, id) ∈ t ∨ Linger.Target.Name.check id = some name := by
   unfold nameOf at shown
@@ -508,7 +474,6 @@ theorem nameOf_shown (t : Table) (id name : String) (shown : nameOf t id = some 
       exact Or.inr (check_some hc.1)
     · cases shown
 
-/-- `Rename.plan` refuses as its doc says, in that order. -/
 theorem rename_plan_eq (valid oldHeld older newHeld : Bool) :
     Rename.plan valid oldHeld older newHeld =
       if !valid then .refuse .invalid
@@ -518,12 +483,8 @@ theorem rename_plan_eq (valid oldHeld older newHeld : Bool) :
   unfold Rename.plan
   rfl
 
-/-- Linger places a name with a link or a rename that may not replace, never with one that
-replaces. -/
 theorem call_safe (op : Op) : call op = .link ∨ call op = .renameNew := by cases op <;> simp [call]
 
-/-- Whatever call places a name, once it places it the name holds the source's file, when the
-operating system never replaces a name. -/
 theorem Call.run_keeps
     {placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)}
     (noReplace : Os.Place.NoReplace placed) (c : Call) {names : String → Option Nat}
@@ -535,8 +496,6 @@ theorem Call.run_keeps
   · obtain rfl := Option.some.inj placedOnce
     simp [named]
 
-/-- Of two placements onto one name, whichever comes first, the second fails and the name keeps
-the first one's file, when the operating system never replaces a name. -/
 theorem call_second_fails
     {placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)}
     (noReplace : Os.Place.NoReplace placed) (first second : Op) {names : String → Option Nat}
@@ -556,184 +515,118 @@ end Linger.Session.Names
 
 namespace Linger.Session
 
-/-! ## linger's names directory
-
-`names` bundles the names directory's parts: each of its fields is the part these modules prove
-things of, so that a statement over `names` reads, once simplified, as one over the parts. -/
-
-/-- linger's names directory leads a name to an ID as `Names.resolve` does. -/
 @[simp]
 theorem names_resolve : names.resolve = Names.resolve := rfl
 
-/-- linger's names directory shows an ID as a name as `Names.nameOf` does. -/
 @[simp]
 theorem names_nameOf : names.nameOf = Names.nameOf := rfl
 
-/-- linger's names directory claims a name for a start as `Names.claim` does. -/
 @[simp]
 theorem names_claim : names.claim = Names.claim := rfl
 
-/-- linger's names directory renames a session as `Names.rename` does. -/
 @[simp]
 theorem names_rename : names.rename = Names.rename := rfl
 
-/-- linger's names directory plans a rename as `Names.Rename.plan` does. -/
 @[simp]
 theorem names_renamePlan : names.renamePlan = Names.Rename.plan := rfl
 
-/-- linger's names directory places a name on disk as `Names.call` says. -/
 @[simp]
 theorem names_call : names.call = Names.call := rfl
 
-/-- linger's names directory spells a name's entry file as `Names.entryFile` does. -/
 @[simp]
 theorem names_entryFile : names.entryFile = Names.entryFile := rfl
 
-/-- linger's names directory reads a name from an entry file as `Names.entryName` does. -/
 @[simp]
 theorem names_entryName : names.entryName = Names.entryName := rfl
 
-/-- linger's names directory writes an entry's bytes as `Names.entryBytes` does. -/
 @[simp]
 theorem names_entryBytes : names.entryBytes = Names.entryBytes := rfl
 
-/-- linger's names directory reads an ID from an entry's bytes as `Names.idOf` does. -/
 @[simp]
 theorem names_idOf : names.idOf = Names.idOf := rfl
 
-/-- linger's names directory writes a session's name record as `Names.recordBytes` does. -/
 @[simp]
 theorem names_recordBytes : names.recordBytes = Names.recordBytes := rfl
 
-/-- linger's names directory lets a process act as a session's owner as `Claim.enters` does. -/
 @[simp]
 theorem names_enters : names.enters = Claim.enters := rfl
 
-/-- linger's names directory lets a name's locks go as `Locks.release` does. -/
 @[simp]
 theorem names_release : names.release = Locks.release := rfl
 
-/-- linger's names directory has a rename wait `Names.lockWaitMs` for the names lock. -/
 @[simp]
 theorem names_lockWaitMs : names.lockWaitMs = Names.lockWaitMs := rfl
 
-/-- linger's names directory does about a session's lock what `Claim.move` does. -/
 @[simp]
 theorem names_onLock : names.onLock = Claim.move := rfl
 
-/-- linger's names directory sweeps the files of the state directory as `Names.swept` says of a
-names table and a listing its reads found whole, and removes nothing otherwise. -/
 @[simp]
 theorem names_sweep : names.sweep = Names.sweepOf := rfl
 
-/-- linger's names directory tells the sessions whose records a sweep keeps though no name leads
-to them and which it cannot re-link as `Names.orphaned` says of a names table and a listing its
-reads found whole, and tells none otherwise. -/
 @[simp]
 theorem names_orphans : names.orphans = Names.orphansOf := rfl
 
-/-- linger's names directory re-links the orphans a sweep finds as `Names.relinked` says of a names
-table and a listing its reads found whole, and re-links none otherwise. -/
 @[simp]
 theorem names_relinks : names.relinks = Names.relinksOf := rfl
 
-/-- linger's names directory writes the name records `Names.restored` says of a names table and a
-listing its reads found whole, and writes none otherwise. -/
 @[simp]
 theorem names_records : names.records = Names.recordsOf := rfl
 
-/-- linger's names directory prunes the names table as `Names.pruned` says of a names table and a
-listing its reads found whole, and removes no entry otherwise. -/
 @[simp]
 theorem names_prune : names.prune = Names.pruneOf := rfl
 
-/-- linger's names directory flushes to the device what `Names.flushes` says: the bytes of each
-entry it places before placing them, and the directory once a change returned. -/
 @[simp]
 theorem names_flushes : names.flushes = Names.flushes := rfl
 
-/-- linger's names directory leads a name where `Names.lookupIn` says of what a read of the names
-directory found and of what a read of its key's name record found: nowhere it can tell where the
-name's entry holds no ID or could not be read, or the names directory could not be listed, and a
-key no entry has as its record lets it (`Names.keyed`). -/
 @[simp]
 theorem names_lookup : names.lookup = Names.lookupIn := rfl
 
-/-- linger's names directory shows a session in a listing by the name `Names.shownIn` gives. -/
 @[simp]
 theorem names_shows : names.shows = Names.shownIn := rfl
 
-/-- linger's names directory tells the entries a read of the names directory found but could not
-read as `Names.unreadIn` says: each whose bytes hold no ID or whose read failed, with its name and
-why. -/
 @[simp]
 theorem names_unread : names.unread = Names.unreadIn := rfl
 
-/-- linger's names directory makes a sweep's writes of what it read holding the names lock as
-`Names.writesFor` says, and none where it took no lock. -/
 @[simp]
 theorem names_writes : names.writes = Names.writesFor := rfl
 
-/-- linger's names directory starts a sweep's next write as `Names.writeNext` says. -/
 @[simp]
 theorem names_nextWrite : names.nextWrite = Names.writeNext := rfl
 
-/-- linger's names directory tells what a sweep did as `Names.toldIn` says. -/
 @[simp]
 theorem names_told : names.told = Names.toldIn := rfl
 
-/-- linger's names directory replaces a session in a rename in the steps `Names.replaceSteps`
-gives. -/
 @[simp]
 theorem names_replaces : names.replaces = Names.replaceSteps := rfl
 
-/-- linger's names directory writes a session's name record with the call `Names.recordCall`
-gives. -/
 @[simp]
 theorem names_recordCall : names.recordCall = Names.recordCall := rfl
 
 end Linger.Session
 
-/-! ## The frozen names directories
-
-Each reference is a closed term, so the kernel evaluates how linger's names directory reads it
-(`references_read`), and how each wrong directory misreads one. -/
-
 namespace Linger.Session.Names
 
-/-- The names directory reference at `i` is one. -/
 theorem reference_mem (i : Nat) (h : i < references.length) : references[i] ∈ references :=
   List.getElem_mem h
 
-/-- **Each frozen names directory reads as the table its sessions had.** -/
 theorem references_read : ∀ r ∈ references, readOf names r.files = r.table := by decide +kernel
 
-/-- **A directory that takes a file whose name begins with `-` for no entry** reads build 439's
-entry of `-s439`, a key its `serve` took, as none. -/
 theorem dashless_misreads
     (h : ∀ r ∈ references, readOf (Directory.dashless names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 1 (by decide))) (by decide +kernel)
 
-/-- **A directory that keeps every entry in a file that begins with `=`** reads build 439's
-entries, each in the file of a key, as none. -/
 theorem prefixed_misreads
     (h : ∀ r ∈ references, readOf (Directory.prefixed names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
 
-/-- **A directory whose entries lead to fresh IDs alone** reads build 439's entry of `q439`, which
-leads to the key `p439`, as none. -/
 theorem freshOnly_misreads
     (h : ∀ r ∈ references, readOf (Directory.freshOnly names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
 
-/-- **A directory whose entries' bytes end in a newline** reads build 439's entries, whose bytes
-end in none, as none. -/
 theorem newlined_misreads
     (h : ∀ r ∈ references, readOf (Directory.newlined names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
 
-/-- **A directory that reads an entry's bytes untrimmed** reads none in the entry `echo p1` writes,
-`p1` and a newline, where `idOf` reads `p1`. -/
 theorem untrimmed_misreads (h : ∀ bytes, (Directory.untrimmed names).idOf bytes = idOf bytes) :
     False := absurd (h [0x70, 0x31, 0x0A]) (by decide +kernel)
 

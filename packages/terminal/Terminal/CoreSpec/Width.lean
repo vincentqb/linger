@@ -2,29 +2,12 @@ module
 
 public section
 
-/-! # The characters a terminal shows and the columns they take
-
-The widths are those UAX #11 and UAX #44 give at Unicode 18.0, but for the regional indicators,
-U+2E3A and U+2E3B, which take two columns: none for a nonspacing or enclosing mark, a format
-character but U+00AD, or a Hangul medial vowel or final consonant; two columns for a character
-East Asian wide or fullwidth but a nonspacing mark, and for an unassigned one UAX #11 makes wide by
-default, as VTE 0.84.3, kitty 0.51.1 and Ghostty 1.4.0 draw them, where xterm 414 gives it one;
-and one for every other, U+00AD and every other unassigned character among them. The three tables
-below are generated from xterm 414's `wcwidth.c`, Markus Kuhn's `wcwidth` with xterm's tables,
-which give the assigned characters those widths at 18.0: `combining` and `formatting` merged as
-the characters of no width, and `doublewidth`, with the unassigned characters UAX #11 makes wide,
-the regional indicators, U+2E3A and U+2E3B, as the wide ones. A character of no width attaches to
-the cell before it. Below U+0300 every character takes one column, and no table starts there. -/
-
+-- \cite{uax11, uax44}
 namespace Terminal.Vt.Ref
 
-/-- Whether `c` lies in one of the closed intervals of `t`. -/
 @[expose]
 def inRanges (t : List (Nat × Nat)) (c : Nat) : Bool := t.any fun p => p.1 ≤ c && c ≤ p.2
 
-/-- The characters of no width, 381 intervals: xterm 414's `combining` and `formatting` tables
-merged, which hold at Unicode 18.0 the nonspacing and enclosing marks, the format characters but
-U+00AD, and Hangul's medial vowels and final consonants. -/
 @[expose]
 def zeroWidth : List (Nat × Nat) :=
   [(0x300, 0x36F), (0x483, 0x489), (0x591, 0x5BD), (0x5BF, 0x5BF), (0x5C1, 0x5C2), (0x5C4, 0x5C5),
@@ -109,11 +92,6 @@ def zeroWidth : List (Nat × Nat) :=
     (0x1E6EE, 0x1E6EF), (0x1E6F5, 0x1E6F5), (0x1E8D0, 0x1E8D6), (0x1E944, 0x1E94A),
     (0xE0001, 0xE0001), (0xE0020, 0xE007F), (0xE0100, 0xE01EF)]
 
-/-- The wide characters, 129 intervals: xterm 414's `doublewidth` table, which holds at Unicode
-18.0 the characters UAX #11 makes wide or fullwidth but the nonspacing marks, with the unassigned
-characters UAX #11 makes wide by default, U+F900 to U+FAFF and planes 2 and 3 but their last two
-characters, and with the regional indicators, U+1F1E6 to U+1F1FF, and U+2E3A and U+2E3B; U+3400
-to U+4DBF and U+4E00 to U+9FFF, also wide by default, hold none at 18.0. -/
 @[expose]
 def wide : List (Nat × Nat) :=
   [(0x1100, 0x115F), (0x231A, 0x231B), (0x2329, 0x232A), (0x23E9, 0x23EC), (0x23F0, 0x23F0),
@@ -147,9 +125,6 @@ def wide : List (Nat × Nat) :=
     (0x1FACC, 0x1FADD), (0x1FADF, 0x1FAEB), (0x1FAEF, 0x1FAFA), (0x20000, 0x2FFFD),
     (0x30000, 0x3FFFD)]
 
-/-- The format characters: xterm 414's `formatting` table, 16 intervals, such as ZWJ, U+200E and
-the BOM, of no width, of which xterm ignores only those its `CNTRL` class holds, U+200B to U+200F,
-U+202A to U+202E, U+2060 to U+206F, the BOM and U+FFF9 to U+FFFB. -/
 @[expose]
 def formatting : List (Nat × Nat) :=
   [(0x890, 0x891), (0x8E2, 0x8E2), (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E),
@@ -157,57 +132,38 @@ def formatting : List (Nat × Nat) :=
     (0x110CD, 0x110CD), (0x13430, 0x1343F), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
     (0xE0001, 0xE0001), (0xE0020, 0xE007F)]
 
-/-- The columns `c` takes: one below U+0300, else none for a character of no width, two for a
-wide one and one for any other. -/
 @[expose]
 def width (c : Char) : Nat :=
   if c.toNat < 0x300 then 1
   else if inRanges zeroWidth c.toNat then 0 else if inRanges wide c.toNat then 2 else 1
 
-/-- The columns a glyph takes, its base `base` with the marks `marks`: two for a base of one
-column with VS16 (U+FE0F) among its marks, else the base's. -/
 @[expose]
 def glyphWidth (base : Char) (marks : List Char) : Nat :=
   if width base = 1 ∧ '\uFE0F' ∈ marks then 2 else width base
 
-/-- A format character (`formatting`): it takes no column, and REP has nothing to repeat after
-it, as after a control xterm ignores, where xterm ignores only those its `CNTRL` class holds. -/
 @[expose, reducible]
 def Format (c : Char) : Prop := inRanges formatting c.toNat = true
 
-/-- A regional indicator, U+1F1E6 to U+1F1FF; two in a row make a flag. -/
 @[expose]
 def regional (c : Char) : Bool := 0x1F1E6 ≤ c.toNat && c.toNat ≤ 0x1F1FF
 
-/-- The UTF-8 of the characters with the code points `points`. -/
 @[expose]
 def utf8 (points : List Nat) : List UInt8 := (points.map Char.ofNat).flatMap String.utf8EncodeChar
 
-/-- A text, with the column each member of the family and xterm leave the cursor in once each has
-printed the text from the first column of a fresh screen at its defaults. -/
 structure Split where
-  /-- The text's code points. -/
   points : List Nat
-  /-- Ghostty 1.4.0's column. -/
   ghostty : Nat
-  /-- kitty 0.51.1's. -/
   kitty : Nat
-  /-- VTE 0.84.3's. -/
   vte : Nat
-  /-- tmux 3.8a's, on glibc 2.44. -/
   tmux : Nat
-  /-- xterm 414's, which is no member of the family. -/
   xterm : Nat
 
-/-- The family's columns: Ghostty's, kitty's, VTE's and tmux's. -/
 @[expose]
 def Split.advances (sp : Split) : List Nat := [sp.ghostty, sp.kitty, sp.vte, sp.tmux]
 
-/-- The text's UTF-8. -/
 @[expose]
 def Split.bytes (sp : Split) : List UInt8 := utf8 sp.points
 
-/-- The texts the members' columns were read for. -/
 @[expose]
 def splits : List Split :=
   [⟨[0x915, 0x93E], 2, 1, 2, 2, 2⟩, ⟨[0x61, 0xAD, 0x62], 3, 2, 3, 3, 3⟩,
@@ -222,14 +178,10 @@ end Terminal.Vt.Ref
 
 namespace Terminal.Render
 
-/-- A character a terminal shows as itself: no C0 control, DEL or C1 control, any of which a
-terminal may execute instead of showing. -/
 @[expose, reducible]
 def Printable (c : Char) : Prop :=
   0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)
 
-/-- A character as linger writes it in a sequence of its own: itself when printable, else U+FFFD,
-the replacement character. -/
 @[expose]
 def scrub (c : Char) : Char := if Printable c then c else '\uFFFD'
 

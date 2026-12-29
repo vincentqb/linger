@@ -9,23 +9,13 @@ import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Rows
 public import Terminal.CoreSpec
 
-/-! # A row ends padded only where its pad is kept
-
-`PadsOk`, the form of `PadsKept` each operation keeps, and its proof for every state a live
-session reaches (`padsOk_of_liveReachable`). -/
-
 namespace Terminal.Vt
 
-/-! ## Histories whose padded rows are linked -/
-
-/-- Each entry of `L` that ends padded stands in `R` to the entry after it. -/
 def Linked (R : Row → Row → Prop) (L : List (Row × End)) : Prop :=
   ∀ i,
     i + 1 < L.length →
       (L.getD i default).2 = .padded → R (L.getD i default).1 (L.getD (i + 1) default).1
 
-/-- A row whose first cell is a glyph of two columns keeps it through a fit (`fitRow`): its
-glyph is two columns wide as the fit draws it, and the cell after it is its shadow's. -/
 def FitHead (row : Row) : Prop :=
   (row.at 0).width = 2 →
     Ref.glyphWidth (printableChar (row.at 0).base)
@@ -33,27 +23,19 @@ def FitHead (row : Row) : Prop :=
         2 ∧
       (row.at 1).width = 0
 
-/-- Each row of a history after one that ends padded keeps its head through a fit. -/
 def Heads (H : List (Row × End)) : Prop := Linked (fun _ b => FitHead b) H
 
-/-- The newest row of history `H`, ending padded, keeps its pad before `row`. -/
 def Joins (H : List (Row × End)) (row : Row) : Prop :=
   ∀ p ∈ H.getLast?, p.2 = .padded → Ref.padsBefore p.1 row = true
 
-/-- Each row of a screen `rows` high, its rows `g` ending as `es` records, that ends padded keeps
-its pad before the row after it. -/
 def ChainOk (rows : Nat) (g : Array Row) (es : Array End) : Prop :=
   ∀ y, endOf es rows y = .padded → Ref.padsBefore (g.getD y #[]) (g.getD (y + 1) #[]) = true
 
-/-- `ChainOk` but for the row above row `y`. -/
 def ChainBut (rows : Nat) (g : Array Row) (es : Array End) (y : Nat) : Prop :=
   ∀ i,
     i + 1 ≠ y →
       endOf es rows i = .padded → Ref.padsBefore (g.getD i #[]) (g.getD (i + 1) #[]) = true
 
-/-- Every padded end of `v` is kept: the history's rows, linked (`PadsBefore`) and keeping their
-heads (`Heads`); the screen shown; its newest row before the main screen's first; and the screen
-stashed or kept behind the one shown. -/
 structure PadsOk (v : Vt) : Prop where
   hist : PadsBefore (historyOf v.sb)
   heads : Heads (historyOf v.sb)
@@ -64,8 +46,6 @@ structure PadsOk (v : Vt) : Prop where
       v.altGrid = some (g, s) → ChainOk v.rows g v.stashEnds ∧ Joins (historyOf v.sb) (g.getD 0 #[])
   kept : v.altGrid = none → ChainOk v.rows v.altKept v.keptEnds
 
-/-- `PadsOk` but for the row above row `y` of the screen shown, or, when `y` is 0, the history's
-newest row before it. -/
 structure PadsBut (y : Nat) (v : Vt) : Prop where
   hist : PadsBefore (historyOf v.sb)
   heads : Heads (historyOf v.sb)
@@ -75,8 +55,6 @@ structure PadsBut (y : Nat) (v : Vt) : Prop where
     ∀ g s,
       v.altGrid = some (g, s) → ChainOk v.rows g v.stashEnds ∧ Joins (historyOf v.sb) (g.getD 0 #[])
   kept : v.altGrid = none → ChainOk v.rows v.altKept v.keptEnds
-
-/-! ### Linked lists -/
 
 theorem linked_nil (R : Row → Row → Prop) : Linked R [] := fun _ h => absurd h (by simp)
 
@@ -107,7 +85,6 @@ theorem Linked.tail {R : Row → Row → Prop} {a : Row × End} {l : List (Row �
 theorem Linked.mono {R S : Row → Row → Prop} {L : List (Row × End)} (h : Linked R L)
     (hRS : ∀ a b, R a b → S a b) : Linked S L := fun i hi hp => hRS _ _ (h i hi hp)
 
-/-- Two linked lists, the first's last linked to the second's first, link. -/
 theorem Linked.append {R : Row → Row → Prop} :
     ∀ {A B : List (Row × End)},
       Linked R A →
@@ -158,7 +135,6 @@ theorem Linked.right {R : Row → Row → Prop} {A B : List (Row × End)} (h : L
   have := Linked.drop A.length h
   rwa [List.drop_left] at this
 
-/-- The newest entry of a linked list, ending padded, stands in `R` to the entry pushed after it. -/
 theorem Linked.joint {R : Row → Row → Prop} {A : List (Row × End)} {q : Row × End}
     (h : Linked R (A ++ [q])) : ∀ p ∈ A.getLast?, p.2 = .padded → R p.1 q.1 := by
   intro p hp hpad
@@ -172,7 +148,6 @@ theorem Linked.joint {R : Row → Row → Prop} {A : List (Row × End)} {q : Row
       simpa [List.drop_left'] using this
     exact (linked_cons_cons.mp h2).1 hpad
 
-/-- A linked list keeps its links once its last entry ends otherwise. -/
 theorem Linked.setLast {R : Row → Row → Prop} {L : List (Row × End)} (h : Linked R L)
     (f : End → End) : Linked R (L.dropLast ++ L.getLast?.toList.map fun p => (p.1, f p.2)) := by
   rcases List.eq_nil_or_concat L with hL | ⟨L', q, hL⟩
@@ -186,11 +161,9 @@ theorem Linked.setLast {R : Row → Row → Prop} {L : List (Row × End)} (h : L
     subst hr'
     exact h.joint p hp hpad
 
-/-- A history keeps its links once its newest row's padded end turns soft. -/
 theorem Linked.unpadNewest {R : Row → Row → Prop} {L : List (Row × End)} (h : Linked R L) :
     Linked R (Ref.unpadNewest L) := h.setLast Ref.unpadded
 
-/-- A history whose newest row no longer ends padded joins every row. -/
 theorem joins_unpadNewest (L : List (Row × End)) (row : Row) : Joins (Ref.unpadNewest L) row := by
   intro p hp hpad
   unfold Ref.unpadNewest at hp
@@ -203,9 +176,6 @@ theorem joins_unpadNewest (L : List (Row × End)) (row : Row) : Joins (Ref.unpad
     subst hp'
     cases hq : q.2 <;> simp [hq, Ref.unpadded] at hpad
 
-/-! ### The history a ring holds -/
-
-/-- The newest row of a ring is the one stored at `newestAt`. -/
 theorem ring_toList_getLast? (r : Ring) (h : r.data.size ≠ 0) :
     r.toList.getLast? = some (r.data.getD r.newestAt #[]) := by
   have hk : r.newestAt < r.data.size := by
@@ -240,7 +210,6 @@ theorem ring_toList_getLast? (r : Ring) (h : r.data.size ≠ 0) :
   rw [key, Array.getElem?_eq_getElem hk]
   simp [Array.getD, hk]
 
-/-- The newest row of a ring's history is the one stored at `newestAt`. -/
 theorem historyOf_getLast?_fst (r : Ring) :
     ∀ p ∈ (historyOf r).getLast?, p.1 = r.data.getD r.newestAt #[] := by
   intro p hp
@@ -254,8 +223,6 @@ theorem historyOf_getLast?_fst (r : Ring) :
   rw [← List.getLast?_map, historyOf_fst, ring_toList_getLast? r h0] at hm
   simpa using hm.symm
 
-/-- A ring whose newest row does not end padded (`newestPadded`) has a history whose newest row
-does not. -/
 theorem historyOf_last_not_padded {r : Ring} (h : r.newestPadded = false) :
     ∀ p ∈ (historyOf r).getLast?, p.2 ≠ .padded := by
   intro p hp
@@ -267,8 +234,6 @@ theorem historyOf_last_not_padded {r : Ring} (h : r.newestPadded = false) :
     simpa [hsz] using h
   · simp [Array.getD]
 
-/-! ### Reading a padded end -/
-
 theorem padsBefore_iff (row next : Row) :
     Ref.padsBefore row next = true ↔
       2 ≤ row.size ∧
@@ -277,8 +242,6 @@ theorem padsBefore_iff (row next : Row) :
   unfold Ref.padsBefore
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, and_assoc]
 
-/-- Whether a row keeps its pad before another reads only its size and last cell, and the other's
-first cell's width. -/
 theorem padsBefore_congr {row row' next next' : Row} (hs : row'.size = row.size)
     (hl : row'.getD (row.size - 1) default = row.getD (row.size - 1) default)
     (hn : (next'.getD 0 default).width = (next.getD 0 default).width) :
@@ -286,7 +249,6 @@ theorem padsBefore_congr {row row' next next' : Row} (hs : row'.size = row.size)
   unfold Ref.padsBefore
   rw [hs, hl, hn]
 
-/-- A row read in range is the same row whatever the default. -/
 theorem getD_in {g : Array Row} {y : Nat} (d d' : Row) (h : y < g.size) :
     g.getD y d = g.getD y d' := by simp [Array.getD, h]
 
@@ -300,13 +262,9 @@ theorem endOf_lt {es : Array End} {rows y : Nat} (h : endOf es rows y = .padded)
   · assumption
   · exact absurd h (by decide)
 
-/-! ### What reads the padded ends -/
-
-/-- The fields `PadsOk` reads. -/
 abbrev padsView (v : Vt) :=
   (v.rows, v.grid, v.ends, v.sb, v.altGrid, v.altKept, v.stashEnds, v.keptEnds)
 
-/-- An operation that writes none of the fields `PadsOk` reads keeps it. -/
 theorem PadsOk.of_view {v w : Vt} (h : PadsOk v) (e : padsView w = padsView v) : PadsOk w := by
   simp only [padsView, Prod.mk.injEq] at e
   obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8⟩ := e
@@ -333,7 +291,6 @@ theorem PadsBut.of_view {y : Nat} {v w : Vt} (h : PadsBut y v) (e : padsView w =
 theorem PadsOk.but {v : Vt} (h : PadsOk v) (y : Nat) : PadsBut y v :=
   ⟨h.hist, h.heads, fun i _ hp => h.shown i hp, fun _ => h.joint, h.stash, h.kept⟩
 
-/-- `PadsOk` holds of a fresh terminal. -/
 theorem padsOk_init (cols rows : Nat) : PadsOk (Vt.init cols rows) := by
   have hH : historyOf (Vt.init cols rows).sb = [] := rfl
   refine ⟨?_, ?_, fun y hp => ?_, fun _ => ?_, fun _ _ hs => (nomatch hs), fun _ y hp => ?_⟩
@@ -349,9 +306,6 @@ theorem PadsBefore.linked {L : List (Row × End)} (h : PadsBefore L) :
 theorem Linked.padsBefore {L : List (Row × End)}
     (h : Linked (fun a b => Ref.padsBefore a b = true) L) : PadsBefore L := h
 
-/-! ### Rule A restores what a change of one row's head broke -/
-
-/-- `unpadAbove y` leaves every padded end kept once only the end above row `y` may not be. -/
 theorem PadsBut.unpad {v : Vt} {y : Nat} (h : PadsBut y v) (hs : v.grid.size = v.rows)
     (hr0 : 0 < v.rows) : PadsOk (v.unpadAbove y) := by
   by_cases hy : y = 0
@@ -444,8 +398,6 @@ theorem PadsBut.unpad {v : Vt} {y : Nat} (h : PadsBut y v) (hs : v.grid.size = v
     · intro g s hgs; rw [hsb]; exact h.stash g s hgs
     · exact h.kept
 
-/-! ## What `PadsKept` reads -/
-
 theorem ended_eq_zip : ∀ (l : List Row) (m : List End), l.length = m.length → ended l m = l.zip m
   | [], [], _ => rfl
   | [], _ :: _, _ => rfl
@@ -462,7 +414,6 @@ theorem endsInPad_of {row next : Row} (h : Ref.padsBefore row next = true) :
 theorem getD_list_map_range {α : Type} [Inhabited α] (f : Nat → α) {n i : Nat} (h : i < n) :
     ((List.range n).map f).getD i default = f i := by simp [List.getElem?_range h]
 
-/-- `PadsOk` is what `PadsKept` reads of a terminal whose grids are as wide and high as it. -/
 theorem PadsOk.padsKept {v : Vt} (h : PadsOk v) (hr : Renderable v) :
     PadsKept Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds stick v := by
   have hgs : v.grid.size = v.rows := hr.main.1
@@ -530,14 +481,10 @@ theorem PadsOk.padsKept {v : Vt} (h : PadsOk v) (hr : Renderable v) :
       rw [hq', hrow 0 hr0]
       exact h.joint hag p hp hpad
 
-/-! ## Tools -/
-
-/-- A codepoint a repaint may emit is stored as itself. -/
 theorem printable_of_emittable {c : Char} (h : Emittable c) : printableChar c = c := by
   unfold printableChar Render.scrub
   rw [ite_eq_left (show Render.Printable c from h)]
 
-/-- A row a repaint reproduces keeps its head through a fit. -/
 theorem fitHead_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : FitHead row := by
   intro h2
   have hc := h.cells 0
@@ -549,7 +496,6 @@ theorem fitHead_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : FitHead
 
 theorem unpadded_ne (e : End) : Ref.unpadded e ≠ .padded := by cases e <;> simp [Ref.unpadded]
 
-/-- A row keeps its pad before every row whose head is as wide as before. -/
 theorem padsBefore_of_head {row next next' : Row} (h : Ref.padsBefore row next = true)
     (hn : (next.getD 0 default).width = 2 → (next'.getD 0 default).width = 2) :
     Ref.padsBefore row next' = true := by
@@ -564,7 +510,6 @@ theorem endOf_endsBy (rows : Nat) (f : Nat → End) (y : Nat) :
     simp [Array.getD, show y < rows by omega]
   · rfl
 
-/-- The newest of a list a row was pushed onto is that row. -/
 theorem getLast?_newest_push {α : Type} (L : List α) (q : α) {n : Nat} (hn : 0 < n) :
     (newest n (L ++ [q])).getLast? = some q := by
   unfold newest
@@ -576,7 +521,6 @@ theorem getLast?_newest_push {α : Type} (L : List α) (q : α) {n : Nat} (hn : 
 
 theorem mem_head_single {α : Type} {q r : α} (h : r ∈ [q].head?) : r = q := (Option.some.inj h).symm
 
-/-- A linked history keeps its links once a row joined to its newest is pushed. -/
 theorem Linked.push {R : Row → Row → Prop} {H : List (Row × End)} (hH : Linked R H) (q : Row × End)
     (hj : ∀ p ∈ H.getLast?, p.2 = .padded → R p.1 q.1) : Linked R (newest sbCap (H ++ [q])) := by
   unfold newest
@@ -584,10 +528,6 @@ theorem Linked.push {R : Row → Row → Prop} {H : List (Row × End)} (hH : Lin
   rw [mem_head_single hr]
   exact hj p hp hpad
 
-/-! ## Changes of one row -/
-
-/-- `w` is `v` with at most row `y` of the screen shown, and how row `y` ends, rewritten: row `y`
-ends padded only where it did, keeping every pad it kept before a row. -/
 structure RowOnly (y : Nat) (v w : Vt) : Prop where
   rows : w.rows = v.rows
   sb : w.sb = v.sb
@@ -624,7 +564,6 @@ theorem RowOnly.trans {y : Nat} {u v w : Vt} (h1 : RowOnly y u v) (h2 : RowOnly 
     have t1 := h1.tail t2.1
     exact ⟨t1.1, fun next hn => t2.2 next (t1.2 next hn)⟩
 
-/-- An operation that writes none of the fields `PadsOk` reads changes no row. -/
 theorem RowOnly.of_view {y : Nat} {v w : Vt} (e : padsView w = padsView v) : RowOnly y v w := by
   simp only [padsView, Prod.mk.injEq] at e
   obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8⟩ := e
@@ -664,7 +603,6 @@ theorem PadsBut.rowOnly {y : Nat} {v w : Vt} (h : PadsBut y v) (m : RowOnly y v 
         (by
           rw [← m.alt]; exact hn)
 
-/-- `PadsBut` with the end above row `y`, or the history's joint at row 0, kept is `PadsOk`. -/
 theorem PadsBut.ok {y : Nat} {v : Vt} (h : PadsBut y v)
     (hl :
       y ≠ 0 →
@@ -685,7 +623,6 @@ theorem PadsBut.ok {y : Nat} {v : Vt} (h : PadsBut y v)
     · exact hj hy hn
     · exact h.joint hy hn
 
-/-- A change of row `y` that keeps a head of two columns keeps every padded end. -/
 theorem PadsOk.rowOnly {y : Nat} {v w : Vt} (h : PadsOk v) (m : RowOnly y v w)
     (hhead :
       ((v.grid.getD y #[]).getD 0 default).width = 2 →
@@ -709,8 +646,6 @@ theorem PadsOk.rowOnly {y : Nat} {v w : Vt} (h : PadsOk v) (m : RowOnly y v w)
           p hp hpad)
         hhead
 
-/-! ## How rows end -/
-
 theorem PadsOk.setEnd {v : Vt} (h : PadsOk v) (y : Nat) {e : End} (he : e ≠ .padded) :
     PadsOk (v.setEnd y e) := by
   refine ⟨h.hist, h.heads, fun i hp => ?_, h.joint, h.stash, h.kept⟩
@@ -720,7 +655,6 @@ theorem PadsOk.setEnd {v : Vt} (h : PadsOk v) (y : Nat) {e : End} (he : e ≠ .p
   · exact absurd hp' he
   · exact h.shown i hp'
 
-/-- A row set to end padded leaves every end kept but its own. -/
 theorem PadsOk.setEnd_but {v : Vt} (h : PadsOk v) (y : Nat) (e : End) :
     PadsBut (y + 1) (v.setEnd y e) := by
   refine ⟨h.hist, h.heads, fun i hi hp => ?_, fun _ => h.joint, h.stash, h.kept⟩
@@ -733,16 +667,12 @@ theorem PadsOk.setEnd_but {v : Vt} (h : PadsOk v) (y : Nat) (e : End) :
 
 theorem unpadAbove_false (v : Vt) (y : Nat) : v.unpadAbove y false = v := rfl
 
-/-- Rule A keeps every padded end it does not soften. -/
 theorem PadsOk.unpadAbove {v : Vt} (h : PadsOk v) (hs : v.grid.size = v.rows) (hr0 : 0 < v.rows)
     (y : Nat) (on : Bool) : PadsOk (v.unpadAbove y on) := by
   cases on
   · rw [unpadAbove_false]; exact h
   · exact (h.but y).unpad hs hr0
 
-/-! ## Scrolling -/
-
-/-- `scrollUpPush` before its rule A. -/
 def scrollRaw (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) : Vt :=
   { v with
     grid :=
@@ -801,8 +731,6 @@ theorem scrollRaw_grid (v : Vt) (top bot : Nat) (a : Bool) (e : End) (htb : top 
     · rw [ite_eq_right h2, getD_set_ne _ _ _ _ _ h2]
       exact getD_foldl_setRange_of_ne _ _ _ _ _ _ (fun i hi => by omega)
 
-/-- A scroll up, before rule A, keeps every padded end but the one above the region's top, or,
-at the main screen's top, the history's joint with it. -/
 theorem PadsOk.raw_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) {top bot : Nat}
     (htb : top ≤ bot) (hbot : bot < v.rows) (a : Bool) (e : End) :
     PadsBut top (scrollRaw v top bot a e) := by
@@ -869,7 +797,6 @@ theorem PadsOk.raw_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     rw [hH, hc]
     exact h.stash g s hgs'
 
-/-- A scroll up, at the region's top, keeps every padded end but the one above it. -/
 theorem PadsOk.scrollUpPush_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     {top bot : Nat} (htb : top ≤ bot) (hbot : bot < v.rows) (a : Bool) (e : End) :
     PadsBut top (v.scrollUpPush top bot a e) := by
@@ -885,7 +812,6 @@ theorem PadsOk.scrollUpPush_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Rend
         top
   · exact hb
 
-/-- A scroll up that pushes a row ending otherwise than padded keeps every padded end. -/
 theorem PadsOk.scrollUpPush_soft {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     {top bot : Nat} (htb : top ≤ bot) (hbot : bot < v.rows) (a : Bool) {e : End}
     (he : e ≠ .padded) : PadsOk (v.scrollUpPush top bot a e) := by
@@ -914,7 +840,6 @@ theorem PadsOk.scrollUpPush_soft {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Ren
     rw [mem_head_single (show p ∈ [(v.getRow top, e)].head? from hp)] at hpad
     exact absurd hpad he
 
-/-- A scroll up of a region, the cursor's scroll, keeps every padded end. -/
 theorem PadsOk.scrollUpIn {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) {top bot : Nat}
     (htb : top ≤ bot) (hbot : bot < v.rows) (a : Bool)
     (hreg : a = true → top = 0 → top < bot ∨ v.rows = 1) : PadsOk (v.scrollUpIn top bot a) := by
@@ -957,8 +882,6 @@ theorem PadsOk.scrollUpIn {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable
           rw [hr.main.1]; omega)] at this
     exact this
 
-/-! ### Scrolling down -/
-
 theorem scrollDown_grid (v : Vt) (top bot : Nat) (htb : top ≤ bot) (hbot : bot < v.grid.size)
     (j : Nat) :
     (v.scrollDownIn top bot).grid.getD j #[] =
@@ -989,7 +912,6 @@ theorem historyOf_soften_and (r : Ring) (c : Bool) :
   · rfl
   · exact historyOf_softenNewest r
 
-/-- A scroll down keeps every padded end. -/
 theorem PadsOk.scrollDownIn {v : Vt} (h : PadsOk v) (hr : Renderable v) {top bot : Nat}
     (htb : top ≤ bot) (hbot : bot < v.rows) : PadsOk (v.scrollDownIn top bot) := by
   have hs : v.grid.size = v.rows := hr.main.1
@@ -1047,8 +969,6 @@ theorem PadsOk.scrollDownIn {v : Vt} (h : PadsOk v) (hr : Renderable v) {top bot
     rw [hH, ite_eq_right (show ¬((top == 0 && v.altGrid.isNone) = true) by simp [hgs'])]
     exact h.stash g s hgs'
 
-/-! ### Line feeds -/
-
 theorem PadsOk.lineFeed {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) :
     PadsOk v.lineFeed := by
   have h1 : PadsOk v.clearPending := h.of_view rfl
@@ -1083,7 +1003,6 @@ theorem cursor_lineFeed_y (v : Vt) :
   · rw [ite_eq_right (show ¬((v.cursor.y == v.bot) = true) by simp [h1]), ite_eq_right h1]
     split <;> rfl
 
-/-- A wrap ending its row otherwise than padded keeps every padded end. -/
 theorem PadsOk.wrapEnding {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) {e : End}
     (he : e ≠ .padded) : PadsOk (v.wrapEnding e) := by
   have hc : PadsOk v.carriageReturn := h.of_view rfl
@@ -1099,8 +1018,6 @@ theorem PadsOk.wrapEnding {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable
     · exact hl.setEnd _ he
     · exact hl
 
-/-- A wrap keeps every padded end but the one above the row it moves to, or, at the main screen's
-top, the history's joint with it. -/
 theorem PadsOk.wrapEnding_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (e : End) :
     PadsBut (v.wrapEnding e).cursor.y (v.wrapEnding e) := by
   have hc : PadsOk v.carriageReturn := h.of_view rfl
@@ -1151,12 +1068,8 @@ theorem PadsOk.printWrap {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable 
     · exact h
   · exact h.of_view rfl
 
-/-! ### Writing cells -/
-
 theorem erased_pad (p : Pen) : Cell.erased p = Ref.blank (Cell.erased p).pen := rfl
 
-/-- A row keeps a pad before a row once it keeps its width and its last cell, or once its last
-cell is a pad. -/
 theorem padsBefore_of_last {row row' next : Row} (h : Ref.padsBefore row next = true)
     (hs : row'.size = row.size)
     (hl :
@@ -1170,7 +1083,6 @@ theorem padsBefore_of_last {row row' next : Row} (h : Ref.padsBefore row next = 
   · rw [hl]; exact h2
   · exact hl
 
-/-- The pad of a row that keeps one is one column wide. -/
 theorem pad_width {row next : Row} (h : Ref.padsBefore row next = true) :
     (row.at (row.size - 1)).width = 1 := by
   obtain ⟨-, h2, -⟩ := (padsBefore_iff _ _).mp h
@@ -1225,19 +1137,16 @@ theorem getD_putMend (v : Vt) (x y x0 : Nat) (c : Cell) (hy : y < v.grid.size) (
 theorem at_set_ne (row : Row) (x j : Nat) (c : Cell) (h : j ≠ x) :
     Row.at (row.setIfInBounds x c) j = row.at j := getD_set_ne _ _ _ _ _ h
 
-/-- A row keeps its pad through a write to another cell. -/
 theorem padsBefore_set {row next : Row} (h : Ref.padsBefore row next = true) {x : Nat} (c : Cell)
     (hx : x ≠ row.size - 1) : Ref.padsBefore (row.setIfInBounds x c) next = true :=
   padsBefore_of_last h (by rw [Array.size_setIfInBounds]) (.inl (at_set_ne _ _ _ _ (Ne.symm hx)))
 
-/-- A row keeps its pad through a print's repair. -/
 theorem padsBefore_mend {row next : Row} (h : Ref.padsBefore row next = true) (x0 : Nat) :
     Ref.padsBefore (Row.mendNear row x0) next = true := by
   have e : Row.at (Row.mendNear row x0) (row.size - 1) = Row.at row (row.size - 1) :=
     mend_keeps_narrow row (row.size - 1) (pad_width h)
   exact padsBefore_of_last h (size_mendNear _ _) (.inl e)
 
-/-- Erasing a row's last cell keeps its pad. -/
 theorem padsBefore_eraseLast {cols : Nat} {row next : Row} (hrow : row.size = cols)
     (h : Ref.padsBefore row next = true) {x : Nat} (hx : x + 1 = cols) (p : Pen) :
     Ref.padsBefore (Row.mendNear (row.setIfInBounds x (Cell.erased p)) x) next = true := by
@@ -1256,7 +1165,6 @@ theorem padsBefore_eraseLast {cols : Nat} {row next : Row} (hrow : row.size = co
   rw [hlast]
   exact erased_pad p
 
-/-- A row whose pairs are whole has no half pair. -/
 theorem whole_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) (x : Nat) :
     row.halfPair x = false :=
   (halfPair_eq_false_iff row x).mpr
@@ -1268,7 +1176,6 @@ theorem whole_of_widths {row row' : Row} (hw : ∀ x, (row'.at x).width = (row.a
   rw [halfPair_congr x (hw (x - 1)) (hw x) (hw (x + 1))]
   exact h x
 
-/-- A repair of a row without half pairs keeps every width. -/
 theorem widths_foldl_mendAt :
     ∀ (l : List Nat) (row : Row),
       (∀ x, row.halfPair x = false) →
@@ -1290,15 +1197,12 @@ theorem widths_set_same (row : Row) (i : Nat) (c : Cell) (hc : c.width = (row.at
     · rw [Array.setIfInBounds_eq_of_size_le (Nat.le_of_not_lt hi)]
   · rw [at_set_ne _ _ _ _ hx]
 
-/-- A mark that keeps the width of the cell it marks, and the repair after it, keep the width of
-the row's head. -/
 theorem head_mark {cols : Nat} (row : Row) (hrow : RowOk cols row) (cx : Nat) (C : Cell)
     (hC : C.width = (row.at cx).width) (x0 : Nat) :
     ((Row.mendNear (row.setIfInBounds cx C) x0).at 0).width = (row.at 0).width := by
   have hw := widths_set_same row cx C hC
   rw [mendNear_eq_foldl, widths_foldl_mendAt _ _ (whole_of_widths hw (whole_of_rowOk hrow)) 0, hw 0]
 
-/-- The fields `PadsOk` reads but the grid and how its rows end. -/
 abbrev restView (v : Vt) := (v.rows, v.sb, v.altGrid, v.altKept, v.stashEnds, v.keptEnds)
 
 theorem RowOnly.of_rest {y : Nat} {v w : Vt} (e : restView w = restView v)
@@ -1393,14 +1297,11 @@ theorem grid_printPut_ne (v : Vt) (c : Char) (w i : Nat) (hy : v.cursor.y < v.gr
       rw [getD_putMend _ _ _ _ _ h1, ite_eq_right hi, getD_putCell _ _ _ _ hy, ite_eq_right hi]
     · rw [getD_putMend _ _ _ _ _ hy, ite_eq_right hi]
 
-/-- How the rows end after a print's stages is how `printEnds` ends them. -/
 theorem ends_stages (v : Vt) (c : Char) (w : Nat) :
     (((v.printShift w).printPut c w).printAdvance w).ends = (v.printEnds w).ends := by
   rw [ends_printAdvance, frame_printPut, frame_printShift]
   rfl
 
-/-- A print's write, after its wraps, changes only the cursor's row, which keeps a pad it ends
-with. -/
 theorem rowOnly_printStages {v : Vt} (hg : Good v) (hr : Renderable v) (c : Char) {w : Nat}
     (hw : 0 < w) : RowOnly v.cursor.y v (((v.printShift w).printPut c w).printAdvance w) := by
   have hy : v.cursor.y < v.grid.size := by
@@ -1492,8 +1393,6 @@ theorem rowOnly_printStages {v : Vt} (hg : Good v) (hr : Renderable v) (c : Char
                   rw [hrow.size]; omega))
               _
 
-/-- An early wrap's write changes only the cursor's row, whose last cell it erases into a pad in
-pen `p`. -/
 theorem rowOnly_eraseLast {v : Vt} (hg : Good v) (hr : Renderable v) (hx : v.cursor.x + 1 ≥ v.cols)
     (p : Pen) :
     RowOnly v.cursor.y v
@@ -1512,8 +1411,6 @@ theorem rowOnly_eraseLast {v : Vt} (hg : Good v) (hr : Renderable v) (hx : v.cur
     have := hg.curX
     exact padsBefore_eraseLast hrow.size hn (by omega) p
 
-/-- An early wrap from the last column (`Vt.wrapEarly`) keeps every padded end but the one above
-the row it moves to, or, at the main screen's top, the history's joint with it. -/
 theorem PadsOk.wrapEarly_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (p : Pen)
     (hx1 : v.cursor.x + 1 ≥ v.cols) : PadsBut (v.wrapEarly p).cursor.y (v.wrapEarly p) := by
   have hm :
@@ -1531,8 +1428,6 @@ theorem PadsOk.wrapEarly_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Rendera
     hu.wrapEnding_but (Good.unpadAbove _ _ (Good.mendRow _ _ (Good.putCell _ _ _ hg)))
       (renderable_unpadAbove hm _ _) .padded
 
-/-- The early wide wrap keeps every padded end but the one above the row it moves to, or, at the
-main screen's top, the history's joint with it. -/
 theorem PadsOk.printWideWrap_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     (w : Nat) : PadsBut (v.printWideWrap w).cursor.y (v.printWideWrap w) := by
   unfold Vt.printWideWrap
@@ -1544,8 +1439,6 @@ theorem PadsOk.printWideWrap_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Ren
     exact h.wrapEarly_but hg hr v.pen hx1
   · exact h.but _
 
-/-- A print's stages after its wraps keep every padded end, once the row above the cursor's, or the
-history's newest row, ends padded only before a glyph of two columns (`unpadAbove`). -/
 theorem PadsBut.printStages {u : Vt} (h : PadsBut u.cursor.y u) (hg : Good u) (hr : Renderable u)
     (c : Char) {w : Nat} (hw : 0 < w) :
     PadsOk
@@ -1561,9 +1454,6 @@ theorem PadsBut.printStages {u : Vt} (h : PadsBut u.cursor.y u) (hg : Good u) (h
   · rw [m.rows]
     exact hg.rowsPos
 
-/-- A glyph of two columns laid at the cursor (`Vt.layWide`) keeps every padded end, once the row
-above the cursor's, or the history's newest row, ends padded only before a glyph of two columns
-(`unpadAbove`). -/
 theorem PadsBut.layWide {v : Vt} (h : PadsBut v.cursor.y v) (hg : Good v) (hr : Renderable v)
     (g : Cell) : PadsOk (v.layWide g) := by
   have hy : v.cursor.y < v.grid.size := by
@@ -1645,7 +1535,6 @@ theorem PadsBut.layWide {v : Vt} (h : PadsBut v.cursor.y v) (hg : Good v) (hr : 
             rw [Array.size_setIfInBounds, hrow.size]; omega))
         _
 
-/-- A mark that widens its glyph (`Vt.printWiden`) keeps every padded end. -/
 theorem PadsOk.printWiden {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (c : Char) :
     PadsOk (v.printWiden c) := by
   have hw :
@@ -1684,12 +1573,10 @@ theorem PadsOk.printWiden {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable
           (Good.wrapEarly _ gw) (renderable_wrapEarly rw' _) _
     · exact h
 
-/-- The column a mark attaches to (`Vt.printMark`). -/
 def markColOf (v : Vt) : Nat :=
   let cx0 := if v.cursor.pending then v.cursor.x else v.cursor.x - 1
   if (v.getCell cx0 v.cursor.y).width == 0 && cx0 != 0 then cx0 - 1 else cx0
 
-/-- A mark on column `cx` (`Vt.printMark`). -/
 def markAtCol (v : Vt) (cx : Nat) (ch : Char) : Vt :=
   if (v.getCell cx v.cursor.y).marks.length ≥ 8 then v
   else
@@ -1704,7 +1591,6 @@ def markAtCol (v : Vt) (cx : Nat) (ch : Char) : Vt :=
 
 theorem printMark_eq (v : Vt) (ch : Char) : v.printMark ch = markAtCol v (markColOf v) ch := rfl
 
-/-- A mark keeps every padded end. -/
 theorem PadsOk.addMark {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (cx : Nat)
     (C : Cell) (hC : C.width = (v.getCell cx v.cursor.y).width) :
     PadsOk
@@ -1784,7 +1670,6 @@ theorem PadsOk.printMark {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable 
   rw [printMark_eq]
   exact h.mark hg hr _ ch
 
-/-- **A print keeps every padded end.** -/
 theorem PadsOk.print {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (ch : Char) :
     PadsOk (v.print ch) := by
   have hm :
@@ -1815,8 +1700,6 @@ theorem PadsOk.print {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (
             hw).of_view
         rfl
 
-/-! ### Erasing, inserting and deleting -/
-
 theorem endOf_setEndAt_ne (es : Array End) (rows y i : Nat) (e : End) (hi : i ≠ y) :
     endOf (setEndAt es y e) rows i = endOf es rows i := by
   rw [endOf_setEndAt, ite_eq_right (fun h => hi h.1)]
@@ -1830,7 +1713,6 @@ theorem endOf_setEndAt_self {es : Array End} {rows y : Nat} {e : End} (he : e �
   · rename_i hc
     exact hc ⟨rfl, endOf_lt hp⟩
 
-/-- A row set, its end set otherwise than padded, changes only that row. -/
 theorem rowOnly_of_ends (v : Vt) (y : Nat) (row : Row) (es : Array End)
     (he : ∀ i, i ≠ y → endOf es v.rows i = endOf v.ends v.rows i)
     (hp : endOf es v.rows y ≠ .padded) :
@@ -1839,7 +1721,6 @@ theorem rowOnly_of_ends (v : Vt) (y : Nat) (row : Row) (es : Array End)
         grid := v.grid.setIfInBounds y row, ends := es } :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ hi => getD_set_ne _ _ _ _ _ hi, he, fun h => (hp h).elim⟩
 
-/-- A row set, ending padded only where it did and keeping each pad it kept. -/
 theorem rowOnly_of_tail (v : Vt) (y : Nat) (row : Row) (es : Array End)
     (he : ∀ i, i ≠ y → endOf es v.rows i = endOf v.ends v.rows i) (hy : y < v.grid.size)
     (ht :
@@ -1867,21 +1748,18 @@ theorem size_setRow {v : Vt} (hr : Renderable v) (y : Nat) (row : Row) (es : Arr
   rw [Array.size_setIfInBounds]
   exact hr.main.1
 
-/-- A change of one row, then rule A at it, keeps every padded end. -/
 theorem PadsOk.setRowUnpad {v : Vt} (h : PadsOk v) (hr : Renderable v) {y : Nat} {row : Row}
     {es : Array End} (hy : y < v.rows)
     (m : RowOnly y v { v with grid := v.grid.setIfInBounds y row, ends := es }) :
     PadsOk (Vt.unpadAbove { v with grid := v.grid.setIfInBounds y row, ends := es } y) :=
   ((h.but y).rowOnly m).unpad (size_setRow hr y row es) (show 0 < v.rows by omega)
 
-/-- A whole row's repair keeps its pad. -/
 theorem padsBefore_wholeMend {row next : Row} (h : Ref.padsBefore row next = true) :
     Ref.padsBefore (Row.mend row) next = true := by
   have e : Row.at (Row.mend row) (row.size - 1) = Row.at row (row.size - 1) :=
     keeps_narrow_foldl (row.size - 1) _ row (pad_width h)
   exact padsBefore_of_last h (size_mend _) (.inl e)
 
-/-- An erase of columns `[a, b)` that leaves the last keeps the row's pad. -/
 theorem padsBefore_eraseFold {row next : Row} (h : Ref.padsBefore row next = true) (a b : Nat)
     (c : Cell) (hL : ¬(a ≤ row.size - 1 ∧ row.size - 1 < b)) :
     Ref.padsBefore ((List.range (b - a)).foldl (fun (r : Row) i => r.setIfInBounds (a + i) c) row)
@@ -1895,7 +1773,6 @@ theorem padsBefore_eraseFold {row next : Row} (h : Ref.padsBefore row next = tru
       (fun i hi => by omega)
   exact padsBefore_of_last h (size_foldl_setRange (fun _ => c) a (b - a) row) (.inl e)
 
-/-- **An erase keeps every padded end.** -/
 theorem PadsOk.eraseRowSpan {v : Vt} (h : PadsOk v) (hr : Renderable v) {y : Nat} (hy : y < v.rows)
     (a b : Nat) : PadsOk (v.eraseRowSpan y a b) := by
   have hyg : y < v.grid.size := by
@@ -2044,8 +1921,6 @@ theorem PadsOk.deleteLines {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
         (List.range (min n (v.bot - v.cursor.y + 1))) v ⟨h, hg, hr, rfl⟩
     exact hf.1.of_view rfl
 
-/-! ### The alternate screen and the modes -/
-
 theorem PadsOk.toAlt {v : Vt} (h : PadsOk v) : PadsOk v.toAlt := by
   unfold Vt.toAlt
   split
@@ -2067,7 +1942,6 @@ theorem PadsOk.toMain {v : Vt} (h : PadsOk v) : PadsOk v.toMain := by
       ⟨h.hist, h.heads, (h.stash g s heq).1, fun _ => (h.stash g s heq).2,
         fun _ _ hs => (nomatch hs), fun _ => h.shown⟩
 
-/-- A clear of the alternate screen, the one shown, keeps every padded end. -/
 theorem PadsOk.cleared {v : Vt} (h : PadsOk v) (ha : v.altGrid ≠ none) : PadsOk v.cleared :=
   ⟨h.hist, h.heads, fun _ hp => absurd ((endOf_empty _ _).symm.trans hp) (by decide),
     fun hn => absurd hn ha, h.stash, fun hn => absurd hn ha⟩
@@ -2123,7 +1997,6 @@ theorem PadsOk.setModes {v : Vt} (h : PadsOk v) (priv : Bool) (ps : List (Nat ×
     PadsOk (v.setModes priv ps on) :=
   setModes_invariant PadsOk priv on ps (fun _ p _ hw => hw.setMode priv p.1 on) v h
 
-/-- `PadsOk` holds of the state RIS leaves. -/
 theorem padsOk_reset (v : Vt) :
     PadsOk
       { Vt.init v.cols v.rows with
@@ -2131,15 +2004,9 @@ theorem padsOk_reset (v : Vt) :
         erased := v.erased + 1 } :=
   (padsOk_init v.cols v.rows).of_view rfl
 
-/-! ### Dispatch and the parser -/
-
-/-- The three invariants a byte keeps together: the pads, `Good` and `Renderable`. -/
 structure PadsInv (v : Vt) : Prop where
-  /-- Every padded end is laid out. -/
   pads : PadsOk v
-  /-- The bounds. -/
   good : Good v
-  /-- The rows the painter can express. -/
   rend : Renderable v
 
 theorem PadsOk.tab {v : Vt} (h : PadsOk v) : PadsOk v.tab := h.of_view rfl
@@ -2421,8 +2288,6 @@ theorem PadsOk.abortUtf8 {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable 
 theorem PadsOk.settle {w : Vt} (h : PadsOk w) (p : Bool) : PadsOk (Vt.settle p w) :=
   h.of_view rfl
 
-/-- **Every byte keeps every padded end laid out**, where the bounds and the painter's rows
-hold. -/
 theorem PadsOk.step {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (b : UInt8) :
     PadsOk (v.step b) := by
   have h' : PadsOk ((v.resume b).abortUtf8 b) :=
@@ -2450,25 +2315,17 @@ theorem PadsInv.step {v : Vt} (h : PadsInv v) (b : UInt8) : PadsInv (v.step b) :
 theorem PadsInv.feed {v : Vt} (h : PadsInv v) (bytes : List UInt8) : PadsInv (v.feed bytes) :=
   invariant_foldl PadsInv Vt.step (fun _ b hu => hu.step b) bytes v h
 
-/-- The stream form. -/
 theorem PadsOk.feed {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     (bytes : List UInt8) : PadsOk (v.feed bytes) :=
   (PadsInv.feed ⟨h, hg, hr⟩ bytes).pads
 
-/-- Forgetting partial parser state keeps every end. -/
 theorem PadsOk.quiesce {v : Vt} (h : PadsOk v) : PadsOk v.quiesce := h.of_view rfl
 
-/-! ## A resize keeps every padded end -/
-
-/-! ### Rows a resize cuts, pads or fits -/
-
-/-- A row of a grid a repaint reproduces, read in range, is one it reproduces. -/
 theorem rowOk_of_gridOk {c r : Nat} {g : Array Row} (h : GridOk c r g) {y : Nat} (hy : y < r) :
     RowOk c (g.getD y #[]) := by
   rw [getD_in #[] (blankRow c {}) (by rw [h.1]; exact hy)]
   exact h.2 y
 
-/-- Cutting or padding a row a repaint reproduces to its own width leaves it as it was. -/
 theorem resizeRow_id {c : Nat} {row : Row} (h : RowOk c row) (p : Pen) :
     resizeRow row c p = row := by
   have hcells :
@@ -2482,7 +2339,6 @@ theorem resizeRow_id {c : Nat} {row : Row} (h : RowOk c row) (p : Pen) :
   rw [hcells]
   exact mend_of_pairOk h.pairs
 
-/-- Mending a row at one column leaves every other column's cell. -/
 theorem at_mendAt_ne (row : Row) {x j : Nat} (h : x ≠ j) :
     (Row.mendAt row j).at x = row.at x := by
   unfold Row.mendAt
@@ -2500,7 +2356,6 @@ theorem at_foldl_mendAt_ne (x : Nat) :
     rw [List.foldl_cons, at_foldl_mendAt_ne x l _ (fun i hi => h i (List.mem_cons_of_mem _ hi))]
     exact at_mendAt_ne row (fun e => h j List.mem_cons_self e.symm)
 
-/-- Mending a row whose first cell is a whole glyph of two columns keeps that cell. -/
 theorem mend_head {row : Row} (h2 : (row.at 0).width = 2) (h1 : (row.at 1).width = 0) :
     (Row.mend row).at 0 = row.at 0 := by
   have hh : row.halfPair 0 = false :=
@@ -2519,8 +2374,6 @@ theorem mend_head {row : Row} (h2 : (row.at 0).width = 2) (h1 : (row.at 1).width
     obtain ⟨i, -, rfl⟩ := List.mem_map.mp hj
     exact Nat.succ_ne_zero i
 
-/-- A row whose head keeps through a fit keeps it through `fitRow` at a width of two columns or
-more. -/
 theorem fitRow_head {row : Row} {c : Nat} (hf : FitHead row) (h2 : (row.at 0).width = 2)
     (hc : 2 ≤ c) : ((fitRow row c).at 0).width = 2 := by
   have hm : ∀ i, i < c →
@@ -2541,8 +2394,6 @@ theorem fitRow_head {row : Row} {c : Nat} (hf : FitHead row) (h2 : (row.at 0).wi
 
 theorem size_fitRow (row : Row) (c : Nat) : (fitRow row c).size = c := (rowOk_fitRow row c).size
 
-/-- A row a grow takes back ends padded only where its history row did and the fit left a pad
-in the screen's last column. -/
 theorem takenEnd_padded {c : Nat} {row : Row} {e : End} (h : takenEnd c row e = .padded) :
     e = .padded ∧ 2 ≤ c ∧
       row.getD (c - 1) default = Ref.blank (row.getD (c - 1) default).pen := by
@@ -2551,8 +2402,6 @@ theorem takenEnd_padded {c : Nat} {row : Row} {e : End} (h : takenEnd c row e = 
   · exact absurd h (by decide)
   · rename_i hn
     exact ⟨h, Classical.byContradiction fun hc => hn ⟨h, hc⟩⟩
-
-/-! ### The history a resize leaves -/
 
 theorem ring_toList_dropNewest (rg : Ring) (p : Nat) :
     (rg.dropNewest p).toList = rg.toList.take (rg.toList.length - p) := by
@@ -2576,7 +2425,6 @@ theorem ring_endsList_dropNewest (rg : Ring) (p : Nat) :
     · simp [ring_toList_length, ring_endsList_length]
     · simp
 
-/-- Dropping a ring's newest rows drops them from its history. -/
 theorem historyOf_dropNewest (rg : Ring) (p : Nat) :
     historyOf (rg.dropNewest p) = (historyOf rg).take (rg.data.size - p) := by
   unfold historyOf
@@ -2596,14 +2444,12 @@ theorem resized_keep {r : Ring} {c : Nat} {same taken : Bool}
   unfold Ring.resized
   rw [ite_eq_right (by rw [h]; decide)]
 
-/-- A history keeps its links through the ends a resize leaves it. -/
 theorem linked_resized {R : Row → Row → Prop} {X : Ring} (h : Linked R (historyOf X)) (c : Nat)
     (same taken : Bool) : Linked R (historyOf (X.resized c same taken)) := by
   cases hC : (!same || (taken && (X.data.getD X.newestAt #[]).size != c))
   · rw [resized_keep hC]; exact h
   · rw [resized_harden hC, historyOf_hardenNewest]; exact h.setLast fun _ => .hard
 
-/-- A history whose newest row a resize hardened joins every row. -/
 theorem joins_hardenNewest (r : Ring) (row : Row) : Joins (historyOf r.hardenNewest) row := by
   intro p hp hpad
   rw [historyOf_hardenNewest] at hp
@@ -2616,7 +2462,6 @@ theorem joins_hardenNewest (r : Ring) (row : Row) : Joins (historyOf r.hardenNew
     rw [hp'] at hpad
     simp at hpad
 
-/-- A history that joins a row still does once only its newest rows are kept. -/
 theorem joins_newest {L : List (Row × End)} {row : Row} (h : Joins L row) (n : Nat) :
     Joins (newest n L) row := by
   intro p hp hpad
@@ -2655,7 +2500,6 @@ theorem getD_backEnds {back : List Row} {E : List End} {c j : Nat} (hb : j < bac
     Option.getD_some, List.getElem_zip, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hb,
     Option.getD_some, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem he, Option.getD_some]
 
-/-- The screen's top rows a resize moves into the history, each with how it ends. -/
 theorem topRows_eq (g : Array Row) (es : Array End) (rows0 : Nat) {k : Nat} (hk : k ≤ g.size) :
     topRows g es rows0 k = (List.range k).map fun i => (g.getD i #[], endOf es rows0 i) := by
   unfold topRows
@@ -2682,7 +2526,6 @@ theorem head?_map_range (F : Nat → Row × End) {k : Nat} (hk : 0 < k) :
     ((List.range k).map F).head? = some (F 0) := by
   rw [List.head?_map, List.head?_range, ite_eq_right (by omega), Option.map_some]
 
-/-- The newest row of a history with rows pushed after it is the newest pushed. -/
 theorem getLast?_newest_append {α : Type} (L B : List α) {n : Nat} (hn : 0 < n)
     (hB : 0 < B.length) : (newest n (L ++ B)).getLast? = B.getLast? := by
   unfold newest
@@ -2692,7 +2535,6 @@ theorem getLast?_newest_append {α : Type} (L B : List α) {n : Nat} (hn : 0 < n
   · subst hb; simp at hB
   · subst hb; simp
 
-/-- The newest row of a history cut to its first `m` rows is its `m`-th. -/
 theorem mem_getLast?_newest_take {L : List (Row × End)} {m : Nat} {q : Row × End}
     (hm : m ≤ L.length) (hq : q ∈ (newest sbCap (L.take m)).getLast?) :
     0 < m ∧ q = L.getD (m - 1) default := by
@@ -2709,9 +2551,6 @@ theorem mem_getLast?_newest_take {L : List (Row × End)} {m : Nat} {q : Row × E
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some]
       exact (Option.some.inj hq).symm
 
-/-- A history whose newest `p` rows a grow took back, with the screen's top `k` rows pushed after
-it, links its rows: those the history kept, the pushed ones, and, when it took none back, its
-newest before the screen's first. -/
 theorem linked_pushed {R : Row → Row → Prop} {sb : Ring} {g : Array Row} {es : Array End}
     {rows0 k p : Nat} (hR : Linked R (historyOf sb))
     (hB : ∀ i, i + 1 < k → endOf es rows0 i = .padded → R (g.getD i #[]) (g.getD (i + 1) #[]))
@@ -2734,10 +2573,6 @@ theorem linked_pushed {R : Row → Row → Prop} {sb : Ring} {g : Array Row} {es
     rw [← Option.some.inj hq']
     exact hJ q hq hpad hk0
 
-/-! ### The screens a resize leaves -/
-
-/-- A screen reshaped with no rows taken back keeps every padded end while its width stays, and
-ends every row hard at another. -/
 theorem chainOk_reshape_nil {g : Array Row} {es : Array End} {cols0 rows0 c r k : Nat}
     (hgrid : GridOk cols0 rows0 g) (hc : ChainOk rows0 g es) :
     ChainOk r (reshape g [] k r c) (reshapeEnds es rows0 [] k r (decide (c = cols0))) := by
@@ -2767,7 +2602,6 @@ theorem chainOk_reshape_nil {g : Array Row} {es : Array End} {cols0 rows0 c r k 
     rw [hRE, endOf_empty] at hy
     exact absurd hy (by decide)
 
-/-- A screen a grow takes history rows back onto keeps every padded end. -/
 theorem chainOk_reshape {sb : Ring} {g : Array Row} {es : Array End} {cols0 rows0 c r k p : Nat}
     {back : List Row} {backEnds : List End}
     (hH : PadsBefore (historyOf sb)) (hh : Heads (historyOf sb))
@@ -2841,7 +2675,6 @@ theorem chainOk_reshape {sb : Ring} {g : Array Row} {es : Array End} {cols0 rows
     rw [hRE, endOf_empty] at hy
     exact absurd hy (by decide)
 
-/-- The history a resize leaves joins the screen's first row. -/
 theorem joins_resized {sb P : Ring} {g : Array Row} {es : Array End} {cols0 rows0 c r k p : Nat}
     {back : List Row} (hH : PadsBefore (historyOf sb)) (hh : Heads (historyOf sb))
     (hgrid : GridOk cols0 rows0 g) (hc : ChainOk rows0 g es)
@@ -2903,8 +2736,6 @@ theorem joins_resized {sb P : Ring} {g : Array Row} {es : Array End} {cols0 rows
   · rw [resized_harden (by simp [hs])]
     exact joins_hardenNewest _ _
 
-/-- What a resize leaves of the history and of the screen it takes rows back onto, from the
-screen `g`, `rows0` high, its rows ending as `es` records. -/
 theorem pads_reshape {sb : Ring} {g : Array Row} {es : Array End} {cols0 rows0 c r k p : Nat}
     {back : List Row} {backEnds : List End}
     (hH : PadsBefore (historyOf sb)) (hh : Heads (historyOf sb)) (hsb : sb.data.size ≤ sbCap)
@@ -2952,7 +2783,6 @@ theorem pads_reshape {sb : Ring} {g : Array Row} {es : Array End} {cols0 rows0 c
     exact linked_pushed hh (fun i hi _ => fitHead_of_rowOk (rowOk_of_gridOk hgrid (by omega)))
       (fun _ _ _ _ => fitHead_of_rowOk (rowOk_of_gridOk hgrid (by omega))) hpk
 
-/-- **A resize keeps every padded end.** -/
 theorem PadsOk.resize {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     (cols rows : Nat) : PadsOk (v.resize cols rows) := by
   unfold Vt.resize
@@ -2988,10 +2818,6 @@ theorem PadsOk.resize {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v)
     obtain ⟨rfl, -⟩ := hs
     exact ⟨key.2.2.1, key.2.2.2⟩
 
-/-! ## Every state a live session holds -/
-
-/-- **Every state a live session can hold keeps every padded end**, given that every state the
-decoder's door admits does. -/
 theorem padsOk_of_liveReachable (dec : ∀ v, Vt.Decodable v → PadsOk v) {v : Vt}
     (h : LiveReachableVt v) : PadsOk v := by
   induction h with

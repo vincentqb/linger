@@ -4,27 +4,14 @@ import all Linger.Session.CoreCode
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render.Pen
 
-/-! # Frames that cut no unit
-
-`outputMsgs` sends output in frames of at most `outputChunk` bytes (`frames`), cut after the
-whole units that fit the frame: a whole OSC that fits a frame, from its `ESC ]`, a UTF-8 lead byte
-and its continuation bytes, or one byte (`unitRest`). Every cut between two frames is a cut
-between units (`cuts_of_length`), and no cut between units falls within a UTF-8 character or a
-whole OSC that fits a frame (`bound_whole`, `Output.Splits`), since every such unit that begins
-within one `unitRest` reads ends within it too (`unit_within`).
--/
-
 namespace Linger.Session.Frames
 
 open Terminal
 
-/-- No byte of a payload ends or cancels an OSC. -/
 def Plain (p : List UInt8) : Prop := ∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
 
-/-- What ends an OSC: BEL or ST. -/
 def Ends (t : List UInt8) : Prop := t = [0x07] ∨ t = [0x1B, 0x5C]
 
-/-- What `oscRun` reads is a whole OSC's payload and end, as long as it says, within a frame. -/
 theorem oscRun_some :
     ∀ (rest : List UInt8) (n m : Nat),
       oscRun rest n = some m →
@@ -71,7 +58,6 @@ theorem oscRun_some :
             exact ⟨h7, he, hc.1.1, hc.1.2⟩
           · exact hp x hx
 
-/-- …and `oscRun` reads every whole OSC that fits a frame. -/
 theorem oscRun_complete :
     ∀ (p t r : List UInt8) (n : Nat),
       Plain p →
@@ -100,8 +86,6 @@ theorem oscRun_complete :
     congr 1
     omega
 
-/-- Two whole OSC payloads and ends, the one's bytes a prefix of the other's and what follows them,
-are as long. -/
 theorem osc_unique :
     ∀ (p t r p' t' : List UInt8),
       Plain p →
@@ -123,8 +107,6 @@ theorem osc_unique :
     simp only [List.length_cons]
     omega
 
-/-- A UTF-8 character of two bytes or more is a lead byte, `C0` or above, and at most three
-continuation bytes, `80` to `BF`. -/
 theorem utf8_lead (c : Char) (h : 2 ≤ (String.utf8EncodeChar c).length) :
     ∃ a tl,
       String.utf8EncodeChar c = a :: tl ∧
@@ -173,7 +155,6 @@ theorem utf8_lead (c : Char) (h : 2 ≤ (String.utf8EncodeChar c).length) :
         · exact cont _ (by omega)
         · exact cont _ (by omega)
 
-/-- What `Output.Splits` keeps a cut out of: a UTF-8 character or a whole OSC that fits a frame. -/
 def Whole (u : List UInt8) : Prop :=
   (∃ c : Char, u = String.utf8EncodeChar c) ∨
     ∃ p t,
@@ -181,8 +162,6 @@ def Whole (u : List UInt8) : Prop :=
         u.length ≤ 65536 ∧
         (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧ (t = [0x07] ∨ t = [0x1B, 0x5C])
 
-/-- A whole unit of two bytes or more is an OSC, from its `ESC ]`, or a lead byte and continuation
-bytes. -/
 theorem whole_shape {u : List UInt8} (hw : Whole u) (h2 : 2 ≤ u.length) :
     (∃ p t, u = 0x1B :: 0x5D :: (p ++ t) ∧ u.length ≤ 65536 ∧ Plain p ∧ Ends t) ∨
       ∃ a tl, u = a :: tl ∧ 0xC0 ≤ a ∧ tl.length ≤ 3 ∧ ∀ x ∈ tl, 0x80 ≤ x ∧ x ≤ 0xBF := by
@@ -190,7 +169,6 @@ theorem whole_shape {u : List UInt8} (hw : Whole u) (h2 : 2 ≤ u.length) :
   · exact .inr (utf8_lead c h2)
   · exact .inl ⟨p, t, by simp, hl, hp, ht⟩
 
-/-- A unit's first byte is ESC, for an OSC, or a lead byte. -/
 theorem whole_head {u : List UInt8} (hw : Whole u) (h2 : 2 ≤ u.length) {x : UInt8}
     (hx : u.head? = some x) : x = 0x1B ∨ 0xC0 ≤ x := by
   rcases whole_shape hw h2 with ⟨p, t, rfl, -⟩ | ⟨a, tl, rfl, ha, -⟩
@@ -199,11 +177,9 @@ theorem whole_head {u : List UInt8} (hw : Whole u) (h2 : 2 ≤ u.length) {x : UI
   · simp at hx
     exact .inr (hx ▸ ha)
 
-/-- The unit an `ESC ]` begins is the whole OSC `oscRun` reads, or that byte alone. -/
 theorem unitRest_esc (rest : List UInt8) :
     unitRest (0x1B :: 0x5D :: rest) = (oscRun rest 2).getD 1 - 1 := by simp [unitRest]
 
-/-- The unit any other byte begins: a lead byte's continuation bytes, at most three, or none. -/
 theorem unitRest_other (b : UInt8) (rest : List UInt8) (h : ¬(b = 0x1B ∧ rest.head? = some 0x5D)) :
     unitRest (b :: rest) =
       if 0xC0 ≤ b then ((rest.take 3).takeWhile fun x => 0x80 ≤ x && x ≤ 0xBF).length else 0 := by
@@ -220,8 +196,6 @@ theorem unitRest_other (b : UInt8) (rest : List UInt8) (h : ¬(b = 0x1B ∧ rest
   · rename_i heq
     cases heq
 
-/-- A lead byte and the continuation bytes after it that begin `q ++ t ++ r`, `q` not empty and
-`t` beginning with a byte that continues no character, lie within `q`. -/
 theorem cont_within (t r : List UInt8) (ht : ∀ y ∈ t.head?, ¬(0x80 ≤ y ∧ y ≤ 0xBF))
     (htne : t ≠ []) :
     ∀ (q tl : List UInt8) (a : UInt8),
@@ -245,7 +219,6 @@ theorem cont_within (t r : List UInt8) (ht : ∀ y ∈ t.head?, ¬(0x80 ≤ y �
       simp only [List.length_cons] at this ⊢
       omega
 
-/-- A prefix whose bytes all satisfy `P` is a prefix of the run of them. -/
 theorem prefix_takeWhile {P : UInt8 → Bool} :
     ∀ (tl xs : List UInt8), tl <+: xs → (∀ x ∈ tl, P x = true) → tl <+: xs.takeWhile P
   | [], _, _, _ => List.nil_prefix
@@ -256,23 +229,18 @@ theorem prefix_takeWhile {P : UInt8 → Bool} :
     rw [List.takeWhile_cons_of_pos (hP x List.mem_cons_self), List.cons_prefix_cons]
     exact ⟨rfl, prefix_takeWhile tl xs h fun z hz => hP z (List.mem_cons_of_mem _ hz)⟩
 
-/-- A prefix of at most `n` bytes is a prefix of the first `n`. -/
 theorem prefix_take {tl xs : List UInt8} {n : Nat} (h : tl <+: xs) (hn : tl.length ≤ n) :
     tl <+: xs.take n := by
   rw [List.prefix_iff_eq_take] at h ⊢
   rw [List.take_take, Nat.min_eq_left hn]
   exact h
 
-/-- The byte a unit's bytes begin with. -/
 theorem prefix_head {u l : List UInt8} (hp : u <+: l) (h2 : 2 ≤ u.length) :
     ∃ x, l.head? = some x ∧ u.head? = some x := by
   obtain ⟨r, rfl⟩ := hp
   obtain ⟨y, ys, rfl⟩ := List.exists_cons_of_length_pos (by omega : 0 < u.length)
   exact ⟨y, rfl, rfl⟩
 
-/-- **No unit begins within the first unit `unitRest` reads and ends past it**: a UTF-8 character
-or a whole OSC that fits a frame, of two bytes or more, whose bytes begin within that unit, ends
-within it too. -/
 theorem unit_within (l : List UInt8) (i : Nat) (u : List UInt8) (hi : i < 1 + unitRest l)
     (h2 : 2 ≤ u.length) (hp : u <+: l.drop i) (hw : Whole u) : i + u.length ≤ 1 + unitRest l := by
   have hhead : ∀ x, (l.drop i).head? = some x → x = 0x1B ∨ 0xC0 ≤ x := by
@@ -444,7 +412,6 @@ theorem unit_within (l : List UInt8) (i : Nat) (u : List UInt8) (hi : i < 1 + un
         rw [hp.1] at ha
         exact hb ha
 
-/-- A unit is at most a frame. -/
 theorem unitRest_le (l : List UInt8) : 1 + unitRest l ≤ outputChunk := by
   have hc : outputChunk = 65536 := rfl
   rcases l with _ | ⟨b, rest⟩
@@ -473,16 +440,12 @@ theorem unitRest_le (l : List UInt8) : 1 + unitRest l ≤ outputChunk := by
       omega
     · simp [outputChunk]
 
-/-- The cuts between the units `unitRest` reads, one after another from the first byte. -/
 inductive Bound : List UInt8 → Nat → Prop where
-  /-- Before the first unit. -/
   | zero (l : List UInt8) : Bound l 0
-  /-- After the first unit, a cut of the units that follow it. -/
   |
   unit (l : List UInt8) (j : Nat) :
     l ≠ [] → Bound (l.drop (1 + unitRest l)) j → Bound l (1 + unitRest l + j)
 
-/-- **No cut between units splits a unit** (`Output.Splits`). -/
 theorem bound_whole {l : List UInt8} {j : Nat} (h : Bound l j) : ¬Output.Splits l j := by
   induction h with
   | zero l =>
@@ -498,7 +461,6 @@ theorem bound_whole {l : List UInt8} {j : Nat} (h : Bound l j) : ¬Output.Splits
       rw [List.drop_drop, show 1 + unitRest l + (i - (1 + unitRest l)) = i by omega]
       exact hp
 
-/-- A cut after a cut is a cut. -/
 theorem bound_trans {l : List UInt8} {a : Nat} (h : Bound l a) :
     ∀ {b}, Bound (l.drop a) b → Bound l (a + b) := by
   induction h with
@@ -512,7 +474,6 @@ theorem bound_trans {l : List UInt8} {a : Nat} (h : Bound l a) :
     rw [List.drop_drop]
     exact hb
 
-/-- What `frameLen` takes is a cut, within its budget, and the first unit when it fits. -/
 theorem frameLen_bound (n : Nat) :
     ∀ (l : List UInt8),
       l.length = n →
@@ -539,7 +500,6 @@ theorem frameLen_bound (n : Nat) :
       · rename_i hk
         exact ⟨0, by omega, .zero _, by omega, fun _ h => absurd h hk⟩
 
-/-- The first frame of bytes longer than a frame ends at a cut, past its first byte. -/
 theorem first_frame (l : List UInt8) (hl : outputChunk < l.length) :
     Bound l (max 1 (frameLen l outputChunk 0)) ∧
       1 ≤ max 1 (frameLen l outputChunk 0) ∧ max 1 (frameLen l outputChunk 0) ≤ outputChunk := by
@@ -551,7 +511,6 @@ theorem first_frame (l : List UInt8) (hl : outputChunk < l.length) :
   rw [hj, Nat.zero_add, Nat.max_eq_right h1]
   exact ⟨hb, h1, hle⟩
 
-/-- The frames of bytes, by their length, joined, are the bytes. -/
 theorem flatten_of_length (n : Nat) : ∀ l : List UInt8, l.length = n → (frames l).flatten = l := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -568,7 +527,6 @@ theorem flatten_of_length (n : Nat) : ∀ l : List UInt8, l.length = n → (fram
           _ rfl,
         List.take_append_drop]
 
-/-- Each frame of bytes, by their length, fits: nonempty and at most `outputChunk` bytes. -/
 theorem fit_of_length (n : Nat) :
     ∀ l : List UInt8, l.length = n → l ≠ [] → ∀ f ∈ frames l, f ≠ [] ∧ f.length ≤ outputChunk := by
   induction n using Nat.strongRecOn with
@@ -597,7 +555,6 @@ theorem fit_of_length (n : Nat) :
               simp; omega)
             f hf
 
-/-- Every cut between two frames of bytes, by their length, is a cut between units. -/
 theorem cuts_of_length (n : Nat) :
     ∀ l : List UInt8,
       l.length = n → ∀ m, m < (frames l).length → Bound l ((frames l).take m).flatten.length := by
@@ -627,19 +584,15 @@ theorem cuts_of_length (n : Nat) :
                 simp; omega)
               _ rfl m (by omega))
 
-/-- **No two frames of bytes cut a unit between them** (`Output.Splits`). -/
 theorem frames_whole (l : List UInt8) :
     ∀ n, 0 < n → n < (frames l).length → ¬Output.Splits l ((frames l).take n).flatten.length :=
   fun n _ hn => bound_whole (cuts_of_length _ l rfl n hn)
 
-/-- **The frames lose nothing**: joined, they are the bytes. -/
 theorem frames_flatten (l : List UInt8) : (frames l).flatten = l := flatten_of_length _ l rfl
 
-/-- **Each frame of bytes fits**: nonempty and at most `outputChunk` bytes. -/
 theorem frames_fit {l : List UInt8} (hne : l ≠ []) :
     ∀ f ∈ frames l, f ≠ [] ∧ f.length ≤ outputChunk := fit_of_length _ l rfl hne
 
-/-- Each frame is at most `outputChunk` bytes, as the one frame of `[]` is. -/
 theorem frames_le (l : List UInt8) : ∀ f ∈ frames l, f.length ≤ outputChunk := by
   intro f hf
   by_cases hne : l = []

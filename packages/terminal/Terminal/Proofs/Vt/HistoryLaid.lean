@@ -11,22 +11,8 @@ import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Relaid
 import all Terminal.Proofs.Vt.Judged
 
-/-! # A live terminal's history is laid out, no wider than a screen, and its ends judged
-
-A row output pushes onto the history is a row of the screen, which the emulator lays out as the
-spec's widths lay glyphs out (`laid_of_rowOk`), as wide as the screen, at most 1000 cells; a
-resize pushes the screen's top rows and drops the history's newest; `ED 3` and RIS empty it; and
-the door's states are fits, which lay every row out (`laidOut_fit`), of a history the door holds
-to 1000 cells (`ofDecoded_narrow`). So every state a live session can hold has its history laid
-out and narrow (`historyRows_of_liveReachable`) and its ends judged (`judged_of_liveReachable`),
-and is its own fit (`fit_of_renderable`): what a live emulator saves loads as itself
-(`quiesce_decodable`). -/
-
 namespace Terminal.Vt
 
-/-! ## Rows a ring holds -/
-
-/-- A row of a ring's history after a push is one it held, or the one pushed. -/
 theorem ring_mem_push {r : Ring} {row x : Row} {e : End} (h : x ∈ (r.push row e).toList) :
     x ∈ r.toList ∨ x = row := by
   rw [ring_mem_toList] at h
@@ -40,7 +26,6 @@ theorem ring_mem_push {r : Ring} {row x : Row} {e : End} (h : x ∈ (r.push row 
   · simp only [Array.toList_setIfInBounds] at h
     exact (List.mem_or_eq_of_mem_set h).imp_left ring_mem_toList.2
 
-/-- A row of a ring's history after rows are pushed is one it held, or one of those pushed. -/
 theorem ring_mem_pushAll {r : Ring} {rows : List (Row × End)} {x : Row}
     (h : x ∈ (r.pushAll rows).toList) : x ∈ r.toList ∨ ∃ e, (x, e) ∈ rows := by
   induction rows generalizing r with
@@ -56,7 +41,6 @@ theorem ring_mem_pushAll {r : Ring} {rows : List (Row × End)} {x : Row}
               rw [h]; exact List.mem_cons_self⟩
     · exact .inr ⟨e, List.mem_cons_of_mem _ he⟩
 
-/-- A ring that drops its newest rows holds no row it did not. -/
 theorem ring_mem_dropNewest {r : Ring} {p : Nat} {x : Row} (h : x ∈ (r.dropNewest p).toList) :
     x ∈ r.toList := by
   unfold Ring.dropNewest at h
@@ -66,63 +50,42 @@ theorem ring_mem_dropNewest {r : Ring} {p : Nat} {x : Row} (h : x ∈ (r.dropNew
     simp only at h
     exact List.mem_of_mem_take h
 
-/-- An empty ring holds no row. -/
 theorem ring_not_mem_empty (x : Row) : x ∉ ({} : Ring).toList := by simp [Ring.toList]
 
-/-! ## The bound on a screen's width -/
-
-/-- An operation that keeps the screen's size keeps it at most 1000 columns. -/
 theorem colsLe_of_dims {v w : Vt} (hd : dims w = dims v) (hc : v.cols ≤ 1000) : w.cols ≤ 1000 :=
   Nat.le_trans (Nat.le_of_eq (congrArg Prod.fst hd)) hc
 
-/-- …and so does one that keeps every field off the screen. -/
 theorem colsLe_of_off {v w : Vt} (ho : offScreen w = offScreen v) (hc : v.cols ≤ 1000) :
     w.cols ≤ 1000 := Nat.le_trans (Nat.le_of_eq (congrArg OffScreen.cols ho)) hc
 
-/-- A row of a screen at most 1000 columns wide is at most 1000 cells. -/
 theorem narrow_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) (hc : cols ≤ 1000) :
     row.size ≤ 1000 := Nat.le_trans (Nat.le_of_eq h.size) hc
 
-/-! ## The invariant -/
-
-/-- **Every row of a terminal's history is laid out** as the spec's widths lay glyphs out
-(`Ref.laid`), **and is at most 1000 cells**, as wide as the widest screen (`clampDim`). A
-structure, so that an invariant of the history that needs it can extend it. -/
 structure HistoryRows (v : Vt) : Prop where
-  /-- Each row of the history is laid out. -/
   laid : ∀ r ∈ v.sb.toList, Ref.laid r = true
-  /-- Each row of the history is at most 1000 cells: the history keeps a row at the width of the
-  screen it left. -/
   narrow : ∀ r ∈ v.sb.toList, r.size ≤ 1000
 
 namespace HistoryRows
 
-/-- A history each of whose rows is one of a laid-out history's, or is laid out and at most 1000
-cells, is laid out. -/
 theorem of_mem {v w : Vt} (hh : HistoryRows v)
     (hm : ∀ r ∈ w.sb.toList, r ∈ v.sb.toList ∨ (Ref.laid r = true ∧ r.size ≤ 1000)) :
     HistoryRows w :=
   ⟨fun r hr => (hm r hr).elim (hh.laid r) And.left, fun r hr =>
     (hm r hr).elim (hh.narrow r) And.right⟩
 
-/-- An operation that keeps the history keeps it laid out. -/
 theorem of_sb {v w : Vt} (hh : HistoryRows v) (hsb : w.sb = v.sb) : HistoryRows w :=
   hh.of_mem fun _ hr => .inl (hsb ▸ hr)
 
-/-- An operation that keeps the history's rows, changing at most how they end, keeps it laid
-out. -/
 theorem of_like {v w : Vt} (hh : HistoryRows v) (hsb : w.sb.Like v.sb) : HistoryRows w :=
   hh.of_mem fun _ hr =>
     .inl
       (by
         rw [← hsb.toList]; exact hr)
 
-/-- An empty history is laid out. -/
 theorem of_empty {w : Vt} (hsb : w.sb = {}) : HistoryRows w :=
   ⟨fun r hr => absurd (hsb ▸ hr) (ring_not_mem_empty r), fun r hr =>
     absurd (hsb ▸ hr) (ring_not_mem_empty r)⟩
 
-/-- Pushing a laid-out row of at most 1000 cells keeps the history laid out. -/
 theorem push {v w : Vt} (hh : HistoryRows v) {row : Row} {e : End} (hrow : Ref.laid row = true)
     (hsize : row.size ≤ 1000) (hsb : w.sb = v.sb.push row e) : HistoryRows w :=
   hh.of_mem fun r hr => by
@@ -131,7 +94,6 @@ theorem push {v w : Vt} (hh : HistoryRows v) {row : Row} {e : End} (hrow : Ref.l
     · exact .inl hr
     · exact .inr (hr ▸ And.intro hrow hsize)
 
-/-- …and so does a step whose history holds the rows of such a push, however they end. -/
 theorem push_like {v w : Vt} (hh : HistoryRows v) {row : Row} {e : End} (hrow : Ref.laid row = true)
     (hsize : row.size ≤ 1000) (hsb : w.sb.Like (v.sb.push row e)) : HistoryRows w :=
   hh.of_mem fun r hr => by
@@ -140,20 +102,15 @@ theorem push_like {v w : Vt} (hh : HistoryRows v) {row : Row} {e : End} (hrow : 
     · exact .inl hr
     · exact .inr (hr ▸ And.intro hrow hsize)
 
-/-- Rule A keeps the history laid out. -/
 theorem unpadAbove {v : Vt} (hh : HistoryRows v) (y : Nat) (on : Bool) :
     HistoryRows (v.unpadAbove y on) := hh.of_like (like_unpadAbove v y on)
 
-/-- The end of a print keeps the history laid out, whatever character it keeps for REP. -/
 theorem printEnd {u : Vt} {l : Option Char} (hh : HistoryRows u) :
     HistoryRows { u.unpadAbove u.cursor.y with last := l } :=
   (hh.unpadAbove u.cursor.y true).of_sb rfl
 
-/-- Dropping a pending wrap keeps the history laid out. -/
 theorem clearPending {v : Vt} (hh : HistoryRows v) : HistoryRows v.clearPending := hh.of_sb rfl
 
-/-- Steps that keep both invariants and the screen's size keep the history laid out over a
-list. -/
 theorem foldl {α : Type} {f : Vt → α → Vt}
     (hf : ∀ w a, Renderable w → HistoryRows w → w.cols ≤ 1000 → HistoryRows (f w a))
     (hg : ∀ w a, Renderable w → Renderable (f w a)) (hd : ∀ w a, dims (f w a) = dims w) (l : List α)
@@ -163,14 +120,9 @@ theorem foldl {α : Type} {f : Vt → α → Vt}
   | nil => exact hh
   | cons a l ih => exact ih (hg v a h) (hf v a h hh hc) (colsLe_of_dims (hd v a) hc)
 
-/-- Steps that keep the history keep it laid out over a list. -/
 theorem foldl_sb {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, (f w a).sb = w.sb) (l : List α) {v : Vt}
     (hh : HistoryRows v) : HistoryRows (l.foldl f v) := hh.of_sb (Pushes.sb_foldl hf l v)
 
-/-! ### The scrolls -/
-
-/-- A scroll up pushes the screen's row it evicts, which the emulator lays out, as wide as the
-screen, or keeps the history's rows, changing at most how they end. -/
 theorem scrollUpPush {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
     (t b : Nat) (a : Bool) (e : End) : HistoryRows (v.scrollUpPush t b a e) := by
   have hl := like_scrollUpPush v t b a e
@@ -210,8 +162,6 @@ theorem insertLines {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.ins
 theorem deleteLines {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.deleteLines n) :=
   hh.of_like (like_deleteLines v n)
 
-/-! ### The operations that keep the history -/
-
 theorem backspace {v : Vt} (hh : HistoryRows v) : HistoryRows v.backspace :=
   hh.of_sb (Pushes.sb_backspace v)
 
@@ -226,7 +176,6 @@ theorem moveTo {v : Vt} (hh : HistoryRows v) (x y : Nat) : HistoryRows (v.moveTo
 theorem eraseLine {v : Vt} (hh : HistoryRows v) (m : Nat) : HistoryRows (v.eraseLine m) :=
   hh.of_like (Pushes.like_eraseLine v m)
 
-/-- An erase of the screen keeps the history, or, for `ED 3`, empties it. -/
 theorem eraseScreen {v : Vt} (hh : HistoryRows v) (m : Nat) : HistoryRows (v.eraseScreen m) := by
   by_cases hm : m = 3
   · exact
@@ -259,10 +208,6 @@ theorem saveMode {v : Vt} (hh : HistoryRows v) (n : Nat) : HistoryRows (v.saveMo
 theorem oscFinish {v : Vt} (hh : HistoryRows v) (acc : Array UInt8) :
     HistoryRows (v.oscFinish acc) := hh.of_sb (Pushes.sb_oscFinish v acc)
 
-/-! ### Printing -/
-
-/-- A wrap moves to the next row, scrolling at the region's bottom, which pushes the row the
-scroll evicts. -/
 theorem wrapEnding {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (e : End) :
     HistoryRows (v.wrapEnding e) := by
   have hr := renderable_carriageReturn h
@@ -303,7 +248,6 @@ theorem printWideWrap {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.c
         (colsLe_of_off (off_unpadAbove _ _ _) hc) _
   · exact hh
 
-/-- An early wrap pushes at most the row its wrap evicts. -/
 theorem wrapEarly {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (p : Pen) :
     HistoryRows (v.wrapEarly p) := by
   have hm :
@@ -317,7 +261,6 @@ theorem wrapEarly {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols 
       ((hh.of_sb (by rw [frame_mendRow, frame_putCell])).unpadAbove _ _)
       (colsLe_of_off (off_unpadAbove _ _ _) hc) _
 
-/-- Laying a glyph two columns wide keeps the history laid out. -/
 theorem layWide {v : Vt} (hh : HistoryRows v) (g : Cell) : HistoryRows (v.layWide g) := by
   unfold Vt.layWide
   dsimp only
@@ -327,7 +270,6 @@ theorem layWide {v : Vt} (hh : HistoryRows v) (g : Cell) : HistoryRows (v.layWid
   · refine HistoryRows.unpadAbove ?_ _ _
     exact hh.of_sb rfl
 
-/-- A mark that widens its glyph pushes at most the row an early wrap evicts. -/
 theorem printWiden {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
     (c : Char) : HistoryRows (v.printWiden c) := by
   have hr :
@@ -352,7 +294,6 @@ theorem printWiden {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols
     · exact (wrapEarly hr hw hc _).layWide _
     · exact hh
 
-/-- Printing pushes at most the rows its wraps evict. -/
 theorem print {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (ch : Char) :
     HistoryRows (v.print ch) := by
   have hj :
@@ -380,10 +321,6 @@ theorem acceptChar {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols
   · exact hh
   · split <;> exact print h hh hc _
 
-/-! ### The parser -/
-
-/-- Every dispatch keeps the history laid out: `ED 3` empties it, and a scroll pushes a row of the
-screen. -/
 theorem csiDispatch {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
     (s : CsiState) (final : UInt8) : HistoryRows (v.csiDispatch s final) := by
   unfold Vt.csiDispatch Vt.repeatAtMost
@@ -515,7 +452,6 @@ theorem stepGround {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols
   · exact hh.of_sb rfl
   · exact print h hh hc _
 
-/-- After ESC, a byte keeps the history laid out: RIS empties it. -/
 theorem stepEsc {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (b : UInt8) :
     HistoryRows (v.stepEsc b) := by
   have hcr : v.carriageReturn.cols ≤ 1000 := colsLe_of_dims (dims_carriageReturn v) hc
@@ -633,11 +569,9 @@ theorem abortUtf8 {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols 
     · exact hc
   · exact hh
 
-/-- REP's character, the one field a step settles after its arm, is no part of the history. -/
 theorem settle {w : Vt} (p : Bool) (hh : HistoryRows w) : HistoryRows (Vt.settle p w) :=
   hh.of_sb rfl
 
-/-- **One byte keeps the history laid out.** -/
 theorem step {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (b : UInt8) :
     HistoryRows (v.step b) := by
   have hr := renderable_resume h b
@@ -662,15 +596,12 @@ theorem step {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1
       | exact stepStr h' hh' hc' _ _ _
       | exact hh'.of_sb rfl
 
-/-- …and so does output, of a screen at most 1000 columns wide, as every one is (`Good`). -/
 theorem feed {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hg : Good v) (bytes : List UInt8) :
     HistoryRows (v.feed bytes) := by
   induction bytes generalizing v with
   | nil => exact hh
   | cons b bs ih => exact ih (renderable_step h b) (step h hh hg.colsLe b) (Good.step b hg)
 
-/-- A resize keeps the history laid out: it drops its newest rows onto the screen, and pushes the
-rows that leave the screen's top, which the emulator lays out, as wide as the screen. -/
 theorem resize {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
     (cols rows : Nat) : HistoryRows (v.resize cols rows) := by
   unfold Vt.resize
@@ -690,13 +621,10 @@ theorem resize {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤
         · have hx := rowOk_of_mem (h.alt g s hv) (List.mem_of_mem_take (List.of_mem_zip hx).1)
           exact .inr ⟨laid_of_rowOk hx, narrow_of_rowOk hx hc⟩
 
-/-- Forgetting partial parser state keeps the history. -/
 theorem quiesce {v : Vt} (hh : HistoryRows v) : HistoryRows v.quiesce := hh.of_sb rfl
 
-/-- A fresh terminal has no history. -/
 theorem init (cols rows : Nat) : HistoryRows (Vt.init cols rows) := of_empty rfl
 
-/-- The door's states are fits, which lay every row out, of a history it holds to 1000 cells. -/
 theorem ofDecoded {v : Vt} (hd : v.Decodable) : HistoryRows v := by
   have h : HistoryRows v.quiesce := by
     obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd.1
@@ -707,8 +635,6 @@ theorem ofDecoded {v : Vt} (hd : v.Decodable) : HistoryRows v := by
 
 end HistoryRows
 
-/-- **Every state a live session can hold has its history laid out**, no row of it wider than
-1000 cells. -/
 theorem historyRows_of_liveReachable {v : Vt} (h : LiveReachableVt v) : HistoryRows v := by
   induction h with
   | init c r => exact HistoryRows.init c r
@@ -720,33 +646,22 @@ theorem historyRows_of_liveReachable {v : Vt} (h : LiveReachableVt v) : HistoryR
   | quiesce _ ih => exact HistoryRows.quiesce ih
   | ofDecoded hd => exact HistoryRows.ofDecoded hd
 
-/-- **A terminal's history is laid out and narrow** (`HistoryRows`), **and the rows of every grid
-it holds end as the decoder's door judges them** (`Vt.endsJudged`): the main screen's after the
-history's, whether shown or stashed, and the alternate screen's, whether shown or kept. -/
 structure HistoryLaid (v : Vt) : Prop extends HistoryRows v where
-  /-- Every grid's rows end as the door judges them. -/
   judged : v.endsJudged = true
 
-/-- **Every state a live session can hold has its history laid out**, no row of it wider than
-1000 cells, **and its ends judged**. -/
 theorem historyLaid_of_liveReachable {v : Vt} (h : LiveReachableVt v) : HistoryLaid v :=
   { historyRows_of_liveReachable h with judged := judged_of_liveReachable h }
 
-/-- **A live state is its own fit**: the door lays out no row of a state a session holds. -/
 theorem fit_of_liveReachable {v : Vt} (h : LiveReachableVt v) : v.fit = v :=
   fit_of_renderable (renderable_of_liveReachable h) (good_of_liveReachable h)
     (historyLaid_of_liveReachable h).laid (historyLaid_of_liveReachable h).judged
 
-/-- **A checkpoint can hold every terminal a session can hold**, with its partial parser state
-forgotten: the decoder's door accepts it. -/
 theorem quiesce_decodable {v : Vt} (h : LiveReachableVt v) : v.quiesce.Decodable :=
   decodable_of_ofDecoded
     (ofDecoded_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h).laid
       (historyLaid_of_liveReachable h).narrow (historyLaid_of_liveReachable h).judged)
 
-/-- **What a terminal a session can hold holds of a sequence or a character begun fits**
-(`Begun.fits`), so that `Vt.recall` gives it back. -/
 theorem begun_fits {v : Vt} (h : LiveReachableVt v) : v.begun.fits = true := by
   have good := good_of_liveReachable h
   simp only [Begun.fits, Bool.and_eq_true, decide_eq_true_eq]
@@ -755,15 +670,11 @@ theorem begun_fits {v : Vt} (h : LiveReachableVt v) : v.begun.fits = true := by
   · simp [Vt.begun, none, u8Ok_of_liveReachable h none]
   · simp [Vt.begun, none, (u8Ground_of_liveReachable h).resolve_left none]
 
-/-- **A terminal recalls what it held**: a terminal a session can hold, its partial parser state
-forgotten, recalls the sequence or the character it held as itself. -/
 theorem recall_begun {v : Vt} (h : LiveReachableVt v) : v.quiesce.recall v.begun = some v := by
   unfold Vt.recall
   rw [ite_eq_left (begun_fits h)]
   rfl
 
-/-- What a terminal recalls it forgets again, and is as it was with its partial parser state
-forgotten. -/
 theorem recall_quiesce {v w : Vt} {b : Begun} (recalled : v.recall b = some w) :
     w.quiesce = v.quiesce := by
   unfold Vt.recall at recalled
@@ -772,8 +683,6 @@ theorem recall_quiesce {v w : Vt} {b : Begun} (recalled : v.recall b = some w) :
     rfl
   · cases recalled
 
-/-- **What a terminal a session can hold recalls is a terminal a session can hold**: the decoder's
-door admits it, whatever sequence or character it recalls. -/
 theorem recall_live {v w : Vt} {b : Begun} (h : LiveReachableVt v)
     (recalled : v.recall b = some w) : LiveReachableVt w := by
   unfold Vt.recall at recalled
@@ -783,8 +692,6 @@ theorem recall_live {v w : Vt} {b : Begun} (h : LiveReachableVt v)
     exact .ofDecoded ⟨(quiesce_decodable h).1, fits⟩
   · cases recalled
 
-/-- **The fit reads neither REP's character nor the parser's state, and keeps them**: fitting a
-state with them replaced is fitting it, then replacing them. -/
 theorem fit_withParser (v : Vt) (l : Option Char) (p : PState) (n a : Nat) :
     Vt.fit
         { v with
@@ -805,10 +712,6 @@ theorem fit_withParser (v : Vt) (l : Option Char) (p : PState) (n a : Nat) :
     dsimp only
     split <;> rfl
 
-/-- **The door reads a terminal's record as it reads its fit's**: it lays the record out first
-(`Vt.fit`), and a fit is laid out already (`laidOut_fit`). So the record of a terminal whose fit
-holds what the door checks, as every fit a session can hold does, reads as that fit, its parser
-state forgotten. -/
 theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs : TabsOk v.fit)
     (hh : HistoryLaid v.fit) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
@@ -832,8 +735,6 @@ theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs
   simp only [hd, hd', ↓reduceDIte]
   rw [fit_withParser, hq, fit_last, fit_title]
 
-/-- **The record of a terminal whose fit a session can hold reads as that fit**, its parser state
-forgotten. -/
 theorem ofDecoded_fit_live {v : Vt} (h : LiveReachableVt v.fit) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved

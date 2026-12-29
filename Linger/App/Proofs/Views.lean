@@ -17,14 +17,6 @@ import all Linger.Selector.Proofs.Picker
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Status
 
-/-! # Each view changes only when its meaning does
-
-`views_stable` states once, as `Linger.App.ViewsStable`, when each view linger shows changes. The
-headlines it took the place of are derived here of any parts that meet it, and it is proved of
-linger's own. Under the world claim `Session.Clock.Shared`, that every process on the host reads
-one monotonic clock, which `before_attach_untold` takes as a hypothesis, an alert tells of no ask
-that a daemon dated before the client attached. -/
-
 public section
 
 namespace Linger.App
@@ -34,10 +26,6 @@ variable {T Row S F : Type} {Sel : Selector.Machine} {ready : T → Prop} {feed 
   {sessionStep : S → Session.Event → S × List F} {seen : S → Session.Seen} {L : Display.Listings}
   {allowCreate : Bool} {ops : List Selector.Picker.Op} {s : Selector.Picker.State}
 
-/-- **`relist_keeps_rows`, which `views_stable` replaced**: of any views that change only when
-their meaning does, at every state a visit reaches, a relisting keeps the order of the rows still
-listed and adds the new ones after them, unless it resorts, keeps the query and takes the
-descriptions it is given. -/
 theorem ViewsStable.relist_keeps_rows
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (reached :
@@ -55,9 +43,6 @@ theorem ViewsStable.relist_keeps_rows
   let kept := h.1 allowCreate ops s reached resort ordered descriptions
   ⟨kept.1, kept.2.1, kept.2.2.1⟩
 
-/-- Of any views that change only when their meaning does, at every state a visit reaches, a
-relisting keeps the cursor on the row of the target it was on while the rows the state shows
-(`Selector.Picker.rows`) still hold it, and otherwise where it was, within those rows. -/
 theorem ViewsStable.relist_cursor
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (reached :
@@ -73,8 +58,6 @@ theorem ViewsStable.relist_cursor
           ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).length - 1)) :=
   (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2.2
 
-/-- Of any views that change only when their meaning does, at every state a visit reaches, a
-relisting keeps whether the chooser offers creation, which the visit's opening decides. -/
 theorem ViewsStable.relist_allowCreate
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (reached :
@@ -85,10 +68,6 @@ theorem ViewsStable.relist_allowCreate
     (Sel.relist s resort ordered descriptions).allowCreate = s.allowCreate :=
   (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2.1
 
-/-- **`enter_returns`, which `views_stable` replaced**: of any views that change only when their
-meaning does, at every state a visit reaches, entering keeps the order shown, adds the new rows
-after it and keeps the query, with the cursor on the focus when the query is empty and the focus is
-listed, and on the first row otherwise. -/
 theorem ViewsStable.enter_returns
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (reached :
@@ -112,9 +91,6 @@ theorem ViewsStable.enter_returns
   let entered := h.2.1 allowCreate ops s reached shown focus ordered descriptions
   ⟨entered.1, entered.2.1, entered.2.2.2.2⟩
 
-/-- Of any views that change only when their meaning does, at every state a visit reaches, entering
-takes the descriptions it is given and keeps whether the chooser offers creation, which the visit's
-opening decides. -/
 theorem ViewsStable.enter_keeps
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (reached :
@@ -128,10 +104,6 @@ theorem ViewsStable.enter_keeps
   let entered := h.2.1 allowCreate ops s reached shown focus ordered descriptions
   ⟨entered.2.2.1, entered.2.2.2.1⟩
 
-/-- **`picker_repaints_changes`, which `views_stable` replaced**: of any views that change only
-when their meaning does, at every two states visits reach, written over the first state's frame on
-a ready terminal, the update between their rows shows the second state's frame, leaves each row the
-two frames share as it was, and costs, for each row that differs, a cursor move and the row. -/
 theorem ViewsStable.picker_repaints_changes
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     {createA createB : Bool} {opsA opsB : List Selector.Picker.Op} {sa sb : Selector.Picker.State}
@@ -177,9 +149,6 @@ theorem ViewsStable.picker_repaints_changes
       hv
   ⟨repaints.1, repaints.2.1, repaints.2.2.1⟩
 
-/-- **`fetch_follows_events`, which `views_stable` replaced**: of any views that change only when
-their meaning does, a listing the chooser starts after `events` queries remote hosts exactly when
-no listing came before it, or a refresh key came after the last one. -/
 theorem ViewsStable.fetch_follows_events
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (events : List Selector.Picker.Event) :
@@ -188,17 +157,12 @@ theorem ViewsStable.fetch_follows_events
         Selector.Picker.Event.key .refresh ∈
           events.reverse.takeWhile Selector.Picker.Event.isKey := h.2.2.2.1 events
 
-/-- **`status_clockless`, which `views_stable` replaced**: of any views that change only when
-their meaning does, any run of ticks leaves the status a session has seen as it was. -/
 theorem ViewsStable.status_clockless
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) (s : S)
     (times : List Nat) :
     seen (Session.trace sessionStep s (times.map Session.Event.tick)).1 = seen s :=
   h.2.2.2.2.1 s times
 
-/-- **`compose_attention_last`, which `views_stable` replaced**: of any views that change only
-when their meaning does, a title is the session and application titles in the room the attention
-summary leaves, then the summary. -/
 theorem ViewsStable.compose_attention_last
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (session application summary : String) (capacity : Nat) :
@@ -208,9 +172,6 @@ theorem ViewsStable.compose_attention_last
         (if summary.isEmpty then "" else " · " ++ summary) :=
   h.2.2.2.2.2.1 session application summary capacity
 
-/-- **`announce_changes`, which `views_stable` replaced**: of any views that change only when
-their meaning does, an alert names each session other than one's own whose ask began after the
-client attached and after every ask of it the client knew of, in the listing's order, once. -/
 theorem ViewsStable.announce_changes
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) (since : Nat)
     (known : List (String × Nat)) (current : List (String × Option Nat)) (own name : String) :
@@ -223,11 +184,6 @@ theorem ViewsStable.announce_changes
       (L.announce since known current own).Sublist (current.map (·.1)) :=
   h.2.2.2.2.2.2.1 since known current own name
 
-/-- **An ask dated before the client attached is never told**: of any views that change only when
-their meaning does, and of a host whose processes read one monotonic clock (the world claim
-`Session.Clock.Shared`), an alert names no session whose every start in the listing is a time a
-daemon read of the clock no later than the client read it as it attached, however late the listing
-says it. -/
 theorem ViewsStable.before_attach_untold
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
     (read : Nat → Nat → Nat) (shared : Session.Clock.Shared read) (client attached : Nat)
@@ -243,8 +199,6 @@ theorem ViewsStable.before_attach_untold
   obtain ⟨daemon, asked, early, rfl⟩ := dated start listed
   exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le after (shared daemon client asked attached early))
 
-/-- **`sort_attention_first`, which `views_stable` replaced**: of any views that change only when
-their meaning does, a sort keeps the rows and puts those that need attention first. -/
 theorem ViewsStable.sort_attention_first
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) {α : Type}
     (status : α → Display.Status.Status) (rows : List α) :
@@ -254,9 +208,6 @@ theorem ViewsStable.sort_attention_first
           (∀ x ∈ first, (status x).attention ≠ .none) ∧ ∀ x ∈ rest, (status x).attention = .none :=
   h.2.2.2.2.2.2.2.1 status rows
 
-/-- **`sort_keeps_place`, which `views_stable` replaced**: of any views that change only when
-their meaning does, a sort keeps each row's place when no row's attention changed and every row
-that changed stays live. -/
 theorem ViewsStable.sort_keeps_place
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) {α : Type}
     (status status' : α → Display.Status.Status) (rows : List α)
@@ -271,9 +222,6 @@ theorem ViewsStable.sort_keeps_place
               (status' x).state = .errored ∨ (status' x).state = .idle)) :
     L.sort status rows = L.sort status' rows := h.2.2.2.2.2.2.2.2.1 status status' rows same
 
-/-- **`sort_live_above_done`, which `views_stable` replaced**: of any views that change only when
-their meaning does, a sort puts no row that ended or can only be resumed above a live one of its
-attention. -/
 theorem ViewsStable.sort_live_above_done
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) {α : Type}
     (status : α → Display.Status.Status) (rows first rest : List α)
@@ -285,9 +233,6 @@ theorem ViewsStable.sort_live_above_done
         (status y).state = .working ∨ (status y).state = .paused ∨ (status y).state = .idle) :=
   h.2.2.2.2.2.2.2.2.2.1 status rows first rest split x above ended y below same
 
-/-- **`sort_two_keys`, which `views_stable` replaced**: of any views that change only when their
-meaning does, a sort keeps the rows and orders them by attention, then lifecycle, then as they were
-listed. -/
 theorem ViewsStable.sort_two_keys
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) {α : Type}
     (status : α → Display.Status.Status) (earlier : α → α → Prop) (rows : List α)
@@ -300,16 +245,12 @@ theorem ViewsStable.sort_two_keys
               Display.View.lifecycle (status a).state = Display.View.lifecycle (status b).state ∧
                 earlier a b) := h.2.2.2.2.2.2.2.2.2.2.1 status earlier rows listed
 
-/-- **`before_total`, which `views_stable` replaced**: of any views that change only when their
-meaning does, names compare as a strict total order. -/
 theorem ViewsStable.before_total
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) (a b c : String) :
     L.before a a = false ∧
       (L.before a b = true → L.before b c = true → L.before a c = true) ∧
       (a ≠ b → L.before a b = true ∨ L.before b a = true) := h.2.2.2.2.2.2.2.2.2.2.2.1 a b c
 
-/-- **`before_number`, which `views_stable` replaced**: of any views that change only when their
-meaning does, names that differ only in a number compare by its value. -/
 theorem ViewsStable.before_number
     (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) (p q : String)
     (n m : Nat) (smaller : n < m) (hp : ∀ c, p.toList.getLast? = some c → c.isDigit = false)
@@ -323,8 +264,6 @@ end
 
 namespace Linger.App
 
-/-- **Linger's views change only when their meaning does**: its parts meet `ViewsStable`, the
-chooser's at every state, so at every state a visit reaches. -/
 theorem views_stable_holds :
     ViewsStable Selector.impl
       (fun v : Terminal.Vt.Vt =>

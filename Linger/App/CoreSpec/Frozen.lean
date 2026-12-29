@@ -5,22 +5,10 @@ public import Linger.App.CoreSpec.Screen
 
 public section
 
-/-! # The lines an older host's `serve` wrote, frozen
-
-The lines that `Linger.App.CoreSpec` states linger, as a remote host's client, reads as what they
-are (`Remote.Older`): of the `serve` of build 619, the oldest linger speaks with (`Remote.floor`),
-its welcome, its result of a listing, its refusal of a call whose params it does not take, an
-update of an attach and one of a table. Each is a line the build's own binary wrote, as its text and
-as the value ExactJSON reads of it (`Value.reader`), which `Linger.App.Tests.Frozen` checks; an
-update of an attach holds its bytes in base64 (`Base64.encode`). A later host's format adds its
-lines here, from the build that writes them. -/
-
 namespace Linger.App.Serve.Frozen
 
 open ExactJSON (Value)
 
-/-- The welcome the `serve` of build 619 wrote, its answer of `initialize`, request 1, as its text.
--/
 @[expose]
 def welcome619Text : String :=
   "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"methods\":[\"initialize\",\"\
@@ -32,8 +20,6 @@ def welcome619Text : String :=
     ut\",\"session/table/changed\",\"serve/pending\"]},\"protocolVersion\":\"1\",\"serverInfo\
     \":{\"build\":619,\"name\":\"linger\",\"version\":\"0.1.0\"}}}"
 
-/-- The welcome the `serve` of build 619 wrote, its answer of `initialize`, request 1
-(`welcome619Text`), as ExactJSON reads it. -/
 @[expose]
 def welcome619 : Value :=
   .tableOf
@@ -63,15 +49,11 @@ def welcome619 : Value :=
                 [("build", .integer 619), ("name", .string "linger"),
                   ("version", .string "0.1.0")])])]
 
-/-- The result of `sessions/list`, request 2, of a host with no session, as the `serve` of build 619
-wrote it, as its text. -/
 @[expose]
 def listed619Text : String :=
   "{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"answer\":\"done\",\"code\":0,\"records\":[],\"\
     said\":[],\"saidDropped\":0}}"
 
-/-- The result of `sessions/list`, request 2, of a host with no session, as the `serve` of build 619
-wrote it (`listed619Text`), as ExactJSON reads it. -/
 @[expose]
 def listed619 : Value :=
   .tableOf
@@ -81,15 +63,11 @@ def listed619 : Value :=
           [("answer", .string "done"), ("code", .integer 0), ("records", .array #[]),
             ("said", .array #[]), ("saidDropped", .integer 0)])]
 
-/-- The refusal of `session/kill`, request 2, with no name, as the `serve` of build 619 wrote it: an
-error whose data is text, why, as its text. -/
 @[expose]
 def refused619Text : String :=
   "{\"error\":{\"code\":-32602,\"data\":\"session/kill: missing key \\\"name\\\"\",\"message\
     \":\"Invalid params\"},\"id\":2,\"jsonrpc\":\"2.0\"}"
 
-/-- The refusal of `session/kill`, request 2, with no name, as the `serve` of build 619 wrote it: an
-error whose data is text, why (`refused619Text`), as ExactJSON reads it. -/
 @[expose]
 def refused619 : Value :=
   .tableOf
@@ -99,8 +77,6 @@ def refused619 : Value :=
             ("message", .string "Invalid params")]),
       ("id", .integer 2), ("jsonrpc", .string "2.0")]
 
-/-- An update of an attach, request 2, as the `serve` of build 619 wrote it: `session/output` of
-`shown619`, as its text. -/
 @[expose]
 def output619Text : String :=
   "{\"jsonrpc\":\"2.0\",\"method\":\"session/output\",\"params\":{\"data\":\"G1s/MjAyNmgbXBtb\
@@ -111,7 +87,6 @@ def output619Text : String :=
     bBtbPzEwMDVsG1s/MTAwNmwbWz8xMDE1bBtbPzEwMTZsG1s/MTAwNGwbWz82bBtbNGwbKEIbKUIbWzA7MW0bWzE7M0\
     gbWz8yMDI2bA==\",\"subscription\":2}}"
 
-/-- The bytes the update of an attach the `serve` of build 619 wrote carries (`output619`). -/
 @[expose]
 def shown619 : List UInt8 :=
   [27, 91, 63, 50, 48, 50, 54, 104, 27, 92, 27, 91, 63, 54, 57, 108, 27, 91, 63, 49, 48, 52, 57,
@@ -131,8 +106,6 @@ def shown619 : List UInt8 :=
     91, 63, 54, 108, 27, 91, 52, 108, 27, 40, 66, 27, 41, 66, 27, 91, 48, 59, 49, 109, 27, 91, 49,
     59, 51, 72, 27, 91, 63, 50, 48, 50, 54, 108]
 
-/-- An update of an attach, request 2, as the `serve` of build 619 wrote it: `session/output` of
-`shown619` (`output619Text`), as ExactJSON reads it. -/
 @[expose]
 def output619 : Value :=
   .tableOf
@@ -140,8 +113,6 @@ def output619 : Value :=
       ("params",
         .tableOf [("data", .string (Base64.encode shown619)), ("subscription", .integer 2)])]
 
-/-- An update of a table, request 2, as the `serve` of build 619 wrote it: `session/table/changed`
-of the first frame of the screen `look619` holds, as its text. -/
 @[expose]
 def changed619Text : String :=
   "{\"jsonrpc\":\"2.0\",\"method\":\"session/table/changed\",\"params\":{\"clipboard\":{\"dro\
@@ -152,8 +123,6 @@ def changed619Text : String :=
     [[null,null,1],[[1,99]]]]]],\"size\":[1,3],\"subscription\":2,\"title\":[116,54,49,57],\"v\
     ersion\":1}}"
 
-/-- An update of a table, request 2, as the `serve` of build 619 wrote it: `session/table/changed`
-of the first frame of the screen `look619` holds (`changed619Text`), as ExactJSON reads it. -/
 @[expose]
 def changed619 : Value :=
   .tableOf
@@ -189,9 +158,6 @@ def changed619 : Value :=
             ("title", .array #[.integer 116, .integer 54, .integer 49, .integer 57]),
             ("version", .integer 1)])]
 
-/-- The look the update of a table the `serve` of build 619 wrote gives (`changed619`): `abc` on one
-row of three columns, `c` bold, the cursor at the third column, the title `t619`, and a history
-erased and empty. -/
 @[expose]
 def look619 : Table.Look :=
   {
@@ -205,24 +171,15 @@ def look619 : Table.Look :=
         cursor := { x := 2, y := 0, visible := true }, title := "t619" },
     passed := { history := { erase := true } } }
 
-/-- What the `serve` of an older build wrote, frozen. -/
 structure Host where
-  /-- Its welcome, its answer of `initialize`, request 1. -/
   welcome : Value
-  /-- Its result of `sessions/list`, request 2, of a host with no session. -/
   listed : Value
-  /-- Its refusal of `session/kill`, request 2, with no name. -/
   refused : Value
-  /-- An update of an attach, request 2. -/
   output : Value
-  /-- The bytes the update carries. -/
   shown : List UInt8
-  /-- An update of a table, request 2. -/
   changed : Value
-  /-- The look the update carries. -/
   look : Table.Look
 
-/-- The older hosts linger speaks with: the `serve` of build 619. -/
 @[expose]
 def hosts : List Host :=
   [{ welcome := welcome619, listed := listed619, refused := refused619, output := output619,

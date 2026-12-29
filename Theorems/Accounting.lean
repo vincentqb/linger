@@ -75,11 +75,6 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 6 of `Challenge.lean`, accounting: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -490,11 +485,9 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
   Session.stops_exactly_holds Handoff.load (fun _ _ _ h => Handoff.load_unended h) o pre ev id m
     gone ends member reaches group
 
-/-- A conjunction that holds at the state a trace reaches holds of its first conjunct. -/
 private theorem all_and_left {α : Type} {o : Option α} {p q : α → Bool}
     (h : o.all (fun s => p s && q s) = true) : o.all p = true := by cases o <;> simp_all
 
-/-- A conjunction that holds at the state a trace reaches holds of its second conjunct. -/
 private theorem all_and_right {α : Type} {o : Option α} {p q : α → Bool}
     (h : o.all (fun s => p s && q s) = true) : o.all q = true := by cases o <;> simp_all
 
@@ -944,7 +937,6 @@ theorem answers_true_rejects_unknown_shown :
   simp only [App.Client.unknownShown] at visit
   simp [store_writeRecord, Record.decode_encode, Outcome.interrupts] at visit
 
-/-- An attach that began a daemon begins none at a later look. -/
 private theorem begun_after_began (looks : List Bool) :
     App.Attach.begun App.Recovery.starts looks true = 0 := by
   induction looks with

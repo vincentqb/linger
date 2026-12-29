@@ -7,28 +7,12 @@ import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreSpec.Events
 import Linger.Session.Proofs.Ending
 
-/-! # The session's bounds
-
-Every state a daemon runs, booted or loaded from a handoff whose states keep them, keeps the
-session's bounds (`Bounded`): at most `maxFields` fields, and the terminal's scanner within its
-caps (`reach_bounded`). Every event, at any state, asks only effects a connection can read: each
-message the session sends fits one frame (`step_fits`). With the proofs that a message answers its
-connection once at most (`step_msg_one_reply`) and that ticks settle (`ticks_settle`), these give
-the session's bounds as the headline states them (`bounds_holds`); and the daemon's poll waits what
-poll's standard reads as the time to its earliest deadline (`pollTimeout_timeoutOf`).
-
-**Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
-private handlers and its records. -/
-
 namespace Linger.Session
 
 open Terminal
 open Linger.Session.Wire (Msg)
 open Terminal.Replay (Plan)
 
-/-! ## Every message the session sends fits one frame -/
-
-/-- A refusal whose text fits one frame's payload fits. -/
 theorem err_fits (id : Nat) (s : String) (h : s.utf8ByteSize ≤ Wire.maxPayload) :
     (Effect.send id (.err s.toUTF8.toList) : Effect Plan).Fits := by
   simp only [Effect.Fits, Msg.Fits, Wire.toUTF8_length]
@@ -49,14 +33,12 @@ theorem fits_single {e : Effect Plan} (h : e.Fits) : ∀ x ∈ [e], x.Fits := by
 
 theorem fits_nil : ∀ x ∈ ([] : List (Effect Plan)), x.Fits := by simp
 
-/-- Output frames are at most `outputChunk` bytes, a quarter of a frame's payload. -/
 theorem outputMsgs_fits (id : Nat) (bs : List UInt8) : ∀ e ∈ outputMsgs id bs, e.Fits := by
   intro e he
   unfold outputMsgs at he
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp he
   exact Nat.le_trans (Frames.frames_le bs c hc) (by decide)
 
-/-- An `info` reply's frames and its refusal are at most `outputChunk` bytes. -/
 theorem infoMsgs_fits (id : Nat) (bs : List UInt8) : ∀ e ∈ infoMsgs id bs, e.Fits := by
   intro e he
   unfold infoMsgs at he
@@ -71,7 +53,6 @@ theorem infoMsgs_fits (id : Nat) (bs : List UInt8) : ∀ e ∈ infoMsgs id bs, e
       subst he
       trivial
 
-/-- The frames presentation bytes are sent in are at most `outputChunk` bytes. -/
 theorem outFrames_le (bs : List UInt8) : ∀ frame ∈ outFrames bs, frame.length ≤ outputChunk := by
   intro frame h
   unfold outFrames at h
@@ -86,7 +67,6 @@ theorem broadcast_fits (s : State) (bs after : List UInt8) :
   obtain ⟨frame, hf, rfl⟩ := List.mem_map.mp he
   split at hf <;> exact Nat.le_trans (outFrames_le _ frame hf) (by decide)
 
-/-- How a session ended is told in messages that carry no bytes of their own. -/
 theorem told_fits (id : Nat) (ending : Ending) :
     ∀ e ∈ ending.told.map (Effect.send id), (e : Effect Plan).Fits := by
   intro e he
@@ -288,9 +268,6 @@ theorem feedMsgs_fits (id : Nat) (msgs : List Msg) (acc : State × List (Effect 
   feedMsgs_induct id msgs acc (P := fun acc => ∀ e ∈ acc.2, e.Fits)
     (fun acc c m _ _ _ _ prev => fits_append prev (onMsg_fits acc.1 c m)) h
 
-/-- **Every message the session sends fits one frame**, at any state and event: refusals are
-short texts, output and `info` replies go in frames of at most `outputChunk` bytes, and the
-rest carry a few bytes or none. -/
 theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := by
   cases ev with
   | connected id =>
@@ -348,14 +325,9 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
     trivial
   | notified datagram => exact fits_nil
 
-/-! ## Every state a daemon runs keeps the bounds -/
-
-/-- A boot holds at most `maxFields` fields. -/
 theorem boot_bounded (vt : Vt.Vt) (fields metadata : List (String × String)) :
     Bounded (State.boot vt fields metadata) := ⟨List.length_take_le _ _, trivial⟩
 
-/-- **Every state a daemon runs keeps the bounds**, booted or loaded from a handoff whose states
-keep them (`Bounded`). -/
 theorem reach_bounded {W : Type} {load : List UInt8 → Option (State × W)}
     (loaded : ∀ l s w, load l = some (s, w) → Bounded s) {o : Origin Vt.Vt} {pre : List Event}
     {s : State} (reached : reach State.boot load step o pre = some s) : Bounded s := by
@@ -373,8 +345,6 @@ theorem reach_bounded {W : Type} {load : List UInt8 → Option (State × W)}
     obtain ⟨⟨s', w⟩, l, rfl⟩ := Option.map_eq_some_iff.mp started
     exact loaded bytes s' w l
 
-/-- **The session's bounds** (`Bounds`), at every state a daemon runs, booted or loaded from a
-handoff whose states keep `Bounded`. -/
 theorem bounds_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Bounded s) :
     Bounds State.boot load step State.fieldList State.nextTick := by
@@ -382,8 +352,6 @@ theorem bounds_holds {W : Type} (load : List UInt8 → Option (State × W))
   have bounded := reach_bounded loaded reached
   exact ⟨bounded.fieldsLe, step_fits s, step_msg_one_reply s, fun now t₁ => ticks_settle s now t₁⟩
 
-/-- **The daemon's poll waits until its earliest deadline**, as poll's standard reads the timeout
-(`Poll.timeoutOf`). -/
 theorem pollTimeout_timeoutOf (now : Nat) (deadlines : List Nat) :
     pollTimeout now deadlines = Poll.timeoutOf now deadlines := rfl
 

@@ -73,11 +73,6 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 5 of `Challenge.lean`, program identity: the proofs of its headline theorems and their kills
-
-`Challenge.lean` states them; each proof cites the component theorems it restates, and
-`Theorems.Solution` gathers every part for `./lake comparator`. -/
-
 public section
 
 namespace Linger
@@ -862,7 +857,6 @@ theorem records_named_rejects_around_renamed :
           (⟨"", "k.name"⟩, .found [76, 78, 71, 78, 1, 109])])
       (by decide +kernel)
 
-/-- The name record of the fresh ID `.0` is a file whose name ends with `.name`. -/
 private theorem dot_name_ends : ".0.name".endsWith ".name" = true := by
   rw [String.endsWith_eq_endsWith_toSlice]
   exact
@@ -870,7 +864,6 @@ private theorem dot_name_ends : ".0.name".endsWith ".name" = true := by
       (by
         rw [String.copy_toSlice]; exact ⟨['.', '0'], by decide +kernel⟩)
 
-/-- A wrong sweep's reads take a name record whose bytes hold no name for one whose read failed. -/
 private theorem undecodable_failed_name :
     Names.undecodableFailed [(⟨"", ".0.name"⟩, .found [0])] = [(⟨"", ".0.name"⟩, .failed "")] := by
   have hc : Names.Carried.of (.found [0]) = .undecodable := by decide +kernel
@@ -999,8 +992,6 @@ theorem records_named_rejects_each_entry :
           listing := [("", .found [".0.end"])], contents := [] })
       (by decide +kernel)
 
-/-- Fifteen flags of France, 120 bytes, all that `Target.Name.maxBytes` lets a name hold, so that
-its second candidate leaves a flag out. -/
 private def flags : String := String.ofList (List.replicate 15 ['🇫', '🇷']).flatten
 
 theorem records_named_rejects_split :
@@ -1060,8 +1051,6 @@ theorem entries_durable
     (durable : Os.Place.Durable afterCrash) : Names.EntriesDurable Session.names afterCrash :=
   ⟨rfl, durable⟩
 
-/-- A crash that keeps a change only once its bytes and its directory both reached the device,
-which `Os.Place.Durable` allows: an entry's kill needs one. -/
 private theorem keeps_flushed :
     Os.Place.Durable fun (flushes : Os.Place.Flushes) (old new : Option ByteArray) =>
       if flushes.bytes && flushes.directory then new else old := fun _ _ =>
@@ -1094,8 +1083,6 @@ theorem listings_keep (listed : List String → Os.Found (List String))
     (whole : Os.Dir.Whole listed) : Names.ListingsKeep Session.names listed :=
   Names.listings_keep_names whole
 
-/-- A listing that fails for the directory that holds `bad` and finds what every other holds,
-which `Os.Dir.Whole` allows: a listing's kill needs one. -/
 private theorem whole_failing (bad : List String) :
     Os.Dir.Whole fun held => if held = bad then .failed "" else .found held := by
   intro held

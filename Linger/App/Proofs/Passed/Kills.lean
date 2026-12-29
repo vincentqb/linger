@@ -20,23 +20,10 @@ import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Pushes
 import Terminal.CoreCode.Ops
 
-/-! # What passed a table, sent exactly: the kills
-
-The kills of `table_history` and `remote_table_joined` and their witnesses, at linger's connection
-after a clean handshake and `session/table`: a table's first look and its frame, and for some a
-second look and its frame, of terminals of one cell. Each wrong screener tells looks whose frames
-carry what it told, which is not what passed (`Table.Sent`): an edit that drops no row a resize
-took back, that keeps a pane's rows at a first look or erases only there, that counts no row it
-dropped, or that keeps no clipboard write. A connection that takes no look's passed, or a remote
-client that takes nothing of what passed at a host's frame, sends a frame that carries nothing of
-what passed at the host's (`Table.Joined`). -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
-
-/-! ## A table's looks, event by event -/
 
 section Told
 
@@ -45,7 +32,6 @@ variable {S σ : Type} {live : S → Prop} {feed : S → List UInt8 → S} {resi
   {clips : List (Option Terminal.Mediation.Clip) → Log (Option Terminal.Mediation.Clip)}
   {watching : σ → Id → Option Watch} {step' : σ → Event → σ × List Effect} {key : Id}
 
-/-- An event that is no look at the table tells it as the events after it do. -/
 theorem Table.Told.unlooked {prev : Option S} {s : σ} {ev : Event} {evs : List Event}
     {states : List S} {told : List (List (Option Terminal.Mediation.Clip))}
     (unlooked : ev.look? key = none)
@@ -57,8 +43,6 @@ theorem Table.Told.unlooked {prev : Option S} {s : σ} {ev : Event} {evs : List 
   simp only [Table.Told, unlooked]
   exact rest
 
-/-- A look at the table at a live terminal, with its grid, what passed since the look before and
-writes serve-table 2 admits, tells it as the events after it do from that terminal. -/
 theorem Table.Told.looked {prev : Option S} {s : σ} {ev : Event} {evs : List Event}
     {look : Table.Look} {parted : Bool} {v : S} {vs : List S}
     {c : List (Option Terminal.Mediation.Clip)} {cs : List (List (Option Terminal.Mediation.Clip))}
@@ -82,8 +66,6 @@ theorem Table.Told.looked {prev : Option S} {s : σ} {ev : Event} {evs : List Ev
   simp only [Table.Told, looked]
   exact ⟨hv, hgrid, hpassed, steps, admitted, rest⟩
 
-/-- Events that are no look at the table tell it as the events after them do, from the state they
-reach. -/
 theorem Table.Told.lines :
     ∀ (evs : List Event) (prev : Option S) (s : σ) (more : List Event) (states : List S)
       (told : List (List (Option Terminal.Mediation.Clip))),
@@ -100,8 +82,6 @@ theorem Table.Told.lines :
 
 end Told
 
-/-! ## What a table sends, event by event -/
-
 section Sent
 
 variable {S σ : Type} {scrollback : S → List Terminal.Vt.Row} {pushes takes erases : S → Nat}
@@ -111,8 +91,6 @@ variable {S σ : Type} {scrollback : S → List Terminal.Vt.Row} {pushes takes e
   {said : List (Option Terminal.Mediation.Clip)} {s : σ} {ev : Event} {evs : List Event}
   {states : List S} {told : List (List (Option Terminal.Mediation.Clip))}
 
-/-- A table that sends exactly sends exactly after an event that is no look and sends none of its
-frames, with what passed as it was. -/
 theorem Table.Sent.quiet (unlooked : ev.look? key = none)
     (quiet : Table.changed key (step' s ev).2 = [])
     (h :
@@ -123,9 +101,6 @@ theorem Table.Sent.quiet (unlooked : ev.look? key = none)
   simp only [Table.Sent, unlooked, quiet, List.isEmpty_nil, ite_true] at h
   exact h.2.2
 
-/-- **A frame a table that sends exactly sends carries what passed**, after which only the
-history's length passes, a pane holds the history that frame's edit leaves and has read the writes
-it carried. -/
 theorem Table.Sent.frame (unlooked : ev.look? key = none) {f : Table.Frame} {closed : Option Result}
     (sends : Table.changed key (step' s ev).2 = [Table.update key f closed])
     (h :
@@ -146,9 +121,6 @@ theorem Table.Sent.frame (unlooked : ev.look? key = none) {f : Table.Frame} {clo
               rw [(List.cons.inj same).1]; exact Table.update_writtenIn key f' closed')).trans
         carried
 
-/-- A table that sends exactly sends exactly after a look at it that sends none of its frames,
-what passed then joining the look's edit and writes, none before the look when its watch is not
-open. -/
 theorem Table.Sent.looked {look : Table.Look} {parted : Bool} {v : S} {vs : List S}
     {c : List (Option Terminal.Mediation.Clip)} {cs : List (List (Option Terminal.Mediation.Clip))}
     (looked : ev.look? key = some (look, parted)) (quiet : Table.changed key (step' s ev).2 = [])
@@ -170,22 +142,16 @@ theorem Table.Sent.looked {look : Table.Look} {parted : Bool} {v : S} {vs : List
 
 end Sent
 
-/-! ## Linger's connection, a table's first looks and frames -/
-
-/-- A line sends no frame of any table. -/
 theorem changed_received (s : State) (r : Except ExactJSON.ReadError Value) (key : Id) :
     Table.changed key (step s (.received r)).2 = [] :=
   changed_quiet s _ key fun _ _ _ _ _ _ _ _ _ => ⟨fun h => (by cases h), fun _ _ h => (by cases h)⟩
 
-/-- A clean handshake and `session/table` are lines. -/
 theorem prefix_lines : ∀ ev ∈ cleanHandshake ++ [tableLine], ∃ r, ev = .received r := by
   intro ev mem
   simp only [cleanHandshake, tableLine, List.cons_append, List.nil_append, List.mem_cons,
     List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
 
-/-- A table that sends exactly sends exactly after lines, from the state they reach, with what
-passed as it was. -/
 theorem Table.Sent.lines {S : Type} {scrollback : S → List Terminal.Vt.Row}
     {pushes takes erases : S → Nat} {runs : Terminal.Vt.Row → List Table.Span} {key : Id} :
     ∀ (evs : List Event) (prev : Option S) (pending : Table.Passed)
@@ -206,20 +172,16 @@ theorem Table.Sent.lines {S : Type} {scrollback : S → List Terminal.Vt.Row}
         (fun e m => lines e (List.mem_cons_of_mem _ m))
         (Table.Sent.quiet rfl (changed_received s r key) h)
 
-/-- A clean handshake and `session/table` are no look at any table. -/
 theorem prefix_unlooked (key : Id) : ∀ ev ∈ cleanHandshake ++ [tableLine], ev.look? key = none :=
   fun ev mem => by
   obtain ⟨r, rfl⟩ := prefix_lines ev mem
   rfl
 
-/-- The connection that heard a clean handshake and `session/table`, waiting for its table's first
-look. -/
 def tablingRec : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches := [(.integer 2, .tabling false none)] } :
     StateRec)
 
-/-- The connection after its table's first look `look`, its turn queued. -/
 def firstRec (look : Table.Look) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches :=
@@ -228,7 +190,6 @@ def firstRec (look : Table.Look) : State :=
      queue := [.watch (.integer 2)] } :
     StateRec)
 
-/-- The connection after the table's first frame, of its first look `look`. -/
 def toldRec (look : Table.Look) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches :=
@@ -237,7 +198,6 @@ def toldRec (look : Table.Look) : State :=
              (Link.fresh none))] } :
     StateRec)
 
-/-- The connection after the table's second look `look'`, its first `look`, its turn queued. -/
 def secondRec (look look' : Table.Look) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches :=
@@ -247,20 +207,16 @@ def secondRec (look look' : Table.Look) : State :=
      queue := [.watch (.integer 2)] } :
     StateRec)
 
-/-- A clean handshake and `session/table` reach `tablingRec`. -/
 theorem reach_tablingRec : reach State.init step (cleanHandshake ++ [tableLine]) = tablingRec :=
   reach_tabling
 
-/-- A look at the table 2 is a look at it, of no parting. -/
 theorem look_tabled (look : Table.Look) :
     (Event.tabled (.integer 2) look).look? (.integer 2) = some (look, false) := rfl
 
-/-- **A table's first look answers its request** and waits with what passed at it. -/
 theorem step_first (look : Table.Look) :
     step tablingRec (.tabled (.integer 2) look) =
       (firstRec look, [.answer (.integer 2) (result .done {})]) := rfl
 
-/-- **A table's first frame carries what passed at its first look.** -/
 theorem step_firstFlush (look : Table.Look) :
     step (firstRec look) (.flush (.integer 2)) =
       (toldRec look,
@@ -269,12 +225,9 @@ theorem step_firstFlush (look : Table.Look) :
               { Table.changes 1 none look.grid with passed := Table.Passed.join {} look.passed }
               none)]) := rfl
 
-/-- **A table's second look sends nothing** and joins what passed at it after what waits. -/
 theorem step_second (look look' : Table.Look) :
     step (toldRec look) (.tabled (.integer 2) look') = (secondRec look look', []) := rfl
 
-/-- **A table's second frame carries what passed since its first**, when its grids differ or
-something passed. -/
 theorem step_secondFlush (look look' : Table.Look)
     (sends :
       (Table.Grid.held (some look.grid) look'.grid &&
@@ -297,13 +250,10 @@ theorem step_secondFlush (look look' : Table.Look)
   rw [sends]
   rfl
 
-/-- An update of a table is the one frame of it its effects send. -/
 theorem changed_single (key : Id) (f : Table.Frame) (closed : Option Result) :
     Table.changed key [.notify "session/table/changed" (Table.update key f closed)] =
       [Table.update key f closed] := changed_update key f closed [] fun _ h => by cases h
 
-/-- **A table that sends exactly carries what passed at its first look in its first frame**, the
-look's edit of none before it and its writes, and sends exactly after it. -/
 theorem sent_first {S : Type} {scrollback : S → List Terminal.Vt.Row}
     {pushes takes erases : S → Nat} {runs : Terminal.Vt.Row → List Table.Span} (look : Table.Look)
     (v : S) (vs : List S) (c : List (Option Terminal.Mediation.Clip))
@@ -351,8 +301,6 @@ theorem sent_first {S : Type} {scrollback : S → List Terminal.Vt.Row}
   rw [step_firstFlush] at rest
   exact ⟨carried, rest⟩
 
-/-- **The looks linger's connection tells of a table's first look and frame**: one at a live
-terminal, with its grid, its edit of none before it and writes serve-table 2 admits. -/
 theorem told_first {S : Type} {live : S → Prop} {feed : S → List UInt8 → S}
     {resize : S → Nat → Nat → S} {quiesce : S → S} {grid : S → Table.Grid}
     {history : Option S → S → Table.Edit}
@@ -385,9 +333,6 @@ theorem told_first {S : Type} {live : S → Prop} {feed : S → List UInt8 → S
       (by
         rw [step_firstFlush]; exact rest)
 
-/-- **The looks linger's connection tells of a table's second look and frame**: one at a live
-terminal the first's steps to, with its grid, its edit since the first and writes serve-table 2
-admits. -/
 theorem told_second {S : Type} {live : S → Prop} {feed : S → List UInt8 → S}
     {resize : S → Nat → Nat → S} {quiesce : S → S} {grid : S → Table.Grid}
     {history : Option S → S → Table.Edit}
@@ -413,9 +358,6 @@ theorem told_second {S : Type} {live : S → Prop} {feed : S → List UInt8 → 
   rw [step_second]
   exact Table.Told.unlooked rfl trivial
 
-/-- **A table that sends exactly carries what passed since its first frame in its second**, when
-its grids differ or something passed: what waited joined to the second look's edit since the first
-and its writes. -/
 theorem sent_second {S : Type} {scrollback : S → List Terminal.Vt.Row}
     {pushes takes erases : S → Nat} {runs : Terminal.Vt.Row → List Table.Span}
     (look look' : Table.Look) (v v' : S) (P : Table.Passed) (copy : List (Option (List Table.Span)))
@@ -446,59 +388,44 @@ theorem sent_second {S : Type} {scrollback : S → List Terminal.Vt.Row}
           rw [step_secondFlush look look' sends]; exact changed_single _ _ _)
         second).1
 
-/-! ## Terminals of one cell and their looks -/
-
-/-- A terminal of one cell. -/
 def cellVt : Terminal.Vt.Vt := Terminal.ops.init 1 1
 
-/-- `cellVt` after a line feed, which pushes its row onto its history. -/
 def fedVt : Terminal.Vt.Vt := Terminal.ops.feed cellVt [0x0A]
 
-/-- `fedVt` two rows high, which takes its history's row back onto its screen. -/
 def tallVt : Terminal.Vt.Vt := Terminal.ops.resize fedVt 1 2
 
-/-- `cellVt` after ED 3, which erases its history. -/
 def erasedVt : Terminal.Vt.Vt := Terminal.ops.feed cellVt Terminal.Vt.Ref.eraseSaved
 
-/-- `cellVt` after 1001 line feeds, whose history holds 1001 rows. -/
 def fullVt : Terminal.Vt.Vt := Terminal.ops.feed cellVt (List.replicate 1001 0x0A)
 
-/-- `cellVt` is live. -/
 theorem cellVt_live :
     Terminal.Vt.Live Terminal.ops.init Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce
       Terminal.ops.Decodable cellVt := .init 1 1
 
-/-- `fedVt` is live. -/
 theorem fedVt_live :
     Terminal.Vt.Live Terminal.ops.init Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce
       Terminal.ops.Decodable fedVt := .feed cellVt_live [0x0A]
 
-/-- `tallVt` is live. -/
 theorem tallVt_live :
     Terminal.Vt.Live Terminal.ops.init Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce
       Terminal.ops.Decodable tallVt := .resize fedVt_live 1 2
 
-/-- `erasedVt` is live. -/
 theorem erasedVt_live :
     Terminal.Vt.Live Terminal.ops.init Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce
       Terminal.ops.Decodable erasedVt := .feed cellVt_live Terminal.Vt.Ref.eraseSaved
 
-/-- `fullVt` is live. -/
 theorem fullVt_live :
     Terminal.Vt.Live Terminal.ops.init Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce
       Terminal.ops.Decodable fullVt := .feed cellVt_live (List.replicate 1001 0x0A)
 
-/-- `fedVt` steps to `tallVt`. -/
 theorem tallVt_steps :
     Terminal.Vt.Steps Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce fedVt tallVt :=
   .resize .refl 1 2
 
-/-- `cellVt` steps to `erasedVt`. -/
 theorem erasedVt_steps :
     Terminal.Vt.Steps Terminal.ops.feed Terminal.ops.resize Terminal.ops.quiesce cellVt erasedVt :=
   .feed .refl Terminal.Vt.Ref.eraseSaved
 
-/-- **`fullVt`'s history holds 1001 rows.** -/
 theorem fullVt_length : (Terminal.ops.scrollback fullVt).length = 1001 := by
   obtain ⟨E, hE⟩ := Terminal.Vt.feed_lineFeeds_cell 1001
   have same : fullVt = (Terminal.Vt.Vt.init 1 1).feed (List.replicate 1001 0x0A) := by
@@ -510,10 +437,8 @@ theorem fullVt_length : (Terminal.ops.scrollback fullVt).length = 1001 := by
     List.length_replicate]
   rfl
 
-/-- A clipboard write of the selection `c`. -/
 def clip0 : Terminal.Mediation.Clip := { selection := "c", data := "a" }
 
-/-- serve-table 2 admits `clip0`. -/
 theorem clip0_admitted : ∀ clip, some clip ∈ [some clip0] → Table.Clip.Admitted clip := by
   intro clip mem
   simp only [List.mem_singleton, Option.some.injEq] at mem
@@ -521,19 +446,14 @@ theorem clip0_admitted : ∀ clip, some clip ∈ [some clip0] → Table.Clip.Adm
   unfold Table.Clip.Admitted
   decide +kernel
 
-/-- The look a screener `Sc` gives of the terminal `v` with the writes `c`, with none before it. -/
 def firstLook {V : Type} (Sc : Screener V) (v : V) (c : List (Option Terminal.Mediation.Clip)) :
     Table.Look :=
   { grid := Sc.grid v, passed := { history := Sc.history none v, clips := Sc.clips c } }
 
-/-- The look a screener `Sc` gives of the terminal `v` with the writes `c`, the look before at the
-terminal `u`. -/
 def nextLook {V : Type} (Sc : Screener V) (u v : V) (c : List (Option Terminal.Mediation.Clip)) :
     Table.Look :=
   { grid := Sc.grid v, passed := { history := Sc.history (some u) v, clips := Sc.clips c } }
 
-/-- **A first look of a dropless screener at a history of 1001 rows** carries an edit that counts
-none of the rows it dropped, where the reference's counts the one it dropped. -/
 theorem dropless_differs {V : Type} (T : Terminal.Ops V) (v : V)
     (length : (T.scrollback v).length = 1001) :
     (Table.Passed.join {} (firstLook (Screener.dropless T) v []).passed).history.rows.dropped ≠
@@ -547,10 +467,6 @@ theorem dropless_differs {V : Type} (T : Terminal.Ops V) (v : V)
     Table.Edit.join, Table.Edit.normal, Table.Edit.between, Log.keep, length, historyCap,
     Table.lengthCap]
 
-/-! ## The kills of `table_history` -/
-
-/-- **A screener whose edits drop none of the rows a pane holds** tells a resize that took a row
-back as an edit that drops none, which is not what passed. -/
 theorem Table.Sent.rejects_backless :
     ¬∀ (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt)
         (told : List (List (Option Terminal.Mediation.Clip))),
@@ -575,8 +491,6 @@ theorem Table.Sent.rejects_backless :
   have same := sent_second _ _ _ _ _ _ _ _ _ (by decide +kernel) rest
   exact absurd (congrArg (fun p : Table.Passed => p.history.back) same) (by decide +kernel)
 
-/-- **A screener whose edit of a first look keeps what a pane holds** tells a table's first look
-as an edit that erases nothing, which is not what passed. -/
 theorem Table.Sent.rejects_eraseless :
     ¬∀ (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt)
         (told : List (List (Option Terminal.Mediation.Clip))),
@@ -598,9 +512,6 @@ theorem Table.Sent.rejects_eraseless :
   have same := (sent_first _ _ _ _ _ [] sent).1
   exact absurd (congrArg (fun p : Table.Passed => p.history.erase) same) (by decide +kernel)
 
-/-- **A screener whose edits erase exactly at a first look** tells an erasure of the history after
-it as an edit that erases nothing, which is not what passed; the write the second look carries
-sends its frame. -/
 theorem Table.Sent.rejects_eraseOnce :
     ¬∀ (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt)
         (told : List (List (Option Terminal.Mediation.Clip))),
@@ -628,8 +539,6 @@ theorem Table.Sent.rejects_eraseOnce :
   have same := sent_second _ _ _ _ _ _ _ _ _ (by decide +kernel) rest
   exact absurd (congrArg (fun p : Table.Passed => p.history.erase) same) (by decide +kernel)
 
-/-- **A screener whose edits count none of the rows they drop** tells a first look at a history of
-1001 rows as an edit that drops none of them, which is not what passed. -/
 theorem Table.Sent.rejects_dropless :
     ¬∀ (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt)
         (told : List (List (Option Terminal.Mediation.Clip))),
@@ -652,8 +561,6 @@ theorem Table.Sent.rejects_dropless :
     absurd (congrArg (fun p : Table.Passed => p.history.rows.dropped) same)
       (dropless_differs Terminal.ops fullVt fullVt_length)
 
-/-- **A screener that keeps none of the clipboard writes** tells a first look of a write as one of
-none, which is not what passed. -/
 theorem Table.Sent.rejects_clipless :
     ¬∀ (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt)
         (told : List (List (Option Terminal.Mediation.Clip))),
@@ -674,8 +581,6 @@ theorem Table.Sent.rejects_clipless :
   have same := (sent_first _ _ _ _ _ [] sent).1
   exact absurd (congrArg (fun p : Table.Passed => p.clips.tail.length) same) (by decide +kernel)
 
-/-- **Linger's connection tells a table looks**: its first look and frame, of a terminal of one
-cell. -/
 theorem Table.Told.applies :
     ∃ (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt) (told :
       List (List (Option Terminal.Mediation.Clip))) (_ : ∃ ev ∈ evs, (ev.look? key).isSome),
@@ -687,8 +592,6 @@ theorem Table.Told.applies :
       List.mem_append_right _ (List.mem_cons_self ..), rfl⟩,
     told_first _ cellVt [] [] [] [] cellVt_live (by rfl) (by rfl) (fun _ h => by cases h) trivial⟩
 
-/-! ## A remote table, event by event -/
-
 section Remote
 
 variable {σ : Type}
@@ -697,15 +600,12 @@ variable {σ : Type}
   {held : Option Table.Grid} {pending : Table.Passed} {s : σ} {ev : Event} {evs : List Event}
   {frames : List Table.Frame}
 
-/-- An event that is no look at the table tells it as the events after it do. -/
 theorem Table.Relayed.unlooked (unlooked : ev.look? key = none)
     (rest : Table.Relayed tableRelay step' key held (step' s ev).1 evs frames) :
     Table.Relayed tableRelay step' key held s (ev :: evs) frames := by
   simp only [Table.Relayed, unlooked]
   exact rest
 
-/-- A look at the table that is the one linger takes of its host's frame tells it as the events
-after it do, of the frames after it. -/
 theorem Table.Relayed.looked {look : Table.Look} {parted : Bool} {f : Table.Frame}
     {fs : List Table.Frame} (looked : ev.look? key = some (look, parted))
     (relay :
@@ -717,8 +617,6 @@ theorem Table.Relayed.looked {look : Table.Look} {parted : Bool} {f : Table.Fram
   simp only [Table.Relayed, looked]
   exact ⟨relay, rest⟩
 
-/-- Events that are no look at the table tell it as the events after them do, from the state they
-reach. -/
 theorem Table.Relayed.lines :
     ∀ (evs : List Event) (held : Option Table.Grid) (s : σ) (more : List Event)
       (frames : List Table.Frame),
@@ -731,8 +629,6 @@ theorem Table.Relayed.lines :
       (Table.Relayed.lines evs held (step' s ev).1 more frames
         (fun e m => unlooked e (List.mem_cons_of_mem _ m)) h)
 
-/-- A remote table that sends its host's frames joined sends them so after an event that is no
-look and sends none of its frames, with what passed as it was. -/
 theorem Table.Joined.quiet (unlooked : ev.look? key = none)
     (quiet : Table.changed key (step' s ev).2 = [])
     (h : Table.Joined watching step' key pending s (ev :: evs) frames) :
@@ -740,8 +636,6 @@ theorem Table.Joined.quiet (unlooked : ev.look? key = none)
   simp only [Table.Joined, unlooked, quiet, List.isEmpty_nil, ite_true] at h
   exact h.2
 
-/-- **A frame a remote table that sends its host's frames joined sends carries what passed**,
-after which only the history's length passes. -/
 theorem Table.Joined.frame (unlooked : ev.look? key = none) {f : Table.Frame}
     {closed : Option Result}
     (sends : Table.changed key (step' s ev).2 = [Table.update key f closed])
@@ -759,9 +653,6 @@ theorem Table.Joined.frame (unlooked : ev.look? key = none) {f : Table.Frame}
               rw [(List.cons.inj same).1]; exact Table.update_writtenIn key f' closed')).trans
         carried
 
-/-- A remote table that sends its host's frames joined sends them so after a look at it that sends
-none of its frames, what passed then joining what passed at the host's frame, none before the look
-when its watch is not open. -/
 theorem Table.Joined.looked {look : Table.Look} {parted : Bool} {f : Table.Frame}
     {fs : List Table.Frame} (looked : ev.look? key = some (look, parted))
     (quiet : Table.changed key (step' s ev).2 = [])
@@ -774,8 +665,6 @@ theorem Table.Joined.looked {look : Table.Look} {parted : Bool} {f : Table.Frame
 
 end Remote
 
-/-- A remote table that sends its host's frames joined sends them so after lines, from the state
-they reach, at a connection that steps each line as linger's does. -/
 theorem Table.Joined.lines {step' : State → Event → State × List Effect} {key : Id}
     (agree : ∀ s r, step' s (.received r) = step s (.received r)) :
     ∀ (evs : List Event) (pending : Table.Passed) (s : State) (more : List Event)
@@ -794,8 +683,6 @@ theorem Table.Joined.lines {step' : State → Event → State × List Effect} {k
             rw [agree]; exact changed_received s r key)
           h)
 
-/-- A connection that steps each line as linger's does reaches the state linger's reaches after
-lines. -/
 theorem reach_lines {step' : State → Event → State × List Effect}
     (agree : ∀ s r, step' s (.received r) = step s (.received r)) :
     ∀ (evs : List Event) (s : State),
@@ -807,9 +694,6 @@ theorem reach_lines {step' : State → Event → State × List Effect}
     rw [agree]
     exact reach_lines agree evs _ fun e m => lines e (List.mem_cons_of_mem _ m)
 
-/-- **A remote table that sends its host's frames joined carries what passed at the host's first
-frame in its first**, at a connection that steps each line and a free writer as linger's does, and
-a first look as linger's steps another. -/
 theorem joined_first {step' : State → Event → State × List Effect}
     (agree : ∀ s r, step' s (.received r) = step s (.received r)) (look look' : Table.Look)
     (hstep :
@@ -838,23 +722,18 @@ theorem joined_first {step' : State → Event → State × List Effect}
           rw [hflush, step_firstFlush]; exact changed_single _ _ _)
         first).1
 
-/-- A host's first frame of a blank cell at which the history was erased. -/
 def erasingFrame : Table.Frame :=
   ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, { history := { erase := true } }⟩
 
-/-- serve-table 2 admits `erasingFrame`. -/
 theorem erasingFrame_admitted : Table.Admits erasingFrame := by
   unfold Table.Admits erasingFrame
   simp [Terminal.Vt.Ref.Tracking]
 
-/-- The look linger takes of `erasingFrame`. -/
 def erasingLook : Table.Look :=
   { grid := Table.Grid.apply none erasingFrame, passed := erasingFrame.passed }
 
-/-- `erasingLook` as if nothing passed. -/
 def bareLook : Table.Look := { grid := Table.Grid.apply none erasingFrame }
 
-/-- **Linger takes `erasingFrame` as `erasingLook`**, of a subscriber that holds no grid. -/
 theorem relay_erasing :
     (remote.tableRelay (.integer 2) none
           (notification "session/table/changed" (Table.update (.integer 2) erasingFrame none))).1 =
@@ -864,8 +743,6 @@ theorem relay_erasing :
       (Table.update_subscription _ _ none) erasingFrame_admitted (Table.update_writtenIn _ _ none)]
   rfl
 
-/-- A remote client that takes nothing of what passed at a host's frame takes `erasingFrame` as
-`bareLook`. -/
 theorem relay_bare :
     ((RemoteClient.passless remote).tableRelay (.integer 2) none
           (notification "session/table/changed" (Table.update (.integer 2) erasingFrame none))).1 =
@@ -879,8 +756,6 @@ theorem relay_bare :
   rw [relay_erasing]
   rfl
 
-/-- **The looks a connection that steps each line as linger's does tells a remote table** of
-`erasingFrame`: the look a client takes of it, then a free writer. -/
 theorem relayed_one {step' : State → Event → State × List Effect}
     (agree : ∀ s r, step' s (.received r) = step s (.received r))
     {tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg}
@@ -898,10 +773,6 @@ theorem relayed_one {step' : State → Event → State × List Effect}
   rw [reach_lines agree _ _ prefix_lines, reach_tablingRec]
   exact Table.Relayed.looked (look_tabled look) relay (Table.Relayed.unlooked rfl trivial)
 
-/-! ## The kills of `remote_table_joined` -/
-
-/-- **A connection that takes each look as one at which nothing passed** sends a remote table's
-first frame of a host's erasure as one that erases nothing. -/
 theorem Table.Joined.rejects_passless :
     ¬∀ (evs : List Event) (key : Id) (frames : List Table.Frame),
         (∃ ev ∈ evs, (ev.look? key).isSome) →
@@ -920,8 +791,6 @@ theorem Table.Joined.rejects_passless :
       erasingFrame [] [] joined
   exact absurd (congrArg (fun p : Table.Passed => p.history.erase) same) (by decide +kernel)
 
-/-- **A remote client that takes nothing of what passed at a host's frame** has a remote table's
-first frame of a host's erasure sent as one that erases nothing. -/
 theorem Table.Joined.rejects_remotePassless :
     ¬∀ (evs : List Event) (key : Id) (frames : List Table.Frame),
         (∃ ev ∈ evs, (ev.look? key).isSome) →
@@ -940,8 +809,6 @@ theorem Table.Joined.rejects_remotePassless :
       [] [] joined
   exact absurd (congrArg (fun p : Table.Passed => p.history.erase) same) (by decide +kernel)
 
-/-- **Linger's connection tells a remote table looks**: the look it takes of a host's first frame,
-then a free writer. -/
 theorem Table.Relayed.applies :
     ∃ (evs : List Event) (key : Id) (frames : List Table.Frame) (_ :
       ∃ ev ∈ evs, (ev.look? key).isSome), Table.Relayed.of remote impl key evs frames :=

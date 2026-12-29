@@ -6,60 +6,28 @@ import all Terminal.Proofs.Render.Row
 import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Vt.Pushes
 
-/-! # The grid
-
-`OffRow` (a row's paint leaves the other rows alone), the row fold assembled
-(`rowAnsi_writes_row`) and the held cells painted after it (`rowPaint_writes_row`), the
-`joinCRLF` row walk (`Walking`, `paint_rows`),
-`gridAnsi_writes_grid`, the prologue's canonical entry state, and the screens painted on both
-screens, which `Terminal.Proofs.Render.Shows` composes to `restore_grid_any`. -/
-
 namespace Terminal.Render
 
 open Terminal.Vt
 
-/-! ## The grid
-
-`Terminal.Proofs.Render.Row` proves a row's paint one cell at a time. A grid is not a list of
-independent rows: the walk's invariant is "the rows below `y` are already painted", so each
-later row's paint must leave them alone — and `Matches`, a statement about **one** row, cannot
-say that. `OffRow` is the missing half, and it is the cross-row catastrophe `RowOk` was guarding
-against stated positively. -/
-
-/-- **What a row's paint owes the grid walk**: it changes no cell outside row `y`, resizes
-no row, and changes neither dimension. Composable by `trans`, which is the whole point —
-the row's bytes arrive in pieces (a pen prefix, a glyph, its marks) and each piece
-must be transparent off row `y`. -/
 structure OffRow (y : Nat) (u u' : Vt) : Prop where
-  /-- Bounded to rows the grid actually has, and that bound is load-bearing: out of range
-  `getRow` returns `blankRow cols pen`, so a **pen change** alters it. The grid walk only
-  ever reads rows in the grid. -/
   cells : ∀ i y', y' ≠ y → y' < u.grid.size → u'.getCell i y' = u.getCell i y'
   sizes : ∀ y', (u'.getRow y').size = (u.getRow y').size
   gridSize : u'.grid.size = u.grid.size
   cols : u'.cols = u.cols
-  /-- A row's paint pushes nothing to scrollback: the history keeps its rows where they are,
-  however they end. `cells` cannot supply this: at `rows = 1` a scroll rewrites only row `y`, so
-  `cells` is vacuous while the ring grows — which is exactly the confusion this field exists to
-  make impossible. -/
   sb : u'.sb.Like u.sb
-  /-- Nor does it push a row or erase the history, which the ring alone cannot say of a full one:
-  its counts stay as they were. -/
   counted : counts u' = counts u
 
 theorem OffRow.refl (y : Nat) (u : Vt) : OffRow y u u :=
   ⟨fun _ _ _ _ => rfl, fun _ => rfl, rfl, rfl, .refl _, rfl⟩
 
-/-- REP's character is no cell's: setting it keeps a row frame. -/
 theorem OffRow.set_last {y : Nat} {u u' : Vt} (l : Option Char) (h : OffRow y u u') :
     OffRow y u { u' with last := l } := ⟨h.cells, h.sizes, h.gridSize, h.cols, h.sb, h.counted⟩
 
-/-- How the rows end is no cell's either: setting it with REP's character keeps a row frame. -/
 theorem OffRow.set_last_ends {y : Nat} {u u' : Vt} (l : Option Char) (e : Array End)
     (h : OffRow y u u') : OffRow y u { u' with last := l, ends := e } :=
   ⟨h.cells, h.sizes, h.gridSize, h.cols, h.sb, h.counted⟩
 
-/-- Rule A keeps a row frame. -/
 theorem OffRow.unpadAbove {y : Nat} {u u' : Vt} (y' : Nat) (on : Bool) (h : OffRow y u u') :
     OffRow y u (u'.unpadAbove y' on) :=
   ⟨h.cells, h.sizes, h.gridSize, h.cols, (like_unpadAbove u' y' on).trans h.sb, h.counted⟩
@@ -74,8 +42,6 @@ theorem OffRow.trans {y : Nat} {u u' u'' : Vt} (h1 : OffRow y u u') (h2 : OffRow
     fun y' => (h2.sizes y').trans (h1.sizes y'), h2.gridSize.trans h1.gridSize,
     h2.cols.trans h1.cols, h2.sb.trans h1.sb, h2.counted.trans h1.counted⟩
 
-/-- A stream that writes no cell at all is transparent off every row. Covers the pen
-prefix. -/
 theorem OffRow.of_grid_eq {y : Nat} {u u' : Vt} (hg : u'.grid = u.grid) (hc : u'.cols = u.cols)
     (hsb : u'.sb = u.sb) (hcounts : counts u' = counts u) : OffRow y u u' := by
   refine ⟨fun i y' _ hlt => ?_, fun y' => ?_, by rw [hg], hc, .of_eq hsb, hcounts⟩
@@ -105,14 +71,6 @@ theorem offRow_pen_prefix {w : Vt} (y : Nat) (c : Cell) (p : Pen) (hg : w.pstate
   · rw [ite_eq_left hpe]; exact OffRow.refl y w
   · rw [ite_eq_right hpe]; exact offRow_penSgr y c.pen hg hu
 
-/-! ### `OffRow` for the cell rungs
-
-Each mirrors a rung's hypotheses, because each needs the same reduction of the print to
-its write — the general statement for `print` would have to reason through `printWrap`'s
-scroll, which is precisely the cross-row catastrophe these hypotheses rule out. -/
-
-/-- **A narrow cell's bytes touch no other row.** Serves both the interior and the margin
-rung: the advance differs, `getCell_printAdvance` does not care. -/
 theorem offRow_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hpend : P.pending = false) (hwid : (g.at k).width = 1)
     (hmk : (g.at k).marks = []) : OffRow P.y w (w.feed (cellText (g.at k))) := by
@@ -147,8 +105,6 @@ theorem offRow_narrow {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowO
   · rw [frame_printAdvance, frame_mendRow, frame_putCell, frame_clearPending]
   · rw [frame_printAdvance, frame_mendRow, frame_putCell, frame_clearPending]
 
-/-- **A wide glyph's bytes touch no other row**, base and shadow together. The glyph joins no
-flag before it (`hj`). -/
 theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hmk : (g.at k).marks = [])
@@ -192,8 +148,6 @@ theorem offRow_wide {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk 
   · simp only [counts]; rw [frame_printAdvance]; dsimp only; rw [frame_mendRow]; dsimp only
     rw [frame_putCell]; dsimp only; rw [frame_putCell]; dsimp only; rw [frame_clearPending]
 
-/-- **A combining mark's bytes touch no other row.** Mirrors `mark_step`: `mark_print` reduces
-the print to its write in each of its four cases (`Aims`). -/
 theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Nat}
     {done : List Char} (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols)
     (hlt : wcol < kf) (hdisj : Aims g wcol kf Q) (hm : Matches w Q (withMarks g wcol done) kf)
@@ -218,8 +172,6 @@ theorem offRow_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : 
   · rw [frame_mendRow, frame_putCell]
   · rw [frame_mendRow, frame_putCell]
 
-/-- **The mark loop is transparent off its row.** Runs the same recursion as `marks_fold`,
-carrying `Matches` alongside so each step's `offRow_mark` has its hypotheses. -/
 theorem offRow_marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf : Nat}
     (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols) (hlt : wcol < kf)
     (hdisj : Aims g wcol kf Q) :
@@ -248,9 +200,6 @@ theorem offRow_marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf : Nat
     rw [List.foldl_cons]
     exact hoff.trans hrec
 
-/-- **A narrow cell with its marks is transparent off its row**, for either base step: the base
-glyph (`offRow_narrow`) then the loop (`offRow_marks_fold`), composed by `trans`. Its hypotheses
-are `step_narrow_marks_gen`'s. -/
 theorem offRow_narrow_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
     (hwid : (g.at k).width = 1) (hpen : (g.at k).pen = P.pen) (hy : P'.y = P.y)
@@ -286,7 +235,6 @@ theorem offRow_narrow_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
     utf8s_feed (g.at k).marks hbase.ground hbase.u8need hbase.u8acc]
   exact hoffbase.trans hoffmarks
 
-/-- `offRow_narrow_marks_gen` in the interior. -/
 theorem offRow_narrow_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 1) (hpen : (g.at k).pen = P.pen) :
@@ -294,7 +242,6 @@ theorem offRow_narrow_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow 
   offRow_narrow_marks_gen (P' := { P with x := k + 1, pending := false }) hrow hm hPx hpend hwid
     hpen rfl rfl (Or.inl ⟨hfit, rfl, rfl⟩)
 
-/-- At the right margin the base print clamps and arms wrap-pending. -/
 theorem offRow_narrow_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat}
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
     (hk : k < w.cols) (hmar : w.cols ≤ k + 1) (hwid : (g.at k).width = 1)
@@ -302,10 +249,6 @@ theorem offRow_narrow_margin_marks {w : Vt} {P : PaintState} {g : Row} {k : Nat}
   offRow_narrow_marks_gen (P' := { P with pending := true }) hrow hm hPx hpend hwid hpen rfl rfl
     (Or.inr ⟨hk, hmar, hPx, rfl⟩)
 
-/-- **A wide glyph carrying marks is transparent off its row**, for either base step: the base
-glyph and its shadow (`offRow_wide`) then the loop (`offRow_marks_fold`), composed by `trans`.
-The marks aim at the shadow, which `printMark` follows back to the glyph. Its hypotheses are
-`step_wide_marks_gen`'s. -/
 theorem offRow_wide_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
     (hrow : RowOk w.cols g) (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false)
     (hfit : k + 1 < w.cols) (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 2)
@@ -347,7 +290,6 @@ theorem offRow_wide_marks_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat}
     utf8s_feed (g.at k).marks hbase.ground hbase.u8need hbase.u8acc]
   exact hoffbase.trans hoffmarks
 
-/-- The print `print_widen` describes pushes nothing to the history and counts nothing. -/
 theorem print_widen_history {v : Vt} {k : Nat} {c : Cell} {m : Char} (hpc : v.printChar m = m)
     (hmw : charWidth m = 0) (hx : v.cursor.x = k + 1) (hpd : v.cursor.pending = false)
     (hc : v.getCell k v.cursor.y = c) (hcw : c.width = 1) (hcap : c.marks.length < 8)
@@ -382,8 +324,6 @@ theorem print_widen_history {v : Vt} {k : Nat} {c : Cell} {m : Char} (hpc : v.pr
   · split <;> rfl
   · split <;> rfl
 
-/-- **The print VS16 widens a glyph with touches no other row**: `print_widen` writes the glyph
-and its shadow on the cursor's row, and the print pushes nothing to the history. -/
 theorem offRow_widen {v : Vt} {k : Nat} {c : Cell} {m : Char} (hpc : v.printChar m = m)
     (hmw : charWidth m = 0) (hx : v.cursor.x = k + 1) (hpd : v.cursor.pending = false)
     (hc : v.getCell k v.cursor.y = c) (hcw : c.width = 1) (hcap : c.marks.length < 8)
@@ -411,10 +351,6 @@ theorem offRow_widen {v : Vt} {k : Nat} {c : Cell} {m : Char} (hpc : v.printChar
       size_getRow_putCell_any _ _ _ _ hgs1, size_getRow_putCell_any _ _ _ _ hy]
   · rw [hgrid, grid_size_mendRow, grid_size_putCell, grid_size_putCell]
 
-/-- **A narrow glyph VS16 widens is transparent off its row**: the base glyph (`offRow_narrow`),
-the marks before VS16 (`offRow_marks_fold`), VS16 laying the glyph and its shadow
-(`offRow_widen`), and the marks after it, composed by `trans`. Its hypotheses are
-`step_vs16_gen`'s. -/
 theorem offRow_vs16_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hbw : charWidth (g.at k).base = 1) (hpen : (g.at k).pen = P.pen)
@@ -559,9 +495,6 @@ theorem offRow_vs16_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
   rw [hy] at hoff2
   exact ((hoffbase.trans hoff1).trans hoffV).trans hoff2
 
-/-- **A cell of two columns is transparent off its row, whichever way it is two columns wide**:
-a base of two columns with its marks, which joins no flag before it (`hj`), or a base of one
-column VS16 widens. Its hypotheses are `step_two_gen`'s. -/
 theorem offRow_two_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen) (hy : P'.y = P.y)
@@ -575,7 +508,6 @@ theorem offRow_two_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : 
   · exact offRow_wide_marks_gen hrow hm hPx hpend hfit hwid h2 hpen hy hp hadv hj
   · exact offRow_vs16_gen hrow hm hPx hpend hfit hwid h1.1 hpen hy hp hadv
 
-/-- `offRow_two_gen` in the interior (`k + 2 < cols`). -/
 theorem offRow_two {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit2 : k + 2 < w.cols)
     (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen)
@@ -583,7 +515,6 @@ theorem offRow_two {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w
   offRow_two_gen (P' := { P with x := k + 2, pending := false }) hrow hm hPx hpend (by omega) hwid
     hpen rfl rfl (Or.inl ⟨hfit2, rfl, rfl⟩) hj
 
-/-- `offRow_two_gen` for a cell whose shadow is the final column. -/
 theorem offRow_two_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g k) (hPx : P.x = k) (hpend : P.pending = false) (hfit : k + 1 < w.cols)
     (hmar : w.cols ≤ k + 2) (hwid : (g.at k).width = 2) (hpen : (g.at k).pen = P.pen)
@@ -591,11 +522,6 @@ theorem offRow_two_margin {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hrow : 
   offRow_two_gen (P' := { P with x := w.cols - 1, pending := true }) hrow hm hPx hpend hfit hwid
     hpen rfl rfl (Or.inr ⟨hmar, rfl, rfl⟩) hj
 
-/-- **The row walk.** Feeding `rowSlot` folded over the cells from column `n` onward carries
-the receiver from frontier `n` to the full row. Peels a narrow cell (advance one) or a wide
-pair (advance two) each step; `Matches.frontier` rules out ever landing on a shadow. The
-final pen is `rowAnsi`'s returned pen, so a grid can thread it into the next row. The row holds
-no cell back (`Joinless`), so no glyph of two columns joins a flag before it. -/
 theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl : Joinless g) :
     ∀ (m n : Nat) (w : Vt) (pen : Pen),
       w.cols = cols →
@@ -759,34 +685,24 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
         rw [← hmeq2, show n + 2 - 1 = cols - 1 from by omega]
         exact hstep
 
-/-! ### Blank columns past a short paint
-
-A history line that ends hard is written without its trailing blank cells, onto a row whose cells
-are all the blank cell `{}`. `Clear` says the columns past the line stay so: every write a cell's
-text makes lands before them, and the repair after it keeps a narrow cell. -/
-
-/-- Row `y` of `u` holds the blank cell `{}` at every column from `k` on. -/
 def Clear (y k : Nat) (u : Vt) : Prop :=
   ∀ j, k ≤ j → u.getCell j y = {}
 
 theorem Clear.mono {y k k' : Nat} {u : Vt} (h : Clear y k u) (hk : k ≤ k') : Clear y k' u :=
   fun j hj => h j (by omega)
 
-/-- A write before column `k` keeps the row blank from `k` on. -/
 theorem clear_putCell {u : Vt} {y k x : Nat} (c : Cell) (hx : x < k) (hy : y < u.grid.size)
     (hC : Clear y k u) : Clear y k (u.putCell x y c) := fun j hj => by
   show ((u.putCell x y c).getRow y).at j = ({} : Cell)
   rw [at_putCell_ne u x y c j (by omega) hy]
   exact hC j hj
 
-/-- A repair of the row keeps it blank from `k` on: it keeps every narrow cell. -/
 theorem clear_mendRow {u : Vt} {y k : Nat} (x0 : Nat) (hy : y < u.grid.size) (hC : Clear y k u) :
     Clear y k (u.mendRow x0 y) := fun j hj => by
   have hj' : (u.getRow y).at j = ({} : Cell) := hC j hj
   rw [getCell_mendRow_same u y j hy,
     mend_keeps_narrow (u.getRow y) j (x0 := x0) (by rw [hj']), hj']
 
-/-- A pen change writes no cell. -/
 theorem clear_pen_prefix {w : Vt} {y k : Nat} (c : Cell) (p : Pen) (hg : w.pstate = .ground)
     (hu : w.u8need = 0) (hy : y < w.grid.size) (hC : Clear y k w) :
     Clear y k (w.feed (if c.pen == p then ([] : Bytes) else penSgr c.pen)) := by
@@ -798,8 +714,6 @@ theorem clear_pen_prefix {w : Vt} {y k : Nat} (c : Cell) (p : Pen) (hg : w.pstat
     rw [getD_of_lt w.grid y (blankRow w.cols c.pen) (blankRow w.cols w.pen) hy]
     exact hC j hj
 
-/-- A narrow print before column `k`, with wrap-pending clear, keeps the cursor's row blank from
-`k` on. -/
 theorem clear_print_narrow {v : Vt} {ch : Char} {k : Nat} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 1) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hx : v.cursor.x < k) (hy : v.cursor.y < v.grid.size) (hC : Clear v.cursor.y k v) :
@@ -815,8 +729,6 @@ theorem clear_print_narrow {v : Vt} {ch : Char} {k : Nat} (hpc : v.printChar ch 
         rw [grid_size_putCell]; exact hy')
       (clear_putCell _ hx hy' hC') j hj
 
-/-- A wide print whose shadow lands before column `k`, with wrap-pending clear, keeps the
-cursor's row blank from `k` on. The glyph joins no flag before it (`hj`). -/
 theorem clear_print_wide {v : Vt} {ch : Char} {k : Nat} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 2) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hfit : v.cursor.x + 1 < v.cols) (hj : v.joinsFlag ch = false) (hx : v.cursor.x + 1 < k)
@@ -838,7 +750,6 @@ theorem clear_print_wide {v : Vt} {ch : Char} {k : Nat} (hpc : v.printChar ch = 
         (clear_putCell _ (by omega) hy' hC'))
       j hkj
 
-/-- A mark written to a column before `k` keeps the row blank from `k` on. -/
 theorem clear_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf k : Nat}
     {done : List Char} (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols)
     (hlt : wcol < kf) (hdisj : Aims g wcol kf Q) (hm : Matches w Q (withMarks g wcol done) kf)
@@ -856,7 +767,6 @@ theorem clear_mark {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf k :
         rw [grid_size_putCell]; exact hm.inGrid)
       (clear_putCell _ hk hm.inGrid hC) j hj
 
-/-- The marks of a cell before column `k` keep the row blank from `k` on. -/
 theorem clear_marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf k : Nat}
     (hrow : RowOk cols g) (hwid : (g.at wcol).width ≠ 0) (hwcol : wcol < cols) (hlt : wcol < kf)
     (hdisj : Aims g wcol kf Q) (hk : wcol < k) :
@@ -885,7 +795,6 @@ theorem clear_marks_fold {cols : Nat} {Q : PaintState} {g : Row} {wcol kf k : Na
           exact hok (m :: pre) ⟨t, by rw [List.cons_append, ht]⟩)
         hucols' hstep hC1
 
-/-- A narrow cell's text, at column `c` in the interior, keeps its row blank from `k > c` on. -/
 theorem clear_narrow_marks {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g c) (hPx : P.x = c) (hpend : P.pending = false) (hfit : c + 1 < w.cols)
     (hwid : (g.at c).width = 1) (hpen : (g.at c).pen = P.pen) (hk : c < k) (hC : Clear P.y k w) :
@@ -929,8 +838,6 @@ theorem clear_narrow_marks {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow
         exact cellOk_of_prefix hcok hp fun h0 => glyphWidth_prefix hcok hp (hbw.trans hwid.symm) h0)
       hucols hbase hC1
 
-/-- A glyph of two columns, at column `c` in the interior, keeps its row blank from `k > c + 1`
-on. The glyph joins no flag before it (`hj`). -/
 theorem clear_wide_marks {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g c) (hPx : P.x = c) (hpend : P.pending = false) (hfit : c + 1 < w.cols)
     (hfit2 : c + 2 < w.cols) (hwid : (g.at c).width = 2) (hbw : charWidth (g.at c).base = 2)
@@ -980,8 +887,6 @@ theorem clear_wide_marks {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow :
         exact cellOk_of_prefix hcok hp fun h0 => glyphWidth_prefix hcok hp (hbw.trans hwid.symm) h0)
       hucols hbase hC1
 
-/-- The print VS16 widens a glyph with keeps its row blank from `k` on when the glyph's shadow
-lands before `k`. -/
 theorem clear_widen {v : Vt} {kc k : Nat} {c : Cell} {m : Char} (hpc : v.printChar m = m)
     (hmw : charWidth m = 0) (hx : v.cursor.x = kc + 1) (hpd : v.cursor.pending = false)
     (hc : v.getCell kc v.cursor.y = c) (hcw : c.width = 1) (hcap : c.marks.length < 8)
@@ -1000,9 +905,6 @@ theorem clear_widen {v : Vt} {kc k : Nat} {c : Cell} {m : Char} (hpc : v.printCh
   rw [getCell_congr hgrid ((cols_print v m).trans rfl) ((pen_print v m).trans rfl)]
   exact clear_mendRow _ hgs2 (clear_putCell _ hk hgs1 (clear_putCell _ (by omega) hy hC)) j hj
 
-/-- A narrow glyph VS16 widens, at column `c` in the interior, keeps its row blank from
-`k > c + 1` on: its base, the marks before VS16, VS16 laying the glyph and its shadow, and the
-marks after it each write before `k`. -/
 theorem clear_vs16_marks {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g c) (hPx : P.x = c) (hpend : P.pending = false) (hfit2 : c + 2 < w.cols)
     (hwid : (g.at c).width = 2) (hbw : charWidth (g.at c).base = 1) (hpen : (g.at c).pen = P.pen)
@@ -1156,8 +1058,6 @@ theorem clear_vs16_marks {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow :
             (glyphWidth_of_mem hbw (by simp)).trans hwid.symm)
       ((cols_print w1 _).trans hcols1) hm2 hCV
 
-/-- A cell of two columns, at column `c` in the interior, keeps its row blank from `k > c + 1`
-on, whichever way it is two columns wide. The glyph joins no flag before it (`hj`). -/
 theorem clear_two {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow : RowOk w.cols g)
     (hm : Matches w P g c) (hPx : P.x = c) (hpend : P.pending = false) (hfit2 : c + 2 < w.cols)
     (hwid : (g.at c).width = 2) (hpen : (g.at c).pen = P.pen)
@@ -1167,10 +1067,6 @@ theorem clear_two {w : Vt} {P : PaintState} {g : Row} {c k : Nat} (hrow : RowOk 
   · exact clear_wide_marks hrow hm hPx hpend (by omega) hfit2 hwid h2 hpen hj hk hC
   · exact clear_vs16_marks hrow hm hPx hpend hfit2 hwid h1.1 hpen hk hC
 
-/-- **A paint that stops short of the last column.** Feeding `rowSlot` folded over the cells of
-`[n, n + m)` carries the receiver from frontier `n` to frontier `n + m`, with wrap-pending clear,
-when the cell at `n + m` is no shadow; it leaves every other row and keeps the row blank from
-`n + m` on. The row holds no cell back (`Joinless`). -/
 theorem paint_upto {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl : Joinless g) :
     ∀ (m n : Nat) (w : Vt) (pen : Pen),
       w.cols = cols →
@@ -1304,12 +1200,6 @@ theorem paint_upto {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl :
             hO,
           hC⟩
 
-/-- **A painted row lands, for any receiver.** Feeding `rowAnsi g startPen` into a receiver
-that matches `g` on nothing yet (frontier 0), with `startPen` in effect, paints the whole
-row: the receiver ends matching `g` at every column, with `rowAnsi`'s returned pen in
-effect so a grid can thread it into the next row. `pending` is left existential — it depends
-on the last cell's shape and the joining `CR` discards it. The row holds no cell back
-(`Joinless`): `rowPaint_writes_row` paints any row. -/
 theorem rowAnsi_writes_row {w : Vt} {g : Row} {startPen : Pen} {Y : Nat} (hrow : RowOk w.cols g)
     (hjl : Joinless g) (hpos : 0 < w.cols)
     (hm : Matches w { x := 0, y := Y, pen := startPen, pending := false } g 0) :
@@ -1330,50 +1220,34 @@ theorem rowAnsi_writes_row {w : Vt} {g : Row} {startPen : Pen} {Y : Nat} (hrow :
   rw [show rowAnsi g startPen = g.foldl rowSlot ([], startPen) from rfl]
   exact key
 
-/-! ### The cells a row holds back, painted after the row
-
-`rowPaint` paints the row with each cell it holds back blank (`withHeld`), then writes each held
-cell at its column, from the right (`heldAnsi`). Between those writes the receiver holds
-`heldFrom g t`: the row with each cell held back left of column `t`, and its shadow, still
-blank. -/
-
-/-- Whether the row holds back the cell at column `x`, left of column `t`. -/
 def heldBelow (g : Row) (t x : Nat) : Bool :=
   heldBack g x && decide (x < t)
 
-/-- Whether `heldFrom g t` blanks column `x`: a cell held back left of `t`, or its shadow. -/
 def blankAt (g : Row) (t x : Nat) : Bool :=
   heldBelow g t x || x != 0 && heldBelow g t (x - 1)
 
-/-- The row with each cell it holds back left of column `t`, and that cell's shadow, a blank of
-one column in the cell's pen. -/
 def heldFrom (g : Row) (t : Nat) : Row :=
   Array.ofFn (n := g.size) fun x =>
     if blankAt g t x.val then { base := ' ', marks := [], width := 1, pen := (g.at x.val).pen }
     else g.at x.val
 
-/-- One step of `heldAnsi`: move to the held cell's column, set its pen, and write it. -/
 def heldStep (g : Row) (acc : Bytes × Pen) (x : Nat) : Bytes × Pen :=
   (acc.1 ++ csiNum (x + 1) 0x47 ++ (if (g.at x).pen == acc.2 then [] else penSgr (g.at x).pen) ++
       cellText (g.at x),
     (g.at x).pen)
 
-/-- `heldAnsi` as the fold of `heldStep`. -/
 theorem heldAnsi_eq (g : Row) (p : Pen) :
     heldAnsi g p = ((List.range g.size).reverse.filter (heldBack g)).foldl (heldStep g) ([], p) :=
   rfl
 
-/-- The bytes `rowPaint` writes: the row with its held cells blank, then the held cells. -/
 theorem rowPaint_fst (g : Row) (p : Pen) :
     (rowPaint g p).1 = (rowAnsi (withHeld g) p).1 ++ (heldAnsi g (rowAnsi (withHeld g) p).2).1 :=
   rfl
 
-/-- The pen `rowPaint` leaves in effect, the one `heldAnsi` leaves. -/
 theorem rowPaint_snd (g : Row) (p : Pen) :
     (rowPaint g p).2 = (heldAnsi g (rowAnsi (withHeld g) p).2).2 :=
   rfl
 
-/-- `heldStep`'s fold appends to the bytes before it, and reads only their pen. -/
 theorem heldStep_fold (g : Row) :
     ∀ (L : List Nat) (acc : Bytes × Pen),
       (L.foldl (heldStep g) acc).1 = acc.1 ++ (L.foldl (heldStep g) ([], acc.2)).1 ∧
@@ -1388,13 +1262,10 @@ theorem heldStep_fold (g : Row) :
     rw [List.foldl_cons, List.foldl_cons, h0.1, h0.2, h1.1, h1.2, hb, hq, List.append_assoc]
     exact ⟨rfl, rfl⟩
 
-/-- `heldFrom` keeps a row's length. -/
 theorem size_heldFrom (g : Row) (t : Nat) : (heldFrom g t).size = g.size := by
   unfold heldFrom
   exact Array.size_ofFn
 
-/-- The cell `heldFrom` holds at a column of the row: a blank of one column in the cell's pen where
-`blankAt` says so, else the cell. -/
 theorem at_heldFrom {g : Row} {t x : Nat} (hx : x < g.size) :
     (heldFrom g t).at x =
       if blankAt g t x then { base := ' ', marks := [], width := 1, pen := (g.at x).pen }
@@ -1405,7 +1276,6 @@ theorem at_heldFrom {g : Row} {t x : Nat} (hx : x < g.size) :
   rw [Array.getD, dite_eq_left hs]
   exact Array.getElem_ofFn hs
 
-/-- A cell `heldFrom` keeps. -/
 theorem at_heldFrom_of_false {g : Row} {t x : Nat} (h : blankAt g t x = false) :
     (heldFrom g t).at x = g.at x := by
   by_cases hx : x < g.size
@@ -1414,13 +1284,11 @@ theorem at_heldFrom_of_false {g : Row} {t x : Nat} (h : blankAt g t x = false) :
   · rw [at_of_size_le (heldFrom g t) x (by rw [size_heldFrom]; omega),
       at_of_size_le g x (by omega)]
 
-/-- A cell `heldFrom` blanks. -/
 theorem at_heldFrom_of_true {g : Row} {t x : Nat} (hx : x < g.size) (h : blankAt g t x = true) :
     (heldFrom g t).at x = { base := ' ', marks := [], width := 1, pen := (g.at x).pen } := by
   rw [at_heldFrom hx]
   exact ite_eq_left h
 
-/-- A cell of `heldFrom` other than one column wide is one `heldFrom` keeps. -/
 theorem kept_of_heldFrom {g : Row} {t x : Nat} (hw : ((heldFrom g t).at x).width ≠ 1) :
     blankAt g t x = false := by
   cases hc : blankAt g t x
@@ -1431,8 +1299,6 @@ theorem kept_of_heldFrom {g : Row} {t x : Nat} (hw : ((heldFrom g t).at x).width
     · rw [at_of_size_le (heldFrom g t) x (by rw [size_heldFrom]; omega)] at hw
       exact (hw rfl).elim
 
-/-- **`heldFrom` keeps a row one a repaint reproduces**, as `withHeld` does: a held cell and its
-shadow become two blanks of one column, and every other cell and pair stays. -/
 theorem rowOk_heldFrom {cols : Nat} {g : Row} (t : Nat) (hrow : RowOk cols g) :
     RowOk cols (heldFrom g t) := by
   refine ⟨by rw [size_heldFrom]; exact hrow.size, fun x => ?_, fun x => ?_⟩
@@ -1482,7 +1348,6 @@ theorem rowOk_heldFrom {cols : Nat} {g : Row} (t : Nat) (hrow : RowOk cols g) :
       rw [at_heldFrom_of_false h1]
       exact h2
 
-/-- Left of `s`, and past the row's end, `heldFrom g s` is `withHeld g`. -/
 theorem at_heldFrom_withHeld {g : Row} {s j : Nat} (h : j < s ∨ g.size ≤ j) :
     (heldFrom g s).at j = (withHeld g).at j := by
   by_cases hj : j < g.size
@@ -1493,12 +1358,9 @@ theorem at_heldFrom_withHeld {g : Row} {s j : Nat} (h : j < s ∨ g.size ≤ j) 
   · rw [at_of_size_le (heldFrom g s) j (by rw [size_heldFrom]; omega),
       at_of_size_le (withHeld g) j (by rw [size_withHeld]; omega)]
 
-/-- `heldFrom g 0` is the row. -/
 theorem at_heldFrom_zero (g : Row) (j : Nat) : (heldFrom g 0).at j = g.at j :=
   at_heldFrom_of_false (by unfold blankAt heldBelow; simp)
 
-/-- Raising `heldFrom`'s bound past `t` changes only the cell at `t` and its shadow, and those only
-when the row holds `t` back. -/
 theorem at_heldFrom_succ {g : Row} {t j : Nat} (h : (j ≠ t ∧ j ≠ t + 1) ∨ heldBack g t = false) :
     (heldFrom g (t + 1)).at j = (heldFrom g t).at j := by
   have hs : ∀ x, (x ≠ t ∨ heldBack g t = false) → heldBelow g (t + 1) x = heldBelow g t x := by
@@ -1519,8 +1381,6 @@ theorem at_heldFrom_succ {g : Row} {t j : Nat} (h : (j ≠ t ∧ j ≠ t + 1) �
   · rw [at_of_size_le (heldFrom g (t + 1)) j (by rw [size_heldFrom]; omega),
       at_of_size_le (heldFrom g t) j (by rw [size_heldFrom]; omega)]
 
-/-- A cell the row holds back, and its shadow, are as the row has them in `heldFrom g t`: no cell
-held back left of it is its column's or the one before. -/
 theorem heldFrom_self {cols : Nat} {g : Row} {t : Nat} (hrow : RowOk cols g)
     (ht : heldBack g t = true) :
     (heldFrom g t).at t = g.at t ∧ (heldFrom g t).at (t + 1) = g.at (t + 1) := by
@@ -1545,7 +1405,6 @@ theorem heldFrom_self {cols : Nat} {g : Row} {t : Nat} (hrow : RowOk cols g)
     rw [hlt1, Bool.and_false, Bool.false_or, Nat.add_sub_cancel, hlt, Bool.and_false,
       Bool.and_false]
 
-/-- The frontier past a row's last column is a glyph-group boundary. -/
 theorem frontier_cols {cols : Nat} {g : Row} (hrow : RowOk cols g) :
     cols = 0 ∨ (g.at (cols - 1)).width ≠ 2 := by
   rcases Nat.eq_zero_or_pos cols with h0 | hpos
@@ -1556,7 +1415,6 @@ theorem frontier_cols {cols : Nat} {g : Row} (hrow : RowOk cols g) :
     have hw : (1 : Nat) = 0 := congrArg Cell.width hsh
     exact absurd hw (by decide)
 
-/-- A column holding a cell of non-zero width is a glyph-group boundary. -/
 theorem frontier_of_pairs {cols : Nat} {g : Row} {k : Nat} (hrow : RowOk cols g)
     (hk : (g.at k).width ≠ 0) : k = 0 ∨ (g.at (k - 1)).width ≠ 2 := by
   rcases Nat.eq_zero_or_pos k with h0 | hpos
@@ -1566,8 +1424,6 @@ theorem frontier_of_pairs {cols : Nat} {g : Row} {k : Nat} (hrow : RowOk cols g)
     rw [show k - 1 + 1 = k by omega] at hsh
     exact (congrArg Cell.width hsh).trans rfl
 
-/-- A receiver matching a row up to `n` matches, up to a glyph-group boundary `k ≤ n`, a row that
-agrees with that one left of `k`. -/
 theorem matches_lower {w : Vt} {P : PaintState} {g g' : Row} {n k : Nat} (hm : Matches w P g n)
     (hk : k ≤ n) (h : ∀ j, j < k → g'.at j = g.at j)
     (hfront : k = 0 ∨ (g'.at (k - 1)).width ≠ 2) : Matches w P g' k :=
@@ -1575,7 +1431,6 @@ theorem matches_lower {w : Vt} {P : PaintState} {g g' : Row} {n k : Nat} (hm : M
     hm.ascii0, hm.ascii1, hm.rowLen, hm.inGrid, hfront,
     fun j hj => (hm.cells j (by omega)).trans (h j hj).symm⟩
 
-/-- A cell the row holds back has two columns of the row after it. -/
 theorem held_lt {cols : Nat} {g : Row} {t : Nat} (hrow : RowOk cols g)
     (ht : heldBack g t = true) : t + 2 < cols := by
   rcases Nat.lt_or_ge (t + 2) cols with h | h
@@ -1583,8 +1438,6 @@ theorem held_lt {cols : Nat} {g : Row} {t : Nat} (hrow : RowOk cols g)
   · rw [heldBack_of_size_le (row := g) (x := t) (by rw [hrow.size]; exact h)] at ht
     exact absurd ht (by decide)
 
-/-- **A wide glyph printed at the cursor leaves its row as `T`** where the receiver held `T`
-but at the glyph's two columns, when `T` holds the glyph there. -/
 theorem wide_print_cells {v : Vt} {ch : Char} {T : Row} {x : Nat} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 2) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hfit : v.cursor.x + 1 < v.cols) (hj : v.joinsFlag ch = false) (hrow : RowOk v.cols T)
@@ -1630,10 +1483,6 @@ theorem wide_print_cells {v : Vt} {ch : Char} {T : Row} {x : Nat} (hpc : v.print
     · rw [at_putCell_ne _ _ _ _ i hi0 hgs0]
       exact (getCell_clearPending v i v.cursor.y).trans (hcells i hi hi0 hi1)
 
-/-- **A held cell lands at its column.** A receiver at the cell's column, matching the row with
-each cell held back from that column on still blank, paints the cell with its shadow: it then
-matches the row with each cell held back left of the column blank, and the bytes touch no other
-row. -/
 theorem held_print {w : Vt} {g : Row} {cols t Y : Nat} (hcols : w.cols = cols)
     (hrow : RowOk cols g) (ht : heldBack g t = true)
     (hm :
@@ -1702,9 +1551,6 @@ theorem held_print {w : Vt} {g : Row} {cols t Y : Nat} (hcols : w.cols = cols)
         rw [hfeed]; exact hcellsP j (by omega)⟩
   exact ⟨hfull, hoff⟩
 
-/-- **One held cell lands.** `heldStep` moves the receiver to the cell's column (`CHA`), sets the
-cell's pen and writes the cell: the receiver then matches the row with each cell held back left of
-the column blank, and the bytes touch no other row. -/
 theorem held_step {u : Vt} {g : Row} {cols t X Y : Nat} {p : Pen} {pd : Bool}
     (hucols : u.cols = cols) (hrow : RowOk cols g) (hcl : cols < 65535) (ht : heldBack g t = true)
     (hm : Matches u { x := X, y := Y, pen := p, pending := pd } (heldFrom g (t + 1)) cols) :
@@ -1734,9 +1580,6 @@ theorem held_step {u : Vt} {g : Row} {cols t X Y : Nat} {p : Pen} {pd : Bool}
   have hO0 : OffRow Y u ({ u.setCol t with last := none } : Vt) := OffRow.of_grid_eq rfl rfl rfl rfl
   exact ⟨hM, (hO0.trans (offRow_pen_prefix Y (g.at t) p hm1.ground hm1.u8need)).trans hO⟩
 
-/-- **The held cells land, from the right.** From a receiver matching the row with each cell held
-back left of `t` blank, `heldStep`'s fold over those cells from the right leaves the receiver
-matching the row, and the bytes touch no other row. -/
 theorem held_fold {g : Row} {cols Y : Nat} (hrow : RowOk cols g) (hcl : cols < 65535) :
     ∀ (t : Nat) (u : Vt) (X : Nat) (pd : Bool) (p : Pen),
       u.cols = cols →
@@ -1770,11 +1613,6 @@ theorem held_fold {g : Row} {cols Y : Nat} (hrow : RowOk cols g) (hcl : cols < 6
         held_fold hrow hcl t u X pd p hucols
           (matches_row_congr (fun _ => at_heldFrom_succ (Or.inr (Bool.eq_false_iff.mpr ht))) hm)
 
-/-- **A painted row lands, held cells and all.** Feeding `rowPaint g startPen` into a receiver that
-matches `g` on nothing yet, with `startPen` in effect, paints the whole row: `rowAnsi` paints it
-with the cells it holds back blank, and `heldAnsi` writes each at its column. The receiver ends
-matching `g` at every column with `rowPaint`'s returned pen in effect, its cursor and `pending`
-left existential, and the bytes touch no other row. -/
 theorem rowPaint_writes_row {w : Vt} {g : Row} {startPen : Pen} {Y : Nat} (hrow : RowOk w.cols g)
     (hpos : 0 < w.cols) (hcl : w.cols < 65535)
     (hm : Matches w { x := 0, y := Y, pen := startPen, pending := false } g 0) :
@@ -1794,18 +1632,6 @@ theorem rowPaint_writes_row {w : Vt} {g : Row} {startPen : Pen} {Y : Nat} (hrow 
   obtain ⟨X', pd', hM2, hO2⟩ := held_fold hrow hcl g.size _ (w.cols - 1) pd _ hO.cols hM'
   exact ⟨X', pd', hM2, hO.trans hO2⟩
 
-/-! ### The grid walk — `joinCRLF` over the rows
-
-`rowPaint_writes_row` paints one row; `OffRow` says it leaves the others alone. The grid
-walk threads them with `CRLF` separators, and the whole no-scroll argument is one fact:
-between rows the cursor sits at `y < bot`, so the `LF` moves down rather than scrolling
-(`lineFeed_interior`). `joinCRLF` emits no *trailing* separator, so the last row's `LF`
-— the only one that could scroll — never happens. -/
-
-/-- **`CRLF` between rows: cursor to the next row's start, every cell untouched.** The `CR`
-discards any wrap-`pending` the row's last cell armed, and the `LF` (below `bot`) does not
-scroll — so the whole `CRLF` is one clean cursor move on `v`, leaving grid, dims and modes,
-and, controls, clearing REP's character. -/
 theorem crlf_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hy : v.cursor.y < v.bot)
     (hlt : v.bot < v.rows) :
     v.feed [0x0D, 0x0A] =
@@ -1814,13 +1640,10 @@ theorem crlf_step {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (hy : v
   rw [crlf_feed hg hu, lineFeed_interior v.carriageReturn (by exact hy) (by exact hlt)]
   rfl
 
-/-- The per-row byte list `gridAnsi` builds, with the pen threaded — head-first, so the row
-walk can peel it. Reversing `gridAnsi`'s accumulated rows produces this same list. -/
 def rowsAnsi : List Row → Pen → List Bytes
   | [], _ => []
   | r :: rs, p => (rowPaint r p).1 :: rowsAnsi rs (rowPaint r p).2
 
-/-- The reference left-appending fold produces exactly `rowsAnsi`. -/
 theorem gridFold_eq_rowsAnsi :
     ∀ (rs : List Row) (pre : List Bytes) (p : Pen),
       (rs.foldl
@@ -1858,12 +1681,9 @@ theorem gridAnsi_eq (grid : Array Row) :
       from by
       rw [← Array.foldl_toList, gridFold_eq_rowsAnsi grid.toList [] {}]; rfl]
 
-/-- In range, `getD` returns the element whatever the default is. -/
 theorem getD_lt' {α} (a : Array α) (i : Nat) (d : α) (h : i < a.size) : a.getD i d = a[i] := by
   rw [Array.getD, dite_eq_left h]; rfl
 
-/-- Row length depends only on the grid and the column count, not the pen (which sets the
-out-of-range default's *content*, never its size). -/
 theorem size_getRow_congr {v w : Vt} (hg : v.grid = w.grid) (hc : v.cols = w.cols) (y : Nat) :
     (v.getRow y).size = (w.getRow y).size := by
   unfold Vt.getRow
@@ -1872,9 +1692,6 @@ theorem size_getRow_congr {v w : Vt} (hg : v.grid = w.grid) (hc : v.cols = w.col
   · rw [getD_lt' w.grid y (blankRow v.cols v.pen) h, getD_lt' w.grid y (blankRow w.cols w.pen) h]
   · rw [Array.getD, dite_eq_right h, Array.getD, dite_eq_right h]; simp [blankRow, hc]
 
-/-- **A grid equals its target when every in-range cell agrees and the rows are the right
-length.** The array-`ext` plumbing the grid claim needs, done once: grid `ext` over rows,
-then row `ext` over columns, both bounded to what's actually there. -/
 theorem grid_eq_of_cells {w : Vt} {tg : Array Row} {cols rows : Nat} (hwsz : w.grid.size = rows)
     (htgsz : tg.size = rows)
     (hcell :
@@ -1915,9 +1732,6 @@ theorem grid_eq_of_cells {w : Vt} {tg : Array Row} {cols rows : Nat} (hwsz : w.g
               rw [htgsz]; exact hyr)).symm]
     exact hrow
 
-/-- Build the frontier-0 `Matches` a row's paint starts from, out of the receiver's plain
-state. Every field is a hypothesis the grid walk already carries; the `cells` obligation is
-vacuous at frontier 0. -/
 theorem matches_zero {w : Vt} {g : Row} {Y : Nat} {p : Pen} (hx : w.cursor.x = 0)
     (hy : w.cursor.y = Y) (hpd : w.cursor.pending = false) (harm : w.cursor.armed = false)
     (hpen : w.pen = p)
@@ -1928,9 +1742,6 @@ theorem matches_zero {w : Vt} {g : Row} {Y : Nat} {p : Pen} (hx : w.cursor.x = 0
   ⟨hx, hy, hpd, harm, hpen, hg, hu, ha, hins, hwrap, h0, h1, hrl, hin, Or.inl rfl, fun j hj =>
     absurd hj (by omega)⟩
 
-/-- A painted row *is* the source row, as arrays: `Matches` at the full width plus both
-being `cols` long makes them equal cell for cell and length for length, wherever the cursor
-ends. -/
 theorem row_eq_of_paint {w : Vt} {g : Row} {X Y cols : Nat} {pp : Pen} {pd : Bool}
     (hcols : w.cols = cols) (hrok : RowOk cols g)
     (hm : Matches w { x := X, y := Y, pen := pp, pending := pd } g cols) :
@@ -1950,9 +1761,6 @@ theorem row_eq_of_paint {w : Vt} {g : Row} {X Y cols : Nat} {pp : Pen} {pd : Boo
     rw [getD_lt' (w.getRow Y) j default hjr, getD_lt' g j default hjg] at hc
     exact hc
 
-/-- The receiver, poised to paint row `Y` of a `rows × cols` grid onto the target `tg`.
-Bundled so the row walk's twenty-odd invariants read as one hypothesis and re-establish as
-one. `done` is the running invariant: rows below `Y` already match `tg`. -/
 structure Walking (cols rows : Nat) (tg : Array Row) (w : Vt) (Y : Nat) (p : Pen) : Prop where
   colsEq : w.cols = cols
   rowsEq : w.rows = rows
@@ -1974,11 +1782,6 @@ structure Walking (cols rows : Nat) (tg : Array Row) (w : Vt) (Y : Nat) (p : Pen
   rlens : ∀ y', (w.getRow y').size = cols
   done : ∀ y' x, y' < Y → w.getCell x y' = (tg.getD y' (blankRow cols {})).at x
 
-/-- **The grid walk.** Painting the source rows `rs` from row `Y` onward carries the
-receiver to a grid that matches `tg` on every row: rows below `Y` were already right and are
-left alone (`OffRow`), row `Y` is painted (`rowPaint_writes_row`), and the `CRLF` between rows
-moves down without scrolling (`crlf_step`, since `Y < bot`). `joinCRLF`'s missing trailing
-separator is why the last row's line feed — the only one that could scroll — never fires. -/
 theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) (hcl : cols < 65535) :
     ∀ (rs : List Row) (Y : Nat) (w : Vt) (p : Pen),
       Walking cols rows tg w Y p →
@@ -2142,17 +1945,6 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) (hcl : c
         ⟨hcellR, hgszR, hrlR, hgrR, hunR, huaR, hinsR, hwrapR, hsbR.trans hO.sb,
           hcR.trans hO.counted⟩
 
-/-! ### `gridAnsi`, painted into a receiver — the grid claim's core
-
-`gridAnsi` is `SGR 0 · CSI H · joinCRLF (rows)`: reset the pen to default, home the cursor,
-paint. The `SGR 0` and the home are what let the walk start from a *known* `(0, 0, {})`
-whatever the receiver's cursor and pen were; `paint_rows` does the rest. -/
-
-/-- **A bare `CSI H` is `moveTo 0 0`**, as a state equation. With no parameters both
-arguments fall back to `1`, and with DECOM off `moveTo 0 0` is the true origin rather than
-the scroll region's top, which is why `prologueAnsi` resets `?6l` before the paint.
-`csiFinish` returns to ground and `moveTo` keeps it, so every non-cursor field frames
-through at once, but REP's character, which a sequence clears. -/
 theorem home_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed (csiB ++ [0x48]) = { v.moveTo 0 0 with last := none } := by
   rw [show (csiB ++ [0x48] : Bytes) = [0x1B, 0x5B] ++ [(0x48 : UInt8)] from by simp [csiB]]
@@ -2176,20 +1968,6 @@ theorem home_feed_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
   unfold Vt.moveTo
   rw [hg]
 
-/-- **The grid, painted.** From a receiver established by the prologue (ground, the right
-modes, `top = 0`, `bot = rows - 1`, no alt screen) and of matching dimensions with
-reproducible rows, `gridAnsi v.grid` reproduces `v.grid` exactly — array for array, cell for
-cell. This is the heart of the grid claim; `restore_grid_of_paint` bolts the clear and the
-tail onto it. Origin mode may be either: with the region the whole screen, the home is the
-screen's first cell under DECOM as without it.
-
-The seventh conjunct is the **history**, its rows where they are however they end, and it is here
-rather than in a `Fixes (·.sb)` lemma because `gridAnsi` cannot have one: the stage ends in
-`joinCRLF`, and a `CRLF` with the cursor at the region bottom scrolls with `allowSb := true` and
-pushes the evicted row. Invariance is therefore conditional on the row count, which this
-hypothesis list already carries — `hvsz` is the load-bearing one, and the claim is false without
-it (a target taller than the receiver pushes exactly `v.grid.size - v.rows` rows). `hcl` is
-`CHA`'s parameter cap, which each held cell's column move consumes. -/
 theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.rows = v.rows)
     (hpos : 0 < v.cols) (hcl : v.cols < 65535) (htop : u.top = 0) (hbot : u.bot = v.rows - 1)
     (hg : u.pstate = .ground)
@@ -2314,11 +2092,6 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
   · intro y' hyr x _; exact hcell y' x hyr
   · intro y' _; exact (hvok y').size
 
-/-- **`gridAnsi_writes_grid` with the target grid as a bare `Array Row`.** The stashed main
-grid in `screensAnsi`'s alt branch is not any `Vt`'s `.grid`, so the paint theorem is restated
-over an explicit `tg : Array Row` and its `cols`/`rows`. Threading them through a receiver
-record whose own dimensions are set to `cols`/`rows` makes every hypothesis line up
-definitionally. -/
 theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols : u.cols = cols)
     (hrows : u.rows = rows) (hpos : 0 < cols) (hcl : cols < 65535) (htop : u.top = 0)
     (hbot : u.bot = rows - 1)
@@ -2337,16 +2110,6 @@ theorem gridAnsi_writes_rows {u : Vt} {tg : Array Row} {cols rows : Nat} (hcols 
     { u with
       grid := tg, cols := cols, rows := rows })
     hcols hrows hpos hcl htop hbot hg hun hua hins hwrap hg0 hg1 hgsz hrlens hvok hvsz
-
-/-! ### The prologue's canonical mid-stream state — the entry `gridAnsi_writes_grid` assumes
-
-`restore_sticky_any` computes the sticky bundle at the *end* of the stream (the session's
-values, set by the tail). The grid walk needs it *after the prologue* — canonical: region
-whole, no alt screen, ASCII charsets — which is the same chain stopped early. `rows ≥ 2` is
-`DECSTBM`'s own constraint (a one-row region is degenerate); the one-row grid is handled
-without it, since a single row cannot scroll. `DECSTBM`'s *parameter* cap
-(`v.rows < 65535`) is not a hypothesis: this is the only place in the chain that consumes it,
-and `Good w`'s `rowsLe` plus `hrows` supply it, so it is derived rather than stated. -/
 
 theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
     (w.feed (prologueAnsi v)).pstate = .ground ∧
@@ -2451,8 +2214,6 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
         from rfl)
   exact h8
 
-/-- The prologue's `DECSTBM` (`CSI 1 ; rows r`) writes no `Modes` field — it moves the
-region and homes the cursor, both outside `Modes`. -/
 theorem mmap_id_stbm2 (a b : Nat) : MMap id (csiNum2 a b 0x72) := by
   rw [show csiNum2 a b 0x72 = csiB ++ (digits a ++ [0x3B] ++ digits b) ++ [0x72] from by
       simp [csiNum2, csiB, List.append_assoc]]
@@ -2460,8 +2221,6 @@ theorem mmap_id_stbm2 (a b : Nat) : MMap id (csiNum2 a b 0x72) := by
     fixes_csi_seq_plain psBlind_modes _ 0x72 (paramBytes_digits2 a b) (by decide) (by decide)
       (fun w t hp => modes_csiDispatch_stbm w t hp)
 
-/-- `DECAWM`/`DECOM` on the abstract modes: each sets exactly its field. `DECOM` goes
-through `moveTo`, which frames away. -/
 theorem smMod_daw7 (X : Modes) (on : Bool) : smMod 7 on X = { X with wrap := on } := by rfl
 
 theorem smMod_dom6 (X : Modes) (on : Bool) : smMod 6 on X = { X with origin := on } := by
@@ -2470,9 +2229,6 @@ theorem smMod_dom6 (X : Modes) (on : Bool) : smMod 6 on X = { X with origin := o
       { X with origin := on }
   rw [frame_moveTo]
 
-/-- **The prologue leaves insert off, wrap on, origin off** — the three `Modes` facts the
-grid walk needs, established absolutely by `IRM 4l`, `DECAWM ?7h`, `DECOM ?6l`, and untouched
-by the region set, the charsets and the shift state that follow. -/
 theorem prologue_modes (v w : Vt) :
     (w.feed (prologueAnsi v)).modes.insert = false ∧
       (w.feed (prologueAnsi v)).modes.wrap = true ∧
@@ -2517,16 +2273,6 @@ theorem prologue_modes (v w : Vt) :
   rw [smMod_daw7, smMod_dom6]
   exact ⟨rfl, rfl, rfl⟩
 
-/-! ### The paint's entry state, assembled
-
-`gridAnsi_writes_grid` asks for a receiver already established. `restore` establishes it with
-`prologueAnsi ++ SGR 0 ++ cleanAnsi`, and every fact it needs is now available: the sticky bundle
-and the modes from the prologue, the dimensions from `dims_feed`, the reproducible rows from
-`renderable_feed`, and the decoder from `uaz_feed` — the last being the one that needed its
-own argument, since a CSI final byte zeroes `u8need` but not `u8acc`. -/
-
-/-- **All bytes ASCII** — the side condition `uaz_feed` reads. Composable like `Ends`,
-`Quiet` and `ParamBytes`, so each emitter stage discharges it once. -/
 def Ascii (bs : Bytes) : Prop := ∀ b ∈ bs, b < 0x80
 
 theorem Ascii.nil : Ascii [] := fun _ h => absurd h (by simp)
@@ -2581,8 +2327,6 @@ theorem ascii_escSeq (f : UInt8) (hf : f < 0x80) : Ascii (escSeq f) := by
   rw [show escSeq f = escB ++ [f] from rfl]
   exact ascii_escB.append (Ascii.cons hf Ascii.nil)
 
-/-- What linger writes first, ST, the margins off, the main screen, the end of a hyperlink and
-keyboard quiet, is ASCII. -/
 theorem ascii_lead : Ascii (lead.flatMap Write.bytes) := by
   rw [lead_eq]
   have reset : Ascii Keys.reset.bytes := by
@@ -2630,7 +2374,6 @@ theorem ascii_penSgr (p : Pen) : Ascii (penSgr p) := by
   unfold penSgr
   exact ((ascii_sgrOf _).append (ascii_sgrColorSeq _ _)).append (ascii_sgrColorSeq _ _)
 
-/-- The establishing prefix — prologue, SGR reset, clear — is all ASCII. -/
 theorem ascii_paint_prefix (v : Vt) : Ascii (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi) := by
   refine (Ascii.append ?_ (ascii_csiNum 0 0x6D (by decide))).append ascii_cleanAnsi
   unfold prologueAnsi
@@ -2643,9 +2386,6 @@ theorem ascii_paint_prefix (v : Vt) : Ascii (prologueAnsi v ++ csiNum 0 0x6D ++ 
           (ascii_escCharset 0x29 0x42 (by decide) (by decide))).append
       (Ascii.cons (by decide) Ascii.nil)
 
-/-- **The paint's entry state.** After the establishing prefix, a `Good`/`Renderable` receiver
-of the session's dimensions — whose decoder is quiesced, which is the `u8acc` precondition —
-satisfies every hypothesis `gridAnsi_writes_grid` asks for. -/
 theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) :
     let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)
@@ -2720,25 +2460,6 @@ theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w
       show (blankRow u.cols u.pen).size = v.cols
       rw [show (blankRow u.cols u.pen).size = u.cols from by simp [blankRow]]; exact hucols
 
-/-! ### The history stage, between the prefix and the paint
-
-`screensAnsi` now leads with `scrollbackAnsi v`, so the paint's entry state has to
-survive it. It does, and — the point of the whole staged design —
-**with no hypothesis about the ring**: none of `paint_entry`'s sixteen conjuncts is
-about cells, and `Good`/`Renderable` are preserved by feeding *any* bytes. A
-`RowOk`/`fitRow`/`v.sb` hypothesis in a *screen* proof would mean the staging broke. -/
-
-/-- **The bridge.** Feeding the history stage after `paint_entry`'s prefix
-re-establishes all sixteen of `paint_entry`'s conjuncts, so
-`gridAnsi_writes_grid` can be applied at the later state unchanged.
-
-Where each comes from: dims by `dims_feed`; the region, charsets, shift state and
-which-screen from `smap_id_scrollbackAnsi` (`SMap` carries no `u8need` side
-condition, which is what makes those one line each); `grid.size`/row lengths from
-`renderable_feed`; and `u8need` plus the three modes from `sbTail_modes`, i.e. from
-the stage's ESC-leading mode tail — **not** from "the stage ends in ASCII", which
-is not a route: `uaz_feed` needs every byte below 0x80 and the ring paint emits
-glyphs. `u8acc` then follows from `u8Ok_feed`. -/
 theorem scrollback_entry {u v : Vt} (hgood : Good u) (hren : Renderable u) (hcols : u.cols = v.cols)
     (hrows : u.rows = v.rows) (hg : u.pstate = .ground) (hua : u.u8acc = 0)
     (hst : stick u = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩) :
@@ -2813,16 +2534,8 @@ theorem scrollback_entry {u v : Vt} (hgood : Good u) (hren : Renderable u) (hcol
 
 end Terminal.Render
 
-/-! ## The clean slate keeps the ring — and why the generic CSI walk cannot say so
-
-`fixes_csiNum`'s dispatch obligation is quantified over **every** `CsiState`, and at
-`final = 0x4A` that obligation is false: `eraseScreen 3` sets `sb := {}`. So the slate's `ED 1`
-needs the emitted parameter identified with the parsed one — the digit bridge,
-`fixes_csiNum_arg`. -/
-
 namespace Terminal.Vt
 
-/-- An erase keeps the history's rows where they are, however they end. -/
 theorem sb_eraseRowSpan (v : Vt) (y f t : Nat) : (v.eraseRowSpan y f t).sb.Like v.sb := by
   rw [frame_eraseRowSpan]; exact Ring.like_ends v.sb _
 
@@ -2834,18 +2547,12 @@ theorem foldl_eraseRowSpan_sb :
     rw [List.foldl_cons]
     exact (foldl_eraseRowSpan_sb is (v.eraseRowSpan i 0 v.cols)).trans (sb_eraseRowSpan v i 0 _)
 
-/-- `ED 1` is the `1` arm of the match, so this is definitional. Having the equation as a lemma
-keeps the match out of callers' proofs, where an in-tactic split leaves an unreduced
-`match 1 with …` that `rw` cannot see through. -/
 theorem eraseScreen_one_eq (v : Vt) :
     v.eraseScreen 1 =
       (List.range (v.eraseLine 1).cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols)
         (v.eraseLine 1) := by
   rfl
 
-/-- **`ED 1` clears cells and keeps history**, its rows where they are however they end, which is
-the whole difference between it and `ED 3` and the reason `restore` can start with a clean slate
-without discarding the ring it is about to replay. -/
 theorem sb_eraseScreen_one (v : Vt) : (v.eraseScreen 1).sb.Like v.sb := by
   rw [eraseScreen_one_eq]
   refine (foldl_eraseRowSpan_sb _ _).trans ?_
@@ -2858,21 +2565,16 @@ namespace Terminal.Render
 
 open Terminal.Vt
 
-/-- The history's rows in their places, however they end: the projection whose equality is
-`Ring.Like`. -/
 def sbPlaced (v : Vt) : Array Row × Nat := (v.sb.data, v.sb.start)
 
 theorem psBlind_sbPlaced : PsBlind sbPlaced := fun _ _ _ => rfl
 
-/-- Rings alike place their rows alike. -/
 theorem sbPlaced_eq {v w : Vt} (h : v.sb.Like w.sb) : sbPlaced v = sbPlaced w := by
   unfold sbPlaced; rw [h.1, h.2]
 
-/-- Rows placed alike are rings alike. -/
 theorem like_of_sbPlaced {v w : Vt} (h : sbPlaced v = sbPlaced w) : v.sb.Like w.sb :=
   Prod.mk.inj h
 
-/-- What keeps the history keeps its rows in their places. -/
 theorem Fixes.placed {bs : Bytes} (h : Fixes (fun v : Vt => v.sb) bs) : Fixes sbPlaced bs :=
   fun v hg hu =>
     let ⟨h1, h2, h3⟩ := h v hg hu
@@ -2898,8 +2600,6 @@ theorem fixes_sb_ed1 : Fixes sbPlaced (csiNum 1 0x4A) :=
         (by
           rw [arg_of_one_of 0 (by simpa using ha)]; rfl))
 
-/-- **The clean slate keeps the ring's rows**: its CUPs move the cursor and its `ED 1` erases
-cells. -/
 theorem fixes_sb_cleanAnsi : Fixes sbPlaced cleanAnsi := by
   unfold cleanAnsi
   refine
@@ -2912,20 +2612,16 @@ theorem fixes_sb_cleanAnsi : Fixes sbPlaced cleanAnsi := by
     (fixes_csi_seq psBlind_sb [] 0x48 ParamBytes.nil (by decide) (by decide)
         sb_csiDispatch_cup).placed
 
-/-- The history's counts are blind to the parser state. -/
 theorem psBlind_counts : PsBlind counts := fun _ _ _ => rfl
 
-/-- A CUP counts nothing. -/
 theorem counts_csiDispatch_cup (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x48) = counts v := by
   rw [frame_csiDispatch_cup]
 
-/-- An SGR counts nothing. -/
 theorem counts_csiDispatch_sgr (v : Vt) (s : CsiState) :
     counts (v.csiDispatch s 0x6D) = counts v := by
   rw [frame_csiDispatch_sgr]
 
-/-- `ED 1` counts nothing: only mode 3 counts an erasure. -/
 theorem counts_csiDispatch_ed1 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 1) :
     counts (v.csiDispatch s 0x4A) = counts v := by
   by_cases hi : (s.ignore || !s.takes 0x4A) = true
@@ -2946,8 +2642,6 @@ theorem fixes_counts_ed1 : Fixes counts (csiNum 1 0x4A) :=
       (by
         rw [arg_of_one_of 0 (by simpa using ha)]; rfl)
 
-/-- **The clean slate counts nothing**: its CUPs move the cursor and its `ED 1` erases cells, not
-the history. -/
 theorem fixes_counts_cleanAnsi : Fixes counts cleanAnsi := by
   unfold cleanAnsi
   refine
@@ -2960,16 +2654,6 @@ theorem fixes_counts_cleanAnsi : Fixes counts cleanAnsi := by
     fixes_csi_seq psBlind_counts [] 0x48 ParamBytes.nil (by decide) (by decide)
       counts_csiDispatch_cup
 
-/-! ### The kept alternate screen, between the history and the main paint
-
-On the main screen `screensAnsi` paints the alternate screen the session keeps before the main
-one (`keptAnsi`). `?47h` stashes the main screen and shows the receiver's own kept one, the slate
-erases it, the paint writes the session's over it, the park, the save and DECOM off write only
-the cursor, the pen, origin mode, the slot and the character sets, and `?47l` shows the main
-screen again, so the main paint's entry state is the one `scrollback_entry` left. -/
-
-/-- **DECOM off after a park that turned it on**: the reset homes the cursor, clears REP's
-character and writes nothing else; without the saved origin mode there is nothing to emit. -/
 theorem originOffAnsi_frame (z : Vt) (sv : Saved) (hg : z.pstate = .ground) (hun : z.u8need = 0) :
     ∃ c l,
       z.feed (originOffAnsi sv) =
@@ -2984,8 +2668,6 @@ theorem originOffAnsi_frame (z : Vt) (sv : Saved) (hg : z.pstate = .ground) (hun
     simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hg]
     exact ⟨_, _, rfl⟩
 
-/-- `?47h` on the main screen shows the alternate screen as the receiver keeps it, with its slot and
-how its rows end, and stashes the main one with its own. -/
 theorem show47_feed {z : Vt} (halt : z.altGrid = none) (hg : z.pstate = .ground)
     (hun : z.u8need = 0) :
     z.feed (csiPriv 47 0x68) =
@@ -3004,8 +2686,6 @@ theorem show47_feed {z : Vt} (halt : z.altGrid = none) (hg : z.pstate = .ground)
       (show ¬(z.altGrid.isSome = true) from by
         rw [halt]; simp)]
 
-/-- `?47l` on the alternate screen shows the main screen as it was stashed, with its slot and how
-its rows end, and keeps the alternate one with its own. -/
 theorem hide47_feed {k : Vt} {g : Array Row} {s : Saved} (halt : k.altGrid = some (g, s))
     (hg : k.pstate = .ground) (hun : k.u8need = 0) :
     k.feed (modeSet 47 false) =
@@ -3035,11 +2715,6 @@ theorem hide47_feed {k : Vt} {g : Array Row} {s : Saved} (halt : k.altGrid = som
       _
   rw [hto]
 
-/-- **The kept screen's paint keeps the main paint's entry state, on the alternate screen.** Fed
-`?47h`, `SGR 0`, the slate and the paint of the session's kept screen, a receiver in the state
-`scrollback_entry` leaves shows the alternate screen holding that screen, whose rows
-`Renderable v`'s `kept` sizes, in the paint modes with the whole screen as the region and ASCII
-character sets, and keeps its history. -/
 theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.cols = v.cols)
     (hrows : z.rows = v.rows) (hg : z.pstate = .ground) (hun : z.u8need = 0) (hua : z.u8acc = 0)
     (hins : z.modes.insert = false) (hwrap : z.modes.wrap = true) (horg : z.modes.origin = false)
@@ -3162,10 +2837,6 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   obtain ⟨⟨g, s⟩, h⟩ := Option.isSome_iff_exists.mp hi
   exact ⟨g, s, h⟩
 
-/-- **The kept alternate screen keeps the main paint's entry state.** Fed `keptAnsi v`, a receiver
-in the state `scrollback_entry` leaves holds all sixteen of its conjuncts again and keeps its
-history: after `kept_paint`, the DECSC slot's replay writes only the cursor, the pen, the slot
-and the character sets (`slotAnsi_frame`), and `?47l` shows the main screen again. -/
 theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.cols = v.cols)
     (hrows : z.rows = v.rows) (hg : z.pstate = .ground) (hun : z.u8need = 0) (hua : z.u8acc = 0)
     (hins : z.modes.insert = false) (hwrap : z.modes.wrap = true) (horg : z.modes.origin = false)
@@ -3264,8 +2935,6 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   · rw [hsplit, ← hR]
     exact Acnt
 
-/-- The post-paint receiver retains the prologue's geometry, region and ASCII
-translation. The alt branch resets the same full-screen region at its switch. -/
 theorem restore_paint_canonical (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) :
     let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
@@ -3291,8 +2960,6 @@ theorem restore_paint_canonical (v w : Vt) (hgood : Good w) (hren : Renderable w
     rw [feed_append]
     exact (quiet_screensAnsi v _ ep eo).2
 
-/-- Existing-cell replay replaces the metadata-only grid frame for the full
-tail. All receiver facts are supplied by the original paint proof. -/
 theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hps :
@@ -3335,21 +3002,6 @@ theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hf.2.2.2.2.2.2.2 hl).1.trans (hc.2.2.trans (hf.2.2.1.trans hgrid))
   simpa only [restore_split, u, a, c, feed_append] using he
 
-/-! ### The screens, painted into any client, for `restore_grid_any`
-
-`screensAnsi` has two branches; on the main screen it is the history, the kept
-alternate screen and `gridAnsi v.grid`, so `paint_entry`, `scrollback_entry`, `kept_entry`,
-`gridAnsi_writes_grid` and `restore_grid_of_paint` close it, with where the tail lands
-(`restore_lands`, in `Terminal.Proofs.Render.Shows`). `hua`/`hun` are the decoder
-precondition — real here, and **not** hypotheses of `restore_grid_reachable`: the stream itself
-discharges both, since `restore` opens with `ESC`, whose decoder step leaves nothing pending
-(`feed_restore_aborted`, with `U8Ok` and `U8Ground` from reachability). -/
-
-/-- **The screens, painted — main screen.** After the clear-and-paint prefix and
-`screensAnsi`, any `Good`/`Renderable` receiver of the session's dimensions is ground and
-quiesced, holds `v.grid` in the paint modes, and holds the rows of the ring the history stage
-built where it put them, however rule A then ends the newest: the paint's last `CRLF` does not
-scroll because `hvren.main.1` pins the row count. -/
 theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (halt : v.altGrid = none) (hpos : 0 < v.cols) (hvren : Renderable v) :
@@ -3395,21 +3047,6 @@ theorem screens_paint_main (v w : Vt) (hgood : Good w) (hren : Renderable w)
     ⟨hw.2.1, hw.2.2.1, hw.1, hw.2.2.2.2.1, hw.2.2.2.2.2.1, hw.2.2.2.2.2.2.1.trans ksb,
       hw.2.2.2.2.2.2.2.trans kcnt⟩
 
-/-! ### The alt screen — `restore_grid_any`'s other branch
-
-On the alt screen `screensAnsi` paints main, parks the stashed cursor/pen, switches with
-`?1049h`, then paints the alt grid. The switch is the useful part: `Vt.enterAlt` saves the parked
-cursor in the main screen's slot, then shows the client's alternate screen and clears it to a blank
-of the right shape, whatever the client kept there, and keeps the region, which the prologue made
-whole, so the second paint's entry state is established by the switch rather than inherited from
-the main paint — which makes this branch cleaner than the main one, not harder. What it needs is
-the switch as a **state** equation, which the modes-only `modeSet_modes` did not give. -/
-
-/-- **The alt switch establishes the second paint's entry state.** `enterAlt` clears the alternate
-screen to a blank of the receiver's shape in the pen it holds, with no wrap pending, and keeps the
-region, as the family keeps it across the switch, so a whole region stays whole; the second paint
-homes the cursor itself. The `altGrid = none` hypothesis is what makes the switch fire, and the
-prologue's `?1049l` is what supplies it. -/
 theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .ground)
     (hun : u.u8need = 0) (htop : u.top = 0) (hbot : u.bot = u.rows - 1) :
     let z := u.feed (csiPriv 1049 0x68)
@@ -3449,8 +3086,6 @@ theorem alt_switch_entry {u : Vt} (halt : u.altGrid = none) (hg : u.pstate = .gr
   rw [heq, hent]
   exact ⟨rfl, rfl, htop, hbot, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- Resetting both character sets to ASCII and shifting in writes only them and clears REP's
-character. -/
 theorem ascii_feed_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     w.feed (escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++ [0x0F]) =
       { w with
@@ -3470,16 +3105,12 @@ theorem ascii_feed_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
         g0Line := false, g1Line := false, last := none })
       hg hu
 
-/-- The pop of the keyboard flags after the switch changes nothing the switch leaves: `?1049h`
-forgets REP's character already. -/
 theorem switch_pop_feed {w : Vt} (hg : w.pstate = .ground) (hun : w.u8need = 0) :
     (w.feed (csiPriv 1049 0x68)).feed Keys.pop.bytes = w.feed (csiPriv 1049 0x68) := by
   rw [show csiPriv 1049 0x68 = modeSet 1049 true from rfl,
     modeSet_feed_eq 1049 true (by decide) (by decide) hg hun]
   exact Vt.Marked.feed_pop rfl ((un_setMode _ true 1049 true).trans hun)
 
-/-- **The pop after the switch changes nothing**, with the stashed character sets around both:
-the save feeds as the switch alone does. -/
 theorem charsets_switch_pop (ms : Saved) {u : Vt} (hg : u.pstate = .ground) (hun : u.u8need = 0) :
     u.feed (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) =
       u.feed (charsetsAround ms (csiPriv 1049 0x68)) := by
@@ -3504,10 +3135,6 @@ theorem charsets_switch_pop (ms : Saved) {u : Vt} (hg : u.pstate = .ground) (hun
     rw [hpre, switch_pop_feed hRg hRu]
   · rw [feed_append, switch_pop_feed hg hun]
 
-/-- **The alt switch with the stashed character sets around it.** The designations before
-`?1049h` reach only the stash, the pop of the keyboard flags after it changes nothing
-(`charsets_switch_pop`), and the reset after them leaves both sets ASCII, so the second paint's
-entry state is the one `alt_switch_entry` gives. -/
 theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
     (hg : u.pstate = .ground) (hun : u.u8need = 0) (h0 : u.g0Line = false) (h1 : u.g1Line = false)
     (htop : u.top = 0) (hbot : u.bot = u.rows - 1) :
@@ -3567,8 +3194,6 @@ theorem alt_switch_charsets {u : Vt} (ms : Saved) (halt : u.altGrid = none)
     rw [hz]
     exact ⟨qc, qr, qt, qb, qg, qn, qa, qm, q0.trans h0, q1.trans h1, qgrid, qsb, qcnt⟩
 
-/-- Every row of a freshly-blanked grid (what `enterAlt` installs) is `cols` cells long,
-whatever the default the `getRow` lookup would fall back to. -/
 theorem getRow_size_replicate {u : Vt} {n c : Nat} {p : Pen}
     (hg : u.grid = Array.replicate n (blankRow c p)) (hc : u.cols = c) (y' : Nat) :
     (u.getRow y').size = c := by
@@ -3583,11 +3208,6 @@ theorem getRow_size_replicate {u : Vt} {n c : Nat} {p : Pen}
         from by simp [Array.getD, Array.size_replicate, hy]]
     simp only [blankRow, Array.size_replicate]; exact hc
 
-/-- **The state the discarded main paint leaves.** Feed a receiver `z` in the prologue's
-canonical entry state the main paint `gridAnsi mg`: the grid becomes `mg` and every field the
-park and the second paint read is left intact — dimensions, region, no alt screen, the decoder
-quiesced, the three paint modes and the ASCII charsets — and the history keeps its rows where
-they are. -/
 theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols = cols)
     (hrows : z.rows = rows) (htop : z.top = 0) (hbot : z.bot = rows - 1) (hg : z.pstate = .ground)
     (hun : z.u8need = 0) (hua : z.u8acc = 0) (hins : z.modes.insert = false)
@@ -3630,15 +3250,6 @@ theorem alt_pre_park {z : Vt} {mg : Array Row} {cols rows : Nat} (hcols : z.cols
   · rw [← stick_g0, hAstick, stick_g0, hg0]
   · rw [← stick_g1, hAstick, stick_g1, hg1]
 
-/-- **The screens, painted — alt screen.** `screensAnsi` paints the stashed main grid, parks
-the stashed cursor, without its wait where its row ends joining (`unjoined`), pen and origin mode
-(reprinting its margin cell), switches with `?1049h`
-between the stashed character sets and ASCII, turns DECOM back off, then paints the visible
-grid. `alt_pre_park` carries the entry state
-across the discarded paint, `parkAnsi_frame` across the park, and `alt_switch_entry` hands the
-second paint a blank grid of the receiver's shape. **The discarded paint's row count is
-load-bearing for the ring**: a stashed grid taller than the receiver pushes before the switch
-runs, so `hvren.alt`'s `mainGrid.size = v.rows` is needed. -/
 theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     {mainGrid : Array Row} {ms : Saved} (halt : v.altGrid = some (mainGrid, ms)) (hpos : 0 < v.cols)
@@ -3797,8 +3408,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
       hfin.2.2.2.2.2.2.1.trans ((Ring.Like.of_eq (hoffsb.trans hZsb)).trans (hpsb.trans ssb)),
       hfin.2.2.2.2.2.2.2.trans (hoffcnt.trans (hZcnt.trans (hpcnt.trans scnt)))⟩
 
-/-- **The screens, painted**, on either screen; the paint's column bounds come from `Good w`
-through `hcols`. -/
 theorem screens_paint (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
     (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hvren : Renderable v) :
     let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
@@ -3817,10 +3426,6 @@ theorem screens_paint (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
   | some (mainGrid, ms) =>
     exact screens_paint_alt v w hgood hren hcols hrows hua hun halt hpos hvren
 
-/-- **The grid, restored into any client, before the cursor's deferred wrap**: the body and the
-cursor's position write the session's grid, on either screen. The screens are painted by
-`screens_paint`, the DECSC slot's replay keeps the grid (`pending_tail_frames`), and the stages
-after it write no cell (`Keeps`). -/
 theorem restore_placed_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hvren : Renderable v) : (w.feed (restoreBody v ++ cursorAnsi v)).grid = v.grid := by
@@ -3840,23 +3445,8 @@ theorem restore_placed_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w
   have he := hc.2.2.trans (hf.2.2.1.trans hgrid)
   simpa only [restoreBody, u, feed_append] using he
 
-/-! ### The receiver's decoder is not a hypothesis — the stream's own first byte settles it
-
-Reachability does **not** supply `u8need = 0`: `((Vt.init 80 24).feed [0xC3]).u8need = 1`.
-`restore` begins with `ESC`, and a stray `ESC` ends a pending character as Unicode §3.9 has a
-decoder end one, with a U+FFFD for the bytes read (`Vt.abortUtf8`), so the receiver may be
-mid-character and the repaint, which paints every cell, still lands.
-
-A pending character is read in ground (`U8Ground`, from reachability), so the `ESC` meets the
-decoder before anything else; and `U8Ok` is still load-bearing: the abort zeroes the accumulator
-only when a character was pending, so without `U8Ok` an idle decoder could keep a stale `u8acc`.
-Both come free from reachability (`u8Ground_of_liveReachable`, `u8Ok_of_liveReachable`), which is
-the difference between an assumption about a cooperative client and a fact about every client
-there is. -/
-
 theorem restore_cons (v : Vt) : restore v = 0x1B :: (restore v).tail := rfl
 
-/-- **A `restore` replay reads the receiver as its first byte's decoder leaves it.** -/
 theorem feed_restore_aborted (v w : Vt) (hw : U8Ground w) :
     w.feed (restore v) = (w.abortUtf8 0x1B).feed (restore v) := by
   rw [restore_cons v, feed_cons, feed_cons]
@@ -3864,7 +3454,6 @@ theorem feed_restore_aborted (v w : Vt) (hw : U8Ground w) :
   · rw [abortUtf8_idle 0x1B h0]
   · rw [step_esc_eq hg]
 
-/-- What the first byte of a `restore` replay leaves of the decoder: nothing pending. -/
 theorem ua_abortUtf8_esc {w : Vt} (hok : U8Ok w) : (w.abortUtf8 0x1B).u8acc = 0 := by
   unfold Vt.abortUtf8
   split

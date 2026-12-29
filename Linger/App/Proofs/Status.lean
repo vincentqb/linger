@@ -4,22 +4,10 @@ import Linger.App.CoreSpec
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
 
-/-! # What a status declares
-
-A status is the classification the legend's predicates state, each of its glyphs and words says
-one thing, a listing reads a saved row, the row of an ending no session is left to look at, a
-remote and an unanswering row by them (`App.StatusDeclared`), and `status_declared` takes the
-place of the headlines that stated each column, each glyph and each row apart, which are derived
-here from it for any status that declares what it shows. -/
-
 namespace Linger.App
 
 open Linger.Display
 
-/-- **Linger's status is what its legend declares** (`status_declared`): its classifier computes
-the legend's predicates, each glyph and porcelain word reads one status, the legend and the summary
-list them, and a listing reads a saved row, the row of an ending no session is left to look at, a
-remote and an unanswering row by them. -/
 theorem status_declared_holds : StatusDeclared status listing := by
   simp only [StatusDeclared, status_classify, status_mark, status_icon, status_legend,
     status_summary, status_attentionName, status_ofAttentionName, status_name, status_ofName,
@@ -49,7 +37,6 @@ namespace StatusDeclared
 
 variable {S : Statuses} {L : Listings}
 
-/-- A status's attention is the one the legend's predicate states of what it observes. -/
 theorem attention_iff (d : StatusDeclared S L) (o : Status.Obs) (a : Status.Attention) :
     (S.classify o).attention = a ↔ a.Is o := by
   constructor
@@ -60,7 +47,6 @@ theorem attention_iff (d : StatusDeclared S L) (o : Status.Obs) (a : Status.Atte
       congrArg Status.Status.attention
         ((d.1 o ⟨a, (S.classify o).state⟩).mpr ⟨h, ((d.1 o (S.classify o)).mp rfl).2⟩)
 
-/-- A status's state is the one the legend's predicate states of what it observes. -/
 theorem state_iff (d : StatusDeclared S L) (o : Status.Obs) (x : Status.State) :
     (S.classify o).state = x ↔ x.Is o := by
   constructor
@@ -71,8 +57,6 @@ theorem state_iff (d : StatusDeclared S L) (o : Status.Obs) (x : Status.State) :
       congrArg Status.Status.state
         ((d.1 o ⟨(S.classify o).attention, x⟩).mpr ⟨((d.1 o (S.classify o)).mp rfl).1, h⟩)
 
-/-- **`attention_independent`, which `status_declared` replaced**: two observations that agree on
-the asks and the unseen lines get the same attention. -/
 theorem attention_independent (d : StatusDeclared S L) (o o' : Status.Obs) (asks : o.asks = o'.asks)
     (unseen : o.unseen = o'.unseen) : (S.classify o).attention = (S.classify o').attention := by
   refine (d.attention_iff o _).mpr ?_
@@ -80,8 +64,6 @@ theorem attention_independent (d : StatusDeclared S L) (o o' : Status.Obs) (asks
   generalize (S.classify o').attention = a at h ⊢
   cases a <;> simp_all [Status.Attention.Is]
 
-/-- **`state_independent`, which `status_declared` replaced**: two observations that agree on what
-the session's lifecycle reports get the same state. -/
 theorem state_independent (d : StatusDeclared S L) (o o' : Status.Obs) (known : o.known = o'.known)
     (daemonUp : o.daemonUp = o'.daemonUp) (exit : o.exit = o'.exit)
     (progress : o.progress = o'.progress) (running : o.running = o'.running) :
@@ -91,10 +73,6 @@ theorem state_independent (d : StatusDeclared S L) (o o' : Status.Obs) (known : 
   generalize (S.classify o').state = x at h ⊢
   cases x <;> simp_all [Status.State.Is]
 
-/-- **The legend gives each glyph one line, under its column's heading**, of any statuses that
-declare what they show, as `status_declared` said before it said the legend's order: the
-`Attention` block has a line for each attention but none and the `State` block one for each state,
-each its glyph and what it means, once, and no other line. -/
 theorem legend_blocks (d : StatusDeclared S L) :
     ∃ marks states,
       S.legend = "Attention" :: marks ++ "State" :: states ∧
@@ -126,10 +104,6 @@ theorem legend_blocks (d : StatusDeclared S L) :
   · obtain ⟨x, -, rfl⟩ := List.mem_map.mp told
     exact ⟨x, rfl⟩
 
-/-- **`icon_glyphs`, which `status_declared` replaced**: each attention has its own mark and each
-state its own icon, the conventional one where a convention gives it, no mark is an icon, no
-attention marks a blank, and the legend gives each glyph one line, the glyph and what it means,
-under its column's heading (`legend_blocks`). -/
 theorem icon_glyphs (d : StatusDeclared S L) :
     (∀ a b, S.mark a = S.mark b → a = b) ∧
       (∀ a b, S.icon a = S.icon b → a = b) ∧
@@ -149,8 +123,6 @@ theorem icon_glyphs (d : StatusDeclared S L) :
   exact
     ⟨fun a b => (markOne a b).mp, fun a b => (iconOne a b).mp, conventional, apart, blank, blocks⟩
 
-/-- **A host that does not answer reads `?` with no attention**, of any status that declares what
-it shows. -/
 theorem unanswered (d : StatusDeclared S L) :
     S.classify { known := false } = ⟨.none, .unknown⟩ := (d.1 _ _).mpr ⟨⟨rfl, rfl⟩, rfl⟩
 

@@ -11,56 +11,33 @@ import all Linger.App.Proofs.Table
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
 
-/-! # Subscriptions are exact: what an event writes once, performs and answers
-
-The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
-writing again, after what it writes at an event, the first effect a pick picks of them (`twice`): a
-size handed to a session for no control, an answer to a subscription's request or a control's answer
-at `sessions/unsubscribe`, an end's answer or its last update, `sessions/subscribe` performed, or
-`session/send` performed at a batch of notifications; or performing at a batch another request than
-the one its call asks for (`performsAs`). Each wrong connection reaches the states linger's does,
-and at a state linger's connection reaches from a clean handshake and what followed it, the event
-its kill gives writes a subject twice, performs a request twice or one no call asks for, or answers
-a control twice, which the effects' counts refuse (`EffectsCounted`). -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
-/-! ## Runs a wrong connection steps as linger's -/
-
-/-- **A connection that writes again what a pick picks reaches linger's states.** -/
 theorem reach_twice (pick : State → Event → Effect → Bool) (evs : List Event) :
     reach State.init (twice pick step) evs = reach State.init step evs :=
   reach_states State.init (fun _ _ => rfl) evs
 
-/-- What a connection that writes again what a pick picks writes, of what linger's writes. -/
 theorem twice_snd (pick : State → Event → Effect → Bool) (s : State) (ev : Event)
     {effects : List Effect} (h : (step s ev).2 = effects) :
     (twice pick step s ev).2 = effects ++ (effects.filter (pick s ev)).take 1 := by
   show (step s ev).2 ++ ((step s ev).2.filter (pick s ev)).take 1 = _
   rw [h]
 
-/-- **A connection that performs at a batch another request steps to linger's states.** -/
 theorem performsAs_fst (request : Api.Request) (s : State) (ev : Event) :
     (performsAs request step s ev).1 = (step s ev).1 := by
   unfold performsAs
   split <;> rfl
 
-/-! ## Counts a list breaks -/
-
-/-- A list whose head it holds again is not one of distinct elements. -/
 theorem not_nodup_of_mem {α : Type} {a : α} {l : List α} (h : a ∈ l) : ¬(a :: l).Nodup :=
   fun nodup => (List.nodup_cons.mp nodup).1 h
 
-/-- Two elements are no sublist of a list of at most one. -/
 theorem not_two_sublist {α : Type} {a b : α} {l : List α} (short : l.length ≤ 1) :
     ¬[a, b].Sublist l := fun sub => Nat.not_succ_le_self 1 (Nat.le_trans sub.length_le short)
 
-/-- Distinct elements that are each `k` are at most one, so what `g` gives of them is at most what
-it gives of `k`. -/
 theorem flatMap_short {α β : Type} {g : α → List β} {ids : List α} {k : α} (distinct : ids.Nodup)
     (only : ∀ id ∈ ids, id = k) (short : (g k).length ≤ 1) : (ids.flatMap g).length ≤ 1 :=
   match ids, distinct, only with
@@ -75,7 +52,6 @@ theorem flatMap_short {α β : Type} {g : α → List β} {ids : List α} {k : �
         List.mem_cons_self ..)
       (List.nodup_cons.mp distinct).1
 
-/-- A line of one request asks for at most one request to be performed. -/
 theorem requests_single {v : Value} {asked : Option Id} {method : String} {params : Value}
     (h : ExactJSON.RPC.request? v = some (asked, method, params)) :
     ((Event.received (.ok v)).requests Method.reader Call.request?).length ≤ 1 := by
@@ -85,7 +61,6 @@ theorem requests_single {v : Value} {asked : Option Id} {method : String} {param
   · exact List.length_filterMap_le _ _
   · exact Nat.zero_le _
 
-/-- `sessions/unsubscribe` of `key` names only the watch `key`. -/
 theorem names_unsubscribe {key id : Id} (h : (unsubscribeLine key).Names Method.reader id) :
     id = key := by
   have asked :
@@ -103,10 +78,6 @@ theorem names_unsubscribe {key id : Id} (h : (unsubscribeLine key).Names Method.
     · exact (Option.some.inj ends).symm
     · cases ends
 
-/-! ## The runs and their effects -/
-
-/-- What a ready connection writes at `sessions/unsubscribe` of `key`, as the request `key`: what
-`unsubscribe` writes, then the answer `done`. -/
 theorem unsubscribe_effects (s : State) (version : String) (ready : s.phase = .ready version)
     (key : Id) (effects : List Effect)
     (handled : (unsubscribe s key).2 = (effects, .now (.ok (.done, {})))) :
@@ -120,7 +91,6 @@ theorem unsubscribe_effects (s : State) (version : String) (ready : s.phase = .r
         simp only [handleCall, ready, readyCall]; rw [← handled])
   exact congrArg Prod.snd h
 
-/-- `sessions/unsubscribe` is a message of its own. -/
 theorem unsubscribing_line (key : Id) : unsubscribing (unsubscribeLine key) = true := by
   show
     (ExactJSON.RPC.request?
@@ -130,15 +100,12 @@ theorem unsubscribing_line (key : Id) : unsubscribing (unsubscribeLine key) = tr
   rw [request?_request]
   rfl
 
-/-- The state of a ready connection whose screen watch 2 was asked for. -/
 abbrev screenAsked : State :=
   { stage := .ready protocolVersion, clientName := "leanvim",
     watches := [(.integer 2, .asked false)] }
 
-/-- The handshake, then a writable attach 2, open. -/
 abbrev attachRun : List Event := cleanHandshake ++ [attachLine, .read (.integer 2) []]
 
-/-- At the attach open, a size as a notification is handed to its session once. -/
 theorem relays_once :
     (step (reach State.init step attachRun) (sizingNote (.integer 2) 1 1)).2 =
       [.forward (.integer 2) none [.size (1 : Nat).toUInt32 (1 : Nat).toUInt32]] := by
@@ -147,8 +114,6 @@ theorem relays_once :
     congrArg Prod.snd
       (sizing_notes _ protocolVersion rfl (.integer 2) 1 1 _ _ (.ok (.done, {})) rfl)
 
-/-- With the screen watch 2 asked for, `sessions/unsubscribe` of it answers its request `done`, then
-the unsubscribe. -/
 theorem unsubscribes_asked :
     (step (reach State.init step (cleanHandshake ++ [screenLine]))
           (unsubscribeLine (.integer 2))).2 =
@@ -159,8 +124,6 @@ theorem unsubscribes_asked :
     unsubscribe_effects screenAsked protocolVersion rfl _ [.answer (.integer 2) (result .done {})]
       rfl
 
-/-- With the size of the request 3 awaiting the session of the attach 2, `sessions/unsubscribe` of
-the attach answers that control that its session did not answer it, then the unsubscribe. -/
 theorem unsubscribes_sized :
     (step
           (reach State.init step
@@ -172,7 +135,6 @@ theorem unsubscribes_sized :
   rw [reach_sized]
   exact unsubscribe_effects _ protocolVersion rfl _ [.reply (.integer 3) (.error unconfirmed)] rfl
 
-/-- After the handshake, `sessions/subscribe` performs the sessions table's request once. -/
 theorem subscribes_once :
     ∃ req bytes,
       (step (reach State.init step cleanHandshake) subscribeLine).2 =
@@ -185,34 +147,26 @@ theorem subscribes_once :
           ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec) _ (.integer 2) _
           _ _ (request?_request _ _ _) (Method.reader_json .«sessions/subscribe») rfl _ _ rfl)⟩
 
-/-- `session/send` of the byte `a` to the session `a`, as a notification. -/
 def sendNote : Value :=
   notification "session/send" (Sending.json { data := Base64.encode [97], name := "a" })
 
-/-- `sessions/unsubscribe` of the subscription 9, as a notification. -/
 def dropNote : Value := notification "sessions/unsubscribe" (Subscription.json ⟨.integer 9⟩)
 
-/-- The batch of the two. -/
 def sendBatch : Event := .received (.ok (.array #[sendNote, dropNote]))
 
-/-- `session/kill` of the session `a`, as the request 1, alone in a batch. -/
 def killBatch : Event :=
   .received (.ok (.array #[request (.integer 1) "session/kill" (Named.json { name := "a" })]))
 
-/-- `session/send` of the byte `a` to the session `a`, as a notification, reads as its call. -/
 theorem request?_sendNote :
     ExactJSON.RPC.request? sendNote =
       some (none, "session/send", Sending.json { data := Base64.encode [97], name := "a" }) :=
   ExactJSON.RPC.request?_notification _ rfl
 
-/-- `sessions/unsubscribe` of the subscription 9, as a notification, reads as its call. -/
 theorem request?_dropNote :
     ExactJSON.RPC.request? dropNote =
       some (none, "sessions/unsubscribe", Subscription.json ⟨.integer 9⟩) :=
   ExactJSON.RPC.request?_notification _ rfl
 
-/-- The calls of `sendBatch`: `session/send` of the byte `a` to the session `a`, then
-`sessions/unsubscribe` of the subscription 9. -/
 theorem calls_sendBatch :
     Calls Method.reader (.ok (.array #[sendNote, dropNote])) =
       [.«session/send» (Base64.encode [97]) "a", .«sessions/unsubscribe» (.integer 9)] :=
@@ -220,7 +174,6 @@ theorem calls_sendBatch :
     (Method.reader_json (.«session/send» (Base64.encode [97]) "a")) request?_dropNote
     (read_unsubscribe (.integer 9))
 
-/-- The call of `killBatch`: `session/kill` of the session `a`. -/
 theorem calls_killBatch :
     Calls Method.reader
         (.ok (.array #[request (.integer 1) "session/kill" (Named.json { name := "a" })])) =
@@ -228,8 +181,6 @@ theorem calls_killBatch :
   Calls_one Method.reader (request?_request (.integer 1) "session/kill" _)
     (Method.reader_json (.«session/kill» "a"))
 
-/-- **After a clean handshake, `sendBatch` performs `session/send` under the ticket 0**, and the
-batch's response waits for it. -/
 theorem step_sendBatch :
     ∃ req input,
       (step ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec)
@@ -241,8 +192,6 @@ theorem step_sendBatch :
   rewrite [calls_sendBatch]
   exact ⟨_, _, rfl⟩
 
-/-- **After a clean handshake, `killBatch` performs `session/kill` of the session `a` under the
-ticket 0**, and the batch's response waits for it. -/
 theorem step_killBatch :
     ∃ input,
       (step ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec)
@@ -259,8 +208,6 @@ theorem step_killBatch :
   rewrite [calls_killBatch]
   exact ⟨_, rfl⟩
 
-/-! ## The refutations -/
-
 section
 
 variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCount : V → Nat}
@@ -270,8 +217,6 @@ variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCoun
   {trim : List Char → List Char} {P : Table.Peer.Machine}
   {fields : Linger.Session.Ending → List (String × String)}
 
-/-- **A connection that hands a session again, at a line, the size it hands it for no control**
-hands the attach's session messages twice at one event. -/
 theorem SubscriptionsExact.rejects_relaysTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.relaysTwice impl) json C Sc R colCount utf8s trim P fields := by
@@ -291,8 +236,6 @@ theorem SubscriptionsExact.rejects_relaysTwice :
   rw [effects] at nodup
   exact not_nodup_of_mem (List.mem_singleton.mpr rfl) nodup
 
-/-- **A connection that answers a subscription's request again at `sessions/unsubscribe`** answers
-the screen it ends twice. -/
 theorem SubscriptionsExact.rejects_answersUnsubscribeTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.answersUnsubscribeTwice impl) json C Sc R colCount utf8s trim P
@@ -316,8 +259,6 @@ theorem SubscriptionsExact.rejects_answersUnsubscribeTwice :
   rw [effects] at nodup
   exact not_nodup_of_mem (List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl)) nodup
 
-/-- **A connection that answers a control again at `sessions/unsubscribe`** answers the size the
-attach it ends awaits twice, where the one watch the line names awaits it once. -/
 theorem SubscriptionsExact.rejects_settlesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.settlesTwice impl) json C Sc R colCount utf8s trim P fields := by
@@ -349,8 +290,6 @@ theorem SubscriptionsExact.rejects_settlesTwice :
         (by exact Nat.le_refl 1))
       answers
 
-/-- **A connection that answers again, at the end of a watch asked for, what it answers** answers
-the screen's request twice. -/
 theorem SubscriptionsExact.rejects_endsAskedTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.endsAskedTwice impl) json C Sc R colCount utf8s trim P fields := by
@@ -381,8 +320,6 @@ theorem SubscriptionsExact.rejects_endsAskedTwice :
   rw [effects] at nodup
   exact not_nodup_of_mem (List.mem_singleton.mpr rfl) nodup
 
-/-- **A connection that sends again, at the end of a screen open, what it sends** sends the
-screen's last update twice. -/
 theorem SubscriptionsExact.rejects_closesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.closesTwice impl) json C Sc R colCount utf8s trim P fields := by
@@ -421,8 +358,6 @@ theorem SubscriptionsExact.rejects_closesTwice :
   rw [effects] at nodup
   exact not_nodup_of_mem (List.mem_singleton.mpr rfl) nodup
 
-/-- **A connection that performs `sessions/subscribe` again** performs twice the one request its
-line asks for. -/
 theorem SubscriptionsExact.rejects_subscribesTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.subscribesTwice impl) json C Sc R colCount utf8s trim P fields := by
@@ -445,8 +380,6 @@ theorem SubscriptionsExact.rejects_subscribesTwice :
     not_two_sublist (requests_single (request?_request (.integer 2) "sessions/subscribe" []))
       performs
 
-/-- **A connection that performs `session/send` again at a batch of notifications** performs twice
-the one request the batch asks for of it. -/
 theorem SubscriptionsExact.rejects_sendsTwice :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.sendsTwice impl json.reader) json C Sc R colCount utf8s trim P fields := by
@@ -484,8 +417,6 @@ theorem SubscriptionsExact.rejects_sendsTwice :
   rw [effects, asked] at performs
   exact not_two_sublist (l := [x]) (Nat.le_refl 1) performs
 
-/-- **A connection that performs at a batch the kill of `b`** performs a request its line's call,
-the kill of `a`, does not ask for. -/
 theorem SubscriptionsExact.rejects_performsAs :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.performsAs impl (.kill "b")) json C Sc R colCount utf8s trim P fields := by

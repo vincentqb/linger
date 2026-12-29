@@ -6,45 +6,20 @@ import all Terminal.Proofs.Vt.Relaid
 
 namespace Terminal.Vt
 
-/-! ## Wide pairs: the repair's postcondition
-
-`Render.rowAnsi` can express a row only if every wide glyph in it is whole: a
-width-2 base immediately followed by its width-0 shadow, that shadow carrying
-nothing of its own (the painter emits the base and nothing else), and no shadow
-without a base. Half a pair is not displayable either — a lone base re-wraps on
-replay, a lone shadow paints nothing while still occupying a column — so rather
-than adding side conditions to the replay theorem, the emulator does not reach
-those shapes. Every row rewrite ends in `Row.mend`, and every print in `Row.mendNear`.
-
-This section proves the postcondition that makes those calls worth anything:
-after `Row.mend`, **every column satisfies `PairOk`**, and after `Row.mendNear` it does
-whenever the write touched only the window's middle columns of a whole row
-(`pairOk_mendSpan`). It is what `Renderable` rests on, and proving it once here is what
-keeps the pair invariant out of every individual mutation's proof.
--/
-
-/-- Reading back the cell a `setIfInBounds` wrote. -/
 theorem getD_set_self {α} [Inhabited α] (r : Array α) (x : Nat) (c d : α) (h : x < r.size) :
     (r.setIfInBounds x c).getD x d = c := by simp [h]
 
-/-- …and reading back any other cell. -/
 theorem getD_set_ne {α} [Inhabited α] (r : Array α) (x j : Nat) (c d : α) (h : j ≠ x) :
     (r.setIfInBounds x c).getD j d = r.getD j d := by simp [Ne.symm h]
 
-/-- Out of range reads a default (width-1) cell, which is what lets the pair
-rules treat "no neighbour" and "a narrow neighbour" alike. -/
 theorem at_of_size_le (row : Row) (x : Nat) (h : row.size ≤ x) : row.at x = default := by
   unfold Row.at
   simp [Array.getD, Nat.not_lt.mpr h]
 
-/-- **The pair rule for one column**, in `Prop`: a base keeps its shadow (and
-that shadow is exactly what repainting the base re-creates), and a shadow keeps
-its base. -/
 def PairOk (row : Row) (x : Nat) : Prop :=
   ((row.at x).width = 2 → row.at (x + 1) = Cell.shadow (row.at x)) ∧
     ((row.at x).width = 0 → x ≠ 0 ∧ (row.at (x - 1)).width = 2)
 
-/-- `halfPair` reads nothing but the three neighbouring widths. -/
 theorem halfPair_congr {row row' : Row} (x : Nat)
     (h0 : (row'.at (x - 1)).width = (row.at (x - 1)).width)
     (h1 : (row'.at x).width = (row.at x).width)
@@ -52,7 +27,6 @@ theorem halfPair_congr {row row' : Row} (x : Nat)
   simp only [Row.halfPair]
   rw [h0, h1, h2]
 
-/-- `halfPair` in `Prop` — the width half of `PairOk`. -/
 theorem halfPair_eq_false_iff (row : Row) (x : Nat) :
     row.halfPair x = false ↔
       ((row.at x).width = 2 → (row.at (x + 1)).width = 0) ∧
@@ -78,14 +52,11 @@ theorem halfPair_eq_false_iff (row : Row) (x : Nat) :
       · exact Or.inr ⟨(h.2 h0).1, (h.2 h0).2⟩
       · exact Or.inl h0
 
-/-- A width-1 cell is not half of anything, so a blanked column is repaired. -/
 theorem halfPair_of_width_one (row : Row) (x : Nat) (h : (row.at x).width = 1) :
     row.halfPair x = false := by
   rw [halfPair_eq_false_iff]
   exact
     ⟨fun h2 => absurd (h.symm.trans h2) (by decide), fun h0 => absurd (h.symm.trans h0) (by decide)⟩
-
-/-! ### One repair step -/
 
 theorem size_mendAt (row : Row) (x : Nat) : (Row.mendAt row x).size = row.size := by
   unfold Row.mendAt
@@ -101,14 +72,12 @@ theorem mendAt_ne (row : Row) (x j : Nat) (h : j ≠ x) : (Row.mendAt row x).at 
       | exact getD_set_ne _ _ _ _ _ h
       | rfl
 
-/-- A half pair becomes a blank. -/
 theorem mendAt_self_blank (row : Row) (x : Nat) (hx : x < row.size) (h : row.halfPair x = true) :
     (Row.mendAt row x).at x = Cell.erased (row.at x).pen := by
   unfold Row.mendAt Row.at
   rw [ite_eq_left h]
   exact getD_set_self _ _ _ _ hx
 
-/-- A whole pair's shadow becomes canonical. -/
 theorem mendAt_self_shadow (row : Row) (x : Nat) (hx : x < row.size) (h : row.halfPair x = false)
     (hw : (row.at x).width = 0) : (Row.mendAt row x).at x = Cell.shadow (row.at (x - 1)) := by
   unfold Row.mendAt Row.at
@@ -118,7 +87,6 @@ theorem mendAt_self_shadow (row : Row) (x : Nat) (hx : x < row.size) (h : row.ha
         simp [Row.at] at hw ⊢; exact hw)]
   exact getD_set_self _ _ _ _ hx
 
-/-- Anything else is left alone. -/
 theorem mendAt_self_id (row : Row) (x : Nat) (h : row.halfPair x = false)
     (hw : (row.at x).width ≠ 0) : (Row.mendAt row x).at x = row.at x := by
   unfold Row.mendAt Row.at
@@ -127,8 +95,6 @@ theorem mendAt_self_id (row : Row) (x : Nat) (h : row.halfPair x = false)
       (by
         simp only [Row.at] at hw ⊢; simpa using hw)]
 
-/-- A repair that does not blank preserves every width, since a canonical
-shadow is still a shadow. -/
 theorem width_mendAt_of_whole (row : Row) (x j : Nat) (h : row.halfPair x = false) :
     ((Row.mendAt row x).at j).width = (row.at j).width := by
   by_cases hj : j = x
@@ -141,9 +107,6 @@ theorem width_mendAt_of_whole (row : Row) (x j : Nat) (h : row.halfPair x = fals
     · rw [mendAt_self_id row j h hw]
   · rw [mendAt_ne row x j hj]
 
-/-! ### The sweep -/
-
-/-- The repaired column comes out repaired. -/
 theorem halfPair_mendAt_self (row : Row) (n : Nat) (hn : n < row.size) :
     (Row.mendAt row n).halfPair n = false := by
   by_cases h : row.halfPair n = true
@@ -155,7 +118,6 @@ theorem halfPair_mendAt_self (row : Row) (n : Nat) (hn : n < row.size) :
         (width_mendAt_of_whole row n _ h')]
     exact h'
 
-/-- …and so does its shadow clause. -/
 theorem shadow_mendAt_self (row : Row) (n : Nat) (hn : n < row.size)
     (hw : ((Row.mendAt row n).at n).width = 0) :
     n ≠ 0 ∧ (Row.mendAt row n).at n = Cell.shadow ((Row.mendAt row n).at (n - 1)) := by
@@ -169,13 +131,6 @@ theorem shadow_mendAt_self (row : Row) (n : Nat) (hn : n < row.size)
     refine ⟨hne, ?_⟩
     rw [mendAt_self_shadow row n hn h' hw0, mendAt_ne row n (n - 1) (by omega)]
 
-/-- A repair step leaves every column below it repaired.
-
-The content is that a *whole* pair is never touched: blanking column `n` could
-only orphan a base at `n - 1` if `n` were that base's shadow, and such a shadow
-is exactly what `mendAt`'s guard protects. That argument is direction-free,
-which is why the sweep's order does not matter (see `Row.mend`); the `j < n`
-form is what the sweep induction consumes. -/
 theorem halfPair_mendAt_lt (row : Row) (n j : Nat) (hj : j < n) (h : row.halfPair j = false) :
     (Row.mendAt row n).halfPair j = false := by
   rw [halfPair_eq_false_iff] at h ⊢
@@ -198,7 +153,6 @@ theorem halfPair_mendAt_lt (row : Row) (n j : Nat) (hj : j < n) (h : row.halfPai
       ⟨(h.2 h0).1, by
         rw [hjm]; exact (h.2 h0).2⟩
 
-/-- …including their shadow clause, which reads only columns at or below `j`. -/
 theorem shadow_mendAt_lt (row : Row) (n j : Nat) (hj : j < n)
     (h : (row.at j).width = 0 → j ≠ 0 ∧ row.at j = Cell.shadow (row.at (j - 1))) :
     ((Row.mendAt row n).at j).width = 0 →
@@ -211,8 +165,6 @@ theorem shadow_mendAt_lt (row : Row) (n j : Nat) (hj : j < n)
     ⟨(h hw).1, by
       rw [hj0, hjm]; exact (h hw).2⟩
 
-/-- The sweep, up to a bound: every column below `n` is repaired — both the
-width rule and the canonical-shadow rule — and the row keeps its size. -/
 theorem mendUpto_spec (row : Row) :
     ∀ n,
       ((List.range n).foldl (fun r x => Row.mendAt r x) row).size = row.size ∧
@@ -259,10 +211,6 @@ theorem mend_shadow (row : Row) (x : Nat) (hx : x < row.size)
   unfold Row.mend at hw ⊢
   exact ((mendUpto_spec row row.size).2 x hx (by omega)).2 hw
 
-/-- **The repair's postcondition.** Every column of a mended row satisfies the
-pair rule — for any input row at all, which is what lets every row rewrite end in
-`Row.mend`. With `rowOk_mendNear` for prints, it makes `Renderable` an invariant rather
-than a hypothesis. -/
 theorem mend_pairOk (row : Row) (x : Nat) (hx : x < row.size) : PairOk (Row.mend row) x := by
   have hsz : (Row.mend row).size = row.size := size_mend row
   refine ⟨fun h2 => ?_, fun h0 => ?_⟩
@@ -284,18 +232,10 @@ theorem mend_pairOk (row : Row) (x : Nat) (hx : x < row.size) : PairOk (Row.mend
   · have hhp := (halfPair_eq_false_iff (Row.mend row) x).mp (mend_halfPair row x hx)
     exact hhp.2 h0
 
-/-! ### `Row.mend` is the identity on a row that needs no repair
-
-Every row rewrite ends in `Row.mend` and every print in `Row.mendNear`, so the row
-induction inside the repaint has to know that mending does not disturb the columns
-already painted. It does not, and the reason is exactly `RowOk.pairs`: a row whose pairs
-are whole and whose shadows are canonical is a fixed point of `mend`. -/
-
 theorem setIfInBounds_getD_self {α : Type} (r : Array α) (x : Nat) (d : α) :
     r.setIfInBounds x (r.getD x d) = r := by
   by_cases h : x < r.size <;> simp [Array.setIfInBounds, Array.getD, h]
 
-/-- The shadow case: a canonical shadow is written back unchanged. -/
 theorem mendAt_of_pairOk {row : Row} {x : Nat} (h : ∀ j, PairOk row j) :
     Row.mendAt row x = row := by
   have hhp : row.halfPair x = false :=
@@ -317,7 +257,6 @@ theorem mendAt_of_pairOk {row : Row} {x : Nat} (h : ∀ j, PairOk row j) :
     exact setIfInBounds_getD_self row x default
   · rfl
 
-/-- **`mend` fixes an already-consistent row.** -/
 theorem mend_of_pairOk {row : Row} (h : ∀ j, PairOk row j) : Row.mend row = row := by
   unfold Row.mend
   have key : ∀ (l : List Nat), l.foldl (fun (r : Row) x => r.mendAt x) row = row := by
@@ -327,24 +266,6 @@ theorem mend_of_pairOk {row : Row} (h : ∀ j, PairOk row j) : Row.mend row = ro
     | cons a as ih =>
       rw [List.foldl_cons, mendAt_of_pairOk h]; exact ih
   exact key _
-
-/-! **Non-vacuity, in place of a break-verify.** `mend` is emphatically *not* the
-identity in general: a lone width-2 base is repaired away. So `mend_of_pairOk`'s
-hypothesis is load-bearing rather than decorative. This is recorded as a check
-because the usual break — mutating `Row.mendAt` — also breaks the other VT proofs,
-which proves the definition is load-bearing but not that *this* lemma is.
-
-The check itself lives in `packages/terminal/Terminal/Tests/Vt.lean`: it is an evaluation, and a kernel
-`decide` in a module file cannot reduce through a derived `DecidableEq` instance
-whose body is not exposed — in `Tests/`, under the compiled-evaluation tactic whose
-whole point is evaluating, it keeps its full force. In a proof module, `scripts/gates.sh`
-rejects the axiom that tactic adds. -/
-
-/-! ### What the sweep leaves alone
-
-A repaint reads back the cell it just wrote, so the sweep must be the identity
-on a cell that is already well formed. Two cases cover every write: a narrow
-glyph, and a wide glyph together with its canonical shadow. -/
 
 theorem keeps_narrow_foldl (x : Nat) :
     ∀ (l : List Nat) (row : Row),
@@ -408,7 +329,6 @@ theorem keeps_wide_foldl (x : Nat) :
           rw [h1, h0]; exact hs)
     exact ⟨k0.trans h0, k1.trans h1⟩
 
-/-- A print's repair is a sweep over four columns. -/
 theorem mendNear_eq_foldl (row : Row) (x0 : Nat) :
     row.mendNear x0 =
       [x0 - 1, x0 - 1 + 1, x0 - 1 + 2, x0 - 1 + 3].foldl (fun r j => Row.mendAt r j) row := by
@@ -417,18 +337,15 @@ theorem mendNear_eq_foldl (row : Row) (x0 : Nat) :
 theorem size_mendNear (row : Row) (x0 : Nat) : (row.mendNear x0).size = row.size := by
   simp only [Row.mendNear, size_mendAt]
 
-/-- The print repair is the identity on a narrow cell. -/
 theorem mend_keeps_narrow (row : Row) (x : Nat) {x0 : Nat} (h : (row.at x).width = 1) :
     (row.mendNear x0).at x = row.at x := by
   rw [mendNear_eq_foldl]; exact keeps_narrow_foldl x _ row h
 
-/-- The print repair is the identity on a wide glyph and its canonical shadow. -/
 theorem mend_keeps_wide (row : Row) (x : Nat) {x0 : Nat} (h2 : (row.at x).width = 2)
     (hs : row.at (x + 1) = Cell.shadow (row.at x)) :
     (row.mendNear x0).at x = row.at x ∧ (row.mendNear x0).at (x + 1) = row.at (x + 1) := by
   rw [mendNear_eq_foldl]; exact keeps_wide_foldl x _ row h2 hs
 
-/-- Repair `n` consecutive columns from `a`, left to right. -/
 def Row.mendSpan (row : Row) (a n : Nat) : Row :=
   (List.range n).foldl (fun r i => r.mendAt (a + i)) row
 
@@ -447,7 +364,6 @@ theorem mendSpan_ne (row : Row) (a n j : Nat) (h : j < a ∨ a + n ≤ j) :
   | zero => rfl
   | succ n ih => rw [mendSpan_succ, mendAt_ne _ _ _ (by omega), ih (by omega)]
 
-/-- A column's cell after the sweep is its cell after its own repair step. -/
 theorem mendSpan_at_self (row : Row) (a n j : Nat) (hj : a ≤ j) (hjn : j < a + n) :
     (Row.mendSpan row a n).at j = (Row.mendAt (Row.mendSpan row a (j - a)) j).at j := by
   induction n with
@@ -459,7 +375,6 @@ theorem mendSpan_at_self (row : Row) (a n j : Nat) (hj : a ≤ j) (hjn : j < a +
       rw [show a + n - a = n from by omega]
     · rw [mendAt_ne _ _ _ he, ih (by omega)]
 
-/-- The window's columns come out repaired, as in `mendUpto_spec`. -/
 theorem mendSpan_spec (row : Row) (a : Nat) :
     ∀ n j,
       a ≤ j →
@@ -492,13 +407,11 @@ theorem mendSpan_spec (row : Row) (a : Nat) :
     · have ih := mendSpan_spec row a n j hj (by omega)
       exact ⟨halfPair_mendAt_lt _ _ _ (by omega) ih.1, shadow_mendAt_lt _ _ _ (by omega) ih.2⟩
 
-/-- `PairOk` reads three columns. -/
 theorem pairOk_congr {r r' : Row} (j : Nat) (h0 : r'.at (j - 1) = r.at (j - 1))
     (h1 : r'.at j = r.at j) (h2 : r'.at (j + 1) = r.at (j + 1)) : PairOk r' j ↔ PairOk r j := by
   unfold PairOk
   rw [h0, h1, h2]
 
-/-- A repair step that produces a width-2 cell left it alone. -/
 theorem mendAt_self_of_two (row : Row) (x : Nat) (h : ((Row.mendAt row x).at x).width = 2) :
     (Row.mendAt row x).at x = row.at x := by
   by_cases hp : row.halfPair x = true
@@ -515,9 +428,6 @@ theorem mendAt_self_of_two (row : Row) (x : Nat) (h : ((Row.mendAt row x).at x).
       exact absurd h (by decide)
     · exact mendAt_self_id row x hp' hw
 
-/-- **The window repair.** If every column outside `[a, a + n)` already satisfies the
-pair rule, and the window's last column keeps its own shadow when it is a base, then
-repairing the window repairs the row. -/
 theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
     (hout : ∀ j, j < a ∨ a + n ≤ j → PairOk row j)
     (hedge : (row.at (a + n - 1)).width = 2 → row.at (a + n) = Cell.shadow (row.at (a + n - 1))) :
@@ -601,8 +511,6 @@ theorem mendNear_eq_mendSpan (row : Row) (x : Nat) : row.mendNear x = row.mendSp
   rw [mendSpan_succ, mendSpan_succ, mendSpan_succ, mendSpan_succ]
   simp only [Row.mendSpan, List.range_zero, List.foldl_nil, Nat.add_zero, Row.mendNear]
 
-/-! ### Reading a mended row back out of the grid -/
-
 theorem getCell_mendRow_same (v : Vt) (y x : Nat) {x0 : Nat} (hy : y < v.grid.size) :
     (v.mendRow x0 y).getCell x y = ((v.getRow y).mendNear x0).at x := by
   rw [mendRow_eq]
@@ -616,12 +524,6 @@ theorem getCell_mendRow_other (v : Vt) (y y' x : Nat) {x0 : Nat} (h : y' ≠ y) 
   unfold Vt.getCell Vt.getRow
   dsimp only
   rw [getD_set_ne _ _ _ _ _ h]
-
-/-! ### Write a cell, mend the row, read it back
-
-What a repaint needs at every glyph. The write survives the sweep exactly when
-it did not leave a half pair, and the two shapes a print produces are a narrow
-cell and a wide base whose shadow the same print already wrote. -/
 
 theorem grid_size_putCell (u : Vt) (x y : Nat) (c : Cell) :
     (u.putCell x y c).grid.size = u.grid.size := by
@@ -646,7 +548,6 @@ theorem getRow_putCell_self (u : Vt) (x y : Nat) (c : Cell) (hy : y < u.grid.siz
   unfold Row.at
   exact getD_set_self _ _ _ _ hx
 
-/-- One narrow write survives the repair sweep. -/
 theorem getCell_write_mendRow_narrow (u : Vt) (x y : Nat) (c : Cell) (hc : c.width = 1)
     (hy : y < u.grid.size) (hx : x < (u.getRow y).size) :
     ((u.putCell x y c).mendRow x y).getCell x y = c := by
@@ -659,7 +560,6 @@ theorem getCell_write_mendRow_narrow (u : Vt) (x y : Nat) (c : Cell) (hc : c.wid
         rw [hcell]; exact hc)]
   exact hcell
 
-/-- A wide write and its shadow survive together. -/
 theorem getCell_write_mendRow_wide (u : Vt) (x y : Nat) (cb : Cell) (h2 : cb.width = 2)
     (hy : y < u.grid.size) (hx : x + 1 < (u.getRow y).size) :
     (((u.putCell x y cb).putCell (x + 1) y (Cell.shadow cb)).mendRow x y).getCell x y = cb ∧
@@ -693,13 +593,6 @@ theorem getCell_write_mendRow_wide (u : Vt) (x y : Nat) (cb : Cell) (h2 : cb.wid
       rw [hkeep.1]; exact hbase, by
       rw [hkeep.2]; exact hshadow⟩
 
-/-! #### Shapes: the repair sweep resizes nothing
-
-`Matches` carries two shape facts — the painted row is `cols` long and its index is in
-the grid — and no frame covers them, because both are about the grid a write *does*
-touch. `mendAt` and `putCell` both go through `setIfInBounds`, so both are preserved
-(`size_mendAt`/`size_mend` above); these lift that to the `Vt` level. -/
-
 theorem size_getRow_putCell_any (u : Vt) (x y : Nat) (c : Cell) (hy : y < u.grid.size) (y' : Nat) :
     ((u.putCell x y c).getRow y').size = (u.getRow y').size := by
   by_cases h : y' = y
@@ -729,11 +622,6 @@ theorem size_getRow_mendRow (u : Vt) (y : Nat) {x0 : Nat} (hy : y < u.grid.size)
     dsimp only
     rw [getD_set_ne _ _ _ _ _ h]
 
-/-- **The write term's shape**, as the row induction needs it: a cell write, its repair
-sweep and the cursor advance change no dimension, no row length and no row count. Stated
-about the composite rather than about `print`, because under `print_narrow_eq`'s
-hypotheses that composite *is* the print — and the general statement for `print` would
-have to reason through `printWrap`'s scroll, which these hypotheses rule out. -/
 theorem write_shape (u : Vt) (x y : Nat) (c : Cell) (n : Nat) {x0 : Nat} (hy : y < u.grid.size) :
     (((u.putCell x y c).mendRow x0 y).printAdvance n).cols = u.cols ∧
       (((u.putCell x y c).mendRow x0 y).printAdvance n).grid.size = u.grid.size ∧
@@ -754,7 +642,6 @@ theorem write_shape (u : Vt) (x y : Nat) (c : Cell) (n : Nat) {x0 : Nat} (hy : y
         rw [frame_printAdvance]]
     rw [size_getRow_mendRow _ y hgs y', size_getRow_putCell_any u x y c hy y']
 
-/-- The same for a wide glyph, which writes its base and its shadow before the sweep. -/
 theorem write_shape2 (u : Vt) (x y : Nat) (c1 c2 : Cell) (n : Nat) (hy : y < u.grid.size) :
     ((((u.putCell x y c1).putCell (x + 1) y c2).mendRow x y).printAdvance n).cols = u.cols ∧
       ((((u.putCell x y c1).putCell (x + 1) y c2).mendRow x y).printAdvance n).grid.size =
@@ -771,36 +658,16 @@ theorem write_shape2 (u : Vt) (x y : Nat) (c1 c2 : Cell) (n : Nat) (hy : y < u.g
   · intro y'
     rw [hr y', size_getRow_putCell_any u x y c1 hy y']
 
-/-- `Cell.shadow` reads only the pen, so two cells with the same pen have the same
-shadow — which is what identifies the shadow a wide print writes with the one the source
-row holds. -/
 theorem shadow_congr {a b : Cell} (h : a.pen = b.pen) : Cell.shadow a = Cell.shadow b := by
   unfold Cell.shadow
   rw [h]
 
-/-! #### The within-row frame — the k-th write does not disturb columns already painted
-
-The frames above cover the columns a write *touches* and every other *row*. The row
-induction needs the third case and it is the delicate one: another column of the **same**
-row. `Vt.mendRow` repairs the columns beside the write, and on a row whose pairs are
-broken `mendAt` may rewrite any of them — which is exactly the situation mid-paint,
-because every column the paint has not reached still holds the previous occupant's junk.
-
-So these are stated **per column, with that column's own shape** rather than with a
-hypothesis about the row. `mend_keeps_narrow`/`mend_keeps_wide` need no global
-pair-consistency, which is what makes that possible: a narrow cell, or a whole pair,
-survives the sweep whatever surrounds it. Carrying the shape is the price of quantifying
-over an arbitrary receiver, and it is a price the induction can pay — it painted those
-columns and knows what it put there. -/
-
-/-- Reading back another column of the written row: the write is invisible there. -/
 theorem at_putCell_ne (u : Vt) (x y : Nat) (c : Cell) (x' : Nat) (hne : x' ≠ x)
     (hy : y < u.grid.size) : ((u.putCell x y c).getRow y).at x' = (u.getRow y).at x' := by
   rw [getRow_putCell_same u x y c hy]
   unfold Row.at
   exact getD_set_ne _ _ _ _ _ hne
 
-/-- A write plus repair on one row leaves every other row alone. -/
 theorem getCell_write_mendRow_other (u : Vt) (x y : Nat) (c : Cell) (x' y' : Nat) {x0 : Nat}
     (h : y' ≠ y) : ((u.putCell x y c).mendRow x0 y).getCell x' y' = u.getCell x' y' := by
   rw [getCell_mendRow_other _ _ _ _ h, putCell_eq]
@@ -808,26 +675,10 @@ theorem getCell_write_mendRow_other (u : Vt) (x y : Nat) (c : Cell) (x' y' : Nat
   dsimp only
   exact congrArg (fun r => Array.getD r x' default) (getD_set_ne _ _ _ _ _ h)
 
-/-! ### `print`, reduced to its write
-
-Three shape lemmas so the per-glyph fidelity theorems never have to walk
-`print`'s five stages. Each is stated with `v.cursor` and `v.pen` rather than
-`v.clearPending`'s, which are definitionally the same — `clearPending` writes
-only the wrap flag. -/
-
 theorem getCell_printAdvance (v : Vt) (n x y : Nat) :
     (v.printAdvance n).getCell x y = v.getCell x y := by
   unfold Vt.getCell Vt.getRow
   rw [frame_printAdvance]
-
-/-! #### Off the written row — what the *grid* walk needs and the row walk did not
-
-`Matches` is a statement about **one** row, so it cannot say that painting row `y` leaves
-row `y'` alone. The grid walk needs exactly that: its invariant is "rows below `y` are
-already painted", and each later row's paint must not disturb them. Every clause here is
-about the composite a print reduces to (`print_narrow_eq` and friends), for the same
-reason `write_shape` is — the general statement for `print` would have to reason through
-`printWrap`'s scroll, which is the cross-row catastrophe those hypotheses rule out. -/
 
 theorem grid_clearPending (u : Vt) : u.clearPending.grid = u.grid := by rw [frame_clearPending]
 
@@ -835,13 +686,11 @@ theorem getCell_clearPending (u : Vt) (x y : Nat) : u.clearPending.getCell x y =
   unfold Vt.getCell Vt.getRow
   rw [frame_clearPending]
 
-/-- **One narrow write touches no other row.** -/
 theorem getCell_write_off (u : Vt) (x y : Nat) (c : Cell) (n : Nat) (x' y' : Nat) (hne : y' ≠ y) :
     ((((u.putCell x y c).mendRow x y).printAdvance n).getCell x' y') = u.getCell x' y' := by
   rw [getCell_printAdvance]
   exact getCell_write_mendRow_other u x y c x' y' hne
 
-/-- …and neither does a wide one, which writes its base and its shadow. -/
 theorem getCell_write2_off (u : Vt) (x y : Nat) (c1 c2 : Cell) (n : Nat) (x' y' : Nat)
     (hne : y' ≠ y) :
     (((((u.putCell x y c1).putCell (x + 1) y c2).mendRow x y).printAdvance n).getCell x' y') =
@@ -852,15 +701,10 @@ theorem getCell_write2_off (u : Vt) (x y : Nat) (c1 c2 : Cell) (n : Nat) (x' y' 
   dsimp only
   exact congrArg (fun r => Array.getD r x' default) (getD_set_ne _ _ _ _ _ hne)
 
-/-- …nor a combining mark, whose write has no advance after it. -/
 theorem getCell_mark_off (u : Vt) (x y : Nat) (c : Cell) (x' y' : Nat) (hne : y' ≠ y) :
     (((u.putCell x y c).mendRow x y).getCell x' y') = u.getCell x' y' :=
   getCell_write_mendRow_other u x y c x' y' hne
 
-/-- **Line drawing is geometry-neutral.** Every source is a one-column ASCII glyph and so
-is every box character it maps to, so a charset designation cannot change a row's column
-accounting — the thing `CellOk.width` ties stored cells to. A mapping added into the wide
-or zero-width tables falsifies this. -/
 theorem charWidth_decGraphic (c : Char) : charWidth (Ref.decGraphic c) = charWidth c := by
   unfold Ref.decGraphic
   repeat' split
@@ -870,7 +714,6 @@ theorem charWidth_decGraphic (c : Char) : charWidth (Ref.decGraphic c) = charWid
       | rfl
       | (subst_vars; decide +kernel)
 
-/-- DEC Special Graphics draws a printable character as a printable one, -/
 theorem decGraphic_ok (c : Char) (h : Render.Printable c) :
     Render.Printable (Ref.decGraphic c) := by
   unfold Ref.decGraphic
@@ -881,7 +724,6 @@ theorem decGraphic_ok (c : Char) (h : Render.Printable c) :
     | (subst_vars; decide)
     | exact h
 
-/-- …and only ASCII anew. -/
 theorem decGraphic_high (c : Char) (h : 0x7F ≤ c.toNat) : Ref.decGraphic c = c := by
   unfold Ref.decGraphic
   repeat' split
@@ -890,14 +732,11 @@ theorem decGraphic_high (c : Char) (h : 0x7F ≤ c.toNat) : Ref.decGraphic c = c
     | rfl
     | (subst_vars; revert h; decide)
 
-/-- A character REP may repeat is a printable one of a cell. -/
 theorem repeatable_iff (c : Char) :
     Vt.repeatable c = true ↔ Render.Printable c ∧ charWidth c ≠ 0 := by
   unfold Vt.repeatable
   simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq]
 
-/-- **A character that takes a cell is one REP may repeat**, as `print` keeps it: as it came,
-made printable, whichever character set draws it. -/
 theorem repeatable_print (v : Vt) (ch : Char) (hw : charWidth (v.printChar ch) ≠ 0) :
     Vt.repeatable (printableChar ch) = true := by
   rw [repeatable_iff]
@@ -1065,12 +904,6 @@ theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
   rw [ite_eq_right (show ¬((v.getCell (v.cursor.x - 1) v.cursor.y).marks.length ≥ 8) from by omega)]
   split <;> rfl
 
-/-- The same, for a receiver with **wrap pending**. Not a variation for its own sake:
-the row painter reaches this state on every marked cell in the final column. There the
-advance clamped the column and armed wrap-pending instead of moving, so the glyph the
-mark belongs to sits *at* the cursor rather than one to its left — which is precisely
-the position `printMark`'s `pending` branch exists to name, and the one no absolute
-cursor move can address. -/
 theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = true) (hnw : (v.getCell v.cursor.x v.cursor.y).width ≠ 0)
@@ -1096,10 +929,6 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
   rw [ite_eq_right (show ¬((v.getCell v.cursor.x v.cursor.y).marks.length ≥ 8) from by omega)]
   split <;> rfl
 
-/-- A mark aimed at a wide glyph's **shadow**, from one column past it: `printMark` follows the
-shadow back and writes the glyph's cell. The row painter reaches this state on every marked wide
-glyph in a row's interior, since it writes the marks right after the glyph, whose advance passed
-the shadow. -/
 theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = false) (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0)
@@ -1130,8 +959,6 @@ theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
       (show ¬((v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks.length ≥ 8) from by omega)]
   split <;> rfl
 
-/-- The same, **on** the shadow with wrap pending: a wide glyph whose shadow is the final
-column leaves the cursor there, and `printMark` follows the shadow back to the glyph. -/
 theorem print_mark_pending_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
     (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = true) (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0)
@@ -1159,33 +986,6 @@ theorem print_mark_pending_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = 
   rw [ite_eq_right (show ¬((v.getCell (v.cursor.x - 1) v.cursor.y).marks.length ≥ 8) from by omega)]
   split <;> rfl
 
-/-! ## The emulator only reaches grids a repaint can reproduce
-
-`Good` bounds the emulator; this bounds what it *stores*. `Render.restore`
-paints a grid by emitting one glyph per cell, so a cell it can reproduce must
-hold a printable base of the width it claims, at most eight zero-width marks,
-and — for a wide glyph — its shadow, carrying nothing of its own.
-
-The point of proving this is negative: it means the replay theorem needs no side
-conditions. Every clause is established at the write, not assumed: controls are
-neutralized on store (`printableChar`), marks are capped and land on a base
-(`printMark`), and pairs are repaired after every row rewrite (`Row.mend`,
-`mend_pairOk`) and every print (`Row.mendNear`, `rowOk_mendNear`).
-
-The predicate is stated over the grid *array* with a fixed default row, not over
-`Vt.getRow` (whose default carries the current pen). That is what lets every
-operation which does not touch `grid`/`cols`/`rows`/`altGrid` be discharged by
-its frame — most of `csiDispatch` — instead of by its own lemma.
--/
-
-/-- A codepoint the emitter reproduces as itself: the spec's `Render.Printable`, neither a C0
-or C1 control nor DEL.
-
-Stated as the spec's predicate rather than as `printableChar c = c`, which would be a
-tautology against the very function that establishes it — mutating
-`printableChar` would weaken the predicate and the storer together and
-`renderable_print` would still prove. This way such a mutation has to break
-`printableChar_emittable`, which is a claim about `printableChar`'s *range*. -/
 def Emittable (c : Char) : Prop := Render.Printable c
 
 theorem printableChar_emittable (c : Char) : Emittable (printableChar c) := by
@@ -1197,19 +997,10 @@ theorem printableChar_emittable (c : Char) : Emittable (printableChar c) := by
 theorem emittable_space : Emittable ' ' := by
   unfold Emittable; decide
 
-/-! ### The widths
-
-`charWidth` is the spec's `Ref.width`, xterm 414's tables (Terminal/CoreSpec/Width.lean), and
-`CellOk.width` below ties a stored cell's `width` field to it, so the grids the emulator reaches
-are well formed against the spec's widths and no others. -/
-
-/-- Below U+0300 every character takes one column. -/
 theorem charWidth_low (c : Char) (h : c.toNat < 0x0300) : charWidth c = 1 := by
   unfold charWidth Ref.width
   simp only [h, ↓reduceIte]
 
-/-- The marks a glyph whose base is `base` keeps (`Ref.keptMarks`): each emittable and of no width,
-but a first regional indicator after a regional indicator. -/
 def MarksOk (base : Char) : List Char → Prop
   | [] => True
   | m :: rest =>
@@ -1217,7 +1008,6 @@ def MarksOk (base : Char) : List Char → Prop
       (charWidth m = 0 ∨ Ref.regional base = true ∧ Ref.regional m = true) ∧
       ∀ m' ∈ rest, charWidth m' = 0 ∧ Emittable m'
 
-/-- A cell a repaint can reproduce. -/
 structure CellOk (c : Cell) : Prop where
   base : Emittable c.base
   width : c.width ≠ 0 → Ref.glyphWidth c.base c.marks = c.width
@@ -1261,12 +1051,10 @@ theorem cellOk_shadow (c : Cell) : CellOk (Cell.shadow c) :=
 theorem cellOk_default : CellOk (default : Cell) :=
   ⟨emittable_space, fun _ => rfl, Nat.zero_le _, trivial⟩
 
-/-- A glyph with no marks is as wide as its base. -/
 theorem glyphWidth_nil (b : Char) : Ref.glyphWidth b [] = Ref.width b := by
   unfold Ref.glyphWidth
   exact ite_eq_right (fun h => nomatch h.2)
 
-/-- A mark other than VS16 (U+FE0F) leaves a glyph as wide as it was. -/
 theorem glyphWidth_append_ne {b m : Char} {ms : List Char} (h : m ≠ '\uFE0F') :
     Ref.glyphWidth b (ms ++ [m]) = Ref.glyphWidth b ms := by
   have hm : '\uFE0F' ∈ ms ++ [m] ↔ '\uFE0F' ∈ ms := by
@@ -1277,15 +1065,11 @@ theorem glyphWidth_append_ne {b m : Char} {ms : List Char} (h : m ≠ '\uFE0F') 
   · rw [ite_eq_left hv, ite_eq_left ⟨hv.1, hm.2 hv.2⟩]
   · rw [ite_eq_right hv, ite_eq_right (fun h' => hv ⟨h'.1, hm.1 h'.2⟩)]
 
-/-- A glyph takes at most two columns. -/
 theorem glyphWidth_le (b : Char) (ms : List Char) : Ref.glyphWidth b ms ≤ 2 := by
   unfold Ref.glyphWidth Ref.width
   repeat' split
   all_goals omega
 
-/-- A mark a print adds to a glyph that it does not widen (`Vt.widens`), a character of no column
-or the first regional indicator after a regional indicator, keeps the glyph one a repaint
-reproduces. -/
 theorem marked_ok {c : Cell} {ch : Char} (hc : CellOk c) (hpc : Emittable ch)
     (hw : charWidth ch = 0 ∨ (Ref.regional ch = true ∧ Ref.regional c.base = true ∧ c.marks = []))
     (hwd : ¬(c.marks.length < 8 ∧ c.width = 1 ∧ Ref.glyphWidth c.base (c.marks ++ [ch]) = 2))
@@ -1320,15 +1104,11 @@ theorem marked_ok {c : Cell} {ch : Char} (hc : CellOk c) (hpc : Emittable ch)
     · rw [glyphWidth_append_ne hv]
       exact hg
 
-/-- A row a repaint can reproduce: exact width, reproducible cells, whole
-pairs. Cells are quantified over *all* indices — an out-of-range read is a
-default cell, which is fine — so no proof has to carry column bounds. -/
 structure RowOk (cols : Nat) (row : Row) : Prop where
   size : row.size = cols
   cells : ∀ x, CellOk (row.at x)
   pairs : ∀ x, PairOk row x
 
-/-- A width-1 row is trivially paired. -/
 theorem pairOk_of_width_one {row : Row} (h : ∀ x, (row.at x).width = 1) (x : Nat) : PairOk row x :=
   ⟨fun h2 => absurd ((h x).symm.trans h2) (by decide), fun h0 =>
     absurd ((h x).symm.trans h0) (by decide)⟩
@@ -1351,16 +1131,13 @@ theorem rowOk_blankRow (cols : Nat) (p : Pen) : RowOk cols (blankRow cols p) := 
   · rw [at_blankRow]
     split <;> rfl
 
-/-- A grid a repaint can reproduce. -/
 def GridOk (cols rows : Nat) (g : Array Row) : Prop :=
   g.size = rows ∧ ∀ y, RowOk cols (g.getD y (blankRow cols {}))
 
 structure Renderable (v : Vt) : Prop where
   main : GridOk v.cols v.rows v.grid
   alt : ∀ g s, v.altGrid = some (g, s) → GridOk v.cols v.rows g
-  /-- The alternate screen kept while the main one is shown, -/
   kept : v.altGrid = none → GridOk v.cols v.rows v.altKept
-  /-- …and none while it is shown. -/
   keptEmpty : ∀ g s, v.altGrid = some (g, s) → v.altKept = #[]
 
 theorem gridOk_replicate (cols rows : Nat) (p : Pen) :
@@ -1378,15 +1155,6 @@ theorem renderable_init (cols rows : Nat) : Renderable (Vt.init cols rows) :=
   ⟨gridOk_replicate _ _ _, fun _ _ h => (nomatch h), fun _ => gridOk_replicate _ _ _, fun _ _ h =>
     (nomatch h)⟩
 
-/-! ### The fit keeps a state laid out
-
-`Vt.fit`, which the door applies before its checks, lays a record out at these widths
-(`Vt.relayout`) unless it is laid out so already (`Vt.laidOut`). A row a repaint reproduces is
-laid out (`laid_of_rowOk`), so a state `Renderable` describes, whose bounds hold and whose history
-is laid out, is its own fit: what a live emulator saves loads as itself. A row laid out, as wide as
-the screen, is one a repaint reproduces (`rowOk_of_laid`). -/
-
-/-- A ring's history holds the rows it stores, and no others. -/
 theorem ring_mem_toList {r : Ring} {x : Row} : x ∈ r.toList ↔ x ∈ r.data.toList := by
   unfold Ring.toList
   constructor
@@ -1405,13 +1173,11 @@ theorem isMark_of {m : Char} (hw : charWidth m = 0) (he : Emittable m) : Ref.isM
   have he' : Render.Printable m := he
   simp [Ref.isMark, hw', he']
 
-/-- A mark (`Ref.isMark`) is emittable and of no column. -/
 theorem isMark_spec {m : Char} (h : Ref.isMark m = true) : charWidth m = 0 ∧ Emittable m := by
   unfold Ref.isMark at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   exact ⟨h.2, h.1⟩
 
-/-- A regional indicator is emittable. -/
 theorem emittable_regional {c : Char} (h : Ref.regional c = true) : Emittable c := by
   have hr : 0x1F1E6 ≤ c.toNat ∧ c.toNat ≤ 0x1F1FF := by
     unfold Ref.regional at h
@@ -1419,7 +1185,6 @@ theorem emittable_regional {c : Char} (h : Ref.regional c = true) : Emittable c 
   show 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)
   omega
 
-/-- What a glyph keeps of any marks (`Ref.keptMarks`) are marks a repaint reproduces. -/
 theorem marksOk_keptMarks (b : Char) (ms : List Char) : MarksOk b (Ref.keptMarks b ms) := by
   cases ms with
   | nil => trivial
@@ -1438,7 +1203,6 @@ theorem marksOk_keptMarks (b : Char) (ms : List Char) : MarksOk b (Ref.keptMarks
 theorem filter_isMark_of {ms : List Char} (h : ∀ m ∈ ms, charWidth m = 0 ∧ Emittable m) :
     ms.filter Ref.isMark = ms := List.filter_eq_self.2 fun m hm => isMark_of (h m hm).1 (h m hm).2
 
-/-- The marks a cell keeps are all it keeps (`Ref.keptMarks`). -/
 theorem keptMarks_of_marksOk {b : Char} {ms : List Char} (h : MarksOk b ms) (hl : ms.length ≤ 8) :
     Ref.keptMarks b ms = ms := by
   cases ms with
@@ -1458,7 +1222,6 @@ theorem keptMarks_of_marksOk {b : Char} {ms : List Char} (h : MarksOk b ms) (hl 
         · exact ⟨hw, h.1⟩
         · exact h.2.2 m' hm'
 
-/-- A cell a repaint reproduces, but a shadow, is the glyph it holds (`Ref.glyphOf`). -/
 theorem glyphOf_of_cellOk {c : Cell} (hc : CellOk c) (h0 : c.width ≠ 0) : Ref.glyphOf c = c := by
   have hw : Ref.glyphWidth c.base c.marks = c.width := hc.width h0
   have hk : Ref.keptMarks c.base c.marks = c.marks := keptMarks_of_marksOk hc.marks hc.marksLe
@@ -1472,9 +1235,6 @@ theorem glyphOf_of_cellOk {c : Cell} (hc : CellOk c) (h0 : c.width ≠ 0) : Ref.
   unfold Ref.glyphOf
   rw [ite_eq_left ⟨hpr, hw'⟩, hk, hw]
 
-/-- **A row a repaint can reproduce is laid out** as the spec's widths lay glyphs out
-(`Ref.laid`): each cell is the glyph it holds, or the shadow of the glyph of two columns on its
-left. -/
 theorem laid_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : Ref.laid row = true := by
   unfold Ref.laid
   rw [List.all_eq_true]
@@ -1508,7 +1268,6 @@ theorem laid_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : Ref.laid r
       exact absurd hw0 (by decide)
     · exact .inl h2
 
-/-- A row of a grid a repaint can reproduce is a row a repaint can reproduce. -/
 theorem rowOk_of_mem {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) {x : Row}
     (hx : x ∈ g.toList) : RowOk cols x := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hx
@@ -1517,16 +1276,12 @@ theorem rowOk_of_mem {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) 
   simp only [Array.getD, hi', ↓reduceDIte] at hr
   simpa using hr
 
-/-- Every row of a grid a repaint can reproduce is laid out. -/
 theorem all_laid_of_gridOk {cols rows : Nat} {g : Array Row} (h : GridOk cols rows g) :
     g.toList.all Ref.laid = true := by
   rw [List.all_eq_true]
   intro x hx
   exact laid_of_rowOk (rowOk_of_mem h hx)
 
-/-- What a row laid out (`Ref.laid`) holds at a column inside it: the shadow of the glyph of two
-columns on its left, or a glyph (`Ref.glyphOf`) that, two columns wide, has a column of no width
-after it. -/
 theorem laid_at {row : Row} (h : Ref.laid row = true) {x : Nat} (hx : x < row.size) :
     if (row.at x).width = 0 then
       x ≠ 0 ∧ (row.at (x - 1)).width = 2 ∧ row.at x = Ref.shadowOf (row.at (x - 1))
@@ -1547,8 +1302,6 @@ theorem laid_at {row : Row} (h : Ref.laid row = true) {x : Nat} (hx : x < row.si
       decide_eq_true_eq] at hc
     exact ⟨hc.1, fun h2 => hc.2.resolve_left (· h2)⟩
 
-/-- A glyph of these widths (`Ref.glyphOf`) is a cell a repaint reproduces: a printable base with
-the marks it keeps (`Ref.keptMarks`), as wide as they make it, or a blank. -/
 theorem cellOk_glyphOf (c : Cell) : CellOk (Ref.glyphOf c) := by
   unfold Ref.glyphOf
   split
@@ -1556,8 +1309,6 @@ theorem cellOk_glyphOf (c : Cell) : CellOk (Ref.glyphOf c) := by
     exact ⟨h.1, fun _ => rfl, length_keptMarks _ _, marksOk_keptMarks _ _⟩
   · exact ⟨emittable_space, fun _ => rfl, Nat.zero_le _, marksOk_nil _⟩
 
-/-- Every cell of a row laid out is one a repaint reproduces: a glyph or a shadow, or past the
-row's end the default cell. -/
 theorem cellOk_of_laid {row : Row} (h : Ref.laid row = true) (x : Nat) : CellOk (row.at x) := by
   by_cases hx : x < row.size
   · have hl := laid_at h hx
@@ -1571,15 +1322,11 @@ theorem cellOk_of_laid {row : Row} (h : Ref.laid row = true) (x : Nat) : CellOk 
   · rw [at_of_size_le row x (by omega)]
     exact cellOk_default
 
-/-- Past its width a row reads default (width-1) cells, so no column out there is half of
-a wide pair. -/
 theorem pairOk_of_size_le {row : Row} {x : Nat} (h : row.size ≤ x) : PairOk row x := by
   unfold PairOk
   rw [at_of_size_le row x h]
   exact ⟨fun h2 => absurd h2 (by decide), fun h0 => absurd h0 (by decide)⟩
 
-/-- Every column of a row laid out is whole (`PairOk`): a glyph of two columns keeps its shadow,
-and a shadow its glyph. -/
 theorem pairOk_of_laid {row : Row} (h : Ref.laid row = true) (x : Nat) : PairOk row x := by
   by_cases hx : x < row.size
   · have hl := laid_at h hx
@@ -1594,11 +1341,9 @@ theorem pairOk_of_laid {row : Row} (h : Ref.laid row = true) (x : Nat) : PairOk 
       exact hn.2.2
   · exact pairOk_of_size_le (by omega)
 
-/-- A row laid out, as wide as the screen, is one a repaint reproduces. -/
 theorem rowOk_of_laid {cols : Nat} {row : Row} (h : Ref.laid row = true) (hs : row.size = cols) :
     RowOk cols row := ⟨hs, cellOk_of_laid h, pairOk_of_laid h⟩
 
-/-- A grid of `rows` rows laid out, each as wide as the screen, is one a repaint reproduces. -/
 theorem gridOk_of_laid {cols rows : Nat} {g : Array Row} (hs : g.size = rows)
     (hl : g.toList.all Ref.laid = true) (hw : ∀ r ∈ g.toList, r.size = cols) :
     GridOk cols rows g := by
@@ -1610,8 +1355,6 @@ theorem gridOk_of_laid {cols rows : Nat} {g : Array Row} (hs : g.size = rows)
   · rw [show g.getD y (blankRow cols {}) = blankRow cols {} from by simp [Array.getD, hy]]
     exact rowOk_blankRow cols {}
 
-/-- **A state a repaint can reproduce, whose bounds hold, whose history is laid out and whose rows
-end as the door keeps them, is laid out** (`Vt.laidOut`, `Vt.endsJudged`). -/
 theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
     (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hj : v.endsJudged = true) : v.laidOut = true := by
   unfold Vt.laidOut
@@ -1636,11 +1379,9 @@ theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
   exact ⟨⟨⟨⟨⟨h.main.1, all_laid_of_gridOk h.main⟩, halt⟩, hsb⟩, hle⟩, hj⟩
 
-/-- A state laid out is its own fit, but for each cursor waiting to wrap only where it holds. -/
 theorem fit_of_laidOut {v : Vt} (h : v.laidOut = true) : v.fit = v.settleCursors := by
   simp [Vt.fit, h]
 
-/-- The history of a state laid out (`Vt.laidOut`) is laid out, row by row. -/
 theorem sb_laid_of_laidOut {v : Vt} (h : v.laidOut = true) :
     ∀ r ∈ v.sb.toList, Ref.laid r = true := by
   unfold Vt.laidOut at h
@@ -1649,45 +1390,11 @@ theorem sb_laid_of_laidOut {v : Vt} (h : v.laidOut = true) :
   intro r hr
   exact List.all_eq_true.1 hsb r (ring_mem_toList.1 hr)
 
-/-- **A state a repaint can reproduce, whose bounds hold, whose history is laid out and whose rows
-end as the door keeps them, is its own fit**, and so is every live one
-(`historyLaid_of_liveReachable`). -/
 theorem fit_of_renderable {v : Vt} (h : Renderable v) (hg : Good v)
     (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hj : v.endsJudged = true) : v.fit = v :=
   (fit_of_laidOut (laidOut_of h hg hh hj)).trans
     (settleCursors_eq_self hg.armHeld hg.savArmHeld hg.altArmHeld hg.keptArmHeld)
 
-/-! ### The decoder's door, part two — the shape half
-
-`decodedOk_iff` (`packages/terminal/Terminal/Proofs/Vt/State.lean`) decides `Good`'s content,
-and `Good` says nothing about the grid: with that check alone, one flipped byte of a real
-checkpoint reaches a `Good ∧ ¬Renderable` state **from disk** at which `resume_grid`'s
-conclusion is false, which makes an unchecked grid shape an observable defect rather than a
-missing hypothesis. The fit lays every row out (`laidOut_fit`), and a row laid out holds only
-cells a repaint reproduces, every wide glyph whole (`rowOk_of_laid`), so what is left of
-`Renderable` is each row's width, which `Vt.decodedRenderable`
-(`packages/terminal/Terminal/CoreCode/Vt.lean`) checks with the ruler's
-(`renderable_of_laidOut`); these are its claims.
-
-They live here, apart from the door's other claims in
-`packages/terminal/Terminal/Proofs/Vt/State.lean`, for one reason: `Renderable` and its
-`GridOk`/`RowOk`/`CellOk`/`PairOk` ladder are defined just above, and nothing earlier in this file
-can name them.
-
-**The mirror lands here too.** `ofDecoded_of_good` is the same predicate seen from the
-other side — the door's *non-rejection* — so it asks for `Renderable` and `TabsOk`, and
-everything above it inherits them: `Checkpoint.rt_vt` → `load_save` → `load_save_exact`,
-and the `resume_*` claims that never read the grid, `resume_quiesced_any` (through
-`load_save`) and `resume_cursor_any` (through `load_save_exact`). Every claim that carries
-one says so in its own docstring, `renderable_of_liveReachable` and
-`tabsOk_of_liveReachable` discharge them for any live session, and the three claims
-that *do* read the grid (`resume_grid`, `resume_sb`, `resume_tabs`) each use one of the
-two for their replay half. They are not decoration: the door refuses a screen the emitter
-cannot reproduce, so without them the round trip would be false. -/
-
-/-- **What the second stage decides**: every row of the screen shown as wide as the screen, the
-ruler too, and every row of the stashed main screen while the alternate one is shown, or of the
-alternate screen kept while the main one is, none kept while the alternate one is shown. -/
 theorem decodedRenderable_iff {cols : Nat} {grid : Array Row} {tabs : Array Bool}
     {altGrid : Option (Array Row × Saved)} {altKept : Array Row} :
     Vt.decodedRenderable cols grid tabs altGrid altKept = true ↔
@@ -1715,9 +1422,6 @@ theorem decodedRenderable_iff {cols : Nat} {grid : Array Row} {tabs : Array Bool
     · rintro ⟨hg, ht, ha, hk⟩
       exact ⟨⟨hg, ht⟩, ha g₀ s₀ ⟨rfl, rfl⟩, hk g₀ s₀ ⟨rfl, rfl⟩⟩
 
-/-- **A state laid out whose rows are as wide as its screen is one a repaint reproduces**, with a
-ruler the width of the screen: what of `Renderable` and `TabsOk` the door checks of a fit
-(`Vt.decodedRenderable`), a fit being laid out (`laidOut_fit`). -/
 theorem renderable_of_laidOut {v : Vt} (hl : v.laidOut = true)
     (hw : Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept = true) :
     Renderable v ∧ TabsOk v := by
@@ -1733,15 +1437,6 @@ theorem renderable_of_laidOut {v : Vt} (hl : v.laidOut = true)
     simp only [Bool.and_eq_true, beq_iff_eq] at halt
     exact gridOk_of_laid halt.1 halt.2 (hk e)
 
-/-- **Nothing the emitter cannot reproduce comes out of the decoder's door.** Whatever a
-checkpoint file says, if `Vt.ofDecoded` returns a `Vt` at all then that `Vt` is
-`Renderable`: the grid has exactly `rows` rows, each exactly `cols` wide, every cell holds
-an emittable base of the width it claims with at most eight zero-width marks, every wide
-glyph keeps its shadow — and the same of the stashed alt screen.
-
-Without it, a record whose rows are not `cols` wide, which the fit lays out at their own width,
-would decode into a screen `Render.restore` cannot repaint. `Checkpoint.load_renderable` is the
-same claim on the real path, for *arbitrary bytes*. -/
 theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -1760,9 +1455,6 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
           rw [hv, laidOut_confine]; exact laidOut_fit _)
         hg.2).1
 
-/-- …and the tab ruler is the width of the screen. Split from `ofDecoded_renderable`
-because `TabsOk` is not one of `Renderable`'s clauses and the claims that consume it
-(`Render.restore_tabs_any`, `Resume.resume_tabs`) ask for it separately. -/
 theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -1777,8 +1469,6 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
   simp only [Bool.and_eq_true] at hg
   exact (decodedRenderable_iff.mp hg.2).2.1
 
-/-- **The door keeps no history row wider than a terminal**: every row of the history of a state
-it returns is at most 1000 cells, as `decodedOk` checks. -/
 theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -1794,26 +1484,6 @@ theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
   obtain ⟨-, -, -, -, -, -, hn, -⟩ := decodedOk_iff.mp hg.1
   exact fun r hr => hn r (Array.mem_toList_iff.1 (ring_mem_toList.1 hr))
 
-/-- **Nothing good is rejected.** The other half of the door: a `Vt` that is `Good`,
-`Renderable` and ruler-consistent, whose history is laid out, no row of it over 1000 cells, and
-whose rows end as the door keeps them (`Vt.endsJudged`) — which every live session's is, by
-`good_init`, `renderable_init` and the frame lemmas, and uniformly by
-`good_of_liveReachable`/`renderable_of_liveReachable`/`tabsOk_of_liveReachable`/
-`historyLaid_of_liveReachable` — survives the door unchanged, modulo the parser state a
-checkpoint deliberately forgets: the fit keeps it as it is (`fit_of_laidOut`).
-
-Without this, `ofDecoded_good` and `ofDecoded_renderable` would both be satisfied by a
-constructor that returned `none` always, and every claim about a loaded checkpoint
-(`load_renderable`, `resume_grid_of_load`) would hold of a codec that never restores anything.
-It is also exactly what `Checkpoint.rt_vt` needs, which is why the round-trip theorem carries
-the same hypotheses.
-
-**This is the mirror**, and the hypotheses beyond `Good` are its whole cost: `hren`, `htabs`,
-`hh`, `hn` and `hj` propagate from here to `rt_vt`, `load_save`, `load_save_exact` and the
-`resume_*` claims. `hren` and `htabs` cannot be dropped in favour of deriving them at the door —
-that is what "validate, not clamp" means, and establishing `Renderable` from a bad record would
-mean rebuilding the grid, which is `Vt.resize`, which the resume path refuses. `hh` is what keeps
-the fit from laying the history out anew, and `hn` the door's bound on the history's rows. -/
 theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : TabsOk v)
     (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hn : ∀ r ∈ v.sb.toList, r.size ≤ 1000)
     (hj : v.endsJudged = true) :
@@ -1855,14 +1525,6 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
                 (rowOk_of_mem (hren.alt g s e) hr).size, fun e r hr =>
                 (rowOk_of_mem (hren.kept e) hr).size, hren.keptEmpty⟩⟩)]
 
-/-- **A flipped row count, laid out at the record's.** The door lays a record whose grid's length
-is not its row count out at that count (`Vt.relayout`), its cursor then confined (`Vt.confine`),
-as it lays out a record other widths laid out, rather than refusing it: among them the one a
-flipped byte makes of a real 4×2 record, its `rows` byte changed 2 → 3, which loads at three rows.
-
-The twin of `ofDecoded_none_of_cols_zero`: a record of no columns has no width to lay a row out
-at, and is refused, and one of another row count is laid out at its own.
-`Linger/Session/Tests/Checkpoint.lean` pins the byte-level version. -/
 theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -1892,9 +1554,6 @@ theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : C
   unfold Vt.fit
   simp only [hno, Bool.false_eq_true, reduceIte]
 
-/-! ### Frames discharge everything that does not write the grid -/
-
-/-- Same dimensions, stash and kept screen, and a screen a repaint reproduces, give `Renderable`. -/
 theorem renderable_of_kept {v w : Vt} (h : Renderable v) (hc : w.cols = v.cols)
     (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid) (hk : w.altKept = v.altKept)
     (hg : GridOk w.cols w.rows w.grid) : Renderable w := by
@@ -1915,19 +1574,14 @@ theorem renderable_of_kept {v w : Vt} (h : Renderable v) (hc : w.cols = v.cols)
         (by
           rw [← ha]; exact hs)
 
-/-- An operation that leaves `grid`, `cols`, `rows`, `altGrid` and `altKept` alone
-preserves `Renderable`. Most of `csiDispatch` is this. -/
 theorem renderable_congr {v w : Vt} (h : Renderable v) (hg : w.grid = v.grid) (hc : w.cols = v.cols)
     (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid) (hk : w.altKept = v.altKept) :
     Renderable w := renderable_of_kept h hc hr ha hk
     (by
       rw [hg, hc, hr]; exact h.main)
 
-/-- REP's character is no field `Renderable` reads. -/
 theorem renderable_set_last {v : Vt} (h : Renderable v) (l : Option Char) :
     Renderable { v with last := l } := renderable_congr h rfl rfl rfl rfl rfl
-
-/-! ### Writing cells -/
 
 theorem cells_set {row : Row} (i : Nat) (c : Cell) (hrow : ∀ x, CellOk (row.at x)) (hc : CellOk c) :
     ∀ x, CellOk (Row.at (row.setIfInBounds i c) x) := by
@@ -1959,8 +1613,6 @@ theorem cells_mendAt {row : Row} (i : Nat) (hrow : ∀ x, CellOk (row.at x)) :
       | exact cells_set _ _ hrow (cellOk_shadow _)
       | exact hrow
 
-/-- **A print's repair restores the row.** A write that changed only columns `x` and `x + 1`
-of a reproducible row leaves a reproducible row once the window around it is repaired. -/
 theorem rowOk_mendNear {cols : Nat} {row row' : Row} (x : Nat) (hrow : RowOk cols row)
     (hsize : row'.size = cols) (hcells : ∀ j, CellOk (row'.at j))
     (hsame : ∀ j, j ≠ x → j ≠ x + 1 → row'.at j = row.at j) : RowOk cols (row'.mendNear x) := by
@@ -1982,9 +1634,6 @@ theorem cells_mend {row : Row} (hrow : ∀ x, CellOk (row.at x)) :
   unfold Row.mend
   exact cells_foldl (fun r b h => cells_mendAt b h) _ row hrow
 
-/-- **The row-rewrite workhorse.** A row whose cells are reproducible becomes a
-reproducible row once mended — pairs included, by `mend_pairOk`. Every row
-rewrite ends in `Row.mend`, so every row rewrite ends here. -/
 theorem rowOk_mend {cols : Nat} {row : Row} (hsize : row.size = cols)
     (hcells : ∀ x, CellOk (row.at x)) : RowOk cols (Row.mend row) := by
   refine
@@ -2004,13 +1653,6 @@ theorem rowOk_mend {cols : Nat} {row : Row} (hsize : row.size = cols)
         fun h0 => ?_⟩
     exact absurd ((by rw [hz x (by omega)] : (Row.mend row).at x = default) ▸ h0) (by decide)
 
-/-! ### One row at a time
-
-Every cell-writing operation has the same shape: write into one row, then mend
-it. `GridOkExcept y` is the state in between — every row reproducible except
-row `y`, which has the right width and reproducible cells but no pair claim yet.
-`Row.mend` closes it; after a print, `mendRow` does, given the row before the write. -/
-
 theorem getD_of_lt {α} (g : Array α) (y : Nat) (d d' : α) (h : y < g.size) :
     g.getD y d = g.getD y d' := by simp [Array.getD, h]
 
@@ -2023,7 +1665,6 @@ theorem gridOkExcept_of_gridOk {cols rows : Nat} {g : Array Row} (y : Nat)
     (h : GridOk cols rows g) : GridOkExcept cols rows y g :=
   ⟨h.1, fun y' _ => h.2 y', (h.2 y).size, (h.2 y).cells⟩
 
-/-- Writing one reproducible cell into the excepted row keeps the shape. -/
 theorem gridOkExcept_set {cols rows y : Nat} {g : Array Row} (h : GridOkExcept cols rows y g)
     (x : Nat) (c : Cell) (hc : CellOk c) (d : Row)
     (hd : y < g.size → g.getD y d = g.getD y (blankRow cols {})) :
@@ -2041,7 +1682,6 @@ theorem gridOkExcept_set {cols rows y : Nat} {g : Array Row} (h : GridOkExcept c
     · rw [Array.setIfInBounds_eq_of_size_le (Nat.le_of_not_lt hb)]
       exact hcells
 
-/-- …and the repair closes it. -/
 theorem gridOk_of_except {cols rows y : Nat} {g : Array Row} (h : GridOkExcept cols rows y g) :
     GridOk cols rows (g.setIfInBounds y (Row.mend (g.getD y (blankRow cols {})))) := by
   obtain ⟨hsz, hother, hrsz, hcells⟩ := h
@@ -2057,23 +1697,12 @@ theorem gridOk_of_except {cols rows y : Nat} {g : Array Row} (h : GridOkExcept c
   · rw [getD_set_ne _ _ _ _ _ hy']
     exact hother y' hy'
 
-/-! ### Folds that build a row -/
-
 theorem size_foldl {β : Type} {f : Row → β → Row}
     (hf : ∀ (r : Row) (b : β), (f r b).size = r.size) :
     ∀ (l : List β) (row : Row), (l.foldl f row).size = row.size
   | [], _ => rfl
   | b :: l, row => by rw [List.foldl_cons, size_foldl hf l (f row b), hf row b]
 
-/-! ### Renderable is preserved by every operation
-
-Two shapes cover the emulator. An operation that leaves `grid`, `cols`, `rows`
-and `altGrid` alone is discharged by its frame (`renderable_congr`) — that is
-most of `csiDispatch`. An operation that writes cells goes
-`GridOk → GridOkExcept y → write → mend`: `Row.mend` for a row rewrite, and
-`mendRow` for a print, where `gridOk_mendRow` also needs the row before the write. -/
-
-/-- Same grid, dimensions and stash ⇒ same verdict, whatever else moved. -/
 theorem renderable_of_gridOk {v w : Vt} (h : Renderable v)
     (hc : w.cols = v.cols) (hr : w.rows = v.rows) (ha : w.altGrid = v.altGrid)
     (hk : w.altKept = v.altKept) (hg : GridOk w.cols w.rows w.grid) : Renderable w :=
@@ -2087,7 +1716,6 @@ theorem gridOkExcept_putCell {v : Vt} {y : Nat}
   dsimp only
   exact gridOkExcept_set h x c hc _ (fun hb => getD_of_lt _ _ _ _ hb)
 
-/-- The excepted row was written only at `x` and `x + 1` of a reproducible row. -/
 theorem gridOk_of_except_near {cols rows y x : Nat} {g g0 : Array Row}
     (h : GridOkExcept cols rows y g) (h0 : RowOk cols (g0.getD y (blankRow cols {})))
     (hsame : ∀ j, j ≠ x → j ≠ x + 1 →
@@ -2123,7 +1751,6 @@ theorem gridOk_mendRow {v : Vt} {x y : Nat} {g0 : Array Row}
   rw [hkey]
   exact gridOk_of_except_near h h0 hsame
 
-/-- The write-then-repair sandwich, as one step. -/
 theorem renderable_write_mend {v : Vt} (h : Renderable v) (x y : Nat)
     (f : Vt → Vt) (hf : GridOkExcept v.cols v.rows y (f v).grid)
     (hsame : ∀ j, j ≠ x → j ≠ x + 1 →
@@ -2141,9 +1768,6 @@ theorem renderable_write_mend {v : Vt} (h : Renderable v) (x y : Nat)
     show ((f v).mendRow x y).rows = v.rows from by rw [Vt.mendRow]; exact hr]
   exact this
 
-/-! #### Printing -/
-
-/-- A cell write is invisible at every other column of its row. -/
 theorem at_write_ne (v : Vt) (x y : Nat) (c : Cell) (j : Nat) (hj : j ≠ x) (d : Row) :
     ((v.putCell x y c).grid.getD y d).at j = (v.grid.getD y d).at j := by
   rw [putCell_eq]
@@ -2182,8 +1806,6 @@ theorem renderable_printPut {v : Vt} (h : Renderable v) (ch : Char) (w : Nat)
         (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ hbase)
         (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
 
-/-- Every cell of a renderable emulator is reproducible, including the
-out-of-range reads that `getCell` answers with a default. -/
 theorem cellOk_getCell {v : Vt} (h : Renderable v) (x y : Nat) : CellOk (v.getCell x y) := by
   unfold Vt.getCell Vt.getRow
   by_cases hb : y < v.grid.size
@@ -2193,9 +1815,6 @@ theorem cellOk_getCell {v : Vt} (h : Renderable v) (x y : Nat) : CellOk (v.getCe
       simp [Array.getD, hb]]
     exact (rowOk_blankRow v.cols v.pen).cells _
 
-/-- Appending one legal mark to a cell, then repairing the row. Stated over an
-arbitrary column so `printMark`'s shadow redirect does not have to be unfolded
-inside the proof. -/
 theorem renderable_addMark {v : Vt} (h : Renderable v) (cx y : Nat) (ch : Char)
     (hmk : MarksOk (v.getCell cx y).base ((v.getCell cx y).marks ++ [ch]))
     (hgw :
@@ -2213,8 +1832,6 @@ theorem renderable_addMark {v : Vt} (h : Renderable v) (cx y : Nat) (ch : Char)
   simp only [List.length_append, List.length_cons, List.length_nil]
   omega
 
-/-- What a print joins (`Vt.joinsFlag`) is a regional indicator after the regional indicator with
-no marks it joins. -/
 theorem joined_of_joinsFlag {v : Vt} {ch : Char} (hj : v.joinsFlag ch = true) :
     Ref.regional ch = true ∧ Ref.regional (v.getCell v.markCol v.cursor.y).base = true ∧
       (v.getCell v.markCol v.cursor.y).marks = [] := by
@@ -2222,8 +1839,6 @@ theorem joined_of_joinsFlag {v : Vt} {ch : Char} (hj : v.joinsFlag ch = true) :
   simp only [Bool.and_eq_true, List.isEmpty_iff] at hj
   exact ⟨hj.1.1.1, hj.1.2, hj.2⟩
 
-/-- A glyph a print does not widen (`Vt.widens`) is not one column wide with fewer than eight marks
-and two columns with the mark. -/
 theorem not_widened {v : Vt} {ch : Char} (hwd : v.widens ch = false) :
     ¬((v.getCell v.markCol v.cursor.y).marks.length < 8 ∧
         (v.getCell v.markCol v.cursor.y).width = 1 ∧
@@ -2248,8 +1863,6 @@ theorem renderable_printMark {v : Vt} (h : Renderable v) (ch : Char)
     have hok := marked_ok hold hpc hw' (not_widened hwd) (by omega)
     split <;>
       exact renderable_congr (renderable_addMark h _ _ _ hok.1 hok.2 (by omega)) rfl rfl rfl rfl rfl
-
-/-! #### Whole-row moves, and the stages around a write -/
 
 theorem rowOk_getRow {v : Vt} (h : Renderable v) (y : Nat) : RowOk v.cols (v.getRow y) := by
   unfold Vt.getRow
@@ -2276,9 +1889,6 @@ theorem gridOk_foldl {cols rows : Nat} {β : Type} {f : Array Row → β → Arr
     ∀ (l : List β) (g : Array Row), GridOk cols rows g → GridOk cols rows (l.foldl f g) :=
   invariant_foldl (GridOk cols rows) f hf
 
-/-- Scrolling moves whole rows and blanks one, so it never breaks a pair. The
-scrollback push is outside `Renderable`'s scope (a repaint paints the screen), and so is how
-the rows end. -/
 theorem renderable_scrollUpPush {v : Vt} (h : Renderable v) (t b : Nat) (a : Bool) (e : End) :
     Renderable (v.scrollUpPush t b a e) := by
   have hstep : GridOk v.cols v.rows
@@ -2315,8 +1925,6 @@ theorem renderable_scrollUp {v : Vt} (h : Renderable v) : Renderable v.scrollUp 
 theorem renderable_scrollDown {v : Vt} (h : Renderable v) : Renderable v.scrollDown :=
   renderable_scrollDownIn h _ _
 
-/-- Cursor-only motion: the frame says the grid, dimensions and stash are
-untouched, so the verdict carries. -/
 theorem renderable_clearPending {v : Vt} (h : Renderable v) : Renderable v.clearPending :=
   renderable_congr h rfl rfl rfl rfl rfl
 
@@ -2345,12 +1953,10 @@ theorem renderable_reverseIndex {v : Vt} (h : Renderable v) : Renderable v.rever
   · exact renderable_scrollDown h'
   · exact renderable_congr h' rfl rfl rfl rfl rfl
 
-/-- How a row ends is outside `Renderable`'s scope. -/
 theorem renderable_setEnd {v : Vt} (h : Renderable v) (y : Nat) (e : End) :
     Renderable (v.setEnd y e) :=
   renderable_congr h rfl rfl rfl rfl rfl
 
-/-- Nor is how the row above a row, or the history's newest row, ends (`Vt.unpadAbove`). -/
 theorem renderable_unpadAbove {v : Vt} (h : Renderable v) (y : Nat) (on : Bool) :
     Renderable (v.unpadAbove y on) :=
   renderable_congr h rfl rfl rfl rfl rfl
@@ -2379,7 +1985,6 @@ theorem renderable_printWrap {v : Vt} (h : Renderable v) : Renderable v.printWra
     · exact h
   · exact renderable_clearPending h
 
-/-- The early wide wrap blanks the last cell, the pad, and repairs the row before it wraps. -/
 theorem renderable_printWideWrap {v : Vt} (h : Renderable v) (w : Nat) :
     Renderable (v.printWideWrap w) := by
   unfold Vt.printWideWrap
@@ -2394,9 +1999,6 @@ theorem renderable_printWideWrap {v : Vt} (h : Renderable v) (w : Nat) :
     exact renderable_wrapEnding (renderable_unpadAbove hm _ _) _
   · exact h
 
-/-- Insert mode shifts cells within a row and then repairs it. Every cell it
-writes came from the same row, so `CellOk` carries; the width bookkeeping is
-`Row.mend`'s. -/
 theorem renderable_printShift {v : Vt} (h : Renderable v) (w : Nat) :
     Renderable (v.printShift w) := by
   unfold Vt.printShift
@@ -2412,8 +2014,6 @@ theorem renderable_printShift {v : Vt} (h : Renderable v) (w : Nat) :
         (rowOk_getRow h v.cursor.y).cells
   · exact h
 
-/-- The glyph a print lays two columns wide (`Vt.layWide`) keeps the emulator one a repaint
-reproduces when the glyph is one a repaint reproduces. -/
 theorem renderable_layWide {v : Vt} (h : Renderable v) (g : Cell) (hg : CellOk g) :
     Renderable (v.layWide g) := by
   have hm :
@@ -2435,7 +2035,6 @@ theorem renderable_layWide {v : Vt} (h : Renderable v) (g : Cell) (hg : CellOk g
   · refine renderable_unpadAbove ?_ _ _
     exact renderable_congr hm rfl rfl rfl rfl rfl
 
-/-- An early wrap (`Vt.wrapEarly`) keeps the emulator one a repaint reproduces. -/
 theorem renderable_wrapEarly {v : Vt} (h : Renderable v) (p : Pen) :
     Renderable (v.wrapEarly p) := by
   have hm :
@@ -2447,8 +2046,6 @@ theorem renderable_wrapEarly {v : Vt} (h : Renderable v) (p : Pen) :
       (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
   exact renderable_wrapEnding (renderable_unpadAbove hm _ _) _
 
-/-- A mark other than VS16 widens no glyph of a terminal a repaint reproduces (`Vt.widens`): a
-glyph of one column takes one with it. -/
 theorem widens_of_ne {v : Vt} (h : Renderable v) {c : Char} (hc : c ≠ '\uFE0F') :
     v.widens c = false := by
   have hold := cellOk_getCell h v.markCol v.cursor.y
@@ -2463,8 +2060,6 @@ theorem widens_of_ne {v : Vt} (h : Renderable v) {c : Char} (hc : c ≠ '\uFE0F'
     rw [h1']
     simp
 
-/-- A mark that widens its glyph (`Vt.widens`, `Vt.printWiden`) keeps the emulator one a repaint
-reproduces. -/
 theorem renderable_printWiden {v : Vt} (h : Renderable v) (ch : Char) (hpc : Emittable ch)
     (hw : charWidth ch = 0 ∨ v.joinsFlag ch = true) (hwd : v.widens ch = true) :
     Renderable (v.printWiden ch) := by
@@ -2502,9 +2097,6 @@ theorem renderable_printWiden {v : Vt} (h : Renderable v) (ch : Char) (hpc : Emi
     · exact renderable_layWide (renderable_wrapEarly hc _) _ hg
     · exact h
 
-/-- **Printing preserves `Renderable`.** The stored codepoint is
-`printableChar`-stable by construction, which is what `CellOk.base` needs, and
-its width is `charWidth` of exactly that codepoint. -/
 theorem renderable_print {v : Vt} (h : Renderable v) (ch : Char) :
     Renderable (v.print ch) := by
   have hpc' : ∀ (u : Vt) (c : Char), Emittable (u.printChar c) := by
@@ -2539,11 +2131,6 @@ theorem renderable_print {v : Vt} (h : Renderable v) (ch : Char) :
           _ _)
         _
 
-/-! #### Erase, insert, delete -/
-
-/-- Erase, insert and delete share one skeleton: fold writes over the row, mend it,
-put it back. Only the written cells differ, and each is either copied from the
-same row or an erased blank. -/
 theorem renderable_row_mutation {v : Vt} (h : Renderable v) {β : Type}
     (y : Nat) (f : Row → β → Row) (l : List β)
     (hsz : ∀ (r : Row) (b : β), (f r b).size = r.size)
@@ -2623,8 +2210,6 @@ theorem renderable_deleteLines {v : Vt} (h : Renderable v) (n : Nat) :
   · exact renderable_carriageReturn
       (renderable_foldl (fun u i hu => renderable_scrollUpIn hu _ _ _) _ _ h)
 
-/-! #### Cursor, pen, modes, and the alt screen -/
-
 theorem renderable_moveTo {v : Vt} (h : Renderable v) (x y : Nat) :
     Renderable (v.moveTo x y) := renderable_congr h rfl rfl rfl rfl rfl
 
@@ -2688,7 +2273,6 @@ theorem renderable_setMode {v : Vt} (h : Renderable v) (priv : Bool) (n : Nat) (
         | exact renderable_leaveAlt h
         | exact renderable_congr h rfl rfl rfl rfl rfl)
 
-/-- XTRESTORE of one mode: a mode set, or the mouse's protocol or encoding put back. -/
 theorem renderable_restoreMode {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.restoreMode n) := by
   unfold Vt.restoreMode
@@ -2701,8 +2285,6 @@ theorem renderable_setModes {v : Vt} (h : Renderable v) (priv : Bool)
     (ps : List (Nat × Bool)) (on : Bool) : Renderable (v.setModes priv ps on) :=
   setModes_invariant Renderable priv on ps
     (fun _ p _ hh => renderable_setMode hh priv p.1 on) v h
-
-/-! #### Dispatch, and the parser -/
 
 theorem renderable_saveMode {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.saveMode n) :=
@@ -2877,7 +2459,6 @@ theorem renderable_stepEscInter {v : Vt} (h : Renderable v) (i b : UInt8) :
     | exact renderable_high h _ _
     | exact renderable_ctl h _
 
-/-- A sequence with an intermediate byte, DECSTR's soft reset among them, writes no cell. -/
 theorem renderable_csiInterEnd {v : Vt} (h : Renderable v) (s : CsiState) (final : UInt8) :
     Renderable (v.csiInterEnd s final) := by
   unfold Vt.csiInterEnd Vt.softReset
@@ -2894,7 +2475,6 @@ theorem renderable_stepCsi {v : Vt} (h : Renderable v) (s : CsiState) (b : UInt8
     | exact renderable_ctl h _
     | exact renderable_cancel h _
 
-/-- An OSC's ESC: the byte after it may begin its own escape sequence. -/
 theorem renderable_oscEscape {v : Vt} (h : Renderable v) (acc : Array UInt8) (b : UInt8) :
     Renderable (v.oscEscape acc b) := by
   unfold Vt.oscEscape
@@ -2921,7 +2501,6 @@ theorem renderable_stepOsc {v : Vt} (h : Renderable v) (acc : Array UInt8) (e : 
     | exact renderable_oscFinish h _
     | exact renderable_congr h rfl rfl rfl rfl rfl
 
-/-- A string's ESC, as an OSC's. -/
 theorem renderable_strEscape {v : Vt} (h : Renderable v) (sos : Bool) (b : UInt8) :
     Renderable (v.strEscape sos b) := by
   unfold Vt.strEscape
@@ -2948,10 +2527,6 @@ theorem renderable_stepStr {v : Vt} (h : Renderable v) (sos e : Bool) (b : UInt8
     | exact renderable_congr h rfl rfl rfl rfl rfl
     | exact renderable_ctl h _
 
-/-- **`Renderable` is preserved by every byte.** With `renderable_init`, resize, quiescing
-and the decoder's door this covers every state the daemon can hold
-(`renderable_of_liveReachable`): the emulator never stores a grid the row painter cannot
-express, for any input at all. -/
 theorem renderable_step {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.step b) := by
   have h' : Renderable ((v.resume b).abortUtf8 b) :=
     renderable_abortUtf8 (renderable_resume h b) b
@@ -2968,24 +2543,13 @@ theorem renderable_step {v : Vt} (h : Renderable v) (b : UInt8) : Renderable (v.
     | exact renderable_stepStr h' _ _ _
     | exact renderable_congr h' rfl rfl rfl rfl rfl
 
-/-- The stream form. -/
 theorem renderable_feed {v : Vt} (h : Renderable v) (bytes : List UInt8) :
     Renderable (v.feed bytes) :=
   renderable_foldl (fun _ b hu => renderable_step hu b) bytes v h
 
-/-- Forgetting partial parser state cannot change the screen. -/
 theorem renderable_quiesce {v : Vt} (h : Renderable v) : Renderable v.quiesce :=
   renderable_congr h rfl rfl rfl rfl rfl
 
-/-! #### Resize
-
-The last operation that writes cells. Both `resizeRow` and `Vt.resize`'s `reshape`
-are maps over their target range, so each needs one lemma about `getD` of a
-mapped `Array.range` and nothing about array splicing. -/
-
-/-- Reading a mapped `Array.range`: in range it is the function, out of range the
-default. Generic in the element type, because `resizeRow` maps over cells and
-`reshape` maps over rows. -/
 theorem getD_map_range {α : Type} (f : Nat → α) (n x : Nat) (d : α) :
     ((Array.range n).map f).getD x d = if x < n then f x else d := by
   simp only [Array.getD_eq_getD_getElem?, Array.getElem?_map, Array.getElem?_range]
@@ -3010,9 +2574,6 @@ theorem rowOk_resizeRow (row : Row) (c : Nat) (p : Pen) (h : ∀ x, CellOk (row.
   · rw [ite_eq_right hi]
     exact cellOk_erased p
 
-/-- Every clause of `CellOk`, by construction and with **no** hypothesis on the
-cell: the base is `printableChar`'d, a non-shadow's width is `charWidth` of that
-base, the marks are filtered to zero-width printables and capped at eight. -/
 theorem cellOk_cellFit (c : Cell) : CellOk (cellFit c) := by
   refine
     ⟨printableChar_emittable _, fun hw => ?_, length_keptMarks _ _, marksOk_keptMarks _ _⟩
@@ -3034,14 +2595,10 @@ theorem cellOk_cellFit (c : Cell) : CellOk (cellFit c) := by
         hw
   · rw [ite_eq_right (by simp [hz])]
 
-/-- **Unconditional.** `Row.mend` supplies the pairs, `cells_map_range` the cells,
-and the `Array.range` the exact width. -/
 theorem rowOk_fitRow (row : Row) (cols : Nat) : RowOk cols (fitRow row cols) := by
   unfold fitRow
   exact rowOk_mend (by simp) (cells_map_range _ _ (fun i => cellOk_cellFit _))
 
-/-- Reading a reshaped screen: in range, a row taken from history, an old row cut or padded to
-the width, or a blank; out of range, the default. -/
 theorem getD_reshape (g : Array Row) (back : List Row) (k r c i : Nat) (d : Row) :
     (reshape g back k r c).getD i d =
       if i < r then
@@ -3056,8 +2613,6 @@ theorem size_reshape (g : Array Row) (back : List Row) (k r c : Nat) :
     (reshape g back k r c).size = r := by
   simp [reshape]
 
-/-- A grid reshaped to `c × r` is reproducible: each row is a reproducible row of history, an old
-row at the new width, or a blank. -/
 theorem gridOk_reshape {cols : Nat} {g : Array Row} (back : List Row) (k r c : Nat)
     (h : ∀ y, RowOk cols (g.getD y (blankRow cols {}))) (hb : ∀ row ∈ back, RowOk c row) :
     GridOk c r (reshape g back k r c) := by

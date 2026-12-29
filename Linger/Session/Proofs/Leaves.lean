@@ -8,26 +8,17 @@ import Linger.Session.Proofs.Machine
 import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec.Events
 
-/-! # What a session leaves, as its daemon tells it
-
-Once a session ended, and until its daemon's last writes land, the daemon's `info` answer tells what
-those writes leave of it, its end record and whether its checkpoint is kept, and before then that it
-runs (`told_leaves`), which `saved_listed` (`Challenge.lean`) states of a listing. -/
-
 namespace Linger.Session
 
 open Terminal
 open Terminal.Replay (Plan)
 
-/-- What a session's last writes leave after one more effect, from what they left before it: one
-step of `Effect.leaves`. -/
 def Effect.leave (left : Option (Record × Bool)) : Effect Plan → Option (Record × Bool)
   | .record ending => some (ending, false)
   | .checkpoint => left.map fun l => (l.1, true)
   | .dropCheckpoint => left.map fun l => (l.1, false)
   | _ => left
 
-/-- What a session's last writes leave is what its effects leave in turn, from nothing. -/
 theorem Effect.leaves_eq (effs : List (Effect Plan)) :
     Effect.leaves effs = effs.foldl Effect.leave none := by
   unfold Effect.leaves
@@ -35,11 +26,8 @@ theorem Effect.leaves_eq (effs : List (Effect Plan)) :
   funext left eff
   cases eff <;> rfl
 
-/-- What a session's last writes leave, of what the session holds of its ending: its end record and
-whether its save is kept. -/
 def StateRec.left (s : State) : Option (Record × Bool) := s.ended.map fun e => (e.1.record, e.2)
 
-/-- Effects that record no ending leave nothing of a session that had not ended. -/
 theorem foldl_leave_unended {effs : List (Effect Plan)} (quiet : ∀ r, Effect.record r ∉ effs) :
     effs.foldl Effect.leave none = none := by
   induction effs with
@@ -51,7 +39,6 @@ theorem foldl_leave_unended {effs : List (Effect Plan)} (quiet : ∀ r, Effect.r
     | record r => exact absurd List.mem_cons_self (quiet r)
     | _ => exact rest
 
-/-- Of what an ended session may ask, only a dropped save changes what the session leaves. -/
 theorem foldl_leave_ended {effs : List (Effect Plan)} (after : effs.all Effect.afterEnd = true)
     (l : Record × Bool) :
     effs.foldl Effect.leave (some l) = some (l.1, l.2 && !effs.any Effect.drops) := by
@@ -62,8 +49,6 @@ theorem foldl_leave_ended {effs : List (Effect Plan)} (after : effs.all Effect.a
     obtain ⟨here, after⟩ := after
     cases eff <;> simp [Effect.afterEnd] at here <;> simp [Effect.leave, Effect.drops, ih after]
 
-/-- What an ending asks leaves the ending's end record, and the save exactly where the ending keeps
-it, whatever it asks first. -/
 theorem foldl_leave_conclude (s : State) (ending : Ending) (keep : Bool)
     {first : List (Effect Plan)} (quiet : ∀ r, Effect.record r ∉ first) :
     (first ++ (conclude s ending keep).2).foldl Effect.leave none = some (ending.record, keep) := by
@@ -72,8 +57,6 @@ theorem foldl_leave_conclude (s : State) (ending : Ending) (keep : Bool)
     foldl_leave_unended (front_no_record only)]
   cases keep <;> rfl
 
-/-- **What a session leaves after an event is what the event's effects leave of what it left
-before.** -/
 theorem step_left (s : State) (ev : Event) :
     (step s ev).2.foldl Effect.leave s.left = (step s ev).1.left := by
   cases he : s.ended with
@@ -111,8 +94,6 @@ theorem step_left (s : State) (ev : Event) :
         exact foldl_leave_conclude s _ _ (first := [.hangUp]) (by simp)
       | _ => simp [Event.ends] at ends
 
-/-- **What a session leaves after a trace is what the trace's effects leave of what it left
-before.** -/
 theorem trace_left (s : State) (evs : List Event) :
     (trace step s evs).2.foldl Effect.leave s.left = (trace step s evs).1.left := by
   induction evs generalizing s with
@@ -121,7 +102,6 @@ theorem trace_left (s : State) (evs : List Event) :
     simp only [trace, List.foldl_append]
     rw [step_left, ih]
 
-/-- A session that had not ended ends, along a trace, with its program's end or with a signal's. -/
 theorem trace_ended_told (s : State) (unended : s.ended = none) (evs : List Event)
     {e : Ending × Bool} (he : (trace step s evs).1.ended = some e) :
     (∃ o, e.1 = .program o) ∨ ∃ n, e.1 = .saved n := by
@@ -152,7 +132,6 @@ theorem trace_ended_told (s : State) (unended : s.ended = none) (evs : List Even
         rfl
   exact kept e he
 
-/-- Of a list filtered by its keys, a key the filter keeps reads as in the list. -/
 theorem lookup_filter (keep : String → Bool) (l : List (String × String)) {key : String}
     (kept : keep key = true) : (l.filter (keep ·.1)).lookup key = l.lookup key := by
   induction l with
@@ -168,16 +147,12 @@ theorem lookup_filter (keep : String → Bool) (l : List (String × String)) {ke
       · simp only [Bool.not_eq_true] at held
         simp only [List.filter, held, List.lookup_cons, other, ih]
 
-/-- No key of how a session ended is one of the record's own fields. -/
 theorem recordField_ending {key : String} (h : Ending.keys.contains key = true) :
     recordField key = false := by
   simp only [Ending.keys, List.contains_cons, List.contains_nil, Bool.or_false, Bool.or_eq_true,
     beq_iff_eq] at h
   rcases h with rfl | rfl | rfl | rfl | rfl <;> simp [recordField]
 
-/-- **An answer tells how its session ended**: of a session whose metadata names no field of an
-ending's, the entries `info` reports under the keys of an ending are what the ending tells and
-whether what it left is kept, and none before the session ended. -/
 theorem infoFields_ending (s : State) (plain : ∀ kv ∈ s.metaKv, kv.1 ∉ Ending.keys) :
     (infoFields s).filter (fun kv => Ending.keys.contains kv.1) =
       match s.ended with
@@ -240,9 +215,6 @@ theorem infoFields_ending (s : State) (plain : ∀ kv ∈ s.metaKv, kv.1 ∉ End
       hfinished, hpresent, hnotified, hending]
     simp [Ending.keys]
 
-/-- **A record tells what its session leaves** (`Record.told`): of a session whose metadata names no
-field of an ending's, one that ended with its program's end or a signal's tells the end record that
-leaves and whether its save is kept, and any other tells that it runs. -/
 theorem told_infoFields (s : State) (plain : ∀ kv ∈ s.metaKv, kv.1 ∉ Ending.keys)
     (told : ∀ e, s.ended = some e → (∃ o, e.1 = .program o) ∨ ∃ n, e.1 = .saved n) :
     Record.told (infoFields s) = s.left := by
@@ -266,7 +238,6 @@ theorem told_infoFields (s : State) (plain : ∀ kv ∈ s.metaKv, kv.1 ∉ Endin
     · cases o <;> simp [endingFields, outcomeFields, List.lookup, small, kept, Ending.record]
     · simp [endingFields, List.lookup, small, kept, Ending.record]
 
-/-- An answer that leaves out whether what an ending left is kept tells every ended session kept. -/
 theorem told_omits_kept (fields : List (String × String)) :
     Record.told (fields.filter (·.1 != "kept")) =
       (Record.told fields).map fun left => (left.1, true) := by
@@ -283,16 +254,12 @@ theorem told_omits_kept (fields : List (String × String)) :
     Option.map_map]
   rfl
 
-/-- What an answer tells of a session that dropped its save is not what it tells with every save
-taken for kept. -/
 theorem kept_ne_dropped {told : Option (Record × Bool)} {ending : Record}
     (dropped : told = some (ending, false)) :
     told.map (fun left => (left.1, true)) ≠ some (ending, false) := by
   subst dropped
   nofun
 
-/-- What the effects of a trace leave, from an origin whose handoff loads no ended session, is what
-the state the trace reaches holds of its ending. -/
 theorem leaves_reached {W : Type} {load : List UInt8 → Option (State × W)}
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) {o : Origin Vt.Vt} {pre : List Event}
     {s : State} (reached : reach State.boot load step o pre = some s) :
@@ -308,9 +275,6 @@ theorem leaves_reached {W : Type} {load : List UInt8 → Option (State × W)}
   rw [before] at left
   simp only [traceAfter, start, Option.map_some, Option.bind_some, Effect.leaves_eq, left]
 
-/-- **A daemon's answer tells what its last writes leave of its session**, at every state it runs,
-whatever a handoff loads, so long as it loads no ended session: once the session ended, its end
-record and whether its checkpoint is kept, and before then that it runs. -/
 theorem told_leaves {W : Type} (load : List UInt8 → Option (State × W))
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) (o : Origin Vt.Vt) (pre : List Event)
     (s : State) (reached : reach State.boot load step o pre = some s)

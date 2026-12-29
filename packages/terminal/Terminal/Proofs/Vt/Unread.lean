@@ -3,26 +3,8 @@ module
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt.State
 
-/-! # What later output reads of a terminal
-
-`step` writes the history, the window title, the bell, the mouse mode, the mouse protocols XTSAVE
-saved and the history's counts and never reads them: no cell, cursor, mode it acts on or parser
-state depends on them, and the mouse mode reaches only those slots, and they only it. `readable`
-blanks them,
-and `readable_feed` says that two terminals that read the same keep reading the same under any
-output. A repaint that reproduces everything else therefore keeps showing what its source shows
-(`Terminal.Proofs.Render.Shows`).
-
-Each operation `f` is shown to `Respects` that cut, `readable (f v) = readable (f (readable v))`,
-bottom up from the record updates to `step`. `readable` and `Respects` are reducible, so after
-`unfold` the tests an operation makes of `readable v` reduce to the same tests of `v`, and one
-`split` takes both sides down the same branch. -/
-
 namespace Terminal.Vt
 
-/-- What later output can read of a terminal: everything but its history, its title, its bell,
-its mouse mode, the mouse protocols XTSAVE saved and the history's counts, which `step` only
-writes, the protocols only from the mouse mode and the mouse mode only from them. -/
 abbrev readable (v : Vt) : Vt :=
   { v with
     sb := {}, title := "", bell := false, modes := { v.modes with mouse := 0 },
@@ -31,8 +13,6 @@ abbrev readable (v : Vt) : Vt :=
         mouse := 0, x10 := 0 },
     pushed := 0, taken := 0, erased := 0 }
 
-/-- `f` respects what later bytes read: what they read of its result depends only on what they
-read of its argument. -/
 abbrev Respects (f : Vt → Vt) : Prop := ∀ v, readable (f v) = readable (f (readable v))
 
 theorem Respects.comp {f g : Vt → Vt} (hf : Respects f) (hg : Respects g) :
@@ -48,8 +28,6 @@ theorem Respects.foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ a, Respects 
     show readable (l.foldl f (f v a)) = readable (l.foldl f (f (readable v) a))
     rw [Respects.foldl hf l (f v a), hf a v, ← Respects.foldl hf l (f (readable v) a)]
 
-/-- Setting REP's character, which later output reads, to a value no terminal decides keeps an
-operation's respect. -/
 theorem Respects.set_last {f : Vt → Vt} (hf : Respects f) (l : Option Char) :
     Respects (fun v => { f v with last := l }) := fun v =>
   congrArg (fun w : Vt => { w with last := l }) (hf v)
@@ -79,7 +57,6 @@ theorem respects_scrollDownIn (t b : Nat) : Respects (·.scrollDownIn t b) := fu
 
 theorem respects_scrollDown : Respects Vt.scrollDown := fun _ => rfl
 
-/-- Rule A at the cursor's row respects what later output reads. -/
 theorem respects_unpadAboveCursor : Respects (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
 
 theorem respects_putCell (x y : Nat) (c : Cell) : Respects (·.putCell x y c) := fun _ => rfl
@@ -119,7 +96,6 @@ theorem respects_reverseIndex : Respects Vt.reverseIndex := by
 
 theorem respects_backspace : Respects Vt.backspace := fun _ => rfl
 
-/-- How a row ends is read back as it is written. -/
 theorem readable_setEnd (v : Vt) (y : Nat) (e : End) :
     readable (v.setEnd y e) = (readable v).setEnd y e := rfl
 
@@ -183,8 +159,6 @@ theorem respects_printAdvance (w : Nat) : Respects (·.printAdvance w) := by
   dsimp only
   split <;> rfl
 
-/-- The cells a mark reads, and how their row ends, are read through `getCell` and `rowEnd`,
-unfolded so the two sides' tests match. -/
 theorem respects_printMark (ch : Char) : Respects (·.printMark ch) := by
   intro v
   unfold Vt.printMark Vt.markCol Vt.getCell Vt.getRow Vt.rowEnd
@@ -334,8 +308,6 @@ theorem respects_setMode (priv : Bool) (n : Nat) (on : Bool) : Respects (·.setM
       | exact respects_restoreCursor v
       | exact respects_moveTo 0 0 _
 
-/-- XTRESTORE of one mode: a mode set from a slot later output reads, or the mouse mode from one
-it does not. -/
 theorem respects_restoreMode (n : Nat) : Respects (·.restoreMode n) := by
   intro v
   unfold Vt.restoreMode
@@ -347,7 +319,6 @@ theorem respects_restoreMode (n : Nat) : Respects (·.restoreMode n) := by
       | rfl
       | exact respects_setMode _ _ _ v
 
-/-- XTSAVE of one mode: a slot later output reads from a mode it reads, or one it does not. -/
 theorem respects_saveMode (n : Nat) : Respects (·.saveMode n) := by
   intro v
   unfold Vt.saveMode Ref.saveSlot
@@ -515,7 +486,6 @@ theorem respects_csiInterEnd (s : CsiState) (final : UInt8) : Respects (·.csiIn
   dsimp only
   split <;> rfl
 
-/-- Both sides of a test that reads no terminal take the same branch. -/
 theorem readable_ite_congr {c : Prop} [Decidable c] {a b a' b' : Vt}
     (h1 : c → readable a = readable a') (h2 : ¬c → readable b = readable b') :
     readable (if c then a else b) = readable (if c then a' else b') := by
@@ -593,10 +563,8 @@ theorem respects_stepStr (sos e : Bool) (b : UInt8) : Respects (·.stepStr sos e
       | exact respects_strEscape _ _ v
       | exact respects_ctl _ v
 
-/-- Whether a byte continues the decoder's character reads only the decoder. -/
 theorem fits_readable (v : Vt) (b : UInt8) : (readable v).fits b = v.fits b := rfl
 
-/-- Whether a byte prints reads only the parser and the decoder. -/
 theorem prints_readable (v : Vt) (b : UInt8) : (readable v).prints b = v.prints b := rfl
 
 theorem respects_abortUtf8 (b : UInt8) : Respects (·.abortUtf8 b) := by
@@ -608,14 +576,12 @@ theorem respects_abortUtf8 (b : UInt8) : Respects (·.abortUtf8 b) := by
   · exact respects_print _ _
   · rfl
 
-/-- A held C1 byte's resumption reads only the parser. -/
 theorem resume_readable (v : Vt) (b : UInt8) : (readable v).resume b = readable (v.resume b) := by
   unfold Vt.resume
   have hp : (readable v).pstate = v.pstate := rfl
   rw [hp]
   split <;> rfl
 
-/-- What later output reads of a settled step is the settled reading. -/
 theorem readable_settle (p : Bool) (w : Vt) : readable (Vt.settle p w) = Vt.settle p (readable w) :=
   rfl
 
@@ -644,14 +610,10 @@ theorem respects_step (b : UInt8) : Respects (·.step b) := by
 theorem respects_feed (bs : List UInt8) : Respects (·.feed bs) :=
   Respects.foldl (f := Vt.step) respects_step bs
 
-/-- **Later output cannot tell apart two terminals it reads the same of**: feeding the same
-bytes to both leaves them reading the same, whatever their histories, titles, bells and
-mouse modes. -/
 theorem readable_feed {v w : Vt} (h : readable v = readable w) (bs : List UInt8) :
     readable (v.feed bs) = readable (w.feed bs) := by
   rw [respects_feed bs v, h, ← respects_feed bs w]
 
-/-- …and every row shows what later output reads. -/
 theorem readable_getRow (v : Vt) (y : Nat) : (readable v).getRow y = v.getRow y := rfl
 
 end Terminal.Vt

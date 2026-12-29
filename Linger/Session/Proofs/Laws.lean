@@ -4,57 +4,20 @@ public import Linger.Session.CoreSpec.Laws
 public import Linger.Session.CoreSpec.Wrong.Hold
 public import Os.WorldSpec
 
-/-! # The four laws, of any parts that keep to their ledgers
-
-The laws of `Linger/Session/CoreSpec/Laws.lean` follow from three headlines: a holder does what its
-ledger says (`Hold.HolderExact`), a client does what its ledger says (`Attach.GoesOn`), and the end
-of a worker costs the session nothing (`Hold.WorkersCostNothing`). Each law is proved here of any
-holder, client and worker that meet those, and each kill of any that do, with the wrong part in
-place of one. These statements read no implementation.
-
-* `programUntouched_of_exact`: what a holder that keeps to its ledger does over a history is what
-  the ledger says at each thing it hears (`trace_did`), of which the bytes given are those the
-  thing brings and the asks those it asks (`does_given`, `does_asked`).
-* `typedArrives_of_exact`: what a client that keeps to its ledger typed is what the ledger types
-  (`wrote_typedOver`), and what such a holder gave of a line is what it heard typed on it
-  (`gaveOn_typedOn`).
-* `viewsTrue_of_exact`: such a holder tells a start as a worker comes, the ledger's
-  (`did_starts`); a worker takes it up as the session all the rounds before led to (`resumed`);
-  and what the rounds stepped only grows (`before_foldl`).
-* `newestKept_of_exact`: what such a holder would tell a worker that came is what waits in its
-  ledger (`owes_waiting`), whose last is what it read last (`keeps_last`); a round that takes all
-  its worker was told has it tell all that waits (`does_round`), and a worker that was never late
-  is told each thing as it is read (`does_read`), of a ledger sound over its history (`Sound`).
-* `nothingWaitsBelow_of_exact`: what the two ledgers say at what is typed (`client_typed`,
-  `does_typed`), and what the holder's reads and hears of a thing that is not its keyboard's
-  (`hears_hear`), of its patience's end (`reads_late`) and of a thing it did not read
-  (`reads_hear`).
-* `noWorkerKeeps_of_exact`: what such a holder awaits is its ledger's wait, one exactly while the
-  ledger awaits its worker (`wait_isSome`): what begins it (`wait_read`, `wait_opened`,
-  `wait_needs`), what ends it (`wait_kept`, `wait_taken`, `wait_answered`), how long it lasts and
-  what begins it anew (`wait_bounds`), and that a ledger ends a worker at a wait's end and never
-  else (`does_silent`, `bury_silent`).
-* Each kill is a short history on which its wrong part and the ledger differ. -/
-
 public section
 
 namespace Linger.Session.Laws
 
-/-! ## Traces and lists -/
-
-/-- A trace one event longer ends in the state that event leaves. -/
 private theorem trace_snoc {S E F : Type} (step : S → E → S × List F) (s : S) (pre : List E)
     (e : E) : (trace step s (pre ++ [e])).1 = (step (trace step s pre).1 e).1 := by
   induction pre generalizing s with
   | nil => rfl
   | cons _ pre ih => exact ih _
 
-/-- The bytes of a byte array that is empty: none. -/
 private theorem bytes_of_empty {b : ByteArray} (none : b.isEmpty = true) : b.data.toList = [] := by
   have size : b.size = 0 := by simpa [ByteArray.isEmpty] using none
   exact List.eq_nil_of_length_eq_zero size
 
-/-- What is left of sizes sums to no more than all of them. -/
 private theorem sum_drop_le (sizes : List Nat) (n : Nat) : (sizes.drop n).sum ≤ sizes.sum := by
   induction sizes generalizing n with
   | nil => simp
@@ -65,36 +28,27 @@ private theorem sum_drop_le (sizes : List Nat) (n : Nat) : (sizes.drop n).sum �
       simp only [List.drop_succ_cons, List.sum_cons]
       exact Nat.le_trans (ih n) (Nat.le_add_left _ _)
 
-/-- A key a person types. -/
 private def key : ByteArray := ⟨#[97]⟩
 
 private theorem key_full : key.isEmpty = false := rfl
 
 private theorem key_bytes : key.data.toList = [97] := rfl
 
-/-! ## A holder that keeps to its ledger -/
-
-/-- What a holder that keeps to its ledger does over all it hears, from what its history came
-to. -/
 private def did (N : Hold.Notes) (l : Hold.Ledger) : List Hold.Event → List Hold.Effect
   | [] => []
   | e :: rest => l.does N e ++ did N (l.hear N e) rest
 
-/-- What a history one thing longer comes to. -/
 private theorem after_snoc (N : Hold.Notes) (exe : String) (own : Bool) (base : ByteArray)
     (heard : List Hold.Event) (e : Hold.Event) :
     Hold.Ledger.after N exe own base (heard ++ [e]) =
       (Hold.Ledger.after N exe own base heard).hear N e := by
   simp [Hold.Ledger.after]
 
-/-- What a holder keeps once it heard one thing more. -/
 private theorem holder_snoc (H : Hold.Holder) (exe : String) (own : Bool) (base : ByteArray)
     (heard : List Hold.Event) (e : Hold.Event) :
     H.after exe own base (heard ++ [e]) = (H.step (H.after exe own base heard) e).1 :=
   trace_snoc H.step _ heard e
 
-/-- What a holder that keeps to its ledger does over what it hears next is what the ledger says at
-each thing. -/
 private theorem trace_did {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (exe : String) (own : Bool) (base : ByteArray) (pre post : List Hold.Event) :
     (trace H.step (H.after exe own base pre) post).2 =
@@ -106,33 +60,24 @@ private theorem trace_did {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Holde
     rw [holder_snoc, after_snoc] at rest
     simp only [trace, did, rest, (exact.2.2 exe own base pre).2.2.2]
 
-/-- What such a holder does over all it hears, from its beginning. -/
 private theorem begin_did {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (exe : String) (own : Bool) (base : ByteArray) (heard : List Hold.Event) :
     (trace H.step (H.begin exe own base) heard).2 =
       did N (Hold.Ledger.begin exe own base) heard := trace_did exact exe own base [] heard
 
-/-- What such a holder does at the first thing it hears. -/
 private theorem begin_does {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (exe : String) (own : Bool) (base : ByteArray) (e : Hold.Event) :
     (H.step (H.begin exe own base) e).2 = (Hold.Ledger.begin exe own base).does N e :=
   (exact.2.2 exe own base []).2.2.2 e
 
-/-- What a ledger does about its worker once one ended: it starts another, but of a session that is
-over. -/
 private theorem staffs_died (N : Hold.Notes) (l : Hold.Ledger) (soon : Bool) :
     l.staffs N (.died soon) =
       if l.over then []
       else [.run (l.hear N (.died soon)).next (l.hear N (.died soon)).failed] := rfl
 
-/-- What a ledger does about its worker once a wait for it ended in silence: it ends the one it
-awaits, but of a session that is over. -/
 private theorem staffs_silent (N : Hold.Notes) (l : Hold.Ledger) :
     l.staffs N .silent = if l.awaits && !l.over then [.bury] else [] := rfl
 
-/-! ## 1. The program -/
-
-/-- The bytes that what a ledger does at a thing gives the program: those the thing brings. -/
 private theorem does_given (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
     (l.does N e).flatMap Hold.Effect.given = e.brings := by
   have told (words : List Hold.Told) :
@@ -179,7 +124,6 @@ private theorem does_given (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
   | typed line input => exact gave input
   | _ => rfl
 
-/-- What what a ledger does at a thing asks of the program: what the thing asks. -/
 private theorem does_asked (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
     (l.does N e).flatMap Hold.Effect.asked = e.asks := by
   have told (words : List Hold.Told) :
@@ -226,8 +170,6 @@ private theorem does_asked (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
   | typed line input => exact gave input
   | _ => rfl
 
-/-- **Nothing touches a session's program but what is typed to it and what its rounds give and
-ask**, of any holder that does what its ledger says (`Hold.HolderExact`). -/
 theorem programUntouched_of_exact {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ProgramUntouched H := by
   intro exe own base heard
@@ -244,21 +186,16 @@ theorem programUntouched_of_exact {N : Hold.Notes} {H : Hold.Holder}
   rw [begin_did exact]
   exact ⟨given _ heard, asked _ heard⟩
 
-/-- What a holder that the program is untouched by does at the first thing it hears: it gives what
-the thing brings and asks what it asks. -/
 private theorem untouched_one {H : Hold.Holder} (untouched : ProgramUntouched H) (exe : String)
     (own : Bool) (base : ByteArray) (e : Hold.Event) :
     (H.step (H.begin exe own base) e).2.flatMap Hold.Effect.given = e.brings ∧
       (H.step (H.begin exe own base) e).2.flatMap Hold.Effect.asked = e.asks := by
   simpa [trace] using untouched exe own base [e]
 
-/-- Nothing comes of what a filter keeps when nothing comes of each thing it keeps. -/
 private theorem flatMap_filter_nil {α β : Type} (f : α → List β) (p : α → Bool) (l : List α)
     (none : ∀ a, p a = true → f a = []) : (l.filter p).flatMap f = [] :=
   List.flatMap_eq_nil_iff.mpr fun a mem => none a (List.mem_filter.mp mem).2
 
-/-- `program_untouched` rejects a holder that does everything twice, of any that does what its
-ledger says: the program is given a key twice. -/
 theorem not_programUntouched_repeats {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬ProgramUntouched (Hold.Holder.repeats H) := by
   intro wrong
@@ -267,8 +204,6 @@ theorem not_programUntouched_repeats {N : Hold.Notes} {H : Hold.Holder}
   simp only [Hold.Holder.repeats, List.flatMap_append, once] at twice
   simp [Hold.Event.brings, key_bytes] at twice
 
-/-- `program_untouched` rejects a holder that hangs the program up once its worker ends, of any that
-does what its ledger says: no round asked that. -/
 theorem not_programUntouched_hangsUp {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬ProgramUntouched (Hold.Holder.hangsUp H) := by
   intro wrong
@@ -277,8 +212,6 @@ theorem not_programUntouched_hangsUp {N : Hold.Notes} {H : Hold.Holder}
   simp only [Hold.Holder.hangsUp, List.flatMap_cons, none] at asked
   simp [Hold.Effect.asked, Hold.Event.asks] at asked
 
-/-- `program_untouched` rejects a holder that never asks of the program what a round asks, whatever
-holder it is otherwise: a round's stop is not asked. -/
 theorem not_programUntouched_asksNothing (H : Hold.Holder) :
     ¬ProgramUntouched (Hold.Holder.asksNothing H) := by
   intro wrong
@@ -298,8 +231,6 @@ theorem not_programUntouched_asksNothing (H : Hold.Holder) :
             | cases keep)] at asked
   cases asked
 
-/-- `program_untouched` rejects a holder that gives the program nothing, whatever holder it is
-otherwise: a key typed is not given. -/
 theorem not_programUntouched_givesNothing (H : Hold.Holder) :
     ¬ProgramUntouched (Hold.Holder.givesNothing H) := by
   intro wrong
@@ -319,53 +250,40 @@ theorem not_programUntouched_givesNothing (H : Hold.Holder) :
             | cases keep)] at given
   cases given
 
-/-- `program_untouched` rejects a holder that gives the program nothing of what is typed, whatever
-holder it is otherwise: a key typed is not given. -/
 theorem not_programUntouched_typesNothing (H : Hold.Holder) :
     ¬ProgramUntouched (Hold.Holder.typesNothing H) := by
   intro wrong
   have given := (untouched_one wrong "" false .empty (.typed 0 key)).1
   cases given
 
-/-- `program_untouched` rejects a holder that gives the program what is typed only while a worker is
-here, whatever holder it is otherwise: a key typed before any worker came is not given. -/
 theorem not_programUntouched_typesThroughWorkers (H : Hold.Holder) :
     ¬ProgramUntouched (Hold.Holder.typesThroughWorkers H) := by
   intro wrong
   have given := (untouched_one wrong "" false .empty (.typed 0 key)).1
   cases given
 
-/-! ## 2. What is typed -/
-
-/-- The effects of a trace, of its first event and of the rest. -/
 private theorem trace_cons {S E F : Type} (step : S → E → S × List F) (s : S) (e : E)
     (rest : List E) :
     (trace step s (e :: rest)).2 = (step s e).2 ++ (trace step (step s e).1 rest).2 := rfl
 
-/-- The bytes an effect of a client's types. -/
 private def typing : Attach.Effect → List UInt8
   | .type bytes => bytes
   | .tell _ => []
   | .connect => []
   | .over _ => []
 
-/-- The bytes of these keys. -/
 private def keys (bytes : List UInt8) : ByteArray := ⟨bytes.toArray⟩
 
-/-- What a client typed is what its effects type. -/
 private theorem wrote_eq {P : Type} (C : Attach.Machine P) (s : C.S) (events : List Attach.Event) :
     C.wrote s events = (trace C.step s events).2.flatMap typing :=
   congrArg (fun f : Attach.Effect → List UInt8 => (trace C.step s events).2.flatMap f)
     (funext fun eff => by cases eff <;> rfl)
 
-/-- What a client typed, of the first thing that became of it and of the rest. -/
 private theorem wrote_cons {P : Type} (C : Attach.Machine P) (s : C.S) (e : Attach.Event)
     (rest : List Attach.Event) :
     C.wrote s (e :: rest) = (C.step s e).2.flatMap typing ++ C.wrote (C.step s e).1 rest := by
   simp only [wrote_eq, trace_cons, List.flatMap_append]
 
-/-- What a client's ledger does at an event types what the ledger types there, when the event can
-become of it. -/
 private theorem does_typing {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (mode : Mode) (l : Attach.Ledger) (e : Attach.Event) :
     (l.does W see edge blank mode e).flatMap typing = if l.can e then l.types W mode e else [] := by
@@ -386,19 +304,16 @@ private theorem does_typing {P : Type} (W : Wire.Codec) (see : P → List UInt8 
     | some why => simp [typing]
     | none => by_cases parted : e = .parted <;> simp [parted, typing]
 
-/-- What a client keeps once one more thing became of it. -/
 private theorem client_snoc {P : Type} (C : Attach.Machine P) (s : C.S) (pre : List Attach.Event)
     (e : Attach.Event) : C.after s (pre ++ [e]) = (C.step (C.after s pre) e).1 := by
   simp [Attach.Machine.after]
 
-/-- What an attach came to once one more thing became of it. -/
 private theorem ledger_snoc {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (mode : Mode) (cols rows : UInt32) (pre : List Attach.Event) (e : Attach.Event) :
     Attach.Ledger.of W see edge blank mode cols rows (pre ++ [e]) =
       (Attach.Ledger.of W see edge blank mode cols rows pre).after W see edge blank mode e := by
   simp [Attach.Ledger.of]
 
-/-- What an attach types over what becomes of it, of the first thing and of the rest. -/
 private theorem typedOver_cons {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (mode : Mode) (l : Attach.Ledger) (e : Attach.Event)
     (rest : List Attach.Event) :
@@ -406,8 +321,6 @@ private theorem typedOver_cons {P : Type} (W : Wire.Codec) (see : P → List UIn
       (if l.can e then l.types W mode e else []) ++
         Attach.Ledger.typedOver W see edge blank mode (l.after W see edge blank mode e) rest := rfl
 
-/-- What a client that does what its ledger says types over what becomes of it next is what the
-ledger types. -/
 private theorem wrote_typedOver {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (goes : Attach.GoesOn W see edge blank C)
     (mode : Mode) (cols rows : UInt32) (pre post : List Attach.Event) :
@@ -422,20 +335,16 @@ private theorem wrote_typedOver {P : Type} {W : Wire.Codec} {see : P → List UI
     rewrite [wrote_cons, (goes.2 mode cols rows pre e).1, does_typing, rest, typedOver_cons]
     rfl
 
-/-- What a holder gave of a line as it heard something typed, and after. -/
 private theorem gaveOn_typed (H : Hold.Holder) (line : Nat) (s : H.State) (l : Nat)
     (input : ByteArray) (rest : List Hold.Event) :
     H.gaveOn line s (.typed l input :: rest) =
       (if l = line then (H.step s (.typed l input)).2.flatMap Hold.Effect.given else []) ++
         H.gaveOn line (H.step s (.typed l input)).1 rest := rfl
 
-/-- What a holder heard typed on a line, of something typed and of the rest. -/
 private theorem typedOn_typed (line l : Nat) (input : ByteArray) (rest : List Hold.Event) :
     Hold.typedOn line (.typed l input :: rest) =
       (if l = line then input.data.toList else []) ++ Hold.typedOn line rest := rfl
 
-/-- What a holder that does what its ledger says gave the program of a line, over what it hears
-next, is what it heard typed on it. -/
 private theorem gaveOn_typedOn {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (exe : String) (own : Bool) (base : ByteArray) (line : Nat) (pre post : List Hold.Event) :
     H.gaveOn line (H.after exe own base pre) post = Hold.typedOn line post := by
@@ -451,8 +360,6 @@ private theorem gaveOn_typedOn {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.
       rfl
     | _ => exact rest
 
-/-- **All that is typed arrives, once and in order**, of any client and any holder that do what
-their ledgers say (`Attach.GoesOn`, `Hold.HolderExact`), over a channel that keeps its bytes. -/
 theorem typedArrives_of_exact {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} {N : Hold.Notes} {H : Hold.Holder}
     {read : List UInt8 → List UInt8} (kept : ∀ written, read written = written)
@@ -472,8 +379,6 @@ theorem typedArrives_of_exact {P : Type} {W : Wire.Codec} {see : P → List UInt
   show H.gaveOn line (H.begin exe own base) heard = _
   rw [gave, typed, kept, wrote]
 
-/-- What a client that does what its ledger says types at an event, after what became of it: what
-the ledger types there, when the event can become of it. -/
 private theorem step_typing {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P} {edge : P → Bool}
     {blank : P} {C : Attach.Machine P} (goes : Attach.GoesOn W see edge blank C) (mode : Mode)
     (cols rows : UInt32) (events : List Attach.Event) (e : Attach.Event) :
@@ -484,7 +389,6 @@ private theorem step_typing {P : Type} {W : Wire.Codec} {see : P → List UInt8 
   rewrite [(goes.2 mode cols rows events e).1]
   exact does_typing W see edge blank mode _ e
 
-/-- A line carried the key a client that does what its ledger says typed. -/
 private theorem carried_key {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P} {edge : P → Bool}
     {blank : P} {C : Attach.Machine P} (goes : Attach.GoesOn W see edge blank C) :
     Carried C id .writable 0 0 [.typed [97]] [.typed 0 key] 0 1 := by
@@ -494,8 +398,6 @@ private theorem carried_key {P : Type} {W : Wire.Codec} {see : P → List UInt8 
   rewrite [wrote_cons, typed]
   rfl
 
-/-- What a ledger types as the first read of its connection offers a line: the line, unless
-anything was typed before. -/
 private theorem types_offer {W : Wire.Codec} {bytes line : List UInt8}
     (offered : Attach.said W [] bytes = [.offer line]) (l : Attach.Ledger)
     (fresh : l.reads = some []) :
@@ -506,9 +408,6 @@ private theorem types_offer {W : Wire.Codec} {bytes line : List UInt8}
   rewrite [offered]
   exact List.append_nil (Offer.typed l.typed line)
 
-/-- `typed_arrives` rejects a client that types nothing while its connection holds what it has yet
-to say, of any that does what its ledger says and whatever the holder: a key typed just after it
-connected is typed by the ledger and not by it. -/
 theorem not_typedArrives_typesOverWorker {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
     (goes : Attach.GoesOn W see edge blank C) :
@@ -546,9 +445,6 @@ theorem not_typedArrives_typesOverWorker {P : Type} {W : Wire.Codec} {see : P �
     arrives id (fun _ => rfl) .writable 0 0 [.joined, .typed [97]] "" false .empty [] 0 1 carried
   cases wrong
 
-/-- `typed_arrives` rejects a client that types the line a resume offers though its person typed
-before, of any client and holder that do what their ledgers say and any read that offers a line:
-the program is given the line after the key, which the ledger does not type. -/
 theorem not_typedArrives_overtypes {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} {N : Hold.Notes} {H : Hold.Holder}
     (goes : Attach.GoesOn W see edge blank C) (exact : Hold.HolderExact N H)
@@ -622,8 +518,6 @@ theorem not_typedArrives_overtypes {P : Type} {W : Wire.Codec} {see : P → List
     rewrite [gave, over] at arrived
     cases arrived
 
-/-- `typed_arrives` rejects a client that types though it attached to look, of any client and
-holder that do what their ledgers say: the program is given a key the ledger does not type. -/
 theorem not_typedArrives_typesLooking {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} {N : Hold.Notes} {H : Hold.Holder}
     (goes : Attach.GoesOn W see edge blank C) (exact : Hold.HolderExact N H) :
@@ -653,8 +547,6 @@ theorem not_typedArrives_typesLooking {P : Type} {W : Wire.Codec} {see : P → L
   rewrite [gave] at arrived
   cases arrived
 
-/-- `typed_arrives` rejects a holder that gives the program nothing of what is typed, of any client
-that does what its ledger says: a key its line carried is not given. -/
 theorem not_typedArrives_typesNothing {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
     (goes : Attach.GoesOn W see edge blank C) :
@@ -671,9 +563,6 @@ theorem not_typedArrives_typesNothing {P : Type} {W : Wire.Codec} {see : P → L
       (carried_key goes)
   cases wrong
 
-/-- `typed_arrives` rejects a holder that gives the program what is typed only while a worker is
-here, of any client that does what its ledger says: a key its line carried before any worker came
-is not given. -/
 theorem not_typedArrives_typesThroughWorkers {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
     (goes : Attach.GoesOn W see edge blank C) :
@@ -690,8 +579,6 @@ theorem not_typedArrives_typesThroughWorkers {P : Type} {W : Wire.Codec} {see : 
       (carried_key goes)
   cases wrong
 
-/-- `typed_arrives` rejects a holder that does everything twice, of any client and holder that do
-what their ledgers say: a key its line carried is given twice. -/
 theorem not_typedArrives_repeats {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} {N : Hold.Notes} {H : Hold.Holder}
     (goes : Attach.GoesOn W see edge blank C) (exact : Hold.HolderExact N H) :
@@ -718,21 +605,16 @@ theorem not_typedArrives_repeats {P : Type} {W : Wire.Codec} {see : P → List U
   rewrite [List.flatMap_append, once] at twice
   cases twice
 
-/-- `typed_arrives` applies: a line that carried nothing, of a client nothing became of. -/
 theorem typedArrives_applies {P : Type} (C : Attach.Machine P) :
     ∃ (read : List UInt8 → List UInt8) (_ : Os.Channel.Kept read) (mode : Mode) (cols rows : UInt32)
       (events : List Attach.Event) (_exe : String) (_own : Bool) (_base : ByteArray) (heard :
       List Hold.Event) (line taken : Nat), Carried C read mode cols rows events heard line taken :=
   ⟨id, fun _ => rfl, .writable, 0, 0, [], "", false, .empty, [], 0, 0, rfl⟩
 
-/-! ## 3. What is shown -/
-
-/-- The start an effect of a holder's tells its worker, when it tells one. -/
 private def startOf : Hold.Effect → Option Hold.Start
   | .tell (.start start) => some start
   | _ => none
 
-/-- The starts a holder told its workers are those its effects tell. -/
 private theorem starts_eq (H : Hold.Holder) (s : H.State) (heard : List Hold.Event) :
     H.starts s heard = (trace H.step s heard).2.filterMap startOf :=
   congrArg (fun f : Hold.Effect → Option Hold.Start => (trace H.step s heard).2.filterMap f)
@@ -741,17 +623,14 @@ private theorem starts_eq (H : Hold.Holder) (s : H.State) (heard : List Hold.Eve
       | tell word => cases word <;> rfl
       | _ => rfl)
 
-/-- Whether a thing a holder hears is a worker that comes. -/
 private def comes : Hold.Event → Bool
   | .said (.here _) => true
   | _ => false
 
-/-- What a holder's history had come to each time a worker came, over what it hears next. -/
 private def cames (N : Hold.Notes) (l : Hold.Ledger) : List Hold.Event → List Hold.Ledger
   | [] => []
   | e :: rest => (if comes e then [l] else []) ++ cames N (l.hear N e) rest
 
-/-- The start that what a ledger does at a thing tells: the ledger's, as a worker comes. -/
 private theorem does_startOf (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
     (l.does N e).filterMap startOf = (if comes e then [l] else []).map Hold.Ledger.start := by
   have items (events : List Session.Event) :
@@ -835,8 +714,6 @@ private theorem does_startOf (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
   simp only [Hold.Ledger.does, List.filterMap_append, told, gave, answered, staffed,
     List.append_nil]
 
-/-- The starts that what a holder that keeps to its ledger does tells: the ledger's, each time a
-worker came. -/
 private theorem did_starts (N : Hold.Notes) (l : Hold.Ledger) (heard : List Hold.Event) :
     (did N l heard).filterMap startOf = (cames N l heard).map Hold.Ledger.start := by
   induction heard generalizing l with
@@ -844,14 +721,12 @@ private theorem did_starts (N : Hold.Notes) (l : Hold.Ledger) (heard : List Hold
   | cons e heard ih =>
     simp only [did, cames, List.filterMap_append, List.map_append, does_startOf, ih]
 
-/-- The times a worker came over a history and over what follows it. -/
 private theorem cames_append (N : Hold.Notes) (l : Hold.Ledger) (pre post : List Hold.Event) :
     cames N l (pre ++ post) = cames N l pre ++ cames N (pre.foldl (Hold.Ledger.hear N) l) post := by
   induction pre generalizing l with
   | nil => rfl
   | cons e pre ih => simp only [List.cons_append, cames, ih, List.foldl_cons, List.append_assoc]
 
-/-- Each time a worker came, a holder's history had come to what a part of it comes to. -/
 private theorem cames_part (N : Hold.Notes) (l : Hold.Ledger) (post : List Hold.Event)
     (came : Hold.Ledger) (mem : came ∈ cames N l post) :
     ∃ pre suf, post = pre ++ suf ∧ came = pre.foldl (Hold.Ledger.hear N) l := by
@@ -871,7 +746,6 @@ private theorem cames_part (N : Hold.Notes) (l : Hold.Ledger) (post : List Hold.
     · obtain ⟨pre, suf, parts, eq⟩ := ih (l.hear N e) later
       exact ⟨e :: pre, suf, congrArg (e :: ·) parts, eq⟩
 
-/-- The notes of a holder's history only grow. -/
 private theorem noted_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
     l.noted <+: (l.hear N e).noted := by
   cases e with
@@ -885,33 +759,28 @@ private theorem noted_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
     | _ => exact List.prefix_refl _
   | _ => exact List.prefix_refl _
 
-/-- All a session went through, by its holder's history: what each note holds, in order. -/
 private theorem before_zero (N : Hold.Notes) (l : Hold.Ledger) :
     l.before N 0 = l.noted.flatMap fun note => (N.events note).getD [] := by
   simp [Hold.Ledger.before]
 
-/-- All a session went through only grows as its holder hears a thing. -/
 private theorem before_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event) :
     l.before N 0 <+: (l.hear N e).before N 0 := by
   obtain ⟨more, grown⟩ := noted_hear N l e
   rewrite [before_zero, before_zero, ← grown, List.flatMap_append]
   exact List.prefix_append _ _
 
-/-- All a session went through only grows over what its holder hears. -/
 private theorem before_foldl (N : Hold.Notes) (l : Hold.Ledger) (heard : List Hold.Event) :
     l.before N 0 <+: (heard.foldl (Hold.Ledger.hear N) l).before N 0 := by
   induction heard generalizing l with
   | nil => exact List.prefix_refl _
   | cons e heard ih => exact (before_hear N l e).trans (ih (l.hear N e))
 
-/-- All the session went through when a worker came holds what it went through before. -/
 private theorem cames_from (N : Hold.Notes) (l : Hold.Ledger) (post : List Hold.Event)
     (came : Hold.Ledger) (mem : came ∈ cames N l post) :
     (l.before N 0).length ≤ (came.before N 0).length := by
   obtain ⟨pre, _, _, rfl⟩ := cames_part N l post came mem
   exact (before_foldl N l pre).length_le
 
-/-- How much of what the session went through each worker that came was told never goes back. -/
 private theorem seen_sorted (N : Hold.Notes) (l : Hold.Ledger) (post : List Hold.Event) :
     ((cames N l post).map fun came => (came.before N 0).length).Pairwise (· ≤ ·) := by
   induction post generalizing l with
@@ -932,14 +801,12 @@ private theorem seen_sorted (N : Hold.Notes) (l : Hold.Ledger) (post : List Hold
       exact Nat.le_trans (before_hear N l e).length_le (cames_from N _ post came inner)
     · exact ih (l.hear N e)
 
-/-- An option whose image is something is something. -/
 private theorem isSome_of_map {α β : Type} {f : α → β} {o : Option α} {b : β}
     (mapped : o.map f = some b) : o.isSome = true := by
   cases o with
   | none => cases mapped
   | some a => rfl
 
-/-- The base of a holder's history unpacks, while its workers said the truth. -/
 private theorem unpacks {V Plan : Type} (M : Machine V Plan) (N : Hold.Notes) (s₀ : M.State)
     (l : Hold.Ledger) (heard : List Hold.Event) (base : (M.unpack l.base).isSome = true)
     (honest : Hold.AllHonest M N s₀ l heard) :
@@ -960,7 +827,6 @@ private theorem unpacks {V Plan : Type} (M : Machine V Plan) (N : Hold.Notes) (s
       | _ => exact base
     | _ => exact base
 
-/-- Workers that said the truth over a history said it over what it began with. -/
 private theorem allHonest_prefix {V Plan : Type} (M : Machine V Plan) (N : Hold.Notes)
     (s₀ : M.State) (l : Hold.Ledger) (pre suf : List Hold.Event)
     (honest : Hold.AllHonest M N s₀ l (pre ++ suf)) : Hold.AllHonest M N s₀ l pre := by
@@ -972,8 +838,6 @@ private theorem allHonest_prefix {V Plan : Type} (M : Machine V Plan) (N : Hold.
     show l.Honest M N s₀ e ∧ Hold.AllHonest M N s₀ (l.hear N e) pre
     exact ⟨both.1, ih (l.hear N e) both.2⟩
 
-/-- A worker whose end costs nothing takes up what its holder tells it as the session all the
-rounds before led to, while the workers said the truth. -/
 private theorem resumed {N : Hold.Notes} {W : Hold.Worker} {V Plan : Type} {M : Machine V Plan}
     {exe : String} {own : Bool} {base : ByteArray} {s₀ : M.State}
     (costs :
@@ -997,7 +861,6 @@ private theorem resumed {N : Hold.Notes} {W : Hold.Worker} {V Plan : Type} {M : 
     cases unpacked
   | some r => rfl
 
-/-- What a filter keeps of a list's images, when it keeps of each this. -/
 private theorem filterMap_map_all {α β γ : Type} (i : α → β) (f : β → Option γ) (g : α → γ)
     (l : List α) (all : ∀ a ∈ l, f (i a) = some (g a)) : (l.map i).filterMap f = l.map g := by
   induction l with
@@ -1009,9 +872,6 @@ private theorem filterMap_map_all {α β γ : Type} (i : α → β) (f : β → 
     rewrite [List.filterMap_cons_some head, rest]
     rfl
 
-/-- **A session never goes back, whichever worker serves it**, of any holder that does what its
-ledger says (`Hold.HolderExact`) and any worker whose end costs the session nothing
-(`Hold.WorkersCostNothing`), of a session that began as its base unpacks. -/
 theorem viewsTrue_of_exact {N : Hold.Notes} {H : Hold.Holder} {W : Hold.Worker} {V Plan : Type}
     {M : Machine V Plan} {exe : String} {own : Bool} {base : ByteArray} {s₀ : M.State}
     (exact : Hold.HolderExact N H)
@@ -1074,11 +934,9 @@ theorem viewsTrue_of_exact {N : Hold.Notes} {H : Hold.Holder} {W : Hold.Worker} 
   · rewrite [shown, List.map_append]
     exact List.getLast?_concat
 
-/-- A round that stepped these events and did nothing else, as its holder hears it. -/
 private def roundOf (N : Hold.Notes) (events : List Session.Event) : Hold.Event :=
   .said (.round { note := N.note events })
 
-/-- A round whose note reads is true of any session. -/
 private theorem round_honest {V Plan : Type} (M : Machine V Plan) (N : Hold.Notes) (s₀ : M.State)
     (l : Hold.Ledger) {events : List Session.Event}
     (noted : N.events (N.note events) = some events) :
@@ -1087,7 +945,6 @@ private theorem round_honest {V Plan : Type} (M : Machine V Plan) (N : Hold.Note
   rewrite [noted]
   exact ⟨rfl, trivial⟩
 
-/-- All a session went through once its holder, which began, heard one round with a note. -/
 private theorem round_stepped (N : Hold.Notes) (own : Bool) (base : ByteArray)
     {events : List Session.Event} (noted : N.events (N.note events) = some events)
     (full : (N.note events).isEmpty = false) :
@@ -1102,8 +959,6 @@ private theorem round_stepped (N : Hold.Notes) (own : Bool) (base : ByteArray)
   rewrite [noted]
   exact List.append_nil events
 
-/-- A worker whose end costs nothing takes up what a holder that heard nothing tells it as the
-session it began with. -/
 private theorem begun_taken {N : Hold.Notes} {W : Hold.Worker} {V Plan : Type} {M : Machine V Plan}
     {own : Bool} {base : ByteArray} {s₀ : M.State}
     (costs : Hold.WorkersCostNothing N W M "" own base s₀ [])
@@ -1117,9 +972,6 @@ private theorem begun_taken {N : Hold.Notes} {W : Hold.Worker} {V Plan : Type} {
     cases began
   | some r => rfl
 
-/-- `views_true` rejects a worker that takes the session up from the last base alone, of any
-holder that does what its ledger says and any worker whose end costs nothing, given a session a
-noted round moves: the worker that comes after that round takes up the session as it began. -/
 theorem not_viewsTrue_skipsNotes {N : Hold.Notes} {H : Hold.Holder} {W : Hold.Worker}
     {V Plan : Type} {M : Machine V Plan} {base : ByteArray} {s₀ : M.State}
     {events : List Session.Event} (exact : Hold.HolderExact N H)
@@ -1154,10 +1006,6 @@ theorem not_viewsTrue_skipsNotes {N : Hold.Notes} {H : Hold.Holder} {W : Hold.Wo
   have same : some s₀ = some (trace M.step s₀ events).1 := final
   exact moved (Option.some.inj same).symm
 
-/-- `views_true` rejects a holder that starts a worker from the last base alone, of any holder
-that does what its ledger says and any worker whose end costs nothing, given a session a noted
-round moves: the worker that comes after that round is told no note, and takes up the session as it
-began. -/
 theorem not_viewsTrue_forgetsNotes {N : Hold.Notes} {H : Hold.Holder} {W : Hold.Worker}
     {V Plan : Type} {M : Machine V Plan} {base : ByteArray} {s₀ : M.State}
     {events : List Session.Event} (exact : Hold.HolderExact N H)
@@ -1205,7 +1053,6 @@ theorem not_viewsTrue_forgetsNotes {N : Hold.Notes} {H : Hold.Holder} {W : Hold.
   have same : some s₀ = some (trace M.step s₀ events).1 := final
   exact moved (Option.some.inj same).symm
 
-/-- `views_true` applies: a holder that heard nothing, of a session whose base unpacks. -/
 theorem viewsTrue_applies (N : Hold.Notes) {V Plan : Type} (M : Machine V Plan) (base : ByteArray)
     (s₀ : M.State) (began : (M.unpack base).map Prod.fst = some s₀) :
     ∃ (V Plan : Type) (M : Machine V Plan) (exe : String) (own : Bool) (base : ByteArray) (s₀ :
@@ -1214,16 +1061,12 @@ theorem viewsTrue_applies (N : Hold.Notes) {V Plan : Type} (M : Machine V Plan) 
       Hold.AllHonest M N s₀ (Hold.Ledger.begin exe own base) heard :=
   ⟨V, Plan, M, "", false, base, s₀, [], "", began, trivial⟩
 
-/-! ### What a program wrote last -/
-
-/-- What a holder's history came to once it heard these things more. -/
 private theorem after_append (N : Hold.Notes) (exe : String) (own : Bool) (base : ByteArray)
     (heard more : List Hold.Event) :
     Hold.Ledger.after N exe own base (heard ++ more) =
       more.foldl (Hold.Ledger.hear N) (Hold.Ledger.after N exe own base heard) := by
   simp [Hold.Ledger.after]
 
-/-- Whether a worker hears a holder, after a history one thing longer. -/
 private theorem staffed_snoc (heard : List Hold.Event) (e : Hold.Event) :
     Hold.staffed (heard ++ [e]) =
       match e with
@@ -1234,7 +1077,6 @@ private theorem staffed_snoc (heard : List Hold.Event) (e : Hold.Event) :
   rewrite [List.foldl_append]
   rfl
 
-/-- What a holder has yet to tell once it read an event ends with that event. -/
 private theorem keeps_last (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event) :
     ∃ before, l.keeps N e = before ++ [e] := by
   unfold Hold.Ledger.keeps
@@ -1242,10 +1084,6 @@ private theorem keeps_last (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event
   · exact ⟨_, rfl⟩
   · exact ⟨_, rfl⟩
 
-/-- **What holds of all a history comes to**: the worker was told no more than waits, nothing waits
-for a worker that is late for nothing, a worker hears the holder as `Hold.staffed` says, the
-session is over only once a worker said so, and its workers are late only once the holder heard
-so. -/
 private structure Sound (N : Hold.Notes) (heard : List Hold.Event) (l : Hold.Ledger) : Prop where
   within : l.told ≤ l.waiting.length
   early : l.waiting = [] → l.late = false
@@ -1253,11 +1091,9 @@ private structure Sound (N : Hold.Notes) (heard : List Hold.Event) (l : Hold.Led
   over : heard.all (fun e => !e.isOver) = true → l.over = false
   late : heard.all (fun e => !e.isLate) = true → l.late = false
 
-/-- A list that is all of something, one thing longer. -/
 private theorem all_snoc {α : Type} (p : α → Bool) (l : List α) (a : α) :
     (l ++ [a]).all p = (l.all p && p a) := by simp
 
-/-- What holds of all a history comes to holds once the holder heard one thing more. -/
 private theorem Sound.hear {N : Hold.Notes} {heard : List Hold.Event} {l : Hold.Ledger}
     (sound : Sound N heard l) (e : Hold.Event) : Sound N (heard ++ [e]) (l.hear N e) := by
   have within := sound.within
@@ -1369,7 +1205,6 @@ private theorem Sound.hear {N : Hold.Notes} {heard : List Hold.Event} {l : Hold.
       ⟨within, sound.early, by
         rewrite [staffed_snoc]; exact talking, fun all => (over all).1, fun all => (late all).1⟩
 
-/-- What holds of all a history comes to, of every history. -/
 private theorem sound_after (N : Hold.Notes) (exe : String) (own : Bool) (base : ByteArray)
     (heard : List Hold.Event) : Sound N heard (Hold.Ledger.after N exe own base heard) := by
   have from_ (pre post : List Hold.Event)
@@ -1389,8 +1224,6 @@ private theorem sound_after (N : Hold.Notes) (exe : String) (own : Bool) (base :
       exact next
   exact from_ [] heard ⟨Nat.le_refl _, fun _ => rfl, rfl, fun _ => rfl, fun _ => rfl⟩
 
-/-- The notes of the items that what a ledger does tells, as a worker comes: those of all that
-waits. -/
 private theorem does_here (N : Hold.Notes) (l : Hold.Ledger) (here : String) :
     (l.does N (.said (.here here))).flatMap Hold.Effect.item =
       l.waiting.map fun e => N.note [e] := by
@@ -1409,8 +1242,6 @@ private theorem does_here (N : Hold.Notes) (l : Hold.Ledger) (here : String) :
   | nil => rfl
   | cons e rest ih => exact congrArg (N.note [e] :: ·) ih
 
-/-- The notes of the items a holder that keeps to its ledger would tell a worker that came now:
-those of all that waits. -/
 private theorem owes_waiting {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (exe : String) (own : Bool) (base : ByteArray) (heard : List Hold.Event) (here : String) :
     H.owes (H.after exe own base heard) here =
@@ -1419,8 +1250,6 @@ private theorem owes_waiting {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Ho
   rewrite [(exact.2.2 exe own base heard).2.2.2]
   exact does_here N _ here
 
-/-- The notes of the items that what a ledger does tells as its worker says a round: those of all
-it had yet to tell it, when it tells it that. -/
 private theorem does_round (N : Hold.Notes) (l : Hold.Ledger) (r : Hold.Round) :
     (l.does N (.said (.round r))).flatMap Hold.Effect.item =
       if l.flushes N r then l.untold.map fun e => N.note [e] else [] := by
@@ -1450,8 +1279,6 @@ private theorem does_round (N : Hold.Notes) (l : Hold.Ledger) (r : Hold.Round) :
   · exact items _
   · rfl
 
-/-- The notes of the items that what a ledger does tells as the holder reads an event: the event's,
-while a worker hears it and is not late. -/
 private theorem does_read (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event) :
     (l.does N (.read e)).flatMap Hold.Effect.item =
       if l.talking && !l.late then [N.note [e]] else [] := by
@@ -1471,8 +1298,6 @@ private theorem does_read (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event)
   simp only [List.append_nil, List.flatMap_append, answered]
   split <;> rfl
 
-/-- **What a program wrote last is never what a session loses**, of any holder that does what its
-ledger says (`Hold.HolderExact`). -/
 theorem newestKept_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H) :
     NewestKept N H := by
   intro exe own base heard here
@@ -1513,9 +1338,6 @@ theorem newestKept_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Hol
       sound.late early]
     rfl
 
-/-- `newest_kept` rejects a holder that tells a worker that comes all that waits but the last thing
-it read, of any that does what its ledger says: a worker that comes once it read one thing is told
-no item. -/
 theorem not_newestKept_forgetsNewest {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NewestKept N (Hold.Holder.forgetsNewest H) := by
   intro wrong
@@ -1541,9 +1363,6 @@ theorem not_newestKept_forgetsNewest {N : Hold.Notes} {H : Hold.Holder}
   rewrite [told] at last
   cases last
 
-/-- `newest_kept` rejects a holder that tells its worker no item as the worker says a round, of any
-that does what its ledger says and an event whose note is as much as a holder reads ahead: a worker
-that was late and took all it was told is told nothing of what the holder read since. -/
 theorem not_newestKept_flushesNever {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) {e : Session.Event}
     (large : Hold.readAhead ≤ (N.note [e]).size) : ¬NewestKept N (Hold.Holder.flushesNever H) := by
@@ -1592,8 +1411,6 @@ theorem not_newestKept_flushesNever {N : Hold.Notes} {H : Hold.Holder}
         | _ => rfl)] at told
   cases told
 
-/-- `newest_kept` rejects a holder that tells its worker no item as it reads it, whatever holder it
-is otherwise: a worker that hears it is told nothing of what it reads. -/
 theorem not_newestKept_tellsNoRead (N : Hold.Notes) (H : Hold.Holder) :
     ¬NewestKept N (Hold.Holder.tellsNoRead H) := by
   intro wrong
@@ -1616,10 +1433,6 @@ theorem not_newestKept_tellsNoRead (N : Hold.Notes) (H : Hold.Holder) :
         | _ => rfl)] at told
   cases told
 
-/-! ## 4. What waits for what -/
-
-/-- What a client's ledger does as its person types: it types that, as it is, unless it is over, it
-attached to look, or nothing was typed. -/
 private theorem client_typed {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (mode : Mode) (l : Attach.Ledger) (bytes : List UInt8) :
     l.does W see edge blank mode (.typed bytes) =
@@ -1638,8 +1451,6 @@ private theorem client_typed {P : Type} (W : Wire.Codec) (see : P → List UInt8
   rewrite [unparted]
   cases l.over <;> cases mode <;> cases bytes <;> rfl
 
-/-- What a client that does what its ledger says waits for, after what became of it: what the ledger
-says it does. -/
 private theorem client_wants {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (goes : Attach.GoesOn W see edge blank C)
     (mode : Mode) (cols rows : UInt32) (events : List Attach.Event) :
@@ -1647,21 +1458,15 @@ private theorem client_wants {P : Type} {W : Wire.Codec} {see : P → List UInt8
       (Attach.Ledger.of W see edge blank mode cols rows events).wants :=
   (goes.2 mode cols rows events .left).2.2.1
 
-/-- What a client's ledger reads of what its person types changes with nothing they take of what it
-showed them. -/
 private theorem keys_showed {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (mode : Mode) (l : Attach.Ledger) (count : Nat) :
     (l.after W see edge blank mode (.showed count)).wants.keys = l.wants.keys := rfl
 
-/-- A client's ledger reads its connection only while its person has yet to take less than
-`Attach.showCap` of what it showed them. -/
 private theorem hears_owed (l : Attach.Ledger) (hears : l.wants.hears = true) :
     l.owed < Attach.showCap := by
   have both : (l.reads.isSome && decide (l.owed < Attach.showCap)) = true := hears
   exact of_decide_eq_true (Bool.and_eq_true_iff.mp both).2
 
-/-- A client's ledger that is over goes on while it holds what it typed, until its leaving is
-late. -/
 private theorem stays_holding (l : Attach.Ledger) (over : l.over = true) (spent : l.spent = false)
     (held : l.held ≠ 0) : l.wants.stays = true := by
   have holds : (l.held != 0) = true := bne_iff_ne.mpr held
@@ -1669,14 +1474,12 @@ private theorem stays_holding (l : Attach.Ledger) (over : l.over = true) (spent 
   rewrite [over, spent, holds]
   rfl
 
-/-- A client's ledger goes on once its leaving is late only when it is not over. -/
 private theorem stays_late {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (mode : Mode) (l : Attach.Ledger) :
     (l.after W see edge blank mode .late).wants.stays = !l.over := by
   obtain ⟨_, _, _, _, _, _, _, _, over, _, _, _, _⟩ := l
   cases over <;> rfl
 
-/-- What a holder's ledger does as it hears something typed: it gives the program that. -/
 private theorem does_typed (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) (input : ByteArray) :
     l.does N (.typed line input) = if input.isEmpty then [] else [Hold.Effect.give input] := by
   show
@@ -1685,7 +1488,6 @@ private theorem does_typed (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) (inpu
       _
   simp only [List.nil_append, List.append_nil]
 
-/-- The lines a holder's ledger reads change only with its keyboard. -/
 private theorem hears_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     (other : e.ofKeys = false) : (l.hear N e).hears = l.hears := by
   cases e with
@@ -1719,14 +1521,11 @@ private theorem hears_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
   | late => rfl
   | silent => rfl
 
-/-- A holder's ledger reads what the program writes again once its worker is late. -/
 private theorem reads_late (N : Hold.Notes) (l : Hold.Ledger) :
     (l.hear N .late).reads N = true := by
   show (!l.full N || (l.late || l.full N)) = true
   cases l.full N <;> cases l.late <;> rfl
 
-/-- Nothing but what a holder reads of the program stops its ledger reading what the program
-writes. -/
 private theorem reads_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     (other : e.isRead = false) (reads : l.reads N = true) : (l.hear N e).reads N = true := by
   cases e with
@@ -1763,8 +1562,6 @@ private theorem reads_hear (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
   | late => exact reads_late N l
   | silent => exact reads
 
-/-- **Nothing waits for anything less important than itself**, of any client and any holder that
-do what their ledgers say (`Attach.GoesOn`, `Hold.HolderExact`). -/
 theorem nothingWaitsBelow_of_exact {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} {N : Hold.Notes} {H : Hold.Holder}
     (goes : Attach.GoesOn W see edge blank C) (exact : Hold.HolderExact N H) :
@@ -1797,9 +1594,6 @@ theorem nothingWaitsBelow_of_exact {P : Type} {W : Wire.Codec} {see : P → List
     rewrite [(exact.2.2 exe own base (heard ++ [e])).2.1, after_snoc]
     exact reads_hear N _ e other reads
 
-/-- `nothing_waits_below` rejects a client that types nothing while its connection holds what it
-has yet to say, of any that does what its ledger says and whatever the holder: a key typed just
-after it connected is not typed. -/
 theorem not_nothingWaitsBelow_typesOverWorker {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
     (goes : Attach.GoesOn W see edge blank C) :
@@ -1816,9 +1610,6 @@ theorem not_nothingWaitsBelow_typesOverWorker {P : Type} {W : Wire.Codec} {see :
   rewrite [waits] at typed
   cases typed
 
-/-- `nothing_waits_below` rejects a client that reads what its person types only while it reads its
-connection, of any that does what its ledger says and whatever the holder: before it has a
-connection, it reads nothing of what its person types. -/
 theorem not_nothingWaitsBelow_typesOnlyHearing {P : Type} {W : Wire.Codec}
     {see : P → List UInt8 → P} {edge : P → Bool} {blank : P} {C : Attach.Machine P}
     (H : Hold.Holder) (goes : Attach.GoesOn W see edge blank C) :
@@ -1835,8 +1626,6 @@ theorem not_nothingWaitsBelow_typesOnlyHearing {P : Type} {W : Wire.Codec}
   have none : (0 : Nat) = Attach.readCap := keys
   exact absurd none (by decide)
 
-/-- `nothing_waits_below` rejects a client that reads a whole read of what its person types
-whatever it holds, whatever the client and the holder otherwise: it reads one though it is over. -/
 theorem not_nothingWaitsBelow_readsAhead {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank (Attach.Machine.readsAhead C) H := by
@@ -1844,8 +1633,6 @@ theorem not_nothingWaitsBelow_readsAhead {P : Type} (W : Wire.Codec) (see : P �
   have keys : Attach.readCap = 0 := (wrong.1 .writable 0 0 [.left]).2.1
   exact absurd keys (by decide)
 
-/-- What a client's ledger has its person yet to take once its first read said a message of
-output and left its decoder whole: what that shows. -/
 private theorem owed_output {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) {bytes shown : List UInt8} (says : Attach.said W [] bytes = [.output shown])
     (intact : W.failed (W.feed W.start bytes).1 = false) :
@@ -1891,9 +1678,6 @@ private theorem owed_output {P : Type} (W : Wire.Codec) (see : P → List UInt8 
   rewrite [goes]
   exact owes
 
-/-- `nothing_waits_below` rejects a client that reads its connection however much its person has yet
-to take, whatever the client and the holder otherwise and of any read that says as much output as
-a client shows before its person takes any and leaves its decoder whole: it reads on. -/
 theorem not_nothingWaitsBelow_holdsAllShown {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder)
     {bytes shown : List UInt8} (says : Attach.said W [] bytes = [.output shown])
@@ -1904,9 +1688,6 @@ theorem not_nothingWaitsBelow_holdsAllShown {P : Type} (W : Wire.Codec) (see : P
   rewrite [owed_output W see edge blank says intact] at owed
   exact absurd owed (Nat.not_lt.mpr full)
 
-/-- `nothing_waits_below` rejects a client that ends as it is over, holding what it typed, of any
-that does what its ledger says and whatever the holder: its person left as the session's keyboard
-had yet to take a key, and it does not go on. -/
 theorem not_nothingWaitsBelow_leavesHolding {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
     (goes : Attach.GoesOn W see edge blank C) :
@@ -1922,9 +1703,6 @@ theorem not_nothingWaitsBelow_leavesHolding {P : Type} {W : Wire.Codec} {see : P
   rewrite [keys, Bool.and_comm] at stays
   cases stays
 
-/-- `nothing_waits_below` rejects a client that goes on for as long as nothing takes what it holds,
-of any that does what its ledger says and whatever the holder: its person left as the session's
-keyboard had yet to take a key, and it goes on though its leaving is late. -/
 theorem not_nothingWaitsBelow_staysForGood {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
     {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
     (goes : Attach.GoesOn W see edge blank C) :
@@ -1937,8 +1715,6 @@ theorem not_nothingWaitsBelow_staysForGood {P : Type} {W : Wire.Codec} {see : P 
   rewrite [stays] at left
   cases left
 
-/-- `nothing_waits_below` rejects a client that gives its leaving a minute, whatever the client and
-the holder otherwise: a minute is not `Attach.leaveMs`. -/
 theorem not_nothingWaitsBelow_leavesSlowly {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank (Attach.Machine.leavesSlowly C) H := by
@@ -1946,9 +1722,6 @@ theorem not_nothingWaitsBelow_leavesSlowly {P : Type} (W : Wire.Codec) (see : P 
   have long : (60000 : Nat) = 10000 := wrong.2.1
   exact absurd long (by decide)
 
-/-- `nothing_waits_below` rejects a holder that gives the program what is typed only while a worker
-is here, whatever the client and the holder otherwise: a key typed before any worker came is not
-given. -/
 theorem not_nothingWaitsBelow_typesThroughWorkers {P : Type} (W : Wire.Codec)
     (see : P → List UInt8 → P) (edge : P → Bool) (blank : P) (C : Attach.Machine P)
     (H : Hold.Holder) :
@@ -1957,8 +1730,6 @@ theorem not_nothingWaitsBelow_typesThroughWorkers {P : Type} (W : Wire.Codec)
   have given : ([] : List Hold.Effect) = [.give key] := (wrong.2.2.2 "" false .empty []).1 0 key
   cases given
 
-/-- `nothing_waits_below` rejects a holder that gives the program nothing of what is typed, whatever
-the client and the holder otherwise: a key typed is not given. -/
 theorem not_nothingWaitsBelow_typesNothing {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.typesNothing H) := by
@@ -1966,10 +1737,6 @@ theorem not_nothingWaitsBelow_typesNothing {P : Type} (W : Wire.Codec) (see : P 
   have given : ([] : List Hold.Effect) = [.give key] := (wrong.2.2.2 "" false .empty []).1 0 key
   cases given
 
-/-- `nothing_waits_below` rejects a holder that waits for its worker however late that is, of any
-holder that does what its ledger says and an event whose note is as much as a holder reads ahead:
-once it read that event, it reads no more of the program, though it heard that its worker is
-late. -/
 theorem not_nothingWaitsBelow_waitsForGood {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) {e : Session.Event}
@@ -1985,8 +1752,6 @@ theorem not_nothingWaitsBelow_waitsForGood {P : Type} (W : Wire.Codec) (see : P 
   rewrite [held] at reads
   cases reads
 
-/-- `nothing_waits_below` rejects a holder that holds the program up for a minute at once, whatever
-the client and the holder otherwise: a minute is not `Hold.heldMs`. -/
 theorem not_nothingWaitsBelow_waitsLong {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.waitsLong H) := by
@@ -1994,8 +1759,6 @@ theorem not_nothingWaitsBelow_waitsLong {P : Type} (W : Wire.Codec) (see : P →
   have long : (60000 : Nat) = 1000 := wrong.2.2.1
   exact absurd long (by decide)
 
-/-- `nothing_waits_below` rejects a holder that reads nothing the program writes, whatever the
-client and the holder otherwise: it does not read once it heard that its worker is late. -/
 theorem not_nothingWaitsBelow_readsNever {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.readsNever H) := by
@@ -2003,15 +1766,11 @@ theorem not_nothingWaitsBelow_readsNever {P : Type} (W : Wire.Codec) (see : P �
   have reads : false = true := (wrong.2.2.2 "" false .empty []).2.2.1
   cases reads
 
-/-! ### No worker keeps a session -/
-
-/-- An option that is not something is nothing. -/
 private theorem none_of_isSome {α : Type} {o : Option α} (empty : o.isSome = false) : o = none := by
   cases o with
   | none => rfl
   | some a => cases empty
 
-/-- A ledger's wait is one exactly while it awaits its worker, of a session that is not over. -/
 private theorem wait_isSome (l : Hold.Ledger) : l.wait.isSome = (l.awaits && !l.over) := by
   unfold Hold.Ledger.wait
   split
@@ -2023,7 +1782,6 @@ private theorem wait_isSome (l : Hold.Ledger) : l.wait.isSome = (l.awaits && !l.
     rewrite [idle]
     rfl
 
-/-- A ledger of a session that is not over waits for nothing exactly while it awaits nothing. -/
 private theorem wait_none {l : Hold.Ledger} (over : l.over = false) :
     l.wait = none ↔ l.awaits = false := by
   have some := wait_isSome l
@@ -2039,8 +1797,6 @@ private theorem wait_none {l : Hold.Ledger} (over : l.over = false) :
     rewrite [idle] at some
     exact none_of_isSome some
 
-/-- A ledger that waits is one that awaits its worker, of a session that is not over, and its wait
-is the one it began last, as long as its stalls make it. -/
 private theorem wait_some {l : Hold.Ledger} {w : Hold.Wait} (waits : l.wait = some w) :
     (l.awaits && !l.over) = true ∧
       w = { nth := l.waits, ms := Hold.stallMs * 2 ^ min l.stalls Hold.stallDoublings } := by
@@ -2050,8 +1806,6 @@ private theorem wait_some {l : Hold.Ledger} {w : Hold.Wait} (waits : l.wait = so
     exact ⟨awaits, (Option.some.inj waits).symm⟩
   · cases waits
 
-/-- A ledger that awaits nothing of its worker: one hears it, it asked it for nothing, and nothing
-waits. -/
 private theorem idle_of_awaits {l : Hold.Ledger} (idle : l.awaits = false) :
     l.talking = true ∧ l.asked = false ∧ l.waiting = [] := by
   have none : (!l.talking || l.asked || !l.waiting.isEmpty) = false := idle
@@ -2062,7 +1816,6 @@ private theorem idle_of_awaits {l : Hold.Ledger} (idle : l.awaits = false) :
     | exact ⟨rfl, rfl, List.isEmpty_iff.mp empty⟩
     | cases none
 
-/-- A ledger awaits its worker once the holder read something. -/
 private theorem awaits_read (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event) :
     (l.hear N (.read e)).awaits = true := by
   obtain ⟨before, kept⟩ := keeps_last N l e
@@ -2073,7 +1826,6 @@ private theorem awaits_read (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Even
   rewrite [some]
   cases l.talking <;> cases l.asked <;> rfl
 
-/-- A ledger of a session that is not over awaits its worker once a client came. -/
 private theorem awaits_opened (N : Hold.Notes) (l : Hold.Ledger) (line : Nat)
     (over : l.over = false) : (l.hear N (.opened line)).awaits = true := by
   show
@@ -2083,7 +1835,6 @@ private theorem awaits_opened (N : Hold.Notes) (l : Hold.Ledger) (line : Nat)
   rewrite [over]
   cases l.talking <;> cases l.asked <;> cases l.waiting.isEmpty <;> rfl
 
-/-- A ledger of a session that is not over waits for a worker while none hears its holder. -/
 private theorem wait_alone {l : Hold.Ledger} (alone : l.talking = false) (over : l.over = false) :
     l.wait.isSome = true := by
   rewrite [wait_isSome, over]
@@ -2091,7 +1842,6 @@ private theorem wait_alone {l : Hold.Ledger} (alone : l.talking = false) (over :
   rewrite [alone]
   rfl
 
-/-- A ledger of a session that is not over waits for its worker once the holder read something. -/
 private theorem wait_read (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event)
     (over : l.over = false) : (l.hear N (.read e)).wait.isSome = true := by
   rewrite [wait_isSome, awaits_read]
@@ -2099,7 +1849,6 @@ private theorem wait_read (N : Hold.Notes) (l : Hold.Ledger) (e : Session.Event)
   rewrite [over]
   rfl
 
-/-- A ledger of a session that is not over waits for its worker once a client came. -/
 private theorem wait_opened (N : Hold.Notes) (l : Hold.Ledger) (line : Nat)
     (over : l.over = false) : (l.hear N (.opened line)).wait.isSome = true := by
   rewrite [wait_isSome, awaits_opened N l line over]
@@ -2107,8 +1856,6 @@ private theorem wait_opened (N : Hold.Notes) (l : Hold.Ledger) (line : Nat)
   rewrite [over]
   rfl
 
-/-- What a ledger does as a client comes: it asks its worker for a round, when it awaits nothing of
-it, and answers the line of a program that ended. -/
 private theorem does_opened (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) :
     l.does N (.opened line) =
       (if !l.awaits && !l.over then [Hold.Effect.tell Hold.nudge] else []) ++
@@ -2121,32 +1868,25 @@ private theorem does_opened (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) :
       _
   cases (!l.awaits && !l.over) <;> cases l.ended <;> rfl
 
-/-- A ledger of a session that is not over asks its worker for a round as a client comes exactly
-when it waits for nothing. -/
 private theorem nudged (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) (over : l.over = false) :
     Hold.Effect.tell Hold.nudge ∈ l.does N (.opened line) ↔ l.wait = none := by
   rewrite [does_opened, wait_none over, over]
   cases l.awaits <;> cases l.ended <;> simp
 
-/-- What a ledger does once a wait for its worker ended in silence: it ends the one it waits
-for. -/
 private theorem does_silent (N : Hold.Notes) (l : Hold.Ledger) :
     l.does N .silent = if l.wait.isSome then [.bury] else [] := by
   rewrite [wait_isSome]
   rfl
 
-/-- What a ledger does once its worker ended: it starts another, but of a session that is over. -/
 private theorem does_died (N : Hold.Notes) (l : Hold.Ledger) (soon : Bool) :
     l.does N (.died soon) =
       if l.over then []
       else [.run (l.hear N (.died soon)).next (l.hear N (.died soon)).failed] := rfl
 
-/-- Whether an effect of a holder's ends its worker. -/
 private def buries : Hold.Effect → Bool
   | .bury => true
   | _ => false
 
-/-- What a ledger does ends no worker, but as a wait for one ends. -/
 private theorem does_buries (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     (other : e ≠ .silent) : (l.does N e).any buries = false := by
   have told (words : List Hold.Told) : (words.map Hold.Effect.tell).any buries = false :=
@@ -2190,7 +1930,6 @@ private theorem does_buries (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     | _ => rfl
   simp only [Hold.Ledger.does, List.any_append, told, gave, answered, staffed, Bool.or_self]
 
-/-- A ledger ends its worker only as a wait for it ends. -/
 private theorem bury_silent (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     (buried : Hold.Effect.bury ∈ l.does N e) : e = .silent := by
   have none (other : e ≠ .silent) : False :=
@@ -2200,8 +1939,6 @@ private theorem bury_silent (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
   | silent => rfl
   | _ => exact (none nofun).elim
 
-/-- What a history comes to once a holder whose worker hears it and is not late read these: each
-waits, and the worker was told all that does. -/
 private theorem reads_told (N : Hold.Notes) (l : Hold.Ledger) (reads : List Session.Event)
     (talking : l.talking = true) (late : l.late = false) (told : l.told = l.waiting.length) :
     ((reads.map Hold.Event.read).foldl (Hold.Ledger.hear N) l).talking = true ∧
@@ -2239,8 +1976,6 @@ private theorem reads_told (N : Hold.Notes) (l : Hold.Ledger) (reads : List Sess
       omega
     exact ⟨next.1, next.2.1, next.2.2.1, next.2.2.2.1.trans longer, next.2.2.2.2.trans longer⟩
 
-/-- A ledger whose worker hears it, asked for nothing, awaits nothing once that worker says a round
-that takes all that waits. -/
 private theorem awaits_taken (N : Hold.Notes) (l : Hold.Ledger) (r : Hold.Round)
     (talking : l.talking = true) (asked : l.asked = false) (told : l.told = l.waiting.length)
     (all : l.waiting.length ≤ r.took) : (l.hear N (.said (.round r))).awaits = false := by
@@ -2253,8 +1988,6 @@ private theorem awaits_taken (N : Hold.Notes) (l : Hold.Ledger) (r : Hold.Round)
   rewrite [talking, asked, gone]
   rfl
 
-/-- Nothing but what a holder read, a client that comes, a worker's end and its word that its image
-is replaced has a ledger that waits for nothing wait. -/
 private theorem wait_needs (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     (within : l.told ≤ l.waiting.length) (over : l.over = false) (needs : e.needs = false)
     (idle : l.wait = none) : (l.hear N e).wait = none := by
@@ -2297,7 +2030,6 @@ private theorem wait_needs (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
   | late => exact (wait_none (l := l.hear N .late) over).mpr awaits
   | silent => exact (wait_none (l := l.hear N .silent) over).mpr awaits
 
-/-- Nothing but a word of its worker's ends a ledger's wait. -/
 private theorem wait_kept (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
     (over : l.over = false) (other : e.isSaid = false) (awaited : l.wait.isSome = true) :
     (l.hear N e).wait.isSome = true := by
@@ -2321,8 +2053,6 @@ private theorem wait_kept (N : Hold.Notes) (l : Hold.Ledger) (e : Hold.Event)
   | late => exact (wait_isSome (l.hear N .late)).trans same
   | silent => exact (wait_isSome (l.hear N .silent)).trans same
 
-/-- A ledger that waits for nothing waits for nothing once its worker says a round that takes all
-the holder read since. -/
 private theorem wait_taken (N : Hold.Notes) (l : Hold.Ledger) (reads : List Session.Event)
     (r : Hold.Round) (within : l.told ≤ l.waiting.length) (early : l.waiting = [] → l.late = false)
     (over : l.over = false) (all : reads.length ≤ r.took) (idle : l.wait = none) :
@@ -2345,8 +2075,6 @@ private theorem wait_taken (N : Hold.Notes) (l : Hold.Ledger) (reads : List Sess
   show 0 + reads.length ≤ r.took
   omega
 
-/-- A ledger that waits for nothing waits for nothing once a client came and its worker said a
-round. -/
 private theorem wait_answered (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) (r : Hold.Round)
     (over : l.over = false) (idle : l.wait = none) :
     ((l.hear N (.opened line)).hear N (.said (.round r))).wait = none := by
@@ -2362,7 +2090,6 @@ private theorem wait_answered (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) (r
   rewrite [talking, empty]
   simp
 
-/-- A wait twice as long as one of so many stalls, at most the longest: that of one stall more. -/
 private theorem doubled (m stalls : Nat) :
     m * 2 ^ min (stalls + 1) Hold.stallDoublings =
       min (2 * (m * 2 ^ min stalls Hold.stallDoublings)) (m * 2 ^ Hold.stallDoublings) := by
@@ -2380,9 +2107,6 @@ private theorem doubled (m stalls : Nat) :
       Nat.min_eq_right many]
     exact (Nat.min_eq_right (Nat.le_mul_of_pos_left _ (by decide))).symm
 
-/-- A ledger's wait: `stallMs` at least and `stallMs * 2 ^ stallDoublings` at most, twice as long
-once it ended in silence, begun anew by nothing that is not the worker's, and begun anew by a round
-that takes an item. -/
 private theorem wait_bounds (N : Hold.Notes) (l : Hold.Ledger) (w : Hold.Wait)
     (over : l.over = false) (awaited : l.wait = some w) :
     Hold.stallMs ≤ w.ms ∧
@@ -2472,8 +2196,6 @@ private theorem wait_bounds (N : Hold.Notes) (l : Hold.Ledger) (w : Hold.Wait)
     rewrite [talking, advanced]
     exact Nat.succ_ne_self _
 
-/-- **No worker keeps a session**, of any holder that does what its ledger says
-(`Hold.HolderExact`). -/
 theorem noWorkerKeeps_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H) :
     NoWorkerKeeps H := by
   intro exe own base heard running
@@ -2525,27 +2247,21 @@ theorem noWorkerKeeps_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.
   · rewrite [does, does_died, over]
     exact ⟨_, _, rfl⟩
 
-/-- What a holder that keeps to its ledger awaits of its worker: what the ledger says. -/
 private theorem awaits_eq {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (heard : List Hold.Event) :
     H.awaits (H.after "" false .empty heard) = (Hold.Ledger.after N "" false .empty heard).wait :=
   (exact.2.2 "" false .empty heard).2.2.1
 
-/-- A ledger awaits its first worker as it begins: its first wait, of the least time. -/
 private theorem wait_begin (N : Hold.Notes) :
     (Hold.Ledger.after N "" false .empty []).wait = some { nth := 0, ms := Hold.stallMs } := rfl
 
-/-- A ledger whose first wait ended in silence waits again, twice as long. -/
 private theorem wait_silent (N : Hold.Notes) :
     (Hold.Ledger.after N "" false .empty [.silent]).wait =
       some { nth := 1, ms := Hold.stallMs * 2 } := rfl
 
-/-- A ledger awaits nothing of a worker that came to a session of which it read nothing. -/
 private theorem wait_here (N : Hold.Notes) :
     (Hold.Ledger.after N "" false .empty [.said (.here "")]).wait = none := rfl
 
-/-- `no_worker_keeps` rejects a holder that ends no worker, of any that does what its ledger says:
-it does nothing as its wait for its first worker ends in silence. -/
 theorem not_noWorkerKeeps_buriesNone {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.buriesNone H) := by
   intro wrong
@@ -2565,16 +2281,12 @@ theorem not_noWorkerKeeps_buriesNone {N : Hold.Notes} {H : Hold.Holder}
     exact List.mem_singleton.mpr rfl
   exact Bool.false_ne_true (List.mem_filter.mp mem).2
 
-/-- `no_worker_keeps` rejects a holder that awaits nothing of its workers, whatever holder it is
-otherwise: it awaits no worker as it begins, when none hears it. -/
 theorem not_noWorkerKeeps_awaitsNone (H : Hold.Holder) :
     ¬NoWorkerKeeps (Hold.Holder.awaitsNone H) := by
   intro wrong
   have awaited : (none : Option Hold.Wait).isSome = true := (wrong "" false .empty [] rfl).1 rfl
   cases awaited
 
-/-- `no_worker_keeps` rejects a holder that waits ten minutes for a worker, of any that does what
-its ledger says: its first wait is longer than the longest one. -/
 theorem not_noWorkerKeeps_waitsWorkersLong {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.waitsWorkersLong H) := by
   intro wrong
@@ -2587,8 +2299,6 @@ theorem not_noWorkerKeeps_waitsWorkersLong {N : Hold.Notes} {H : Hold.Holder}
     ((wrong "" false .empty [] rfl).2.2.2.2.2.2.2.1 _ awaited).2.1
   exact absurd most (by decide)
 
-/-- `no_worker_keeps` rejects a holder that waits a tenth of a second for a worker, of any that does
-what its ledger says: its first wait is shorter than the shortest one. -/
 theorem not_noWorkerKeeps_waitsWorkersBriefly {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.waitsWorkersBriefly H) := by
   intro wrong
@@ -2601,8 +2311,6 @@ theorem not_noWorkerKeeps_waitsWorkersBriefly {N : Hold.Notes} {H : Hold.Holder}
     ((wrong "" false .empty [] rfl).2.2.2.2.2.2.2.1 _ awaited).1
   exact absurd least (by decide)
 
-/-- `no_worker_keeps` rejects a holder that waits as long for each worker, of any that does what its
-ledger says: its wait is no longer once its first one ended in silence. -/
 theorem not_noWorkerKeeps_forgetsStalls {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.forgetsStalls H) := by
   intro wrong
@@ -2620,8 +2328,6 @@ theorem not_noWorkerKeeps_forgetsStalls {N : Hold.Notes} {H : Hold.Holder}
   rewrite [awaits_eq exact, wait_silent] at twice
   exact absurd twice (by decide)
 
-/-- `no_worker_keeps` rejects a holder that asks no worker for a round as a client comes, of any
-that does what its ledger says: it asks nothing of a worker of which it awaits nothing. -/
 theorem not_noWorkerKeeps_nudgesNone {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.nudgesNone H) := by
   intro wrong
@@ -2636,8 +2342,6 @@ theorem not_noWorkerKeeps_nudgesNone {N : Hold.Notes} {H : Hold.Holder}
     ((wrong "" false .empty [.said (.here "")] rfl).2.2.1 0).2.mpr idle
   exact Bool.false_ne_true (List.mem_filter.mp asked).2
 
-/-- `no_worker_keeps` rejects a holder that asks its worker for a round each time a client comes, of
-any that does what its ledger says: it asks while it awaits its first worker. -/
 theorem not_noWorkerKeeps_nudgesAgain {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.nudgesAgain H) := by
   intro wrong
@@ -2650,8 +2354,6 @@ theorem not_noWorkerKeeps_nudgesAgain {N : Hold.Notes} {H : Hold.Holder}
   rewrite [awaits_eq exact, wait_begin] at idle
   cases idle
 
-/-- `no_worker_keeps` rejects a holder that awaits its worker at all times, of any that does what
-its ledger says: it awaits a worker of which it asks a round as a client comes. -/
 theorem not_noWorkerKeeps_buriesIdle {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.buriesIdle H) := by
   intro wrong
@@ -2668,8 +2370,6 @@ theorem not_noWorkerKeeps_buriesIdle {N : Hold.Notes} {H : Hold.Holder}
     ((wrong "" false .empty [.said (.here "")] rfl).2.2.1 0).2.mp asked
   cases idle
 
-/-- `no_worker_keeps` rejects a holder that ends its worker as a client comes, whatever holder it is
-otherwise: a client's coming is no wait's end. -/
 theorem not_noWorkerKeeps_buriesComing (H : Hold.Holder) :
     ¬NoWorkerKeeps (Hold.Holder.buriesComing H) := by
   intro wrong
@@ -2680,8 +2380,6 @@ theorem not_noWorkerKeeps_buriesComing (H : Hold.Holder) :
     (wrong "" false .empty [] rfl).2.2.2.2.2.2.2.2.2.1 (.opened 0) buried
   cases silent
 
-/-- `no_worker_keeps` rejects a holder that begins to await its worker as something is typed, of any
-that does what its ledger says: it awaits a worker of which it awaited nothing. -/
 theorem not_noWorkerKeeps_awaitsTyped {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.awaitsTyped H) := by
   intro wrong
@@ -2696,8 +2394,6 @@ theorem not_noWorkerKeeps_awaitsTyped {N : Hold.Notes} {H : Hold.Holder}
     (wrong "" false .empty [.said (.here "")] rfl).2.2.2.1 (.typed 0 key) rfl idle
   cases awaited
 
-/-- `no_worker_keeps` rejects a holder that awaits its worker no more once it read something,
-whatever holder it is otherwise: it awaits nothing once it read one thing. -/
 theorem not_noWorkerKeeps_awaitsUntilRead (H : Hold.Holder) :
     ¬NoWorkerKeeps (Hold.Holder.awaitsUntilRead H) := by
   intro wrong
@@ -2705,8 +2401,6 @@ theorem not_noWorkerKeeps_awaitsUntilRead (H : Hold.Holder) :
     (wrong "" false .empty [] rfl).2.1 .checkpointLate
   cases awaited
 
-/-- `no_worker_keeps` rejects a holder that awaits its worker on once it read something, of any that
-does what its ledger says: it awaits a worker that took the one thing it read. -/
 theorem not_noWorkerKeeps_awaitsTaken {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.awaitsTaken H) := by
   intro wrong
@@ -2724,8 +2418,6 @@ theorem not_noWorkerKeeps_awaitsTaken {N : Hold.Notes} {H : Hold.Holder}
       (Nat.le_refl 1) idle
   cases awaited
 
-/-- `no_worker_keeps` rejects a holder that awaits its worker on once a client came, of any that
-does what its ledger says: it awaits a worker that said a round since. -/
 theorem not_noWorkerKeeps_awaitsAnswered {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.awaitsAnswered H) := by
   intro wrong
@@ -2742,8 +2434,6 @@ theorem not_noWorkerKeeps_awaitsAnswered {N : Hold.Notes} {H : Hold.Holder}
     (wrong "" false .empty [.said (.here "")] rfl).2.2.2.2.2.2.1 0 { took := 0 } idle
   cases awaited
 
-/-- `no_worker_keeps` rejects a holder whose wait each word of its worker's begins anew, of any that
-does what its ledger says: its first wait begins anew as a worker says that it is alone. -/
 theorem not_noWorkerKeeps_waitsAnewForWords {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.waitsAnewForWords H) := by
   intro wrong
@@ -2761,8 +2451,6 @@ theorem not_noWorkerKeeps_waitsAnewForWords {N : Hold.Notes} {H : Hold.Holder}
     ((wrong "" false .empty [] rfl).2.2.2.2.2.2.2.1 _ awaited).2.2.2.1 (.said .alone) _ rfl next
   cases same
 
-/-- `no_worker_keeps` rejects a holder whose wait never begins anew, of any that does what its
-ledger says: its wait is the same once its worker took one of the two things it read. -/
 theorem not_noWorkerKeeps_waitsOnce {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NoWorkerKeeps (Hold.Holder.waitsOnce H) := by
   intro wrong
@@ -2789,8 +2477,6 @@ theorem not_noWorkerKeeps_waitsOnce {N : Hold.Notes} {H : Hold.Holder}
           _ awaited).2.2.2.2
       { took := 1 } _ (by decide) rfl next rfl
 
-/-- `no_worker_keeps` rejects a holder that starts no worker, whatever holder it is otherwise: it
-starts none as its worker ends. -/
 theorem not_noWorkerKeeps_startsNone (H : Hold.Holder) :
     ¬NoWorkerKeeps (Hold.Holder.startsNone H) := by
   intro wrong

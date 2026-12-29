@@ -12,27 +12,12 @@ import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Table
 public import Linger.App.CoreSpec.Wrong.Serve
 
-/-! # A call names one request and gets one answer: what a connection holds and opens
-
-The refutations behind the kills of `one_request` whose wrong part is linger's connection holding
-more than it takes or opening other than its call asks: a watch under every id, more than
-`maxWatches`; an attach whose link awaits more than `awaitCap`; `sessions/subscribe` answered
-`refused` where it opens the sessions table; a watch's request performed past `maxWatches`, under
-the id of a watch held or under the subscription's; `sessions/subscribe` performed under the id of
-a watch held or while a subscription is open; and a screen's request opening a history, and an
-attach's opening one of the other mode. Each holds of a state linger's connection reaches from a
-clean handshake and what followed it, which the wrong connection reaches too, and of the line its
-kill gives. -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 variable {C : Cli} {R : RemoteClient} {T : Linger.Target.Targets} {S : Linger.Display.Statuses}
 
-/-! ## Runs a wrong connection steps as linger's -/
-
-/-- Two steps that leave the same state on each of some events reach the same state on them. -/
 theorem reach_congr {σ : Type} {f g : σ → Event → σ × List Effect} :
     ∀ (init : σ) (evs : List Event),
       (∀ s, ∀ ev ∈ evs, (f s ev).1 = (g s ev).1) → reach init f evs = reach init g evs
@@ -42,15 +27,11 @@ theorem reach_congr {σ : Type} {f g : σ → Event → σ × List Effect} :
     rw [agree init ev (by simp)]
     exact reach_congr _ evs fun s e mem => agree s e (by simp [mem])
 
-/-- **A connection that writes otherwise than a step at some events reaches the states the step
-reaches** (`rewrites`). -/
 theorem reach_rewrites {σ : Type} (alt : σ → Event → Option (List Effect))
     (step : σ → Event → σ × List Effect) (init : σ) (evs : List Event) :
     reach init (rewrites alt step) evs = reach init step evs :=
   reach_states init (fun _ _ => rfl) evs
 
-/-- **The request alone on a line, of what `J` reads**, as `OneRequest` names it: its id, its
-call, and its call's request and input. -/
 theorem loneCall?_eq (J : Json) {v : Value} {id : Id} {params : Value} {m : Method} {c : Call}
     {req : Api.Request} {bytes : List UInt8}
     (asked : ExactJSON.RPC.request? v = some (some id, c.method, params))
@@ -58,19 +39,15 @@ theorem loneCall?_eq (J : Json) {v : Value} {id : Id} {params : Value} {m : Meth
     (parsed : J.request? c = .ok (req, bytes)) : loneCall? J v = some (id, c, req, bytes) := by
   simp only [loneCall?, asked, read, called, parsed]
 
-/-- **A request whose method is no call of the command line is alone on its line as no call.** -/
 theorem loneCall?_uncalled (J : Json) {v : Value} {id : Id} {method : String} {params : Value}
     {m : Method} (asked : ExactJSON.RPC.request? v = some (some id, method, params))
     (read : J.reader.fromValue? (.tableOf [(method, params)]) = .ok m) (uncalled : m.call? = none) :
     loneCall? J v = none := by simp only [loneCall?, asked, read, uncalled]
 
-/-- **A notification is alone on its line as no call.** -/
 theorem loneCall?_unnamed (J : Json) {v : Value} {method : String} {params : Value}
     (asked : ExactJSON.RPC.request? v = some (none, method, params)) : loneCall? J v = none := by
   simp only [loneCall?, asked]
 
-/-- **A connection whose line rewrites a call steps leanvim's handshake as linger's**, which
-holds no call of the command line. -/
 theorem retold_handshake (alter : Call → Option (String × Value)) :
     ∀ s, ∀ ev ∈ cleanHandshake, (retold json alter step s ev).1 = (step s ev).1 := by
   intro s ev mem
@@ -86,14 +63,10 @@ theorem retold_handshake (alter : Call → Option (String × Value)) :
   · have alone := loneCall?_unnamed json (notification_request? "initialized" [])
     simp only [retold, alone]
 
-/-- **A connection whose line rewrites a call reaches linger's state through leanvim's
-handshake.** -/
 theorem reach_retold_handshake (alter : Call → Option (String × Value)) :
     reach State.init (retold json alter step) cleanHandshake =
       reach State.init step cleanHandshake := reach_congr _ _ (retold_handshake alter)
 
-/-- **A connection whose line rewrites a call holds the state the rewritten request leaves**, under
-the same id. -/
 theorem retold_fst (J : Json) (alter : Call → Option (String × Value))
     (step : State → Event → State × List Effect) (s : State) {v : Value} {id : Id} {c : Call}
     {req : Api.Request} {bytes : List UInt8} (lone : loneCall? J v = some (id, c, req, bytes))
@@ -102,8 +75,6 @@ theorem retold_fst (J : Json) (alter : Call → Option (String × Value))
       (step s (.received (.ok (request id method params)))).1 := by
   simp only [retold, lone, altered]
 
-/-- **A connection that performs where `OneRequest` has it refuse a request meets no refusal**:
-it writes the request's performance, not its refusal. -/
 theorem performedAt_refuted {J : Json} {σ : Type} {phase : σ → Phase} {client : σ → String}
     {asks : Call → Bool} {held : σ → Id → Bool} {step : σ → Event → σ × List Effect} {s s' : σ}
     {v : Value} {r : Value}
@@ -117,8 +88,6 @@ theorem performedAt_refuted {J : Json} {σ : Type} {phase : σ → Phase} {clien
   simp only [rewrites, performedAt, ready, lone, chosen, ↓reduceIte, Option.getD_some] at written
   simp at written
 
-/-- **A connection that answers `sessions/subscribe` `refused` where `OneRequest` has it opened
-meets no opening**: it writes the refusal, not the request's performance. -/
 theorem unaskedAt_refuted {J : Json} {σ : Type} {phase : σ → Phase}
     {step : σ → Event → σ × List Effect} {s : σ} {v : Value} {a : Asker} {method : String}
     {req : Api.Request} {bytes : List UInt8} {who : String}
@@ -131,27 +100,20 @@ theorem unaskedAt_refuted {J : Json} {σ : Type} {phase : σ → Phase}
   simp only [rewrites, unaskedAt, ready, lone, Option.getD_some] at performed
   simp at performed
 
-/-! ## States the kills hold -/
-
-/-- `session/screen` of `a`, as the request `k`. -/
 def screenAt (k : Nat) : Event :=
   .received (.ok (request (.integer k) "session/screen" (.tableOf [("name", .string "a")])))
 
-/-- A connection that heard leanvim's handshake and `session/screen` of `a` as the requests 0 to
-`n - 1`: each screen asked for under its request. -/
 def screening (n : Nat) : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim",
      watches := (List.range n).map fun k : Nat => ((.integer k : Id), (.asked false : Watch)) } :
     StateRec)
 
-/-- **`screening n` holds no watch under `n`.** -/
 theorem screening_fresh (n : Nat) : (screening n).watching (.integer n) = none := by
   simp only [State.watching, screening, List.lookup_eq_none_iff, List.mem_map, List.mem_range]
   rintro _ ⟨k, lt, rfl⟩
   simp only [bne_iff_ne, ne_eq, ExactJSON.RPC.RequestId.integer.injEq]
   omega
 
-/-- **`screening n` holds a watch under each of 0 to `n - 1`.** -/
 theorem screening_held (n : Nat) :
     ∀ i ∈ (List.range n).map fun k : Nat => (.integer k : Id),
       ((screening n).watching i).isSome := by
@@ -160,7 +122,6 @@ theorem screening_held (n : Nat) :
   simp only [State.watching, screening, List.lookup_isSome_iff, List.mem_map]
   exact ⟨_, ⟨k, lt, rfl⟩, by simp⟩
 
-/-- The ids 0 to `n - 1` are distinct. -/
 theorem ids_nodup (n : Nat) : ((List.range n).map fun k : Nat => (.integer k : Id)).Nodup :=
   List.Pairwise.map _
     (fun _ _ ne same =>
@@ -170,8 +131,6 @@ theorem ids_nodup (n : Nat) : ((List.range n).map fun k : Nat => (.integer k : I
           omega))
     List.nodup_range
 
-/-- **`session/screen` of `a` as the requests 0 to `n - 1` after leanvim's handshake watches each
-screen**, while `n` is at most `maxWatches`. -/
 theorem reach_screening (n : Nat) (within : n ≤ maxWatches) :
     reach State.init step (cleanHandshake ++ (List.range n).map screenAt) = screening n := by
   induction n with
@@ -207,10 +166,6 @@ theorem reach_screening (n : Nat) (within : n ≤ maxWatches) :
       rc, hp, next]
     rfl
 
-/-! ## The kills -/
-
-/-- **A connection that holds a watch of a screen under every id** holds more than `maxWatches`
-watches from its first state. -/
 theorem OneRequest.rejects_unbounded : ¬OneRequest json C (Machine.unbounded impl) R T S := by
   intro h
   have bound :=
@@ -219,8 +174,6 @@ theorem OneRequest.rejects_unbounded : ¬OneRequest json C (Machine.unbounded im
   simp only [List.length_map, List.length_range] at bound
   omega
 
-/-- **A connection whose every attach awaits more answers of its session than its link takes**
-holds an attach that awaits more than `awaitCap` once its first read came. -/
 theorem OneRequest.rejects_overdue : ¬OneRequest json C (Machine.overdue impl) R T S := by
   intro h
   have bounded := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])).2.1
@@ -229,8 +182,6 @@ theorem OneRequest.rejects_overdue : ¬OneRequest json C (Machine.overdue impl) 
   have over := (bounded (.integer 2) _ _ rfl rfl).1
   simp [Link.Bounded, awaitCap] at over
 
-/-- **A connection that answers `sessions/subscribe` `refused` in a ready connection** refuses
-the subscription leanvim asks for once it shook hands, where it should open it. -/
 theorem OneRequest.rejects_unasked : ¬OneRequest json C (Machine.unasked impl json) R T S := by
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.subscribe {}) = .ok (r, b) := ⟨_, _, rfl⟩
@@ -250,8 +201,6 @@ theorem OneRequest.rejects_unasked : ¬OneRequest json C (Machine.unasked impl j
           rfl rfl rfl rfl).1
       rfl lone
 
-/-- **A connection that performs a watch's request past `maxWatches` watches** performs leanvim's
-seventeenth `session/screen`, where it should refuse it. -/
 theorem OneRequest.rejects_overflowing :
     ¬OneRequest json C (Machine.overflowing impl json) R T S := by
   intro h
@@ -287,8 +236,6 @@ theorem OneRequest.rejects_overflowing :
         rw [fresh]
         rfl)
 
-/-- **A connection that performs a watch's request under the id of a watch it holds** performs
-leanvim's second `session/screen` under 2, where it should refuse it. -/
 theorem OneRequest.rejects_rewatching :
     ¬OneRequest json C (Machine.rewatching impl json) R T S := by
   intro h
@@ -310,9 +257,6 @@ theorem OneRequest.rejects_rewatching :
         rfl (.inr (.inl rfl)))
       rfl lone rfl
 
-/-- **A connection that performs a watch's request under the id of the subscription it holds**
-performs leanvim's `session/screen` under the 2 of its `sessions/subscribe`, where it should
-refuse it. -/
 theorem OneRequest.rejects_shadowing : ¬OneRequest json C (Machine.shadowing impl json) R T S := by
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.screen { name := "a" }) = .ok (r, b) :=
@@ -333,8 +277,6 @@ theorem OneRequest.rejects_shadowing : ¬OneRequest json C (Machine.shadowing im
         rfl (.inl rfl))
       rfl lone (by decide)
 
-/-- **A connection that performs `sessions/subscribe` under the id of a watch it holds** performs
-leanvim's `sessions/subscribe` under the 2 of its `session/screen`, where it should refuse it. -/
 theorem OneRequest.rejects_subscribingOverWatch :
     ¬OneRequest json C (Machine.subscribingOverWatch impl json) R T S := by
   intro h
@@ -355,8 +297,6 @@ theorem OneRequest.rejects_subscribingOverWatch :
         rfl rfl (.inr rfl))
       rfl lone (by simp [State.watching, List.lookup])
 
-/-- **A connection that performs `sessions/subscribe` while it holds a subscription** performs
-leanvim's second `sessions/subscribe`, under 3, where it should refuse it. -/
 theorem OneRequest.rejects_resubscribing :
     ¬OneRequest json C (Machine.resubscribing impl json) R T S := by
   intro h
@@ -377,8 +317,6 @@ theorem OneRequest.rejects_resubscribing :
         rfl rfl (.inl (by simp [State.subscription])))
       rfl lone (by simp [State.subscription])
 
-/-- **A connection whose `session/screen` opens a watch of the session's history** opens the
-history leanvim's `session/screen` names, where it should open its screen. -/
 theorem OneRequest.rejects_screenAsHistory :
     ¬OneRequest json C (Machine.screenAsHistory impl json) R T S := by
   intro h
@@ -417,8 +355,6 @@ theorem OneRequest.rejects_screenAsHistory :
   rw [show (step _ historyLine).1 = _ from history] at opened
   simp [State.watching, List.lookup, Call.watch?] at opened
 
-/-- **A connection whose read-only `session/attach` opens a writable attach** opens leanvim's
-read-only attach writable, where it should open it read-only. -/
 theorem OneRequest.rejects_escalating :
     ¬OneRequest json C (Machine.escalating impl json) R T S := by
   intro h
@@ -468,8 +404,6 @@ theorem OneRequest.rejects_escalating :
   rw [show (step _ attachLine).1 = _ from writable] at opened
   simp [State.watching, List.lookup, Call.watch?, readOnly] at opened
 
-/-- **A connection whose writable `session/attach` opens a read-only attach** opens leanvim's
-writable attach read-only, where it should open it writable. -/
 theorem OneRequest.rejects_deescalating :
     ¬OneRequest json C (Machine.deescalating impl json) R T S := by
   intro h

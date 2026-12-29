@@ -1,17 +1,11 @@
-# What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
-# The answers every command gives sit in the bottom layer and depend on nothing above it.
 import_closure Linger/Os/CoreSpec.lean ''
 import_closure Linger/Os/CoreCode/Answer.lean 'public import Linger.Os.CoreSpec;'
 import_closure packages/os/Os/WorldSpec.lean 'public import Os.CoreSpec;'
-# packages/os/Os/WorldCode.lean is the one module that sees the private bindings: the one module
-# that imports all of Os.WorldSpec. Others import it plainly, for the world claim it states.
 [ "$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
     $3 ~ /import[[:space:]]+all[[:space:]]/ && import_mod($3) == "Os.WorldSpec" && !seen[$1]++ { print $1 }')" \
     = "packages/os/Os/WorldCode.lean" ] \
   || fail "a module other than packages/os/Os/WorldCode.lean imports all of Os.WorldSpec, whose bindings are private"
-# `import all` transits (see the Vt friend set below), so `import all Os.WorldCode` would
-# grant the private bindings it wraps: every other module imports it plainly.
 shell_all="$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
   $3 ~ /import[[:space:]]+all[[:space:]]/ && import_mod($3) == "Os.WorldCode" { print "  " $0 }')"
 [ -z "$shell_all" ] || {
@@ -23,8 +17,6 @@ import_closure Linger/Selector/WorldCode.lean \
   'public import Linger.Selector.CoreSpec;public import Linger.Os.CoreSpec;import Linger.Selector.CoreCode.Picker;import Os.WorldCode;import Terminal.CoreCode.Title;import Os.WorldCode.Command;import Linger.Display.CoreCode.Listing;import Std.Data.HashMap.Basic;import Linger.Display.CoreCode.Status;import Input.CoreCode;import Linger.Os.CoreCode.Env;'
 import_closure Linger/App/WorldCode/Main.lean \
   'import Linger.App.WorldCode;import Linger.App.WorldCode.Serve;import Linger.App.CoreCode.Cli;import Linger.Selector.WorldCode;import Linger.Import.WorldCode;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Paths;import Os.WorldCode;'
-# `lean_lib Linger` builds the umbrella's closure, so this list is what `./lake build`
-# checks of the session library.
 import_closure Linger.lean "$(printf 'public import %s;' Linger.Session.CoreCode.Buf \
   Linger.Session.CoreCode.Wire Terminal.CoreCode.Vt Linger.Target.CoreCode.Name \
   Linger.Session.CoreCode Linger.Session.CoreCode.Driver Linger.Session.CoreCode.Checkpoint \
@@ -48,10 +40,6 @@ module_imports ':(glob)Linger/Session/*.lean' 'Linger/Session/CoreCode/*' 'Linge
   }
   END { exit bad }' >&2 || fail "the session library imports outside its declared closure"
 
-# Components depend downward only, as AGENTS.md's layout lists them: a module imports
-# modules of its own component or of a lower layer, never a peer's or a higher one's.
-# Suites run the composed program and may import any component. A component this table
-# does not name fails, so a new one has to be placed before it can import anything.
 component_layers='Os:0 Target:0 Display:1 Session:2 Selector:2 Import:3 App:4'
 layer_bad="$(module_imports 'Linger/*' ':!Linger/*/Suites/*' \
 | awk -F: -v layers="$component_layers" "$IMPORT_AWK"'

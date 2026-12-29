@@ -22,27 +22,10 @@ import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Decode
 
-/-! # What a terminal holds of unfinished output
-
-Output that leaves a sequence or a character unfinished moves the terminal only as what it holds
-of it does (`vt_holds`, `Vt.Ref.held`): an escape sequence's ESC and at most two intermediate
-bytes, a control sequence's collector, spelled back (`Stream.Csi.Collect.spelling`), an OSC's first
-`oscKept` payload bytes, a string's introducer and the ESC that may begin its ST, and a character's
-first bytes. Within an escape or control sequence an ESC begins a new one, and after a string's ESC
-another leaves it pending (`escape_inside`); DEL changes nothing (`del_inside`); a control but ESC,
-CAN and SUB executes as one before the sequence would, and keeps the character REP repeats
-(`controls_inside`), so that the terminal, quiesced, is the one the control leaves between
-sequences, with REP's character (`controls_between`), and a control sequence that a final byte but
-REP's ends leaves the terminal it leaves after the control (`controls_kept`); and a byte that cuts
-a character short is read after the U+FFFD the terminal draws for it (`char_cut`). -/
-
 namespace Terminal.Mediation
 
 open Terminal.Vt Terminal.Render
 
-/-! ## A collector spelled back -/
-
-/-- What the collector holds that its spelling writes back. -/
 def Spelled (c : Stream.Csi.Collect) : Prop :=
   c.cur ≤ 65535 ∧
     (∀ p ∈ c.params.head?, p.2 = false) ∧
@@ -50,10 +33,8 @@ def Spelled (c : Stream.Csi.Collect) : Prop :=
     (c.haveCur = false → c.cur = 0) ∧
     (c.ignored = true → c.marker ≠ none ∨ c.params ≠ [] ∨ c.haveCur = true ∨ c.inters ≠ [])
 
-/-- The empty collector is spelled back. -/
 theorem spelled_init : Spelled {} := by refine ⟨by decide, by simp, by simp, by simp, by simp⟩
 
-/-- A separator leaves the collector with a closed parameter. -/
 theorem push_ne (c : Stream.Csi.Collect) (sub : Bool) : (c.push sub).params ≠ [] := by
   unfold Stream.Csi.Collect.push
   split
@@ -66,7 +47,6 @@ theorem push_ne (c : Stream.Csi.Collect) (sub : Bool) : (c.push sub).params ≠ 
       omega
   · simp
 
-/-- A separator keeps what the collector holds spelled back, -/
 theorem spelled_push {c : Stream.Csi.Collect} (h : Spelled c) (sub : Bool) :
     Spelled (c.push sub) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
@@ -97,7 +77,6 @@ theorem spelled_push {c : Stream.Csi.Collect} (h : Spelled c) (sub : Bool) :
             (by
               rw [hp, ← hp']; rfl)
 
-/-- …and so does any byte, -/
 theorem spelled_step {c : Stream.Csi.Collect} (h : Spelled c) (b : UInt8) : Spelled (c.step b) := by
   unfold Stream.Csi.Collect.step
   dsimp only
@@ -130,15 +109,12 @@ theorem spelled_step {c : Stream.Csi.Collect} (h : Spelled c) (b : UInt8) : Spel
     exact ⟨h1, h2, h3, h4, fun _ => .inr (.inr (.inr (by simp)))⟩
   · exact h
 
-/-- …and any run of them. -/
 theorem spelled_fold :
     ∀ (bs : Bytes) {c : Stream.Csi.Collect},
       Spelled c → Spelled (bs.foldl Stream.Csi.Collect.step c)
   | [], _, h => h
   | b :: bs, _, h => spelled_fold bs (spelled_step h b)
 
-/-- A separator after the digits of a parameter, from a collector reading none, in a sequence it
-acts on, closes it. -/
 theorem fold_sep (marker : Option UInt8) (params : List (Nat × Bool)) (n : Nat) (s0 s : Bool)
     (hl : params.length < 30) (hn : n ≤ 65535) :
     (Ref.dec n ++ [if s then (0x3A : UInt8) else 0x3B]).foldl Stream.Csi.Collect.step
@@ -155,8 +131,6 @@ theorem fold_sep (marker : Option UInt8) (params : List (Nat × Bool)) (n : Nat)
       ite_eq_right hl']
     simp only [Bool.false_or, List.isEmpty_nil, Bool.not_true, Nat.min_eq_left hn]
 
-/-- Parameters as linger writes them, and the separator after the last, from a collector that
-reads none, in a sequence it acts on, close each, the first as its separator found it. -/
 theorem fold_subParams (marker : Option UInt8) (s : Bool) :
     ∀ (rest : List (Nat × Bool)) (acc : List (Nat × Bool)) (n : Nat) (s0 : Bool),
       acc.length + rest.length < 30 →
@@ -193,8 +167,6 @@ theorem fold_subParams (marker : Option UInt8) (s : Bool) :
         (hr (k, f) List.mem_cons_self) fun p hp => hr p (List.mem_cons_of_mem _ hp)]
     simp
 
-/-- The collector's spelling, read afresh, holds what the collector holds, but at most two
-intermediate bytes. -/
 theorem fold_spelling {c : Stream.Csi.Collect} (hk : Kept c) (hc : Capped c) (hs : Spelled c) :
     c.spelling.foldl Stream.Csi.Collect.step {} = { c with inters := c.inters.take 2 } := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := hs
@@ -272,14 +244,12 @@ theorem fold_spelling {c : Stream.Csi.Collect} (hk : Kept c) (hc : Capped c) (hs
     cases c
     simp_all
 
-/-- The terminal tells apart no intermediate bytes past the first two. -/
 theorem interOf_take (is : List UInt8) : interOf (is.take 2) = interOf is := by
   match is with
   | [] => rfl
   | [_] => rfl
   | _ :: _ :: _ => rfl
 
-/-- The collector's spelling, read afresh, leaves the terminal holding what the collector does. -/
 theorem toVt_spelling {c : Stream.Csi.Collect} (hk : Kept c) (hc : Capped c) (hs : Spelled c) :
     toVt (c.spelling.foldl Stream.Csi.Collect.step {}) = toVt c := by
   rw [fold_spelling hk hc hs]
@@ -287,7 +257,6 @@ theorem toVt_spelling {c : Stream.Csi.Collect} (hk : Kept c) (hc : Capped c) (hs
   dsimp only
   rw [interOf_take]
 
-/-- A collector's spelling holds only parameter, private-marker and intermediate bytes. -/
 theorem spelling_bytes {c : Stream.Csi.Collect} (hk : Kept c) :
     ∀ b ∈ c.spelling, 0x20 ≤ b ∧ b ≤ 0x3F := by
   intro b hb
@@ -325,9 +294,6 @@ section Sequences
 
 open Terminal.Render Terminal.Vt.Controls
 
-/-! ## Sequences -/
-
-/-- A control but SUB leaves REP's character as it is. -/
 theorem ctl_last (w : Vt) {c : UInt8} (hc : c ≠ 0x1A) : (w.ctl c).last = w.last := by
   unfold Vt.ctl
   split
@@ -342,8 +308,6 @@ theorem ctl_last (w : Vt) {c : UInt8} (hc : c ≠ 0x1A) : (w.ctl c).last = w.las
         dsimp only
         split <;> (try split) <;> (try split) <;> rfl)
 
-/-- Within a control sequence, a control but ESC, CAN and SUB executes, and the sequence stays
-open. -/
 theorem csi_ctl_step (w : Vt) (hu : w.u8need = 0) (s : CsiState) {c : UInt8}
     (hc : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) :
     Vt.step { w with pstate := .csi s } c = { w.ctl c with pstate := .csi s } := by
@@ -363,8 +327,6 @@ theorem csi_ctl_step (w : Vt) (hu : w.u8need = 0) (s : CsiState) {c : UInt8}
     ite_eq_right (by omega), ite_eq_left (by omega), ctl_ps w _ hc.2.2.2]
   exact settle_of_ps _ (by simp)
 
-/-- An unfinished escape or control sequence moves only the parser, the same way from any
-terminal between sequences. -/
 theorem open_sequence_uniform {pre : List UInt8} (h : OpenSequence pre) :
     ∃ P,
       (P = .esc ∨ (∃ i, P = .escInter i) ∨ ∃ s, P = .csi s) ∧
@@ -379,7 +341,6 @@ theorem open_sequence_uniform {pre : List UInt8} (h : OpenSequence pre) :
     rw [feed_cons, feed_cons, csi_open_feed hw hu,
       Mediation.feed_collect body { w with pstate := .csi {} } {} rfl hu hbody]
 
-/-- ESC within a sequence: it begins a new one. -/
 theorem esc_after (w : Vt) (hu : w.u8need = 0) {P : PState}
     (hP : P = .esc ∨ (∃ i, P = .escInter i) ∨ ∃ s, P = .csi s) :
     Vt.step { w with pstate := P } 0x1B = { w with pstate := .esc } := by
@@ -395,7 +356,6 @@ theorem esc_after (w : Vt) (hu : w.u8need = 0) {P : PState}
     rw [h]
     exact settle_of_ps _ (by simp)
 
-/-- ESC after a string's ESC leaves it pending. -/
 theorem esc_esc_string (w : Vt) (hu : w.u8need = 0) {q : PState}
     (hq : (∃ acc, q = .osc acc true) ∨ ∃ sos, q = .str sos true) :
     Vt.step { w with pstate := q } 0x1B = { w with pstate := q } := by
@@ -416,7 +376,6 @@ theorem esc_esc_string (w : Vt) (hu : w.u8need = 0) {q : PState}
     rw [h, prints_of_ps _ (by simp)]
     exact settle_of_ps _ (by simp)
 
-/-- DEL within a sequence the terminal folds in, or after a string's ESC, changes nothing. -/
 theorem del_after (w : Vt) (hu : w.u8need = 0) {P : PState}
     (hP :
       P = .esc ∨
@@ -454,8 +413,6 @@ theorem del_after (w : Vt) (hu : w.u8need = 0) {P : PState}
     rw [h, prints_of_ps _ (by simp)]
     exact settle_of_ps _ (by simp)
 
-/-- **Within an escape or control sequence an ESC begins a new one, and after an OSC's or a
-string's ESC another ESC leaves it pending.** -/
 theorem escape_inside (v : Vt) (pre : List UInt8) (between : v.atBoundary = true) :
     (OpenSequence pre → v.feed (pre ++ [0x1B]) = v.feed [0x1B]) ∧
       (OpenString pre → v.feed (pre ++ [0x1B, 0x1B]) = v.feed (pre ++ [0x1B])) := by
@@ -473,8 +430,6 @@ theorem escape_inside (v : Vt) (pre : List UInt8) (between : v.atBoundary = true
     rw [show pre ++ [0x1B, 0x1B] = (pre ++ [0x1B]) ++ [0x1B] by simp, Vt.feed_append, he v hg hu,
       feed1, esc_esc_string v hu hq']
 
-/-- **Within an escape or control sequence, and after an OSC's or a string's ESC, DEL changes
-nothing.** -/
 theorem del_inside (v : Vt) (pre : List UInt8) (between : v.atBoundary = true)
     (opening : Ref.Opening pre) : v.feed (pre ++ [0x7F]) = v.feed pre := by
   obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
@@ -507,9 +462,6 @@ theorem del_inside (v : Vt) (pre : List UInt8) (between : v.atBoundary = true)
   obtain ⟨P, hP, he⟩ := hP
   rw [Vt.feed_append, he, feed1, del_after v hu hP]
 
-/-- **Within an escape or control sequence, and after an OSC's or a string's ESC, a control but
-ESC, CAN and SUB executes as it would before the sequence, which stays open, and so does BEL within
-a DCS, PM or APC string; each keeps the character REP repeats.** -/
 theorem controls_inside (v : Vt) (pre : List UInt8) (c : UInt8) (between : v.atBoundary = true) :
     (OpenSequence pre →
         c < 0x20 →
@@ -614,9 +566,6 @@ theorem controls_inside (v : Vt) (pre : List UInt8) (c : UInt8) (between : v.atB
       rw [← h]
     rw [hl, feed_cons, hV1, hkeep, hopen (v.ctl 0x07) hg1 hu1]
 
-/-- **Within a control sequence that a final byte but REP's ends, a control but ESC, CAN and SUB
-leaves the terminal it leaves before the sequence**, whatever character REP repeats: the final
-dispatches the same sequence either way, and leaves REP no character. -/
 theorem csi_controls_kept (v : Vt) (body : List UInt8) (c f : UInt8) (between : v.atBoundary = true)
     (hbody : ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) (control : c < 0x20 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A)
     (final : 0x40 ≤ f ∧ f ≤ 0x7E) (notRep : f ≠ 0x62) :
@@ -657,8 +606,6 @@ theorem csi_controls_kept (v : Vt) (body : List UInt8) (c f : UInt8) (between : 
     forgets_off (v := { v.ctl c with pstate := .csi s }) hri (by simp) (fun _ e => by simp at e) hu1
       (csi_final_step (v := { v.ctl c with pstate := .csi s }) f rfl final.1 final.2)
 
-/-- Quiesced, a terminal that a control left between sequences and that is then in any parser
-state is the terminal the control left. -/
 theorem quiesce_ctl (v : Vt) (hg : v.pstate = .ground) (hu : v.u8need = 0) (ha : v.u8acc = 0)
     (c : UInt8) (P : PState) : Vt.quiesce { v.ctl c with pstate := P } = v.ctl c := by
   have e1 : (v.ctl c).pstate = .ground := (ps_ctl v c).trans hg
@@ -668,10 +615,6 @@ theorem quiesce_ctl (v : Vt) (hg : v.pstate = .ground) (hu : v.u8need = 0) (ha :
   cases w
   simp_all [Vt.quiesce]
 
-/-- **A control that `controls_inside` executes inside a sequence leaves, once quiesced, the
-terminal the control leaves between sequences, but with REP's character**: DEL then leaves the
-terminal the control alone leaves, and the open part of the sequence fed again leaves the terminal
-the control did, at any character REP repeats. -/
 theorem controls_between (v : Vt) (pre : List UInt8) (c : UInt8) (hv : LiveReachableVt v)
     (between : v.atBoundary = true) :
     (OpenSequence pre →
@@ -759,13 +702,9 @@ theorem controls_between (v : Vt) (pre : List UInt8) (c : UInt8) (hv : LiveReach
       hopen (v.ctl 0x07) (hg1 0x07) (hu1 0x07)]
     exact ⟨rfl, rfl⟩
 
-/-! ## What a terminal holds -/
-
-/-- The OSC accumulator after a payload byte: kept, up to `oscKept` bytes. -/
 def oscPush (acc : Array UInt8) (b : UInt8) : Array UInt8 :=
   if acc.size ≥ 2048 then acc else acc.push b
 
-/-- An OSC's payload without BEL, ESC, CAN or SUB accumulates, up to the cap. -/
 theorem osc_run (w : Vt) (hu : w.u8need = 0) :
     ∀ (bs : List UInt8) (acc : Array UInt8),
       (∀ b ∈ bs, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
@@ -777,7 +716,6 @@ theorem osc_run (w : Vt) (hu : w.u8need = 0) :
     rw [feed_cons, osc_payload_step w hu acc h1b h7 h18 h1a]
     exact osc_run w hu bs _ fun x hx => h x (List.mem_cons_of_mem _ hx)
 
-/-- A full accumulator keeps no more, -/
 theorem oscPush_full :
     ∀ (bs : List UInt8) (acc : Array UInt8), 2048 ≤ acc.size → bs.foldl oscPush acc = acc
   | [], _, _ => rfl
@@ -785,7 +723,6 @@ theorem oscPush_full :
     rw [List.foldl_cons, show oscPush acc b = acc from ite_eq_left h]
     exact oscPush_full bs acc h
 
-/-- …so it keeps only the first bytes that fit. -/
 theorem oscPush_take :
     ∀ (bs : List UInt8) (acc : Array UInt8),
       acc.size ≤ 2048 → bs.foldl oscPush acc = (bs.take (2048 - acc.size)).foldl oscPush acc
@@ -803,7 +740,6 @@ theorem oscPush_take :
           (by
             simp; omega)
 
-/-- Past an escape sequence's second intermediate byte, intermediate bytes change nothing. -/
 theorem inter_zero_run (w : Vt) (hu : w.u8need = 0) :
     ∀ bs : List UInt8,
       (∀ b ∈ bs, 0x20 ≤ b ∧ b ≤ 0x2F) →
@@ -813,14 +749,12 @@ theorem inter_zero_run (w : Vt) (hu : w.u8need = 0) :
     rw [feed_cons, inter_inter_step w hu 0 (h b List.mem_cons_self)]
     exact inter_zero_run w hu bs fun x hx => h x (List.mem_cons_of_mem _ hx)
 
-/-- Output that does not begin with ESC is held as it came. -/
 theorem held_other {bytes : List UInt8} (h : bytes.head? ≠ some 0x1B) : Ref.held bytes = bytes := by
   unfold Ref.held
   split
   · simp at h
   · rfl
 
-/-- A character's first bytes do not begin with ESC. -/
 theorem utf8_take_head (c : Char) (n : Nat) (h0 : 0 < n)
     (hn : n < (String.utf8EncodeChar c).length) :
     ((String.utf8EncodeChar c).take n).head? ≠ some 0x1B := by
@@ -855,7 +789,6 @@ theorem utf8_take_head (c : Char) (n : Nat) (h0 : 0 < n)
     simp only [List.head?_cons, Option.some.injEq] at he
     exact hlead _ (by omega) (by omega) he
 
-/-- **Unfinished output moves the terminal as what it holds of it does** (`Ref.held`). -/
 theorem vt_holds (v : Vt) (pre : List UInt8) (between : v.atBoundary = true)
     (unfinished : Unfinished pre) : v.feed pre = v.feed (Ref.held pre) := by
   obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
@@ -928,7 +861,6 @@ theorem vt_holds (v : Vt) (pre : List UInt8) (between : v.atBoundary = true)
       open_str_uniform hintro (data := []) (by simp) v hg hu]
   · rw [held_other (utf8_take_head c n h0 hn)]
 
-/-- The bytes an OSC's accumulator holds only grow. -/
 theorem oscPush_grows :
     ∀ (bs : List UInt8) (acc : Array UInt8), ∃ t, (bs.foldl oscPush acc).toList = acc.toList ++ t
   | [], acc => ⟨[], by simp⟩
@@ -940,7 +872,6 @@ theorem oscPush_grows :
     · exact ⟨t, rfl⟩
     · exact ⟨b :: t, by simp⟩
 
-/-- An OSC's first payload byte is the first its accumulator holds. -/
 theorem osc_first (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) (b : UInt8)
     (bs : List UInt8) (h : ∀ x ∈ b :: bs, x ≠ 0x07 ∧ x ≠ 0x1B ∧ x ≠ 0x18 ∧ x ≠ 0x1A) :
     ∃ acc t, (w.feed (0x1B :: 0x5D :: b :: bs)).pstate = .osc acc false ∧ acc.toList = b :: t := by
@@ -956,7 +887,6 @@ theorem osc_first (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) (b : UI
   rw [List.foldl_cons, ht]
   rfl
 
-/-- An accumulator with room for a payload keeps all of it. -/
 theorem oscPush_fits :
     ∀ (bs : List UInt8) (acc : Array UInt8),
       acc.size + bs.length ≤ 2048 → bs.foldl oscPush acc = acc ++ bs.toArray
@@ -971,8 +901,6 @@ theorem oscPush_fits :
     apply Array.ext'
     simp
 
-/-- An OSC whose payload holds no BEL, ESC, CAN or SUB, from a quiet ground state, is one
-`oscFinish` of the payload's first `oscKept` bytes, and clears REP's character. -/
 theorem osc_long_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (pl : List UInt8)
     (st : Bool) (hp : ∀ b ∈ pl, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
     v.feed (Stream.Token.osc pl st).bytes =
@@ -994,8 +922,6 @@ theorem osc_long_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (pl
     settle_of_ps _ (by simp), feed_append, osc_run v hu pl #[] hp, hk]
   exact Conform.osc_end_feed (w := { v with pstate := .osc (pl.take 2048).toArray false }) rfl hu st
 
-/-- A character that neither ends nor cancels an OSC (`Ref.titleStop`) encodes to no byte that
-does. -/
 theorem enc_plain (c : Char) (h : Ref.titleStop c = false) :
     ∀ b ∈ String.utf8EncodeChar c, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
   have hle := char_le c
@@ -1042,15 +968,12 @@ theorem enc_plain (c : Char) (h : Ref.titleStop c = false) :
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
     rcases hb with rfl | rfl | rfl | rfl <;> exact hhi _ (by omega) (by omega)
 
-/-- A text none of whose characters ends or cancels an OSC encodes to no byte that does. -/
 theorem enc_plain_text (T : List Char) (h : ∀ c ∈ T, Ref.titleStop c = false) :
     ∀ b ∈ T.flatMap String.utf8EncodeChar, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
   intro b hb
   obtain ⟨c, hc, hb⟩ := List.mem_flatMap.mp hb
   exact enc_plain c (h c hc) b hb
 
-/-- **OSC 0 or 2 of a text none of whose characters ends or cancels it, from a quiet ground
-state, sets the title as the text cuts**, however long the text. -/
 theorem title_long_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (both st : Bool)
     (T : List Char) (h : ∀ c ∈ T, Ref.titleStop c = false) :
     (v.feed
@@ -1092,9 +1015,6 @@ section Characters
 
 open Terminal.Render Terminal.Vt.Decode
 
-/-! ## A character cut short -/
-
-/-- Between characters, a byte the decoder reads as a lead byte holds what it begins. -/
 theorem decode_lead {x : UInt8} {d : Ref.Decoding} (h : Ref.Decoding.lead x = ([], d))
     (ys : List UInt8) : Ref.decode (x :: ys) = d.decode ys := by
   show Ref.Decoding.idle.decode (x :: ys) = _
@@ -1102,7 +1022,6 @@ theorem decode_lead {x : UInt8} {d : Ref.Decoding} (h : Ref.Decoding.lead x = ([
     lhs; unfold Ref.Decoding.decode
   simp [Ref.Decoding.idle, h]
 
-/-- Within a character with more to come, a byte within its bounds continues it. -/
 theorem decode_cont {d : Ref.Decoding} (h2 : 2 ≤ d.need) {x : UInt8} (hlo : d.lo ≤ x)
     (hhi : x ≤ d.hi) (ys : List UInt8) :
     d.decode (x :: ys) =
@@ -1111,8 +1030,6 @@ theorem decode_cont {d : Ref.Decoding} (h2 : 2 ≤ d.need) {x : UInt8} (hlo : d.
     lhs; unfold Ref.Decoding.decode
   rw [ite_eq_left ⟨by omega, hlo, hhi⟩, ite_eq_right (by omega)]
 
-/-- Within a character, a byte within its bounds leaves one character, or one U+FFFD where
-the output ends with the character unfinished. -/
 theorem decode_fit_length {d : Ref.Decoding} (hn : d.need ≠ 0) {x : UInt8} (hlo : d.lo ≤ x)
     (hhi : x ≤ d.hi) : (d.decode [x]).length = 1 := by
   unfold Ref.Decoding.decode
@@ -1123,7 +1040,6 @@ theorem decode_fit_length {d : Ref.Decoding} (hn : d.need ≠ 0) {x : UInt8} (hl
     rw [ite_eq_right (by omega)]
     rfl
 
-/-- Between characters, every byte decodes to one character or a lead byte's U+FFFD at the end. -/
 theorem decode_one (x : UInt8) : (Ref.decode [x]).length = 1 := by
   show (Ref.Decoding.idle.decode [x]).length = 1
   unfold Ref.Decoding.decode
@@ -1132,7 +1048,6 @@ theorem decode_one (x : UInt8) : (Ref.decode [x]).length = 1 := by
   repeat' split
   all_goals simp_all [Ref.Decoding.decode, Ref.Decoding.idle]
 
-/-- A lead byte of two bytes, -/
 theorem lead2 {m : Nat} (hm : 2 ≤ m ∧ m < 32) :
     Ref.Decoding.lead (UInt8.ofNat (0xC0 + m)) = ([], ⟨1, m, 0x80, 0xBF⟩) := by
   have h8 : (UInt8.ofNat (0xC0 + m)).toNat = 0xC0 + m := u8_ofNat_toNat _ (by omega)
@@ -1141,7 +1056,6 @@ theorem lead2 {m : Nat} (hm : 2 ≤ m ∧ m < 32) :
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega)]
   simp
 
-/-- …of three, -/
 theorem lead3 {m : Nat} (hm : m < 16) :
     Ref.Decoding.lead (UInt8.ofNat (0xE0 + m)) =
       ([], ⟨2, m, if m = 0 then 0xA0 else 0x80, if m = 0xD then 0x9F else 0xBF⟩) := by
@@ -1156,7 +1070,6 @@ theorem lead3 {m : Nat} (hm : m < 16) :
     ite_eq_left (by omega)]
   simp only [e0, ed, Nat.add_sub_cancel_left]
 
-/-- …and of four. -/
 theorem lead4 {m : Nat} (hm : m < 5) :
     Ref.Decoding.lead (UInt8.ofNat (0xF0 + m)) =
       ([], ⟨3, m, if m = 0 then 0x90 else 0x80, if m = 4 then 0x8F else 0xBF⟩) := by
@@ -1171,8 +1084,6 @@ theorem lead4 {m : Nat} (hm : m < 5) :
     ite_eq_right (by omega), ite_eq_left (by omega)]
   simp only [f0, f4, Nat.add_sub_cancel_left]
 
-/-- A proper prefix of a character's UTF-8 encoding, fed between characters, leaves the emulator
-holding what the reference decoder holds of it, a character it has not finished. -/
 theorem prefix_decoding {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (c : Char) (n : Nat)
     (h0 : 0 < n) (hn : n < (utf8 c).length) :
     ∃ d : Ref.Decoding,
@@ -1311,8 +1222,6 @@ theorem prefix_decoding {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (
         step_lead4 hg hu (by omega), hstep1]
       exact hstep2
 
-/-- **A byte that cuts a character short is read after the U+FFFD the terminal draws for the
-character's bytes.** -/
 theorem char_cut (v : Vt) (pre : List UInt8) (b : UInt8) (between : v.atBoundary = true)
     (unfinished : Unfinished pre) (cut : Ref.decode (pre ++ [b]) = '\uFFFD' :: Ref.decode [b]) :
     v.feed (pre ++ [b]) = v.feed [0xEF, 0xBF, 0xBD, b] := by

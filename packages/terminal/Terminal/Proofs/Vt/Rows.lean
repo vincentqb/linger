@@ -2,19 +2,12 @@ module
 
 import all Terminal.CoreCode.Vt
 
-/-! # Rows, read one cell at a time
-
-What a blank row holds at each column, what setting cells of an array leaves there, and that a
-row of narrow cells needs no mending. -/
-
 namespace Terminal.Vt
 
 theorem getD_blankRow (cols : Nat) (p : Pen) (x : Nat) :
     (blankRow cols p).getD x default = if x < cols then Cell.erased p else default := by
   unfold blankRow
   by_cases hx : x < cols <;> simp [Array.getD, hx]
-
-/-! ## Arrays -/
 
 theorem getD_setIfInBounds' {α : Type} (g : Array α) (i j : Nat) (x d : α) :
     (g.setIfInBounds i x).getD j d = if j = i ∧ i < g.size then x else g.getD j d := by
@@ -63,9 +56,6 @@ theorem foldl_set_bwd {α : Type} (r : Array α) (t k : Nat) (hk : k ≤ t + 1) 
       | rfl
       | (congr 1; omega)
 
-/-! ## Narrow rows need no mending -/
-
-/-- Every cell of the row, and every read past it, is one column wide. -/
 def Narrow (r : Row) : Prop := ∀ x, (r.getD x default).width = 1
 
 theorem mendAt_narrow {r : Row} (h : Narrow r) (x : Nat) : r.mendAt x = r := by

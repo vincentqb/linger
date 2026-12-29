@@ -22,27 +22,15 @@ import all Terminal.Proofs.Vt.Renderable
 import Linger.App.CoreSpec.Ops
 import Terminal.CoreCode.Ops
 
-/-! # What passed a table, sent exactly
-
-A table's frames carry what passed since the frame before: the history's edit and the clipboard
-writes. This module proves that what a table sends of them is exact (`table_history_holds`): each
-frame carries what passed, and a pane that applies each frame's history holds the history of the
-table's last look, row for row or a gap where a row was dropped, and has read each write, in order
-or a gap; and that a remote table sends its host's frames joined (`remote_table_joined_holds`). -/
-
 namespace Linger.App.Serve
 
 open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal.Vt (newest lessNewest)
 
-/-! ## Readings -/
-
-/-- A log reads one place for each entry it dropped and each it kept. -/
 theorem Log.reads_length {α : Type} (log : Log α) :
     log.reads.length = log.dropped + log.tail.length := by simp [Log.reads]
 
-/-- Masking keeps the first places of two readings. -/
 theorem Log.masks_take {α : Type} :
     ∀ (a b : List (Option α)) (k : Nat), Log.Masks a b → Log.Masks (a.take k) (b.take k)
   | [], [], k, _ => by cases k <;> trivial
@@ -51,7 +39,6 @@ theorem Log.masks_take {α : Type} :
   | [], _ :: _, _, h => h.elim
   | _ :: _, [], _, h => h.elim
 
-/-- Masking keeps the last places of two readings. -/
 theorem Log.masks_drop {α : Type} :
     ∀ (a b : List (Option α)) (k : Nat), Log.Masks a b → Log.Masks (a.drop k) (b.drop k)
   | _, _, 0, h => h
@@ -60,15 +47,12 @@ theorem Log.masks_drop {α : Type} :
   | [], _ :: _, _ + 1, h => h.elim
   | _ :: _, [], _ + 1, h => h.elim
 
-/-- Masking keeps the newest places of two readings. -/
 theorem Log.masks_newest {α : Type} (n : Nat) {a b : List (Option α)} (h : Log.Masks a b) :
     Log.Masks (newest n a) (newest n b) := by
   unfold newest
   rw [Log.masks_length a b h]
   exact Log.masks_drop a b _ h
 
-/-- **What a log keeps of entries after gaps** reads, place for place, the entries after any
-reading of as many places as the gaps: the dropped as gaps, the kept as themselves. -/
 theorem Log.keep_masks {α : Type} (cap dropped : Nat) (entries : List α) (before : List (Option α))
     (counted : before.length = dropped) :
     Log.Masks (Log.keep cap dropped entries).reads (before ++ entries.map some) := by
@@ -86,8 +70,6 @@ theorem Log.keep_masks {α : Type} (cap dropped : Nat) (entries : List α) (befo
   rw [split, ← len]
   exact Log.masks_append _ _ _ _ (Log.masks_gaps _) (Log.masks_refl _)
 
-/-- **A log after more entries** reads what it read, then what the more read, some places turned
-into gaps. -/
 theorem Log.join_masks {α : Type} (cap : Nat) (log more : Log α) :
     Log.Masks (Log.join cap log more).reads (log.reads ++ more.reads) := by
   unfold Log.join
@@ -110,19 +92,16 @@ theorem Log.join_masks {α : Type} (cap : Nat) (log more : Log α) :
       rw [List.length_append, List.length_replicate, Log.reads_length]
     exact Log.keep_masks cap _ _ _ counted
 
-/-- A log kept to a cap holds at most the cap. -/
 theorem Log.keep_tail_le {α : Type} (cap dropped : Nat) (entries : List α) :
     (Log.keep cap dropped entries).tail.length ≤ cap := by
   simp only [Log.keep, List.length_drop]
   omega
 
-/-- A log after more entries holds at most its cap. -/
 theorem Log.join_tail_le {α : Type} (cap : Nat) (log more : Log α) :
     (Log.join cap log more).tail.length ≤ cap := by
   unfold Log.join
   split <;> exact Log.keep_tail_le _ _ _
 
-/-- An entry a log holds after more entries is one it held or one of the more. -/
 theorem Log.join_tail_mem {α : Type} (cap : Nat) (log more : Log α) {x : α}
     (held : x ∈ (Log.join cap log more).tail) : x ∈ log.tail ∨ x ∈ more.tail := by
   unfold Log.join at held
@@ -130,7 +109,6 @@ theorem Log.join_tail_mem {α : Type} (cap : Nat) (log more : Log α) {x : α}
   · exact List.mem_append.mp (List.mem_of_mem_drop held)
   · exact .inr (List.mem_of_mem_drop held)
 
-/-- A log after no entries, then a log within the cap, is that log. -/
 theorem Log.join_empty {α : Type} (cap : Nat) (log : Log α) (within : log.tail.length ≤ cap) :
     Log.join cap {} log = log := by
   have none : log.tail.length - cap = 0 := by omega
@@ -143,7 +121,6 @@ theorem Log.join_empty {α : Type} (cap : Nat) (log : Log α) (within : log.tail
     simp [none, zero]
   · simp [none]
 
-/-- **A log less its newest entries** reads what the log read less as many newest places. -/
 theorem Log.retract_reads {α : Type} (n : Nat) (log : Log α) :
     (Log.retract n log).reads = lessNewest log.reads n := by
   simp only [Log.retract, Log.reads, lessNewest, List.length_append, List.length_replicate,
@@ -154,14 +131,9 @@ theorem Log.retract_reads {α : Type} (n : Nat) (log : Log α) :
   · congr 2
     omega
 
-/-- An entry a log holds less its newest entries is one it held. -/
 theorem Log.retract_tail_mem {α : Type} (n : Nat) (log : Log α) {x : α}
     (held : x ∈ (Log.retract n log).tail) : x ∈ log.tail := List.mem_of_mem_take held
 
-/-! ## Lists of their newest entries -/
-
-/-- The newest entries of a list after others, as many as the list holds at most, are the list's.
--/
 theorem newest_append_left {α : Type} (n : Nat) (front back : List α) (within : n ≤ back.length) :
     newest n (front ++ back) = newest n back := by
   unfold newest
@@ -170,29 +142,21 @@ theorem newest_append_left {α : Type} (n : Nat) (front back : List α) (within 
   congr 1
   omega
 
-/-- A list that ends another is the newest of it, as many as it holds. -/
 theorem newest_suffix {α : Type} {l whole : List α} (h : l <:+ whole) :
     newest l.length whole = l := by
   obtain ⟨front, rfl⟩ := h
   rw [newest_append_left _ _ _ (Nat.le_refl _), Terminal.Vt.newest_of_le (Nat.le_refl _)]
 
-/-- The newest entries of a list, each mapped, are the newest of the mapped list. -/
 theorem newest_map {α β : Type} (f : α → β) (n : Nat) (l : List α) :
     newest n (l.map f) = (newest n l).map f := by simp [newest, List.map_drop]
 
-/-- The newest entries of a list are at most as many as asked for. -/
 theorem newest_length_le {α : Type} (n : Nat) (l : List α) : (newest n l).length ≤ n := by
   simp only [newest, List.length_drop]
   omega
 
-/-! ## A pane's copy of a history -/
-
-/-- A pane's copy after a history's edit holds at most the rows the history holds. -/
 theorem Table.Edit.apply_length_le (copy : List (Option (List Table.Span))) (e : Table.Edit) :
     (Table.Edit.apply copy e).length ≤ e.length := newest_length_le _ _
 
-/-- **An edit as a table keeps it applies as the edit does** to a copy of at most `lengthCap`
-rows. -/
 theorem Table.Edit.apply_normal (copy : List (Option (List Table.Span))) (e : Table.Edit)
     (within : copy.length ≤ Table.lengthCap) :
     Table.Edit.apply copy (Table.Edit.normal e) = Table.Edit.apply copy e := by
@@ -224,8 +188,6 @@ theorem Table.Edit.apply_normal (copy : List (Option (List Table.Span))) (e : Ta
   · have same : copy.length - min e.back Table.lengthCap = copy.length - e.back := by omega
     simp only [Table.Edit.apply, same]
 
-/-- The oldest rows of a pane's copy a later edit keeps, then the rows of an edit less those the
-later edit takes back, are the copy and the edit's rows less as many. -/
 theorem base_retract {α : Type} (copy rows : List α) (erase : Bool) (back taken : Nat) :
     (if erase then [] else copy.take (copy.length - (back + (taken - rows.length)))) ++
         lessNewest rows taken =
@@ -241,9 +203,6 @@ theorem base_retract {α : Type} (copy rows : List α) (erase : Bool) (back take
       omega
   · simp
 
-/-- **Two edits joined apply as the first, then the second**, to a copy of at most `lengthCap`
-rows, each place of the joined edit's copy the second's or a gap, when the second erases or
-holds, with the rows of the copy it keeps, at least the rows its history holds. -/
 theorem Table.Edit.apply_join (copy : List (Option (List Table.Span))) (h m : Table.Edit)
     (within : copy.length ≤ Table.lengthCap)
     (room :
@@ -289,8 +248,6 @@ theorem Table.Edit.apply_join (copy : List (Option (List Table.Span))) (h m : Ta
       rw [hX] at this
       omega
 
-/-- **An edit that erases applies as its rows**, whatever the copy: a reader's reading of the
-history it carries, of every row. -/
 theorem Table.Edit.apply_erasing (copy : List (Option (List Table.Span)))
     (runs : Terminal.Vt.Row → List Table.Span) (pushed taken : Nat) (after : List Terminal.Vt.Row) :
     Table.Edit.apply copy (Table.Edit.between runs pushed taken true after) =
@@ -301,17 +258,12 @@ theorem Table.Edit.apply_erasing (copy : List (Option (List Table.Span)))
     List.length_drop]
   omega
 
-/-- What a table keeps of a history's rows reads each row or a gap. -/
 theorem keep_rows_masks {S : Type} (cap : Nat) (runs : S → List Table.Span) (rows : List S) :
     Log.Masks (Log.keep cap 0 (rows.map runs)).reads (rows.map fun r => some (runs r)) := by
   have := Log.keep_masks cap 0 (rows.map runs) [] rfl
   rw [List.nil_append, List.map_map] at this
   exact this
 
-/-- **An edit that keeps the history applies to a copy of it** as the history moved: a copy that
-reads, row for row or a gap, the history `before` holds reads, after the edit of the rows `taken`
-back and the `pushed` newest rows, the history `after` holds, when `after` ends `before` less the
-rows taken back, then `pushed` rows. -/
 theorem Table.Edit.apply_between (runs : Terminal.Vt.Row → List Table.Span)
     (copy : List (Option (List Table.Span))) (before after added : List Terminal.Vt.Row)
     (pushed taken : Nat) (masks : Log.Masks copy (before.map fun r => some (runs r)))
@@ -350,68 +302,49 @@ theorem Table.Edit.apply_between (runs : Terminal.Vt.Row → List Table.Span)
       Terminal.Vt.newest_of_le (Nat.le_of_eq len)]
     exact back
 
-/-! ## What a log keeps -/
-
 attribute [local irreducible] historyCap
 
-/-- A log keeps, of the entries it is given, only some. -/
 theorem Log.keep_tail_mem {α : Type} {cap dropped : Nat} {entries : List α} {x : α}
     (held : x ∈ (Log.keep cap dropped entries).tail) : x ∈ entries := List.mem_of_mem_drop held
 
-/-- A log reads one place for each entry it dropped before and each it is given. -/
 theorem Log.keep_reads_length {α : Type} (cap dropped : Nat) (entries : List α) :
     (Log.keep cap dropped entries).reads.length = dropped + entries.length := by
   rw [Log.reads_length]
   simp only [Log.keep, List.length_drop]
   omega
 
-/-- The newest `n` entries of a list are `n` of them, or all when it holds fewer. -/
 theorem newest_length {α : Type} (n : Nat) (l : List α) : (newest n l).length = min n l.length := by
   unfold newest
   rw [List.length_drop]
   omega
 
-/-! ## What a frame admits of what passed -/
-
-/-- **A history's edit as serve-table 2 admits it in a frame** (`Table.Admits`): at most
-`lengthCap` rows held and taken back, at most as many rows and gaps as it holds, at most
-`historyCap` rows, each one admitted. -/
 def EditBounded (e : Table.Edit) : Prop :=
   e.length ≤ Table.lengthCap ∧
     e.back ≤ Table.lengthCap ∧
     e.rows.dropped + e.rows.tail.length ≤ e.length ∧
     e.rows.tail.length ≤ historyCap ∧ ∀ row ∈ e.rows.tail, Table.Spans.Admitted row
 
-/-- **What passed, as serve-table 2 admits it in a frame** (`Table.Admits`): its history's edit,
-and at most `clipCap` writes, each one admitted. -/
 def Bounded (p : Table.Passed) : Prop :=
   EditBounded p.history ∧
     p.clips.tail.length ≤ Table.clipCap ∧ ∀ c, some c ∈ p.clips.tail → Table.Clip.Admitted c
 
-/-- **What passed at a look, as a table joins it to what waits**: a history of at most `lengthCap`
-rows, of which it carries at most `historyCap`, each one admitted, and writes each one admitted. -/
 def Fits (p : Table.Passed) : Prop :=
   p.history.length ≤ Table.lengthCap ∧
     p.history.rows.tail.length ≤ historyCap ∧
     (∀ row ∈ p.history.rows.tail, Table.Spans.Admitted row) ∧
     ∀ c, some c ∈ p.clips.tail → Table.Clip.Admitted c
 
-/-- A frame serve-table 2 admits, carrying what passed as a frame admits it, is one it admits. -/
 theorem Bounded.admits {f : Table.Frame} {p : Table.Passed} (adm : Table.Admits f) (b : Bounded p) :
     Table.Admits { f with passed := p } :=
   ⟨adm.1, adm.2.1, adm.2.2.1, adm.2.2.2.1, adm.2.2.2.2.1, adm.2.2.2.2.2.1, b.1.1, b.1.2.1,
     b.1.2.2.1, b.1.2.2.2.1, b.1.2.2.2.2, b.2.1, b.2.2⟩
 
-/-- Nothing passed is what a frame admits. -/
 theorem Bounded.empty : Bounded {} := by simp [Bounded, EditBounded]
 
-/-- What waits once a frame carried what passed is what a frame admits, when what passed was. -/
 theorem Bounded.flushed {p : Table.Passed} (b : Bounded p) : Bounded p.flushed := by
   have len := b.1.1
   simp [Bounded, EditBounded, Table.Passed.flushed, len]
 
-/-- **An edit as a table keeps it is one a frame admits** (`Edit.normal`), when it holds at most
-`lengthCap` rows and carries at most `historyCap`, each one admitted. -/
 theorem EditBounded.normal (e : Table.Edit) (len : e.length ≤ Table.lengthCap)
     (few : e.rows.tail.length ≤ historyCap) (rows : ∀ row ∈ e.rows.tail, Table.Spans.Admitted row) :
     EditBounded (Table.Edit.normal e) := by
@@ -425,8 +358,6 @@ theorem EditBounded.normal (e : Table.Edit) (len : e.length ≤ Table.lengthCap)
   · rename_i within
     exact ⟨len, Nat.min_le_right _ _, Nat.le_of_not_lt within, few, rows⟩
 
-/-- **What passed, joined to what passed at a look, is what a frame admits**, when what passed was
-and what passed at the look fits. -/
 theorem Bounded.join {p more : Table.Passed} (b : Bounded p) (f : Fits more) :
     Bounded (p.join more) := by
   obtain ⟨⟨-, -, -, -, rowsP⟩, -, clipsP⟩ := b
@@ -450,9 +381,6 @@ theorem Bounded.join {p more : Table.Passed} (b : Bounded p) (f : Fits more) :
     · exact clipsP c old
     · exact clipsM c new
 
-/-! ## A mediator's writes -/
-
-/-- A log that keeps writes one at a time keeps only writes it held or was told. -/
 theorem fold_tail_mem (log : Log (Option Terminal.Mediation.Clip))
     (c : List (Option Terminal.Mediation.Clip)) {x : Option Terminal.Mediation.Clip}
     (held : x ∈ (c.foldl (fun log c => Log.join Table.clipCap log { tail := [c] }) log).tail) :
@@ -467,13 +395,10 @@ theorem fold_tail_mem (log : Log (Option Terminal.Mediation.Clip))
       · exact .inr (List.mem_cons.mpr (.inl (List.mem_singleton.mp new)))
     · exact .inr (List.mem_cons_of_mem _ later)
 
-/-- **The writes a table keeps are writes its mediator told.** -/
 theorem clipLog_tail_mem (c : List (Option Terminal.Mediation.Clip))
     {x : Option Terminal.Mediation.Clip} (held : x ∈ (Table.clipLog c).tail) : x ∈ c :=
   (fold_tail_mem {} c held).resolve_left fun h => by cases h
 
-/-- **A log that keeps writes one at a time reads them**, after what it read before, each in order
-or a gap where one was dropped. -/
 theorem fold_masks (log : Log (Option Terminal.Mediation.Clip))
     (before : List (Option (Option Terminal.Mediation.Clip)))
     (c : List (Option Terminal.Mediation.Clip)) (masks : Log.Masks log.reads before) :
@@ -489,13 +414,9 @@ theorem fold_masks (log : Log (Option Terminal.Mediation.Clip))
     have next := ih _ (before ++ [some x]) joined
     simpa [List.append_assoc] using next
 
-/-- **A table reads the writes its mediator told**, each in order or a gap where one was
-dropped. -/
 theorem clipLog_masks (c : List (Option Terminal.Mediation.Clip)) :
     Log.Masks (Table.clipLog c).reads (c.map some) := fold_masks {} [] c trivial
 
-/-- **A pane that has read each write told reads, once what passed joins a look's writes, each of
-those too**, in order or a gap where one was dropped. -/
 theorem clips_next {clips : Log (Option Terminal.Mediation.Clip)}
     {read : List (Option (Option Terminal.Mediation.Clip))}
     {said : List (Option Terminal.Mediation.Clip)}
@@ -511,15 +432,11 @@ theorem clips_next {clips : Log (Option Terminal.Mediation.Clip)}
   rw [List.map_append]
   exact Log.masks_trans _ _ _ front back
 
-/-! ## What a look carries -/
-
-/-- A live terminal's history holds at most `lengthCap` rows. -/
 theorem scrollback_le {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v) :
     (Terminal.Vt.Vt.scrollback v).length ≤ Table.lengthCap := by
   rw [Terminal.Vt.Vt.scrollback, Terminal.Vt.ring_toList_length]
   exact (Terminal.Vt.good_of_liveReachable hv).sbLe
 
-/-- Every cell of a row of a live terminal's history is one a repaint can reproduce. -/
 theorem history_cellOk {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
     {r : Terminal.Vt.Row} (inHistory : r ∈ Terminal.Vt.Vt.scrollback v) {c : Terminal.Vt.Cell}
     (member : c ∈ r.toList) : Terminal.Vt.CellOk c := by
@@ -532,8 +449,6 @@ theorem history_cellOk {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
     simpa using same
   exact read ▸ ok
 
-/-- **Every row of a live terminal's history, as the table draws it, is one serve-table 2
-admits.** -/
 theorem history_row_admitted {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
     {r : Terminal.Vt.Row} (inHistory : r ∈ Terminal.Vt.Vt.scrollback v) :
     Table.Spans.Admitted (Table.row r) := by
@@ -548,8 +463,6 @@ theorem history_row_admitted {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachabl
     rw [← cellIs]
     exact Table.Cell.of_admitted (history_cellOk hv inHistory inRow')
 
-/-- **A look's edit of a history carries its rows, at most `historyCap`**, the history's length
-the edit's: each row one `runs` draws of the history's. -/
 theorem between_bounds (runs : Terminal.Vt.Row → List Table.Span) (pushed taken : Nat)
     (erased : Bool) (after : List Terminal.Vt.Row)
     (rowsOk : ∀ r ∈ after, Table.Spans.Admitted (runs r)) :
@@ -566,8 +479,6 @@ theorem between_bounds (runs : Terminal.Vt.Row → List Table.Span) (pushed take
     obtain ⟨r, inNewest, rfl⟩ := List.mem_map.mp (Log.keep_tail_mem held)
     exact rowsOk r (List.mem_of_mem_drop inNewest)
 
-/-- **What passed at a live terminal's look fits what a table joins it to**: its edit of the
-history and the writes its mediator told, each one serve-table 2 admits. -/
 theorem fits_look {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
     (prev : Option Terminal.Vt.Vt) (c : List (Option Terminal.Mediation.Clip))
     (clips : ∀ clip, some clip ∈ c → Table.Clip.Admitted clip) :
@@ -596,18 +507,12 @@ theorem fits_look {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
   rw [len]
   exact scrollback_le hv
 
-/-! ## A pane's copy across a look -/
-
-/-- A pane's copy, once a frame carried what passed, applies what waits as it is: the history's
-length, which it holds at most. -/
 theorem apply_flushed (copy : List (Option (List Table.Span))) (p : Table.Passed)
     (within : copy.length ≤ p.history.length) : Table.Edit.apply copy p.flushed.history = copy := by
   simp only [Table.Passed.flushed, Table.Edit.apply, Bool.false_eq_true, ite_false, Nat.sub_zero,
     List.take_length, Log.reads, List.replicate_zero, List.map_nil, List.append_nil]
   exact Terminal.Vt.newest_of_le within
 
-/-- **An edit that erases resets a pane's copy of the history**: whatever the copy, once the edit
-joined after what waited applies, it reads the history the edit carries, row for row or a gap. -/
 theorem history_erased (copy : List (Option (List Table.Span))) (h : Table.Edit)
     (pushed taken : Nat) (after : List Terminal.Vt.Row) (within : copy.length ≤ Table.lengthCap) :
     Log.Masks
@@ -622,10 +527,6 @@ theorem history_erased (copy : List (Option (List Table.Span))) (h : Table.Edit)
   rw [applied] at joined
   exact Log.masks_trans _ _ _ joined (keep_rows_masks historyCap Table.row after)
 
-/-- **A look's edit after the look before keeps a pane's copy of the history**: a copy that reads
-the history of the look before's terminal, row for row or a gap, once the edit since joined after
-what waited applies, reads the history of the terminal the look is at, which the terminal stepped
-to. -/
 theorem history_after (copy : List (Option (List Table.Span))) (h : Table.Edit)
     {u v : Terminal.Vt.Vt} (hu : Terminal.Vt.LiveReachableVt u)
     (steps : Terminal.Vt.Steps Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize Terminal.Vt.Vt.quiesce u v)
@@ -662,8 +563,6 @@ theorem history_after (copy : List (Option (List Table.Span))) (h : Table.Edit)
     exact Log.masks_trans _ _ _ (Table.Edit.apply_join copy h m within (.inr room)) carried
   · exact history_erased copy h _ _ _ within
 
-/-- **A table's first look gives a pane that applies it the terminal's history**, row for row or a
-gap, and the writes its mediator told, in order or a gap, what passed at it what a frame admits. -/
 theorem held_first {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
     (c : List (Option Terminal.Mediation.Clip))
     (clips : ∀ clip, some clip ∈ c → Table.Clip.Admitted clip) :
@@ -698,14 +597,6 @@ theorem held_first {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachableVt v)
     Log.join_masks Table.clipCap ({} : Log (Option Terminal.Mediation.Clip)) (Table.clipLog c)
   exact Log.masks_trans _ _ _ joined (clipLog_masks c)
 
-/-! ## What a table holds, as a pane reads it -/
-
-/-- **What a table holds, as a pane that applies its frames reads it**, at the connection `s`: the
-table `key`, when it is open, at a ready connection, waits with what passed `pending`, which a
-frame admits; its last look was at the live terminal `prev`, whose grid it holds as the latest;
-and a pane whose copy is `copy`, once it applies what passed, reads that terminal's history, row
-for row or a gap, and, having read the writes `read`, then those that passed, has read each write
-told, `said`, in order or a gap. -/
 def Held (key : Id) (prev : Option Terminal.Vt.Vt) (pending : Table.Passed)
     (copy : List (Option (List Table.Span))) (read : List (Option (Option Terminal.Mediation.Clip)))
     (said : List (Option Terminal.Mediation.Clip)) (s : State) : Prop :=
@@ -723,34 +614,26 @@ def Held (key : Id) (prev : Option Terminal.Vt.Vt) (pending : Table.Passed)
               ((Terminal.Vt.Vt.scrollback u).map fun r => some (Table.row r)) ∧
             Log.Masks (read ++ pending.clips.reads) (said.map some)
 
-/-- A connection at its start holds no table. -/
 theorem Held.init (key : Id) : Held key none {} [] [] [] State.init := by
   intro _ _ _ _ _ _ h
   cases h
 
-/-- **The table a connection holds after an event, it held before**, under the id `key`, with its
-latest grid and what passed. -/
 def TabledAt (key : Id) (s s' : State) : Prop :=
   ∀ ro ver told latest P link,
     s'.watching key = some (.table ro ver told latest P link) →
       ∃ ro' ver' told' link', s.watching key = some (.table ro' ver' told' latest P link')
 
-/-- A connection whose watch under `key` is as it was holds the table it held. -/
 theorem TabledAt.of_eq {key : Id} {s s' : State} (same : s'.watching key = s.watching key) :
     TabledAt key s s' := fun ro ver told _ _ link held =>
   ⟨ro, ver, told, link, same.symm.trans held⟩
 
-/-- A connection that keeps its tables holds, under `key`, the table it held. -/
 theorem TabledAt.of_tabled {key : Id} {s s' : State} (kept : Tabled s s') : TabledAt key s s' :=
   fun ro ver told latest P link held => kept key ro ver told latest P link held
 
-/-- An event that names no watch under `key` keeps the table it held. -/
 theorem TabledAt.of_unnamed (s : State) (ev : Event) (key : Id)
     (unnamed : ¬ev.Names Method.reader key) : TabledAt key s (step s ev).1 :=
   TabledAt.of_eq (((frame_step s ev).1 key).resolve_right unnamed)
 
-/-- What a table held, it holds still, at a connection that holds the table it held and stays
-ready. -/
 theorem Held.of_tabledAt {key : Id} {prev : Option Terminal.Vt.Vt} {pending : Table.Passed}
     {copy : List (Option (List Table.Span))} {read : List (Option (Option Terminal.Mediation.Clip))}
     {said : List (Option Terminal.Mediation.Clip)} {s s' : State}
@@ -762,7 +645,6 @@ theorem Held.of_tabledAt {key : Id} {prev : Option Terminal.Vt.Vt} {pending : Ta
   obtain ⟨same, ⟨version, phase⟩, rest⟩ := held ro' ver' told' latest P link' before
   exact ⟨same, ⟨version, ready version phase⟩, rest⟩
 
-/-- **A ready connection stays ready**, in its version, at every event. -/
 theorem phase_kept (s : State) (ev : Event) {version : String} (ready : s.phase = .ready version) :
     (step s ev).1.phase = .ready version := by
   rcases event_line ev with ⟨read, rfl⟩ | notLine
@@ -771,10 +653,6 @@ theorem phase_kept (s : State) (ev : Event) {version : String} (ready : s.phase 
     rw [(other_state s ev notLine).1]
     exact ready
 
-/-! ## The frames a connection sends of a table -/
-
-/-- **The frames of the table `key` an update of it sends**, after answers of controls: that
-update. -/
 theorem changed_update (key : Id) (f : Table.Frame) (closed : Option Result) (before : List Effect)
     (replies : ∀ e ∈ before, ∃ n answer, e = .reply n answer) :
     Table.changed key (before ++ [.notify "session/table/changed" (Table.update key f closed)]) =
@@ -786,8 +664,6 @@ theorem changed_update (key : Id) (f : Table.Frame) (closed : Option Result) (be
     obtain ⟨n, answer, rfl⟩ := replies e held
     rfl
 
-/-- **A connection sends a frame of the table `key` only at its flush or its end**, of a table it
-holds, ready: at any other event it sends none. -/
 theorem changed_quiet (s : State) (ev : Event) (key : Id)
     (quiet :
       ∀ version ro ver told latest P link,
@@ -839,10 +715,6 @@ theorem changed_quiet (s : State) (ev : Event) (key : Id)
     · rfl
   all_goals rfl
 
-/-! ## The tables an event keeps -/
-
-/-- A screen's or a history's look keeps the table it held under its id, holding none it did not
-hold. -/
 theorem watched_tabledAt (s : State) (id : Id) (screen : Screen) (left : Log Line) :
     TabledAt id s (watched s id screen left).1 := by
   intro ro ver told latest P link h
@@ -853,7 +725,6 @@ theorem watched_tabledAt (s : State) (id : Id) (screen : Screen) (left : Log Lin
     | (simp [setWatch_watching] at h; done)
     | exact ⟨_, _, _, _, h⟩
 
-/-- A free writer's update of a watch that is no table holds no table under its id. -/
 theorem flushed_tabledAt (s : State) (id : Id)
     (untabled :
       ∀ version ro ver told latest P link,
@@ -869,7 +740,6 @@ theorem flushed_tabledAt (s : State) (id : Id)
     exact absurd tab (untabled version ro' ver' told' latest' P' link' ready)
   · exact ⟨_, _, _, _, h⟩
 
-/-- A watch's end holds no watch under its id, or holds what it held. -/
 theorem unwatched_tabledAt (s : State) (id : Id) (found : Api.Found) (said : Log String) :
     TabledAt id s (unwatched s id found said).1 := by
   intro ro ver told latest P link h
@@ -880,8 +750,6 @@ theorem unwatched_tabledAt (s : State) (id : Id) (found : Api.Found) (said : Log
     | (simp [dropWatch_watching] at h; done)
     | exact ⟨_, _, _, _, h⟩
 
-/-- A read of an attach's session keeps the table it held under its id, with its latest grid and
-what passed, holding none it did not hold. -/
 theorem readAttach_tabledAt (s : State) (id : Id) (bytes : List UInt8) :
     TabledAt id s (readAttach s id bytes).1 := by
   intro ro ver told latest P link h
@@ -891,8 +759,6 @@ theorem readAttach_tabledAt (s : State) (id : Id) (bytes : List UInt8) :
   · simp [queueTurn_watching, setWatch_watching] at h
   · exact ⟨_, _, _, _, h⟩
 
-/-- A parting that carries no look keeps the table it held under its id, with its latest grid and
-what passed, holding none it did not hold. -/
 theorem parted_tabledAt (s : State) (id : Id) : TabledAt id s (parted s id none).1 := by
   intro ro ver told latest P link h
   unfold parted at h
@@ -907,8 +773,6 @@ theorem parted_tabledAt (s : State) (id : Id) : TabledAt id s (parted s id none)
   · simp [setWatch_watching] at h
   · exact ⟨_, _, _, _, h⟩
 
-/-- A session's answer keeps the table it held under its id, with its latest grid and what passed.
--/
 theorem replied_tabledAt (s : State) (id asker : Id) (answer : Except ExactJSON.RPC.Error Value) :
     TabledAt id s (replied s id asker answer).1 := by
   intro ro ver told latest P link h
@@ -920,9 +784,6 @@ theorem replied_tabledAt (s : State) (id asker : Id) (answer : Except ExactJSON.
     · exact ⟨_, _, _, _, h⟩
   · exact ⟨_, _, _, _, h⟩
 
-/-- **Every event that is no look of the table `key` and no flush of it, open at a ready
-connection, keeps the table it held**, with its latest grid and what passed, holding none it did
-not hold. -/
 theorem tabledAt_step (s : State) (ev : Event) (key : Id) (unlooked : ev.look? key = none)
     (notFlushed :
       ∀ version ro ver told latest P link,
@@ -982,13 +843,6 @@ theorem tabledAt_step (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
       exact replied_tabledAt s id asker answer
     · exact TabledAt.of_unnamed s _ key same
 
-/-! ## What a table holds across an event -/
-
-/-- **What a table holds across an event that is no look of it**: it sends no frame of the table
-and holds what it held; or, at the flush or the end of the table, open at a ready connection, it
-sends one frame, which serve-table 2 admits, carrying what passed, after which a pane that applies
-it holds the history of the look before, row for row or a gap, and has read each write told, and
-the table holds what waits once the frame carried what passed. -/
 theorem held_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? key = none)
     {prev : Option Terminal.Vt.Vt} {pending : Table.Passed} {copy : List (Option (List Table.Span))}
     {read : List (Option (Option Terminal.Mediation.Clip))}
@@ -1079,7 +933,6 @@ theorem held_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
             (quiet version ro ver told latest P link ready tab).1)
           fun _ ready => phase_kept s ev ready⟩
 
-/-- **A look of the table `key`** is its look, or a parting's that carries one. -/
 theorem look?_some {ev : Event} {key : Id} {look : Table.Look} {parted : Bool}
     (looked : ev.look? key = some (look, parted)) :
     ev = .tabled key look ∧ parted = false ∨ ev = .parted key (some look) ∧ parted = true := by
@@ -1107,12 +960,6 @@ theorem look?_some {ev : Event} {key : Id} {look : Table.Look} {parted : Bool}
     · cases looked
   all_goals simp [Event.look?] at looked
 
-/-- **What a table holds across a look of it**: it sends no frame of the table; and, when the look
-is at a live terminal, with its grid and what passed since the look before, at a terminal the
-terminal stepped from when the table is open and the look no parting's, and writes each one
-serve-table 2 admits, the table holds what passed joined to what passed at the look, the table's
-first look after nothing, and a pane that applies it reads the history of the terminal the look is
-at and has read each write told, its first look's having read nothing before. -/
 theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {parted : Bool}
     (looked : ev.look? key = some (look, parted)) {prev : Option Terminal.Vt.Vt}
     {pending : Table.Passed} {copy : List (Option (List Table.Span))}
@@ -1224,10 +1071,6 @@ theorem held_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {par
       obtain ⟨-, ⟨version, ready⟩, -⟩ := held _ _ _ _ _ _ after
       exact (notTable version _ _ _ _ _ _ ready after).elim
 
-/-! ## A table sends what passed, exactly -/
-
-/-- **A table sends what passed, exactly**, from any state it holds as a pane reads it (`Held`):
-the induction of `table_history_holds` over the events. -/
 theorem sent_held (key : Id) :
     ∀ (evs : List Event) (prev : Option Terminal.Vt.Vt) (pending : Table.Passed)
       (copy : List (Option (List Table.Span)))
@@ -1270,26 +1113,16 @@ theorem sent_held (key : Id) :
           simp only [Table.Sent, looked, quiet, List.isEmpty_nil, ite_true]
           exact ⟨.inl trivial, fun h => (h rfl).elim, sent_held key evs _ _ _ _ _ _ _ _ next rest⟩
 
-/-- **A table sends what passed, exactly** (`table_history`): of the looks an executor tells the
-table `key`, each at a live terminal with its grid and what passed since the look before, the
-connection sends at most one frame of the table at each event, one serve-table 2 admits that
-carries what passed; a pane that applies each frame's history holds the history of the table's
-last look, row for row or a gap where a row was dropped, and has read each write told, in order or
-a gap. -/
 theorem table_history_holds (evs : List Event) (key : Id) (states : List Terminal.Vt.Vt)
     (told : List (List (Option Terminal.Mediation.Clip)))
     (looks : Table.Told.of Terminal.ops screen impl key evs states told) :
     Table.Sent.of Terminal.ops screen impl key evs states told :=
   sent_held key evs none {} [] [] [] State.init states told (Held.init key) looks
 
-/-! ## A remote table sends its host's frames, joined -/
-
-/-- A colour is the one its JSON writes. -/
 theorem Table.Color.json_inj : ∀ {a b : Table.Color}, a.json = b.json → a = b := by
   intro a b h
   cases a <;> cases b <;> simp_all [Table.Color.json, ← UInt8.toNat_inj] <;> omega
 
-/-- A pen is the one its JSON writes. -/
 theorem Table.Pen.json_inj {a b : Table.Pen} (h : a.json = b.json) : a = b := by
   obtain ⟨fg, bg, attrs⟩ := a
   obtain ⟨fg', bg', attrs'⟩ := b
@@ -1298,7 +1131,6 @@ theorem Table.Pen.json_inj {a b : Table.Pen} (h : a.json = b.json) : a = b := by
   obtain ⟨hfg, hbg, hattrs⟩ := h
   rw [Table.Color.json_inj hfg, Table.Color.json_inj hbg, show attrs = attrs' by omega]
 
-/-- A cell is the one its JSON writes. -/
 theorem Table.Cell.json_inj {a b : Table.Cell} (h : a.json = b.json) : a = b := by
   obtain ⟨w, cs⟩ := a
   obtain ⟨w', cs'⟩ := b
@@ -1313,7 +1145,6 @@ theorem Table.Cell.json_inj {a b : Table.Cell} (h : a.json = b.json) : a = b := 
       hcs
   rw [show w = w' by omega, scalars]
 
-/-- A run is the one its JSON writes. -/
 theorem Table.Span.json_inj {a b : Table.Span} (h : a.json = b.json) : a = b := by
   obtain ⟨p, cs⟩ := a
   obtain ⟨p', cs'⟩ := b
@@ -1322,7 +1153,6 @@ theorem Table.Span.json_inj {a b : Table.Span} (h : a.json = b.json) : a = b := 
   obtain ⟨hp, hcs⟩ := h
   rw [Table.Pen.json_inj hp, (List.map_inj_right fun _ _ => Table.Cell.json_inj).mp hcs]
 
-/-- A history's edit is the one a frame's `history` member writes of it. -/
 theorem Table.Edit.json_inj {e e' : Table.Edit}
     (h :
       Value.tableOf
@@ -1351,8 +1181,6 @@ theorem Table.Edit.json_inj {e e' : Table.Edit}
   rw [show back = back' by omega, show dropped = dropped' by omega, show length = length' by omega,
     herase, rows]
 
-/-- A write, or a gap where one was dropped, is the one a frame's `clipboard` member writes of it.
--/
 theorem Table.clip_json_inj :
     ∀ {a b : Option Terminal.Mediation.Clip},
       a.elim .null Table.Clip.json = b.elim .null Table.Clip.json → a = b := by
@@ -1363,7 +1191,6 @@ theorem Table.clip_json_inj :
   cases y
   simp_all
 
-/-- The writes a frame carries are those its `clipboard` member writes. -/
 theorem Table.clips_json_inj {c c' : Log (Option Terminal.Mediation.Clip)}
     (h :
       Value.tableOf
@@ -1380,8 +1207,6 @@ theorem Table.clips_json_inj {c c' : Log (Option Terminal.Mediation.Clip)}
   rw [show dropped = dropped' by omega,
     (List.map_inj_right fun _ _ => Table.clip_json_inj).mp htail]
 
-/-- **Frames written in the same params carry the same of what passed**: their history's edit and
-their writes. -/
 theorem Table.passed_of_written {f f' : Table.Frame} {params : Value} (written : f.WrittenIn params)
     (written' : f'.WrittenIn params) : f.passed = f'.passed := by
   obtain ⟨clips, -, history, -⟩ := (Table.Frame.writtenIn_iff f params).mp written
@@ -1395,8 +1220,6 @@ theorem Table.passed_of_written {f f' : Table.Frame} {params : Value} (written :
     simp_all
   exact parts _ _ edit log
 
-/-- **What passed at the look linger takes of a host's update is what passed at the update's frame**
-(`Remote.tableRelay`), whatever grid its subscriber holds. -/
 theorem relayed_passed {grid : Option Table.Grid} {f : Table.Frame} {look : Table.Look}
     (relayed :
       (remote.tableRelay (.integer 2) grid
@@ -1416,20 +1239,15 @@ theorem relayed_passed {grid : Option Table.Grid} {f : Table.Frame} {look : Tabl
         framed ⟨f', admits, written⟩] at relayed
     cases relayed
 
-/-- **What a remote table waits with**, at the connection `s`: the table `key`, when it is open,
-waits with what passed `pending`, at a ready connection. -/
 def Waits (key : Id) (pending : Table.Passed) (s : State) : Prop :=
   ∀ ro ver told latest P link,
     s.watching key = some (.table ro ver told latest P link) →
       P = pending ∧ ∃ version, s.phase = .ready version
 
-/-- A connection at its start holds no table. -/
 theorem Waits.init (key : Id) : Waits key {} State.init := by
   intro _ _ _ _ _ _ h
   cases h
 
-/-- What a table waits with, it waits with still, at a connection that holds the table it held and
-stays ready. -/
 theorem Waits.of_tabledAt {key : Id} {pending : Table.Passed} {s s' : State}
     (held : Waits key pending s) (kept : TabledAt key s s')
     (ready : ∀ version, s.phase = .ready version → s'.phase = .ready version) :
@@ -1439,9 +1257,6 @@ theorem Waits.of_tabledAt {key : Id} {pending : Table.Passed} {s s' : State}
   obtain ⟨same, version, phase⟩ := held ro' ver' told' latest P link' before
   exact ⟨same, version, ready version phase⟩
 
-/-- **What a table waits with across an event that is no look of it**: it sends no frame of the
-table and waits as it did; or, at the flush or the end of the table, open at a ready connection, it
-sends one frame, which carries what passed, after which only the history's length waits. -/
 theorem joined_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look? key = none)
     {pending : Table.Passed} (held : Waits key pending s) :
     (Table.changed key (step s ev).2 = [] ∧ Waits key pending (step s ev).1) ∨
@@ -1510,8 +1325,6 @@ theorem joined_unlooked (s : State) (ev : Event) (key : Id) (unlooked : ev.look?
             (quiet version ro ver told latest P link ready tab).1)
           fun _ ready => phase_kept s ev ready⟩
 
-/-- **What a table waits with across a look of it**: it sends no frame of the table, and what
-waited, nothing at the table's first look, joins what passed at the look. -/
 theorem joined_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {parted : Bool}
     (looked : ev.look? key = some (look, parted)) {pending : Table.Passed}
     (held : Waits key pending s) {passed : Table.Passed} (carried : look.passed = passed) :
@@ -1582,8 +1395,6 @@ theorem joined_looked (s : State) (ev : Event) (key : Id) {look : Table.Look} {p
       obtain ⟨-, version, ready⟩ := held _ _ _ _ _ _ after
       exact (notTable version _ _ _ _ _ _ ready after).elim
 
-/-- **A remote table sends its host's frames, joined**, from any state at which it waits with what
-passed (`Waits`): the induction of `remote_table_joined_holds` over the events. -/
 theorem joined_held (key : Id) :
     ∀ (evs : List Event) (grid : Option Table.Grid) (pending : Table.Passed) (s : State)
       (frames : List Table.Frame),
@@ -1612,9 +1423,6 @@ theorem joined_held (key : Id) :
         simp only [Table.Joined, looked, quiet, List.isEmpty_nil, ite_true]
         exact ⟨.inl trivial, joined_held key evs _ _ _ _ next rest⟩
 
-/-- **A remote table sends its host's frames, joined** (`remote_table_joined`): of the looks linger
-takes of its host's frames, the connection sends at most one frame of the table at each event, which
-carries what passed, and at each look what waited joins what passed at the host's frame. -/
 theorem remote_table_joined_holds (evs : List Event) (key : Id) (frames : List Table.Frame)
     (relayed : Table.Relayed.of remote impl key evs frames) : Table.Joined.of impl key evs frames :=
   joined_held key evs none {} State.init frames (Waits.init key) relayed
