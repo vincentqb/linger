@@ -2370,6 +2370,83 @@ def Env.withDaemon {α : Type} (e : Env) (name : String) (f : Pin → IO α) : I
 signals the daemon or reads what the system tells of it does so through the pin. -/
 def Env.daemonPid (e : Env) (name : String) : IO (Option UInt32) := e.withDaemon name (return ·.pid)
 
+/-- The pids `/proc/locks` lists as holding a lock taken with `flock`, or waiting for one: on each
+of its lines, the word three after the lock's kind, `FLOCK`, past its mode and its access. -/
+private def flockHolders (table : String) : List Nat :=
+  ((table.splitOn "\n").filterMap fun line =>
+      match ((line.splitOn " ").filter (· != "")).dropWhile (· != "FLOCK") with
+      | _ :: _ :: _ :: pid :: _ => pid.toNat?
+      | _ => none).eraseDups
+
+/-- The arguments a `/proc/<pid>/cmdline` holds, each ended by a NUL, as UTF-8: one that is not
+reads as empty. -/
+private def argsOf (bytes : ByteArray) : List String :=
+  let args := bytes.toList.splitOn 0
+  (if args.getLast? == some [] then args.dropLast else args).map fun arg =>
+    (String.fromUTF8? (ByteArray.mk arg.toArray)).getD ""
+
+/-- The processes a look for a daemon looks among, by pid, with their arguments. Where the host has
+Linux's `/proc`, each that `/proc/locks` lists as holding a lock taken with `flock`, its arguments
+read from `/proc/<pid>/cmdline` (`argsOf`): a daemon holds its name's locks, which it takes with
+`flock`, from its claim, before its commit point, to its end (`Daemon.serve`), and such holders are
+some tens where the host runs thousands of processes. Elsewhere, as on macOS, or where `/proc/locks`
+cannot be read, every process, by the words `ps -ww -A -o pid= -o args=` prints after its pid, of
+which an argument with a blank in it makes two, as none of a suite's paths has. At about 4,000
+processes and a load near 400 (2026-12), `ps` took 2.8 to 4 s to list them, and `/proc/locks` listed
+its holders in milliseconds. A process that ends as it is read is left out. -/
+private def daemonCandidates : IO (List (UInt32 × List String)) := do
+  if ← Os.Shell.procfs then
+    if let .ok table← (IO.FS.readFile "/proc/locks").toBaseIO then
+      let mut found := []
+      for pid in flockHolders table do
+        if let .ok bytes← (IO.FS.readBinFile s!"/proc/{pid}/cmdline").toBaseIO then
+          found := (pid.toUInt32, argsOf bytes) :: found
+      return found
+  let listed ←
+    IO.Process.output { cmd := "ps", args := #["-ww", "-A", "-o", "pid=", "-o", "args="] }
+  return (listed.stdout.splitOn "\n").filterMap fun line =>
+      match (line.splitOn " ").filter (· != "") with
+      | pid :: args => pid.toNat?.map fun pid => (pid.toUInt32, args)
+      | [] => none
+
+/-- The pid of a daemon a command began whose arguments `wanted` holds of, among the candidates
+(`daemonCandidates`), looked for every 50 ms under the hang guard, as the wait for `what`: a
+process whose first argument is `__handed`, the linger that `Os.Shell.spawnDetached` runs, and not
+the `/bin/sh` that begins it, whose own arguments carry the daemon's and which ends once it began
+the daemon, so that a signal to its pid stops no daemon. -/
+def begunDaemon (what : String) (wanted : List String → Bool) : IO (Option UInt32) := do
+  let found ← IO.mkRef (none : Option UInt32)
+  discard <|
+      await what do
+        let candidates ← daemonCandidates
+        match candidates.find? fun (_, args) => args[1]? == some "__handed" && wanted args with
+        | some (pid, _) =>
+          found.set (some pid)
+          return true
+        | none =>
+          return false
+  found.get
+
+/-- The pid of the daemon a command began for a request of the name `name` in `a`, once it runs
+(`begunDaemon`): one whose arguments run `verb`, `__start` for `start`, `__resume` for `resume` and
+`__daemon` for an attach, and name a report of that name in the logs directory of `a`, so that it is
+no other suite's daemon of the name, of a verifier that runs at the same time. -/
+def requestDaemon (a : Env) (verb name : String) : IO (Option UInt32) :=
+  begunDaemon s!"the daemon of {verb} {name} to run" fun args =>
+    args.contains verb && args.any (·.startsWith s!"{a.dir}/logs/{name}.start-")
+
+/-- `f` with the daemon a command began for a request of the name `name` in `e`, which runs `verb`
+(`requestDaemon`), pinned once judged one of this suite's own (`Env.owns`), the pin closed after:
+`none` when none comes to run or no pin reaches it. Such a daemon answers no listing before it
+listens, so that `Env.withDaemon` does not find one that its first write holds. -/
+def Env.withBegun {α : Type} (e : Env) (verb name : String) (f : Pin → IO α) : IO (Option α) := do
+  let some pid ← requestDaemon e verb name | return none
+  let some held ← pin pid (e.owns pid) | return none
+  try
+    return some (← f held)
+  finally
+    held.close
+
 /-- Wait, under the hang guard, for the session with the ID `id` to have let its name go: nothing
 at its socket's path and neither lock of the ID held (`Os.Shell.lockHeld`, which creates no file),
 as its holder leaves them, the last thing it does, after its worker ended (`Env.daemonPid`). A check

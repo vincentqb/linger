@@ -101,10 +101,10 @@ expected_sites='Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000
-Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[fd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: let due := (← monotonicMs) + 1000
 Linger/Session/WorldCode/Client.lean: let roundMs := 200
+Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd, room] #[POLLIN, events] 200
 Linger/Session/WorldCode/Daemon.lean: unless ← within 1000 1 (return (← decided).isSome) do
 Linger/Session/WorldCode/Daemon/Hold.lean: deadlines := (now + if h.ptyOpen then 1000 else h.reapWaitMs) :: deadlines
 Linger/Session/WorldCode/Daemon/Hold.lean: h := { h with reapWaitMs := min 1000 (2 * h.reapWaitMs) }

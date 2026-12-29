@@ -80,9 +80,9 @@ $follows"
 # of it for no event, which writes nothing and reports its reader gone. Selector/WorldCode: taking
 # the terminal (`enterAnsi`) and naming it, the window size, the frame (`frame`, the first, after a
 # resize and on the refresh key, or the `update` between the `frameRows` of two frames of one size),
-# giving the terminal back (`exitAnsi`) and clearing its title. Session/WorldCode/Client: a saved
-# view's repaint (the session's), title (`Title.update`) and handback; and an attach's terminal,
-# which it opens again and writes as the list after this one says.
+# giving the terminal back (`exitAnsi`) and clearing its title. Session/WorldCode/Client: an
+# attach's terminal and a saved view's, each of which it opens again and writes as the lists after
+# this one say.
 term_writes="$(code_grep 'stdoutFd' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -99,29 +99,29 @@ Linger/Selector/WorldCode.lean: let current ← winsizeGet stdoutFd
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk frame.toArray)
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.exitAnsi.toArray)
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "").toArray)
-Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk bytes.toArray)
-Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.update (.of view) title).toArray)
-Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom true (← lastWidth.get)).toArray)
+Linger/Session/WorldCode/Client.lean: let output ← Tty.of stdoutFd
 Linger/Session/WorldCode/Client.lean: let output ← Tty.of stdoutFd
 packages/os/Os/WorldCode.lean: def stdoutFd : UInt32 := 1'
 [ "$term_writes" = "$expected_term_writes" ] \
   || fail "the program's terminal writes changed; name each here with whose bytes it writes:
 $term_writes"
-# What an attach writes its terminal, and what the command line says there: one write, a piece
-# after a look that found room (`writeOut`, over `Os.Shell.writePiece`), through a description of
-# the terminal that is the attach's own and nonblocking wherever it can open one (`Tty.of`, over
-# `Os.Shell.ttyOpenAgain`), so that it waits for nothing there, whatever else reads or writes the
-# terminal. Lingertest's smoke tests show that of the description, and the attach suite's checks
-# of a terminal that takes nothing that of an attach; a write that went another way would wait only
-# at a terminal that stalls at that very write, which no suite arranges. Three calls write: what
-# the attach holds for its terminal (`Screen.push`), the handback, and what the command line says
-# on a terminal an attach holds or handed back (`sayBack`), a line `cli.render` wrote, on standard
-# error's terminal. And two give the first its bytes (`Screen.offer`): what the client tells its
-# person (`attach_goes_on`), the session's output and, inside a sequence of the program's that its
-# last connection cut, CAN, as the handback's first byte is once anything was dropped; and the
-# attach's own title and notifications of other sessions' asks (`Alert.notification`). A new one
-# joins these lists with whose bytes it writes. The descriptors of those descriptions are looked
-# at, read and closed besides; a queue's own `offer` is not the screen's.
+# What an attach or a view of a saved session writes its terminal, and what the command line says
+# there: one write, a piece after a look that found room (`writeOut`, over `Os.Shell.writePiece`),
+# through a description of the terminal that is its own and nonblocking wherever it can open one
+# (`Tty.of`, over `Os.Shell.ttyOpenAgain`), so that it waits for nothing there, whatever else reads
+# or writes the terminal. Lingertest's smoke tests show that of the description, the attach suite's
+# checks of a terminal that takes nothing that of an attach, and the watch suite's that of a saved
+# view; a write that went another way would wait only at a terminal that stalls at that very write,
+# which no suite arranges. Four calls write: what an attach or a saved view holds for its terminal
+# (`Screen.push`), the handback of each, and what the command line says on a terminal an attach
+# holds or handed back (`sayBack`), a line `cli.render` wrote, on standard error's terminal. And
+# four give the first its bytes (`Screen.offer`): what the client tells its person
+# (`attach_goes_on`), the session's output and, inside a sequence of the program's that its last
+# connection cut, CAN, as the handback's first byte is once anything was dropped; the attach's own
+# title and notifications of other sessions' asks (`Alert.notification`); and a saved view's
+# repaint, the session's, and its title (`Title.update`). A new one joins these lists with whose
+# bytes it writes. The descriptors of those descriptions are looked at, read and closed besides; a
+# queue's own `offer` is not the screen's.
 tty_code='Linger/*.lean :!Linger/*/Suites/* :!Linger/*/Proofs/* :!Linger/*/Tests/* packages/*.lean :!packages/*/Suites/* :!packages/*/Proofs/* :!packages/*/Tests/*'
 # shellcheck disable=SC2086  # each word is a pathspec
 tty_writes="$(code_grep '(^|[^[:alnum:]_])(writeOut|writePiece|sayBack|ttyOpenAgain|stderrFd)([^[:alnum:]_]|$)' $tty_code \
@@ -134,6 +134,7 @@ Linger/Session/WorldCode/Client.lean: def sayBack (text : String) : IO Unit := d
 Linger/Session/WorldCode/Client.lean: let errors ← Tty.of stderrFd
 Linger/Session/WorldCode/Client.lean: discard <| writeOut errors bytes bytes.size 1 (some limit)
 Linger/Session/WorldCode/Client.lean: let sent ← writeOut out (Session.queue.pending s.bytes) (min s.owed Attach.readCap) pieceCap none
+Linger/Session/WorldCode/Client.lean: discard <| writeOut output leave leave.size pieceCap (some limit)
 Linger/Session/WorldCode/Client.lean: discard <| writeOut output leave leave.size pieceCap (some limit)
 packages/os/Os/WorldCode.lean: def ttyOpenAgain (fd : UInt32) : IO (Option UInt32) := do
 packages/os/Os/WorldCode.lean: let again ← Boundary.ttyOpenAgain fd
@@ -162,7 +163,11 @@ Linger/Session/WorldCode/Client.lean: (← screen.get).waits output.fd, (ready, 
 Linger/Session/WorldCode/Client.lean: read input.fd (USize.ofNat (← room.get))
 Linger/Session/WorldCode/Client.lean: screen.modify (·.offer (ByteArray.mk shown.toArray) false)
 Linger/Session/WorldCode/Client.lean: (← screen.get).waits output.fd],
-Linger/Session/WorldCode/Client.lean: let held ← drained input.fd ((← monotonicMs) + Linger.Session.process.replyMs)'
+Linger/Session/WorldCode/Client.lean: let held ← drained input.fd ((← monotonicMs) + Linger.Session.process.replyMs)
+Linger/Session/WorldCode/Client.lean: let output ← Tty.of stdoutFd
+Linger/Session/WorldCode/Client.lean: screen.modify (·.offer bytes.toByteArray false)
+Linger/Session/WorldCode/Client.lean: screen.modify (·.offer (Terminal.Title.update (.of view) title).toByteArray false)
+Linger/Session/WorldCode/Client.lean: let (room, events) := (← screen.get).waits output.fd'
 [ "$tty_gives" = "$expected_tty_gives" ] \
   || fail "what gives an attach's terminal bytes, or uses its descriptors, changed; name each here:
 $tty_gives"

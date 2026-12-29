@@ -147,7 +147,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     connections is full, for another try, as for a daemon, and a `send -`'s for standard input and
 #     its line's close, or for standard input alone once the line closed, with no timeout
 #     (`typeOn`); an `info` it asks, for at most replyMs (10 s), since its connection has room for
-#     it (`sendMsg`); a saved view, every 200 ms for a resize; a client (`run`), for its connection,
+#     it (`sendMsg`); a saved view, for a key and for room in its terminal while it has yet to take
+#     what the view holds, every 200 ms for a resize; a client (`run`), for its connection,
 #     while it reads it (`Attach.Wants.hears`), and what its person waits for, with no timeout but
 #     theirs, and, while it has no connection, the queue of the socket being full or the session's
 #     daemon having yet to answer the look before it, askAgainMs from one try to the next, with a
@@ -164,7 +165,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     looking again askAgainMs after a write that found none of the room a look found, and what it
 #     says while the attach holds the terminal, as long from when it says it; and, once its hold
 #     filled, what its terminal still holds, until it held nothing for 100 ms, for at most replyMs
-#     (10 s) (`drained`).
+#     (10 s) (`drained`); a saved view's handback, as an attach's.
 #   Session/WorldCode/Daemon/Hold: the holder's loop, until an event or a deadline: when its next
 #     worker is due, at once after one that ended, and, once two in a row failed, ending soon after
 #     their start or having said no round, as long after the last as a nap after a failed round
@@ -264,10 +265,10 @@ Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, line] #[POLLI
 Linger/Session/WorldCode/Client.lean: let revs ← poll (fds.push ours) (evts.push events) timeout
 Linger/Session/WorldCode/Client.lean: done ← poll fds evts 0
 Linger/Session/WorldCode/Client.lean: found ← poll (fds.map (·.1)) (fds.map (·.2)) (Int32.ofNat (min wait 0x7FFFFFFF))
-Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[fd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: let found ← poll #[t.fd] #[POLLOUT] (Int32.ofNat (min wait 0x7FFFFFFF))
 Linger/Session/WorldCode/Client.lean: unless ← nap late askAgainMs do
+Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd, room] #[POLLIN, events] 200
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon/Hold.lean: let napped := Linger.Session.Failures.nap P (r.streak.map (·.napped))
 Linger/Session/WorldCode/Daemon/Hold.lean: discard <| nap due (due - (← monotonicMs))

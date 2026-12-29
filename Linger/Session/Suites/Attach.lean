@@ -380,6 +380,7 @@ private def finalChecks (e : Env) : IO Unit := do
   let (shownRc, shown, _) ← e.cli #["capture", "fin-kill"]
   let left ← System.FilePath.pathExists s!"{e.dir}/fin-kill.final"
   let (discardRc, _, _) ← e.cli #["kill", "fin-kill"]
+  discard <| e.letGo "fin-kill"
   let (goneRc, _, goneErr) ← e.cli #["capture", "fin-kill"]
   let gone := !(← System.FilePath.pathExists s!"{e.dir}/fin-kill.final")
   expect

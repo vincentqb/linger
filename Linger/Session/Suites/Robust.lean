@@ -2701,6 +2701,9 @@ private def lateBegin (e : Env) : IO Unit := do
     let logged := has (← e.log name) Linger.Session.Shell.Daemon.firstWritesLine
     let ckpt := s!"{e.dir}/{name}.ckpt"
     IO.FS.writeFile ckpt "another's"
+    -- a write that has yet to open the FIFO would open a file in its place once it is moved aside,
+    -- and the reader would wait for good
+    let writes := (← e.withBegun "__start" name fun daemon => awaitOpen daemon.pid).getD false
     let read ← readFifo fifo fifo
     let ((startRc, _, startErr), _) ← IO.ofExcept (← IO.wait start)
     let runs ← await s!"the program of {name} to run" (System.FilePath.pathExists ran)
@@ -2715,13 +2718,14 @@ private def lateBegin (e : Env) : IO Unit := do
           resumeMs ≥ Linger.Session.process.claimWaitMs &&
           waits &&
           logged &&
+          writes &&
           read == some 0 &&
           startRc == 0 &&
           runs &&
           live)
         s!"{what} (locked={locked}, resume {resumeRc} in {resumeMs} ms {resumeErr.quote}, \
-        waits={waits}, logged={logged}, read={read}, start {startRc} {startErr.quote}, \
-        runs={runs}, live={live})"
+        waits={waits}, logged={logged}, writes={writes}, read={read}, start {startRc} \
+        {startErr.quote}, runs={runs}, live={live})"
     expect (refused && stays)
         s!"a new session's first save leaves a checkpoint that came since its start's look as it \
           is, and says so in the log (said={refused}, as it was={stays})"
@@ -2764,6 +2768,8 @@ private def lateResumeBegin (e : Env) : IO Unit := do
     let (againRc, _, againErr) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
     let againMs := (← Os.Shell.monotonicMs) - againBegan
     let waits := !(← IO.hasFinished resume)
+    -- as in `lateBegin`: the write waits in its open of the FIFO before the FIFO is moved aside
+    let writes := (← e.withBegun "__resume" name fun daemon => awaitOpen daemon.pid).getD false
     let read ← readFifo fifo s!"{e.dir}/{name}.read"
     let ((resumeRc, _, resumeErr), _) ← IO.ofExcept (← IO.wait resume)
     let free ←
@@ -2782,6 +2788,7 @@ private def lateResumeBegin (e : Env) : IO Unit := do
           has againErr (ownedLine name "start") &&
           againMs ≥ Linger.Session.process.claimWaitMs &&
           waits &&
+          writes &&
           read == some 0 &&
           resumeRc == Linger.Os.Answer.code .failed &&
           has resumeErr s!"session '{name}' did not resume: {e.dir}/{name}.end was not replaced" &&
@@ -2790,8 +2797,8 @@ private def lateResumeBegin (e : Env) : IO Unit := do
           recorded &&
           kept)
         s!"{what} (locked={locked}, start {againRc} in {againMs} ms {againErr.quote}, \
-        waits={waits}, read={read}, resume {resumeRc} {resumeErr.quote}, free={free}, \
-        {Linger.Display.Status.name state}, recorded={recorded}, kept={kept})"
+        waits={waits}, writes={writes}, read={read}, resume {resumeRc} {resumeErr.quote}, \
+        free={free}, {Linger.Display.Status.name state}, recorded={recorded}, kept={kept})"
   finally
     freeFifo fifo
     e.killAll #[name]

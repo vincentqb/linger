@@ -1468,11 +1468,11 @@ private def summaryText : IO String := do
       (rows.map fun info => (Linger.Display.Listing.statusOf info).attention)
 
 /-- How long an attached client's sample waits for the daemons it asks, all of them together, and
-then for the notification texts it asks: a second, so that a detach waits for a sample at most
-that long. A sample is a provisional view, which the next one replaces: a live session whose
-daemon has not answered within it counts what the sample before counted for it
-(`Linger.Display.listing.held`), so that a late daemon changes no count and is told no second
-time. -/
+then for the notification texts it asks: a second, as long as a client lets pass between two
+samples, and a client that ends waits for none (`Client.attach`). A sample is a provisional view,
+which the next one replaces: a live session whose daemon has not answered within it counts what the
+sample before counted for it (`Linger.Display.listing.held`), so that a late daemon changes no
+count and is told no second time. -/
 private def titleSampleMs : Nat := 1000
 
 /-- What the attach client says once it handed its terminal back, of the session `name`, when its
@@ -1492,7 +1492,10 @@ knows then of each session's asks, from `known`, what it knew before (`Alert.kno
 notification for each session, other than `own`, whose ask, as its end record dates it, began
 after `since`, both read of the host's one monotonic clock (`before_attach_untold`, over the world
 claim `Clock.Shared`), and after every ask of it in `known` (`Alert.announce`), with its
-notification's text, which only those sessions are asked for, within the same window, or `bell`. -/
+notification's text, which only those sessions are asked for, within the same window, or `bell`. It
+keeps nobody's name while it reads and writes nothing, both of its looks being views
+(`Inventory.localRows`), so that no command on a session waits behind a title, and an attach that
+ends leaves the one its sampler makes to it (`Client.attach`). -/
 private def attentionSample (own : String) (since : Nat)
     (previous : Option (List (String × Linger.Display.Status.Attention)))
     (known : List (String × Nat)) : IO Client.Sample := do
@@ -1505,7 +1508,7 @@ private def attentionSample (own : String) (since : Nat)
     if announced.isEmpty then
       pure ([], [])
     else
-      localRows (some stopAt) (only := some announced)
+      localRows (some stopAt) (only := some announced) (view := true)
   let alerts :=
     announced.map fun name =>
       Linger.Display.listing.notification name

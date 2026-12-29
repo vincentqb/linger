@@ -4,6 +4,8 @@ public import Verify.Harness
 import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Title
 import Linger.Display.CoreCode.Title
+import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Record
 public import Linger.Session.WorldCode.Client
 
 public section
@@ -115,8 +117,8 @@ def fixtureSample (dir : String) (_ : Nat)
     IO.FS.writeFile s!"{dir}/sample-finished" (toString serial)
 
 /-- Exercise the public attach implementation linked into this executable, with
-`fixtureSample` as its title sampler. Preserve the real attach outcome, and report
-a sample still running once attach has returned. -/
+`fixtureSample` as its title sampler. Preserve the real attach outcome, and end as `main` does
+where the attach left its sampler making a sample (`Client.sampling`): without that thread. -/
 def attachProbe (name : String) : IO UInt32 := do
   let some dir ← IO.getEnv "LINGER_DIR" | return 2
   let again := Linger.Session.Shell.Client.reach name
@@ -125,13 +127,13 @@ def attachProbe (name : String) : IO UInt32 := do
     Linger.Session.Shell.Client.beginningWith fd again fun view =>
         Linger.Session.Shell.Client.onKeyboard name fun line =>
           Linger.Session.Shell.Client.attach name { view, line } (fixtureSample dir)
-  if (← counter s!"{dir}/sample-count") != (← counter s!"{dir}/sample-finished") then
-    return 5
-  match outcome with
-  | .ok .left | .ok .detached =>
-    return 0
-  | _ =>
-    return 4
+  let code : UInt32 :=
+    match outcome with
+    | .ok .left | .ok .detached => 0
+    | _ => 4
+  if ← Linger.Session.Shell.Client.sampling then
+    IO.Process.exit code.toUInt8
+  return code
 
 private structure Receiver where
   vt : Vt := Vt.init 80 24
@@ -323,21 +325,23 @@ private def sampleCase (base : Env) : IO Unit := do
       let answered ← ping c seen
       expect (recovered && answered && (← e.info name "clients") == some "1")
           "a later title sample recovers the attention summary"
-      -- Hold the next sample, then detach while it is outstanding.
+      -- Hold the next sample, one that starts once its gate is shut, then detach while it is
+      -- outstanding: the gate stays shut, so the sample ends only by giving up, at the hang bound.
       IO.FS.removeFile s!"{e.dir}/release-valid"
+      let before ← count "sample-count"
       let outstanding ←
-        await "a title sample to start and not finish" do
-            return (← count "sample-count") > (← count "sample-finished")
+        await "a title sample to start once its gate is shut" do
+            return (← count "sample-count") > before
       let held ← count "sample-count"
       let detachStart := (← seen.get).bytes.size
       c.detach
       let cleared ← awaitOutput c seen (titleIs "")
       let released ←
         await s!"{name} to count 0 clients" (return (← e.info name "clients") == some "0")
-      -- a client that did not wait for its held sample returns from attach while the sample still
-      -- runs, which the probe's status says (`attachProbe`), however late it returns
-      IO.FS.writeFile s!"{e.dir}/release-valid" ""
+      -- the client waits for no sample: its process ends while the one its sampler makes still
+      -- waits for the gate, and without it
       let code ← c.awaitExit
+      let unfinished : Bool := (← count "sample-finished") < held
       let handedBack := hasBytes (since (← seen.get) detachStart) (Terminal.Render.leaveAnsi 80)
       let before := (← e.info name "outseq").bind (·.toNat?)
       let (sendCode, _, _) ← e.cli #["send", name, "p"]
@@ -347,16 +351,76 @@ private def sampleCase (base : Env) : IO Unit := do
             return before.isSome && after.getD 0 > before.getD 0 &&
                 has (← e.out #["capture", name]) "TITLE-PONG"
       expect
-          (outstanding && cleared && released && code == 0 && handedBack &&
-            (← count "sample-finished") == held &&
+          (outstanding && cleared && released && code == 0 && unfinished && handedBack &&
             sendCode == 0 &&
             survived)
-          "detach releases the session at once and joins the outstanding title sample"
+          s!"detach releases the session at once and waits for no outstanding title sample \
+            (status {code}, sample {held} unfinished as the client ended={unfinished})"
       IO.FS.writeBinFile s!"{e.dir}/attach.pty" (← seen.get).bytes
     finally
       c.bye (sendDetach := false)
   finally
     e.killAll #[name]
+
+/-- A title is a view, which holds nobody's name and which nothing waits for. The end record of a
+saved session is a FIFO nobody writes, as a disk that stalls, when a client attaches to another
+session, so that the client's first sample waits in its open of it. Meanwhile a view of the saved
+session and a kill of it, which read its record once the check has put it back, the read held up
+for the sample alone, take its name; and the detach key ends the client, its sample waiting
+still, where the host shows that it waits there (`waitsInOpen`). The CLI and its own sample are
+under test. -/
+private def stalledCase (base : Env) : IO Unit := do
+  let e := { base with dir := s!"{base.dir}/stalled" }
+  makeClosed e.dir
+  let name := "title-stalled"
+  let other := "title-ended"
+  let record := s!"{e.dir}/{other}.end"
+  let checkpoint := s!"{e.dir}/{other}.ckpt"
+  let ending := ByteArray.mk (Linger.Session.Record.encode (.ended (.exited 3))).toArray
+  let vt := (Vt.init 80 24).feedBytes "TITLE-ENDED".toUTF8
+  try
+    let ready ← startProbe e name
+    IO.FS.writeBinFile checkpoint (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
+    IO.FS.writeBinFile record ending
+    let ended := (← e.state other) == .exitedBad
+    IO.FS.removeFile record
+    let planted ← plantFifo record
+    let c ← e.spawn #["attach", name] 80 24
+    try
+      let attached ← c.awaitNeedle "TITLE-READY"
+      let reading ← awaitOpen c.pid
+      let measured := (← waitsInOpen c.pid).isSome
+      let aside ← setAside record
+      IO.FS.writeBinFile record ending
+      let viewer ← e.spawn #["attach", "--read-only", other] 80 24
+      let (shown, viewed) ←
+        try
+          let shown ← viewer.awaitNeedle "TITLE-ENDED"
+          viewer.detach
+          pure (shown, ← viewer.awaitExit "the view of the saved session to end")
+        finally
+          viewer.bye (sendDetach := false)
+      let (killed, _, _) ← e.cli #["kill", other]
+      let dropped := !(← System.FilePath.pathExists checkpoint)
+      let still := (← waitsInOpen c.pid) != some false
+      expectMeasured measured
+          (ready && ended && planted && attached && reading && aside && shown && viewed == 3 &&
+            killed == 0 &&
+            dropped &&
+            still)
+          s!"a title sample that waits on a disk keeps no attach and no kill from the session it \
+            reads (in its open={reading} and after={still}, the view shown={shown}, its status \
+            {viewed}, the kill's {killed}, the checkpoint dropped={dropped})"
+      c.detach
+      let code ← c.awaitExit "the client whose title sample waits on a disk to exit"
+      expectMeasured measured (reading && still && code == 0)
+          s!"the detach key ends an attach whose title sample waits on a disk (status {code})"
+    finally
+      discard <| (signalChild c.pid sigkill).toBaseIO
+      c.bye (sendDetach := false)
+  finally
+    discard <| (IO.FS.removeFile s!"{record}.held").toBaseIO
+    e.killAll #[name, other]
 
 /-- The title suite, against `binary` when given and the built `linger` otherwise. -/
 def run (binary : Option String := none) : IO UInt32 :=
@@ -457,5 +521,6 @@ def run (binary : Option String := none) : IO UInt32 :=
     finally
       e.killAll #["title-main", "title-other"]
     sampleCase e
+    stalledCase e
 
 end Linger.Display.Suites.Title

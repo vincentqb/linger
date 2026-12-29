@@ -34,7 +34,9 @@ not UTF-8 is refused before they draw or write anything (`Paths.dirs`, `Import.S
 said and answered as a request's refusal is (`Shell.refusing`). Whatever the route, the process
 exits with the code of its answer, but for one a signal stopped (`stopped`): having handed its
 terminal back, it ends by that signal, as a program that does not catch it ends, so its caller
-sees the signal itself, and exits with the code only if the signal does not end it. -/
+sees the signal itself, and exits with the code only if the signal does not end it. Where an attach
+left its sampler making a sample (`Client.sampling`), the process exits without that thread, which
+a return would wait for. -/
 def main (args : List String) : IO UInt32 := do
   Os.Shell.disableThp
   let answer : Linger.Os.Answer ←
@@ -66,4 +68,6 @@ def main (args : List String) : IO UInt32 := do
       Os.Shell.raiseSignal signal
     catch _ =>
       pure ()
+  if ← Linger.Session.Shell.Client.sampling then
+    IO.Process.exit (Linger.App.cli.code answer).toUInt8
   return Linger.App.cli.code answer

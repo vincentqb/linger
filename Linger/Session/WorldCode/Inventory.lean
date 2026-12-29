@@ -431,19 +431,14 @@ session has not ended (`unhushed`) and while a daemon holds the name, and it is 
 both, so that what it says was true at some instant of this call: of the session that gave the
 proof, which had not ended then, or of one that took the name since, which lands a record of its own
 before it listens (`Daemon.serve`). Read first, it would list a session that began under the name
-between the looks with what the one before it showed. Another process may hold the lock while it
-reads, so it is tried again until `deadline`, the summary's (`Paths.Listed.withLockBy`), and one
-still held then is taken for the daemon's. -/
+between the looks with what the one before it showed. It keeps no lock, so that nobody waits for
+the name behind its read: it asks whether one is held, a reader's until `deadline`, the summary's
+(`Paths.Listed.heldBy`), and one still held then is taken for the daemon's. -/
 private def publishedSeen (listed : Paths.Listed) (deadline : Nat) :
     IO (Option Linger.Session.Seen) := do
   unless ← unhushed listed do
     return none
-  let free ←
-    try
-      listed.withLockBy deadline (pure true)
-    catch _ =>
-      pure false
-  if free then
+  unless ← listed.heldBy deadline do
     return none
   return (← (Record.loadListed listed).toBaseIO).toOption.bind
       (·.bind Linger.Session.store.published)
@@ -484,10 +479,20 @@ record says what its daemon saw is read from the record without waking the daemo
 when the record dates it (`Linger.Display.Alert.startFields`). With `only`, just the rows of the
 names it holds. A live row whose daemon answered carries `reach` only as the caller words it of that
 answer, how the caller reaches the daemon, never as the daemon gave it. It writes nothing: a listing
-of every session tidies the state directory once its rows are shown (`tidy`). -/
+of every session tidies the state directory once its rows are shown (`tidy`).
+
+With `view`, as a summary and an attached client's sample are, it keeps nobody's name while it
+reads, so that no command on a session waits behind a view of it, and removes no socket: it asks
+whether another process holds the ID (`Paths.Listed.heldBy`), lists such a session live with its
+status unknown, and reads of any other the end record alone, no checkpoint. Each file it reads is
+whole at any instant, put in its place by a rename or a link of a file already written
+(`Os.Shell.placeFile`): an end record, a name record and a names entry. A session that resumes
+between the look and the read is listed by the record read, its last ending or, running by then,
+resumable, and one discarded there resumable, until the next view. -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none)
-    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
+    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs)
+    (view : Bool := statusOnly) :
     IO (List (List (String × String)) × List (String × Linger.Session.Record)) := do
   let deadline := stopAt.getD ((← monotonicMs) + waitMs)
   let table ← Names.read
@@ -551,7 +556,12 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
       | some (record, false) =>
         gone := gone ++ [(name, record)]
     | none =>
-      if !(← removeStaleSocket listed deadline) then
+      let owned ←
+        if view then
+          listed.heldBy deadline
+        else
+          (!·) <$> removeStaleSocket listed deadline
+      if owned then
         -- Failed connect while another process owns (or may own) the ID: keep
         -- the rendezvous path and list the identity as live/unknown.
         confirmedLive := confirmedLive ++ [listed.name]
@@ -567,14 +577,22 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
           Record.foundListed listed
         catch err =>
           return .failed (toString err)
-      -- the checkpoint's first bytes, read under the same lock, say when its daemon asked for it
+      -- the checkpoint's first bytes, read under the same lock, say when its daemon asked for it;
+      -- a view keeps no lock: it looks, then reads the record, which is whole at any instant
       let record ←
-        try
-          listed.withSessionLockBy deadline do
-              let found ← found
-              return some (found, ← ckptHead listed)
-        catch _ =>
-          pure none
+        if view then
+          if ← listed.heldBy deadline then
+            pure none
+          else
+            let found ← found
+            pure (some (found, []))
+        else
+          try
+            listed.withSessionLockBy deadline do
+                let found ← found
+                return some (found, ← ckptHead listed)
+          catch _ =>
+            pure none
       saved :=
         saved ++
           [(name,

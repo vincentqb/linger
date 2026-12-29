@@ -620,66 +620,6 @@ private def splitDetach (bs : ByteArray) (enabled : Bool) : ByteArray × Bool :=
     | none => (bs, false)
     | some i => (ByteArray.mk (bs.toList.take i).toArray, true)
 
-/-- A view of the saved session `name` from its checkpoint `snapshot`, titled with the glyph of
-`status`'s state and redrawn at each size its terminal takes, until the detach key or a signal of
-`handbackSignals`, which is its error. -/
-def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Display.Status.Status) :
-    IO (Except UInt8 Unit) :=
-  watching handbackSignals Except.error fun stops => do
-    let lastWidth ← IO.mkRef 0
-    let saved ← termRaw stdinFd
-    let sizes ← resizes
-    try
-      let fds := #[stdinFd]
-      let events := #[POLLIN]
-      -- each resize SIGWINCH tells redraws the view at the size the terminal has by then, one that
-      -- ended at the size it began at too; where SIGWINCH is not heard, a change of the terminal's
-      -- size does
-      let mut lastSize : Option (UInt32 × UInt32) := none
-      while true do
-        let resized ← sizes.came
-        let size ← winsizeGet stdinFd
-        lastWidth.set size.1.toNat
-        if lastSize.isNone || resized || !sizes.heard && lastSize != some size then
-          let cols := if size.1 == 0 then snapshot.colCount else size.1.toNat
-          let rows := if size.2 == 0 then snapshot.rowCount else size.2.toNat
-          let view :=
-            if snapshot.colCount == cols && snapshot.rowCount == rows then snapshot
-            else snapshot.resize cols rows
-          let mut repaint := Terminal.Replay.start view
-          repeat
-            match Terminal.Replay.next 65536 repaint with
-            | none =>
-              break
-            | some (bytes, next) =>
-              if !bytes.isEmpty then
-                writeAll stdoutFd (ByteArray.mk bytes.toArray)
-              repaint := next
-          let title :=
-            Linger.Display.listing.compose name view.windowTitle
-              (String.singleton (Linger.Display.status.icon status.state)) Terminal.Title.maxChars
-          writeAll stdoutFd (ByteArray.mk (Terminal.Title.update (.of view) title).toArray)
-          lastSize := some size
-        let ready ← poll fds events 200
-        if let some signal← stops.came then
-          return .error signal
-        if ready[0]! &&& POLLNVAL != 0 then
-          throw (IO.userError "viewer input descriptor became invalid")
-        if ready[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-          match ← read stdinFd 65536 with
-          | none =>
-            return .ok ()
-          | some bytes =>
-            if (splitDetach bytes true).2 then
-              return .ok ()
-      return .ok ()
-    finally
-      sizes.stop
-      try
-        writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom true (← lastWidth.get)).toArray)
-      finally
-        termRestore stdinFd saved
-
 /-- What one attention sample tells an attached client: the summary its title shows, each local
 session's attention, which the next sample counts for a daemon that does not answer it, when the
 latest ask the client knows of each session began, from which the next sample tells what is news,
@@ -703,7 +643,7 @@ def alertCap : Nat := 16
 /-- What an attach asked of its sampler and what the sampler gave: the sample asked for and not yet
 begun, of since when the attach is, the attention the last sample read and when the latest ask of
 each session the client knows of began; the result of the last sample made, until the attach takes
-it; and whether the attach is over, which ends the sampler. -/
+it; whether the sampler makes a sample; and whether the attach is over, which ends the sampler. -/
 private structure Sampling where
   /-- The sample asked for and not yet begun. -/
   asked :
@@ -711,20 +651,20 @@ private structure Sampling where
     none
   /-- The result of the last sample made, until the attach takes it. -/
   given : Option (Except IO.Error Sample) := none
+  /-- Whether the sampler makes a sample, which it began and has yet to give. -/
+  busy : Bool := false
   /-- Whether the attach is over. -/
   done : Bool := false
 
 /-- An attach's sampler: one thread, started before the attach makes its terminal raw, that makes
 each sample the attach asks for, one at a time, so that the attach starts no thread once its
 terminal is raw, where a thread that cannot start would end the process and leave the terminal
-raw. -/
+raw. The thread ends once the attach is over and the sample it makes then, if any, is made. -/
 private structure Sampler where
   /-- What the attach asked and what the sampler gave. -/
   state : Std.Mutex Sampling
   /-- Wakes the sampler once the attach asked for a sample or is over. -/
   wake : Std.Condvar
-  /-- The sampler's thread, which ends once the attach is over. -/
-  thread : Task (Except IO.Error Unit)
 
 /-- Start a sampler that makes each sample with `sample`, on a thread of its own, once one can
 start (`Os.Shell.dedicated`): `none` when none can, and the attach then shows no sample. -/
@@ -744,14 +684,20 @@ private def Sampler.start
               return (← get).done || (← get).asked.isSome)
             do
             let now ← get
-            set { now with asked := none }
-            return if now.done then none else now.asked
+            let asked := if now.done then none else now.asked
+            set
+                { now with
+                  asked := none, busy := asked.isSome }
+            return asked
       let some (since, previous, known) := asked | return
       let made ← (sample since previous known).toBaseIO
-      state.atomically (modify fun now => { now with given := some made })
+      state.atomically
+          (modify fun now =>
+            { now with
+              given := some made, busy := false })
   match ← (Os.Shell.dedicated "the attach's sampler" loop).toBaseIO with
-  | .ok thread =>
-    return some { state, wake, thread }
+  | .ok _ =>
+    return some { state, wake }
   | .error _ =>
     return none
 
@@ -767,11 +713,25 @@ private def Sampler.ask (s : Sampler) (since : Nat)
 private def Sampler.take (s : Sampler) : IO (Option (Except IO.Error Sample)) :=
   s.state.atomically (modifyGet fun now => (now.given, { now with given := none }))
 
-/-- End `s`, once the sample it makes, if any, is made: the attach is over. -/
-private def Sampler.stop (s : Sampler) : IO Unit := do
-  s.state.atomically (modify fun now => { now with done := true })
+/-- Tell `s` that the attach is over, and wait for nothing: whether it makes a sample still. That
+one it makes to its end and gives to nobody, so its thread goes on doing what the attach's `sample`
+does, and nothing else, until then, and then ends, as one that makes none does at once. -/
+private def Sampler.stop (s : Sampler) : IO Bool := do
+  let busy ←
+    s.state.atomically do
+        modify fun now => { now with done := true }
+        return (← get).busy
   s.wake.notifyAll
-  discard <| IO.wait s.thread
+  return busy
+
+/-- Whether an attach of this process ended while its sampler made a sample (`Sampler.stop`). -/
+private initialize left : IO.Ref Bool ←
+  IO.mkRef false
+
+/-- Whether an attach of this process ended while its sampler made a sample, which it did not wait
+for (`attach`): a process that ends after one ends without that thread (`IO.Process.exit`), which a
+return from `main` waits for, and for good where a disk holds its read up. -/
+def sampling : BaseIO Bool := left.get
 
 /-- Read what the terminal on `fd`, an attach's, raw, still holds, until it has held nothing for
 100 ms, as the kernel hands a reader what waits behind a full terminal a moment after it read the
@@ -913,9 +873,10 @@ private def writeOut (t : Tty) (bytes : ByteArray) (stop piece : Nat) (late : Op
       throw (IO.userError s!"write_all: peer gone (fd {t.fd})")
   return sent
 
-/-- Until when, on the monotonic clock, the terminal that the attach this process ran last handed
-back is given to take what is written to it, its handback and what is said there after: none while
-that attach's client is not over, and before any. -/
+/-- Until when, on the monotonic clock, the terminal that the attach this process ran last, or its
+view of a saved session (`viewSaved`), handed back is given to take what is written to it, its
+handback and what is said there after: none while that attach's client, or that view, is not over,
+and before any. -/
 private initialize leaving : IO.Ref (Option Nat) ←
   IO.mkRef none
 
@@ -1272,10 +1233,11 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
 still works. The title appends `sample`'s attention summary, and the terminal hears its
 notifications: each sample is made on the attach's one sampler, a thread started before the terminal
 is raw (`Sampler.start`), so that the attach starts no thread while it is, and an attach whose
-process can start none shows no sample. The sampler is joined after the connection closes, so the
-daemon sees a detach at once and no sample outlives the attachment. Once the terminal is handed
-back, `unsent` hears how many bytes typed for the session it did not take, when it did not take
-some. It gives how the attach ended, or the signal of `handbackSignals` that ended it. -/
+process can start none shows no sample. An attach that ends tells its sampler so and waits for no
+sample: one the sampler makes then is left to it (`Sampler.stop`), and `sampling` says so from then
+on. Once the terminal is handed back, `unsent` hears how many bytes typed for the session it did not
+take, when it did not take some. It gives how the attach ended, or the signal of `handbackSignals`
+that ended it. -/
 def attach (name : String) (reaches : Reaches)
     (sample :
       Nat →
@@ -1287,6 +1249,88 @@ def attach (name : String) (reaches : Reaches)
     converse name reaches sampler readOnly unsent
   finally
     if let some s := sampler then
-      s.stop
+      if ← s.stop then
+        left.set true
+
+/-- A view of the saved session `name` from its checkpoint `snapshot`, titled with the glyph of
+`status`'s state and redrawn at each size its terminal takes, until the detach key or a signal of
+`handbackSignals`, which is its error. It writes its terminal as an attach does, through a
+description of its own where it can open one (`Tty`) and as the terminal takes it (`Screen.push`),
+so that it hears the key and the signal whatever the terminal has yet to take. It draws the view at
+a new size once the terminal took the one before whole, so that it holds one at most and cuts none
+short but the last: the handback drops what the terminal had yet to take, after CAN where it had
+any, and has the client's `patience`, by which what is said on the terminal after goes too
+(`sayBack`). -/
+def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Display.Status.Status) :
+    IO (Except UInt8 Unit) :=
+  watching handbackSignals Except.error fun stops => do
+    let lastWidth ← IO.mkRef 0
+    let screen ← IO.mkRef ({} : Screen)
+    leaving.set none
+    let saved ← termRaw stdinFd
+    let output ← Tty.of stdoutFd
+    let sizes ← resizes
+    try
+      -- each resize SIGWINCH tells redraws the view at the size the terminal has once it took the
+      -- view before, one that ended at the size it began at too; where SIGWINCH is not heard, a
+      -- change of the terminal's size does
+      let mut lastSize : Option (UInt32 × UInt32) := none
+      let mut due := true
+      while true do
+        let resized ← sizes.came
+        let size ← winsizeGet stdinFd
+        lastWidth.set size.1.toNat
+        if resized || !sizes.heard && lastSize != some size then
+          due := true
+        discard <| Screen.push screen output
+        if due && (← screen.get).owed == 0 then
+          let cols := if size.1 == 0 then snapshot.colCount else size.1.toNat
+          let rows := if size.2 == 0 then snapshot.rowCount else size.2.toNat
+          let view :=
+            if snapshot.colCount == cols && snapshot.rowCount == rows then snapshot
+            else snapshot.resize cols rows
+          let mut repaint := Terminal.Replay.start view
+          repeat
+            match Terminal.Replay.next 65536 repaint with
+            | none =>
+              break
+            | some (bytes, next) =>
+              if !bytes.isEmpty then
+                screen.modify (·.offer bytes.toByteArray false)
+              repaint := next
+          let title :=
+            Linger.Display.listing.compose name view.windowTitle
+              (String.singleton (Linger.Display.status.icon status.state)) Terminal.Title.maxChars
+          screen.modify (·.offer (Terminal.Title.update (.of view) title).toByteArray false)
+          lastSize := some size
+          due := false
+          discard <| Screen.push screen output
+        let (room, events) := (← screen.get).waits output.fd
+        let ready ← poll #[stdinFd, room] #[POLLIN, events] 200
+        if let some signal← stops.came then
+          return .error signal
+        if ready[0]! &&& POLLNVAL != 0 then
+          throw (IO.userError "viewer input descriptor became invalid")
+        if ready[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+          match ← read stdinFd 65536 with
+          | none =>
+            return .ok ()
+          | some bytes =>
+            if (splitDetach bytes true).2 then
+              return .ok ()
+      return .ok ()
+    finally
+      sizes.stop
+      try
+        -- the handback has time of its own, from when the view ended, and what is said on the
+        -- terminal after goes by it (`sayBack`); what the terminal had yet to take is dropped
+        let limit := (← monotonicMs) + Session.attach.patience
+        leaving.set (some limit)
+        let cut ← screen.modifyGet fun s => (s.drop.cut, s.drop)
+        let leave := (Terminal.Render.leaveFrom (!cut) (← lastWidth.get)).toByteArray
+        discard <| writeOut output leave leave.size pieceCap (some limit)
+      finally
+        output.close
+        termRestore stdinFd saved
 
 end Linger.Session.Shell.Client

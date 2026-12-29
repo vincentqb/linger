@@ -665,12 +665,14 @@ def checkRecordLast (e : Env) : IO Unit := do
     discard release
 
 /-- A summary whose connect a session's socket refuses, as it does between its holder's close of
-the socket and the removal of its path, takes the socket for a dead session's only under the name's
-lock, which it waits for as a listing does, and then lists the session by what its last writes left.
-A session ends with a result nobody saw; this check puts its socket's path back, nothing listening
-there, and holds the name's locks for a while, as the holder does until it has removed the path:
-the summary waits for the locks, removes the path and counts the result, and never lists the
-session as one that runs. -/
+the socket and the removal of its path, takes the socket for a dead session's only once nobody
+holds the name, which it waits for as a listing waits for the name's lock, and then lists the
+session by what its last writes left. A session ends with a result nobody saw; this check puts its
+socket's path back, nothing listening there, and holds the name's locks for a while, as the holder
+does until it has removed the path: the summary waits until they are let go and counts the result,
+never lists the session as one that runs, and leaves the path, since a view keeps no name and
+removes nothing (`Inventory.localRows`); the listing after it, which keeps the name's lock, removes
+it. -/
 def checkRefused (e : Env) : IO Unit := do
   let socket := s!"{e.dir}/s.sock"
   let (started, _, _) ← e.cli #["start", "s", "/bin/sh", "-c", "exit 7"]
@@ -681,15 +683,20 @@ def checkRefused (e : Env) : IO Unit := do
     closeEverywhere (← Os.Shell.unixListen socket)
     let held ← whileHeld hold release stopMs (summaryWithin e)
     let (code, _, text) := held.result
+    let kept ← System.FilePath.pathExists socket
+    let (listed, _, _) ← e.cli #["ls"]
     let removed := !(← System.FilePath.pathExists socket)
     expect
         (started == 0 && waited == 7 && gone && held.taken && held.released && held.outlasted &&
           code == some 0 &&
           text == Linger.Display.Status.summary [.unread] ++ "\n" &&
+          kept &&
+          listed == 0 &&
           removed)
         s!"a summary whose connect a session's socket refuses while its name is held waits for \
-          the name and counts the result the session left ({started} {waited} {gone} {held.taken} \
-          {held.released} {held.outlasted} {code} {removed}: {text.quote})"
+          the name, counts the result the session left and leaves the socket's path, which the \
+          listing after it removes ({started} {waited} {gone} {held.taken} {held.released} \
+          {held.outlasted} {code} {kept} {listed} {removed}: {text.quote})"
   finally
     discard release
     e.killAll #["s"]

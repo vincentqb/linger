@@ -834,6 +834,27 @@ def Listed.withSessionLock {α : Type} (n : Listed) (action : IO α) : IO α :=
 def Listed.withSessionLockBy {α : Type} (n : Listed) (deadline : Nat) (action : IO α) : IO α := do
   n.withSessionLockRetrying (heldRetry (← n.socketPath) (← n.daemonLockPath) deadline) action
 
+/-- Whether another process holds a lock of a session a listing named, asked of each by an attempt
+that never waits and keeps the lock no longer than itself (`Os.Shell.lockHeld`, which creates
+nothing), as a view asks, which keeps nobody's name while it reads: one held is asked again while a
+process that lets it go holds it, until `deadline`, and no more once a daemon holds the name
+(`heldRetry`), as `Listed.withSessionLockBy` tries them. A look that fails counts as a lock held. -/
+def Listed.heldBy (n : Listed) (deadline : Nat) : IO Bool := do
+  try
+    let locks :=
+      [← pathIn (← socketDir) n.name ".lock" true,
+        ← pathIn ((← stateDir) ++ "/.locks") n.name ".lock" true]
+    let retry := heldRetry (← n.socketPath) (← n.daemonLockPath) deadline
+    let mut held := true
+    while held do
+      held ← locks.anyM Os.Shell.lockHeld
+      if held then
+        unless ← retry do
+          break
+    return held
+  catch _ =>
+    return true
+
 /-- Valid session IDs among `dir`'s entries ending in `suffix`, as the directory spells them, of
 a listing that reports a failure partway (`Os.Shell.listFound`): a directory that is not there
 holds none, and a listing that failed throws, saying why, never reading as the names it listed

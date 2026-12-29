@@ -49,6 +49,158 @@ private def redrawsOnly (first second drawn : List UInt8) : Bool :=
       second.isPrefixOf (rest.drop (title.length + 1))
   first.isPrefixOf drawn && (second.isPrefixOf rest || titled)
 
+/-- Whether `bytes` is one title and nothing else (`Terminal.Title.ansi`: `OSC 2 ;`, a payload with
+no control character, and `BEL`). -/
+private def titleOnly (bytes : List UInt8) : Bool :=
+  [0x1B, 0x5D, 0x32, 0x3B].isPrefixOf bytes && bytes.getLast? == some 0x07 &&
+    (bytes.drop 4).dropLast.all (fun b => b ≥ 0x20 && b != 0x7F)
+
+/-- What `took`, what a terminal took of a saved view, holds after the redraw `frame` and the title
+a redraw writes after it (`titleOnly`): none where `took` does not begin so. -/
+private def afterRedraw (frame took : List UInt8) : Option (List UInt8) :=
+  let rest := took.drop frame.length
+  let title := rest.takeWhile (· != 0x07) ++ [0x07]
+  if frame.isPrefixOf took && title.length ≤ rest.length && titleOnly title then
+    some (rest.drop title.length)
+  else none
+
+/-- What `took`, what a terminal took of a saved view, holds after its first CAN, where a part of
+the redraw `frame`, and not all of it, comes before: none where `took` is not so. A view that ends
+while its terminal has yet to take some of a redraw drops that and writes CAN next. -/
+private def afterCut (frame took : List UInt8) : Option (List UInt8) :=
+  let part := took.takeWhile (· != 0x18)
+  if part.length < min frame.length took.length && part.isPrefixOf frame then
+    some (took.drop (part.length + 1))
+  else none
+
+/-- Views of a saved session with more history than a terminal that is not read takes of one redraw
+of it (`vt` and 6000 rows more), so that most of a redraw is the view's to write for as long as
+nothing reads its terminal. Where the terminal is filled besides, at its other end (`Client.fill`),
+it takes nothing more, and the detach key and SIGTERM each end the view once the time it gives the
+terminal to take the handback has passed (`Attach.leaveMs`), and before twice that, its redraw
+unfinished and the terminal's settings as before. A new size that comes while the terminal has yet
+to take most of a redraw is drawn once it took that one whole: read again, the terminal takes that
+redraw and its title, the new one and its title, and nothing else. And at the detach key the view
+drops what the terminal had yet to take, so that the terminal takes a part of the redraw, CAN and
+the handback whole. -/
+private def stalledViewChecks (e : Env) (vt : Terminal.Vt.Vt) : IO Unit := do
+  let long :=
+    vt.feedBytes
+      (String.join
+          ((List.range 6000).map fun row => s!"history row {row} of a long view\r\n")).toUTF8
+  let bytes := Linger.Session.Checkpoint.saveBytes ⟨long, e.dir, [], none⟩
+  let first := Terminal.Render.synced long
+  let leaveMs := Linger.Session.Attach.leaveMs
+  let views (name : String) : IO Verify.Harness.Client := do
+    IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
+    e.spawn #["attach", "--read-only", name] 40 4
+  let ends (name what : String) (signal : Option UInt32) (wanted : Os.Shell.Reaped) : IO Unit := do
+    let viewer ← views name
+    try
+      let peer ← Os.Shell.ptyPeer viewer.fd
+      let filler := ByteArray.mk (Array.replicate 1048576 0x78)
+      let run ←
+        try
+          -- raw, the terminal gives the view the detach key as a byte, and the view hears a signal
+          let raw ←
+            await s!"the view of {name} to make its terminal raw" do
+                return (← Os.Shell.echoOf viewer.fd) == some false
+          let filled ← ({ viewer with fd := peer }).fill filler 1000
+          let since ← Os.Shell.monotonicMs
+          match signal with
+          | some signal =>
+            discard <| Os.Shell.signalChild viewer.pid signal
+          | none =>
+            viewer.detach
+          let (ended, _) ← endingWithin viewer.pid (leaveMs + hangMs)
+          let stayed := (← Os.Shell.monotonicMs) - since
+          pure (raw, filled, ended, stayed, ← Os.Shell.echoOf viewer.fd)
+        finally
+          closeEverywhere peer
+      let (raw, filled, ended, stayed, echoes) := run
+      -- the view has ended and the terminal's other end is closed, so this reads to its end
+      let held ← drain viewer.fd hangMs
+      expect
+          (raw && filled < filler.size && ended == some wanted && leaveMs ≤ stayed &&
+            stayed < 2 * leaveMs &&
+            echoes == some true &&
+            !hasText held "history row 5999 " &&
+            !hasBytes held (Terminal.Render.leaveAnsi 40))
+          s!"{what} ends a saved view whose terminal takes nothing, its redraw unfinished, once \
+            the time it gives the terminal to take the handback has passed, and before twice \
+            that, the terminal's settings as before ({repr ended} after {stayed} ms; the terminal \
+            took {filled} bytes more and held {held.size}, echoes={repr echoes})"
+    finally
+      discard <| (Os.Shell.signalChild viewer.pid Os.Shell.sigkill).toBaseIO
+      viewer.bye (sendDetach := false)
+      e.killAll #[name]
+  let resized : IO Unit := do
+    let name := "long-resized"
+    let viewer ← views name
+    try
+      -- a view draws at the size its terminal has as it begins: once it draws, a new size is its
+      -- second, and what is read here leaves most of the first redraw for it to write
+      let took ← IO.mkRef ByteArray.empty
+      let drawing ← viewer.awaitText took (!·.isEmpty)
+      viewer.resize 12 2
+      let second := Terminal.Render.synced (long.resize 12 2)
+      let most := first.length + second.length
+      let redrawn ←
+        viewer.awaitText took fun all =>
+            most < all.size && (afterRedraw first all.toList).bind (afterRedraw second) == some []
+      expect (drawing && redrawn)
+          s!"a saved view draws a new size that came while its terminal had yet to take most of \
+            its redraw once the terminal took that one whole: read again, the terminal takes that \
+            redraw and its title, the new one and its title, and nothing else \
+            ({(← took.get).size} bytes, the redraws {first.length} and {second.length})"
+    finally
+      viewer.bye
+      e.killAll #[name]
+  let left : IO Unit := do
+    let name := "long-left"
+    let viewer ← views name
+    try
+      let took ← IO.mkRef ByteArray.empty
+      let drawing ← viewer.awaitText took (!·.isEmpty)
+      let peer ← Os.Shell.ptyPeer viewer.fd
+      let leave := Terminal.Render.leaveAnsi 40
+      let run ←
+        try
+          -- stopped, the view reads no key, so that its terminal holds the key before the view
+          -- runs again: it then reads the key before it has written its terminal twice
+          let keys : IO Bool := do
+            unless ← Os.Shell.signalChild viewer.pid Os.Shell.sigstop do
+              return false
+            unless ← await s!"the view of {name} to stop" (stopped viewer.pid) do
+              return false
+            viewer.detach
+            let holds ←
+              await s!"the terminal of the view of {name} to hold the detach key" do
+                  return (← Os.Shell.poll #[peer] #[Os.Shell.POLLIN] 0)[0]! &&& Os.Shell.POLLIN != 0
+            return holds && (← Os.Shell.signalChild viewer.pid Os.Shell.sigcont)
+          let keyed ← keys
+          let handed ←
+            viewer.awaitText took fun all =>
+                (afterCut first all.toList).any fun rest =>
+                  leave.isPrefixOf rest &&
+                    (findFrom "detached from".toUTF8.toList 0 (rest.drop leave.length)).isSome
+          pure (keyed, handed)
+        finally
+          closeEverywhere peer
+      let code ← viewer.awaitExit s!"the view of {name} to end"
+      expect (drawing && run.1 && run.2 && code == 0)
+          s!"the detach key at a saved view with most of its redraw to write drops the rest: read \
+            again, the terminal takes a part of the redraw, CAN, the handback whole and how the \
+            view ended, 0 ({(← took.get).size} bytes, the redraw {first.length}; the key \
+            held={run.1}, status {code})"
+    finally
+      discard <| (Os.Shell.signalChild viewer.pid Os.Shell.sigkill).toBaseIO
+      viewer.bye (sendDetach := false)
+      e.killAll #[name]
+  together
+      [ends "long-key" "the detach key" none (.exited 0),
+        ends "long-term" "SIGTERM" (some 15) (.signaled 15), resized, left]
+
 /-- Saved viewing is a terminal client over one immutable checkpoint, with no
 daemon lifetime. Exercise resize, ownership and chooser behavior independently
 of the live observer checks. -/
@@ -257,6 +409,7 @@ def checkpointChecks (e : Env) : IO Unit := do
   finally
     chooser.bye
     e.killAll #["saved", "no-match", "--read-only"]
+  stalledViewChecks e vt
 
 /-! ## Connections that only look keep nobody out -/
 
