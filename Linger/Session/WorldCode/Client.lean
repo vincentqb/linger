@@ -907,7 +907,7 @@ private def writeOut (t : Tty) (bytes : ByteArray) (stop piece : Nat) (late : Op
       unless ← nap late askAgainMs do
         break
     | .gone =>
-      throw (IO.userError s!"write_all: peer gone (fd {t.fd})")
+      throw (IO.userError s!"the terminal is gone (fd {t.fd})")
   return sent
 
 /-- Until when, on the monotonic clock, the terminal that the attach this process ran last, or its

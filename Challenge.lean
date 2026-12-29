@@ -64,6 +64,8 @@ def Linger.App.Serve.peer : Serve.Table.Peer.Machine := sorry
 
 def Linger.App.Serve.remote : Serve.RemoteClient := sorry
 
+def Linger.App.Serve.relay : Serve.Relay.Machine := sorry
+
 def Linger.Target.impl : Target.Targets := sorry
 
 def Linger.Os.env : Os.Env.Policy := sorry
@@ -3523,6 +3525,32 @@ theorem controls_here_rejects_wordless :
     ¬App.Serve.Here.TypesAlike (App.Serve.Here.wordless App.Serve.here) App.client
         (App.Serve.json.result .done {}) := by
   sorry
+
+theorem remote_typed_told : App.Serve.Relay.Told App.Serve.relay := by sorry
+
+@[kills remote_typed_told]
+theorem remote_typed_told_rejects_untold :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.untold App.Serve.relay) := by sorry
+
+@[kills remote_typed_told]
+theorem remote_typed_told_rejects_eager :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.eager App.Serve.relay) := by sorry
+
+@[kills remote_typed_told]
+theorem remote_typed_told_rejects_greedy :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.greedy App.Serve.relay) := by sorry
+
+@[kills remote_typed_told]
+theorem remote_typed_told_rejects_idle :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.idle App.Serve.relay) := by sorry
+
+@[kills remote_typed_told]
+theorem remote_typed_told_rejects_hasty :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.hasty App.Serve.relay) := by sorry
+
+@[kills remote_typed_told]
+theorem remote_typed_told_rejects_skipping :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.skipping App.Serve.relay) := by sorry
 
 theorem history_resumes : App.Serve.Resumes.of Terminal.ops App.Serve.screen := by sorry
 

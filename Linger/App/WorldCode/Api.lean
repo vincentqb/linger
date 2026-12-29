@@ -1985,10 +1985,11 @@ would start `command` in a new session, once `reachOn` reached the daemon for th
 (`upgrade_continues`): a hand-over the daemon refuses says on one line why, and the attach goes on
 with the daemon that answers. It attaches on the terminal `Env.tty` gives, which types into the
 session as `send` does (`typeAt`), or else on this process's, where one that types attaches at once
-to a session that has a keyboard, before the daemon answers (`attachAtOnce`), and is refused, as a
-`send` is, by one that still has none once its daemon answered (`noKeyboard`), since nothing typed
-would reach its program, unless that answer or the session's end record says that it ended, when the
-attach shows how; on either, the client connects to the session once more each time its connection
+to a session that has a keyboard, before the daemon answers (`attachAtOnce`). On either, an attach
+that types is refused, as a `send` is, by a session that still has no keyboard once its daemon
+answered (`noKeyboard`), since nothing typed would reach its program, unless that answer or the
+session's end record says that it ended, when the attach shows how, and one that does not type is
+let in; and on either, the client connects to the session once more each time its connection
 ends. Once a daemon said that it speaks this linger's wire level, before the attach shows anything
 of it, `spoke` runs, given where it says what it says and the answer's fields, as an attach's wait
 for the daemon it began then ends (`endBegan`): a daemon answers so only once its program runs, so
@@ -2017,7 +2018,19 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
       return ← attachReached env s mode (fun _ => pure went) reached
   let attached (fd : UInt32) : IO Went := do
     Client.beginningWith fd (Client.reach s.id) fun view => do
+        -- whether nothing can be typed at the session, of how its keyboard opens a line: it has
+        -- none and has not ended, since a session that ended types nothing, as its daemon said
+        -- or, once it ended after that answer and gave its keyboard up, as its end record says
+        let keyless (line : Option (IO (Except Os.Connect.Failure UInt32))) : IO Bool := do
+          if line.isSome || (← ending.get) then
+            return false
+          return !(Linger.Session.Record.settled (← Record.load s.id) matches some (some _))
+        let refused : Went := .ok (.refused (noKeyboard s.name).toUTF8.toList)
         if let some tty := env.tty then
+          -- whoever attaches to type is refused where nothing can be typed, as on a terminal
+          if types then
+            if ← Client.onKeyboard s.id keyless then
+              return refused
           -- a mirror that cannot connect, as one does while the session ends, says nothing: the
           -- attach tells how the session ended, and its final screen is the last look; what is typed
           -- is answered on its own
@@ -2033,17 +2046,11 @@ private def attachSpoken (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode
           Client.attach s.name { view, line } (attentionSample s.name) (!types)
             (unsentSaid env s.name)
         if types then
-          Client.onKeyboard s.id fun
-              | none => do
-                -- a session that ended types nothing: its daemon said that it ended, or, once it
-                -- ended after that answer and gave its keyboard up, its end record says so
-                if
-                    (← ending.get) ||
-                      Linger.Session.Record.settled (← Record.load s.id) matches some (some _) then
-                  attach none
-                else
-                  pure (.ok (.refused (noKeyboard s.name).toUTF8.toList))
-              | line => attach line
+          Client.onKeyboard s.id fun line => do
+              if ← keyless line then
+                pure refused
+              else
+                attach line
         else
           attach none
   attachReached env s mode attached (← reach env waiting)
@@ -2375,9 +2382,16 @@ when none holds the name: once the host's `serve` has shaken hands, the attach c
 with the host's `session/attach` through a bridge (`Remote.bridge`), on the terminal `Env.tty` gives
 or else on this process's, as with a daemon: the same client, detach key, title, synchronized
 repaint and handback, what it types going on the line the bridge gives it as its session's keyboard;
-a table's terminal, with the host's `session/table`, whose looks it takes (`Remote.tableBridge`). It
-says how the attach ended as an attach does (`attachEnded`), and finds what the host answered of the
-attach, but `stopped` when a signal stopped it here. -/
+a table's terminal, with the host's `session/table`, whose looks it takes (`Remote.tableBridge`).
+Once the bridge ended, it says how many bytes typed there were not written the host, those its
+client held, those the bridge's relay counts and those the line between them still held
+(`Remote.Bridge.join`), all at once, as an attach here says what its session's keyboard did not take
+(`unsentSaid`). It says how the attach ended as an attach does (`attachEnded`), and finds what the
+host answered of the attach, but `stopped` when a signal stopped it here; where the host answered
+nothing of the attach's end, as one that never answered it, or that was lost or answered out of turn
+once it let the attach in (`Remote.Bridge`), it finds what an attach here does of how its client
+ended (`Linger.App.client.attachFound`), so that an attach that lost its host is refused as one that
+lost its session. -/
 private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Target.Remote.Transport)
     (readOnly : Bool) (name host : String) (command : List String) : IO Found := do
   let target := s!"{name}@{host}"
@@ -2394,6 +2408,8 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
     return (← remoteReply env (.attach readOnly target command) host asked).found
   | .ok bridge =>
     let mode : Linger.Session.Mode := if readOnly then .readOnly else .writable
+    -- how many bytes typed the client held that its line did not take
+    let kept ← IO.mkRef 0
     -- the client lets its connection go whatever happens, which ends the bridge
     let went ←
       try
@@ -2404,11 +2420,14 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
               | some tty => Except.ok <$> tty.attach target { view } mode none none
               | none =>
                 Client.attach target { view, line := if readOnly then none else some line }
-                  (attentionSample target) readOnly (unsentSaid env target)
+                  (attentionSample target) readOnly fun count => kept.set count
       catch err =>
         discard bridge.join
         throw err
-    let asked ← bridge.join
+    let (asked, unwritten) ← bridge.join
+    let unsent := (← kept.get) + unwritten
+    if unsent > 0 then
+      unsentSaid env target unsent
     let found ← attachEnded env target (.ok went)
     match went, asked.heard with
     | .error signal, _ =>

@@ -57,6 +57,11 @@ def daemonLockLine (name : String) : String :=
   s!"linger: session '{name}' could not take its daemon lock; another runtime directory's \
     commands wait for its locks before they tell it is live"
 
+/-- Why a session whose keyboard cannot be made does not start (`serve`), `err` being why it cannot,
+as the system says it: nothing could be typed there, and linger starts no such session. -/
+def keyboardWhy (err : String) : String :=
+  s!"its keyboard cannot be made, so nothing could be typed there: {err}"
+
 /-- The line a command says of the session `name` when the daemon that answers for it says that its
 session ended, and still holds the name once the daemon the command began has waited for it as long
 as it waits for the name's locks (`claimRetry`): that daemon holds the name until its last writes
@@ -214,21 +219,29 @@ private def failureText (failure : Linger.Session.Spawn.Failure) (prog cwd : Str
   | .notRunnable why => s!"{prog}: cannot be run: {why}"
 
 /-- A socket of the session's, made afresh at `path` by `make`: a file left there, which only a
-daemon of the session leaves, goes first. `none`, reported with what comes of its lack, when it
-cannot be made. -/
-private def bindAt (path lack : String) (make : IO UInt32) : IO (Option UInt32) := do
+daemon of the session leaves, goes first; or why it cannot be made, as the system says it. -/
+private def makeAt (path : String) (make : IO UInt32) : IO (Except String UInt32) := do
   discard <| (IO.FS.removeFile path).toBaseIO
   try
-    return some (← make)
+    return .ok (← make)
   catch err =>
-    report s!"linger: {lack}: {err}"
+    return .error (toString err)
+
+/-- A socket of the session's, made as `makeAt` makes it. `none`, reported with what comes of its
+lack, when it cannot be made. -/
+private def bindAt (path lack : String) (make : IO UInt32) : IO (Option UInt32) := do
+  match ← makeAt path make with
+  | .ok fd =>
+    return some fd
+  | .error why =>
+    report s!"linger: {lack}: {why}"
     return none
 
 /-- The session's keyboard, which listens at `path`, nonblocking, and on which each client that
-types opens a line of its own. Without it nothing can be typed at the session. -/
-private def bindKeys (path : String) : IO (Option UInt32) :=
-  bindAt path "nothing can be typed at the session" do
-    return (← listenThen path setNonblock).1
+types opens a line of its own. Without it nothing can be typed at the session, so a start that
+cannot make it starts nothing (`serve`). -/
+private def listenKeys (path : String) : IO UInt32 := do
+  return (← listenThen path setNonblock).1
 
 /-- The session's notification socket, bound at `path`, the path its program's `NOTIFY_SOCKET`
 names. Without it the program's notifications go unread. -/
@@ -317,8 +330,10 @@ daemon waits for them however long the disk takes, since the last of them decide
 hears as linger's own failure (`Process.unsaved`). Once they landed, the daemon takes its request's
 ticket: a command whose wait ran out while the disk was slow took it first, and so answered for
 certain that nothing starts, and one that went while it waited, as one a person stopped did, called
-its request off. A session that does not start, for a first write, for its command or because its
-program cannot, puts back what of its first writes landed (`Process.putsBack`,
+its request off. A session whose keyboard cannot be made starts no program, since nothing could be
+typed there, which its command hears as linger's own failure too, with why, as the system says it
+(`keyboardWhy`). A session that does not start, for a first write, its command, its keyboard or
+because its program cannot, puts back what of its first writes landed (`Process.putsBack`,
 `refused_leaves_nothing`), so that it leaves no checkpoint and the record and final screen as they
 were. The record reaches the device as the loop first writes it, before its first round (`run`), and
 a new session's first save is its loop's, at its first tick: `saver true`, which creates its
@@ -597,7 +612,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           if start.isNone then
             report s!"linger: {didNot resumes why}"
           return
-        let (listenFd, daemonLock, keysPath, keysFd, notifyPath, notifyFd) ←
+        let (listenFd, daemonLock, keysPath, keys, notifyPath, notifyFd) ←
           listenThen sockPath fun _ => do
               -- a failure here closes the listener (`listenThen`), which, left open, would take the
               -- connection by which this daemon's caller asks whether a live daemon holds the name,
@@ -607,9 +622,20 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
                 report (daemonLockLine name)
               let keysPath ← Paths.keysPath id
               let notifyPath ← Paths.notifyPath id
-              return (daemonLock, keysPath, ← bindKeys keysPath, notifyPath,
+              return (daemonLock, keysPath, ← makeAt keysPath (listenKeys keysPath), notifyPath,
                   ← bindNotify notifyPath)
+        let keysFd := keys.toOption
         try
+          -- a session nobody could type at is none: a start that cannot make its keyboard starts
+          -- no program, and answers as one that linger could not make
+          if let .error err := keys then
+            let why := keyboardWhy err
+            tell
+                (.failed Linger.Session.process.unsaved.code.toUInt8
+                  (didNot resumes why).toUTF8.toList)
+            if start.isNone then
+              report s!"linger: {didNot resumes why}"
+            return
           setNonblock listenFd
           -- before the program starts, so its end always reaches the pipe; without one, every
           -- poll round asks whether the program has ended, and a stop signal has its default

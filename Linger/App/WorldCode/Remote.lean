@@ -7,6 +7,7 @@ import Linger.Target.CoreCode.Remote
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 public import Os.WorldCode.Command
 import Linger.App.CoreCode.RemoteClient
+import Linger.App.CoreCode.Relay
 import ExactJSON.Solution.Read
 
 public section
@@ -31,6 +32,10 @@ relays the host's `session/attach` stream to the client as the frames of the byt
 (`Serve.Remote.relay`), and to the host the attach's conversation, the sizes of its terminal that
 the connection brings (`Serve.Remote.up`) and what the line brings, as it is typed
 (`Serve.Remote.forwarded`), once the host let the attach in, and its leaving (`Serve.Remote.leave`).
+What becomes of each byte typed on the line is linger's relay's to say (`Linger.App.Serve.relay`,
+`remote_typed_told`): the bridge writes it the host, in order, or counts it, with what the line
+still held once its client let it go, in what its `join` gives, which the attach says as it says
+what a session's keyboard did not take.
 A remote table is a bridge to the host's `session/table` (`tableBridge`): its updates are frames,
 which it applies to the grid the table's subscriber holds and hands on as looks, with what passed as
 each frame carries it, and the table converses and types on it as an attach does, its size relayed
@@ -46,7 +51,8 @@ during which a host's `serve` writes that it still works on its requests, it als
 to write something as long as `Serve.remote.deadMs` says, from when it last did; once that passed
 and the host has written nothing linger has yet to read (`Talk.readHeard`), it takes the link as
 lost, ends the transport and says so (`Asked.dead`). A bridge waits so for the handshake alone, and,
-once its client let it go, for the host's end, `endMs`, as a command does once its answers came. -/
+once its client let it go, for its relay to write the host what it holds of what was typed and then
+for the host's end, `endMs` each, as a command waits for the host's end once its answers came. -/
 
 namespace Linger.App.Remote
 
@@ -477,15 +483,21 @@ def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
 
 /-- A remote attach's bridge: the ends of the connection the attach client converses on and of the
 line it types on, and how to wait for the bridge to end once the client has let both go, with what
-the host answered of the attach: its request's answer, or how its stream closed. -/
+the host answered of how the attach ended: its request's answer, where that refused the attach, or
+how its stream closed, and nothing where neither ended the attach, as when the host let the attach
+in and then was lost, answered out of turn or sent an update of a table that serve-table 2 does not
+admit, since the answer that let the attach in says nothing of its end (`relayDown`). -/
 structure Bridge where
   /-- The attach client's end of the connection, nonblocking. -/
   fd : UInt32
   /-- The attach client's end of the line it types on, nonblocking, as a line of its session's
   keyboard is (`Client.openLine`): the bridge reads it only as the host takes what it read. -/
   line : UInt32
-  /-- Wait for the bridge to end, once the client has closed its ends. -/
-  join : IO Asked
+  /-- Wait for the bridge to end, once the client has closed its ends: what the host answered, and
+  how many bytes typed on the line the bridge did not write the host, those its relay counts
+  (`Linger.App.Serve.relay`'s `unsent`) and those the line still held, which the relay never
+  read. -/
+  join : IO (Asked × Nat)
 
 /-- The controls that the step of `serve`'s attach or table to a host's session forwards to the host
 (`Effect.forward`), as the attach's or the table's bridge takes them, and how the host's answers
@@ -505,6 +517,10 @@ structure Asks where
 request it awaits, or a line that is no JSON. -/
 def astray : String := "linger serve on the host answered out of turn"
 
+/-- What a bridge tells its client when the host's output ended before the attach did, as when its
+transport ended. -/
+def lost : String := "connection to the host lost"
+
 /-- A request that a bridge wrote its host for a control of `serve`'s, whose answer it awaits. -/
 private structure Asked.Control where
   /-- The number of the request, its id. -/
@@ -522,10 +538,17 @@ private def tell (ours : UInt32) (messages : List Linger.Session.Wire.Msg) : IO 
 
 /-- Relay what the host's `serve` writes for the attach `id` to the client's connection, over
 `ours`, as frames, those `down` gives of each line (`Serve.Remote.relay`,
-`Serve.remote.tableRelay`), keeping in `final` the host's answer of the attach, its request's
-response and then the `closed` of its updates, `updates`, until the host's output ends; a stream
-that ends without ending the attach tells the client its connection was lost. Once the host let the
-attach in, as its answer says, it writes no more on `letIn`, which `relayUp` awaits. Each line is
+`Serve.remote.tableRelay`), until the host's output ends; a stream that ends without ending the
+attach tells the client its connection was lost (`lost`). It keeps in `final` what the host answered
+of how the attach ended: what the line whose frames ended the attach holds of the host's answer, its
+request's response or the `closed` of its updates, `updates`. It keeps nothing where that line holds
+neither, as an update of a table that serve-table 2 does not admit and that carries no `closed`,
+where the host answered out of turn and where its output ended first, since the response that let
+the attach in says nothing of how it ended: the attach then answers as its client's end does, and a
+client told so is refused, as one that lost its session here. Once the host let the
+attach in, as its answer says, it writes one byte on `letIn`, which `relayUp` awaits, and it writes
+no more there once the attach is over or the host's output ended, so that a relay that holds what
+was typed for a host that will never let its attach in waits no longer. Each line is
 read as JSON-RPC 2.0 writes a message, a response or a notification (`ExactJSON.RPC.response?`,
 `ExactJSON.RPC.notification?`), and any other line is a fault of the host's. For an attach or a
 table of `serve`, whose controls the step forwards to the host (`asks`), a response is the answer of
@@ -552,6 +575,8 @@ private def relayDown (talk : Talk) (ours letIn : UInt32) (id : Id) (updates : S
   let mut ended := false
   -- whether the host answered other than the bridge asked, after which nothing it writes is taken
   let mut strayed := false
+  -- no let-in comes any more: the attach is over, or the host's output ended
+  let over : IO Unit := discard <| (shutWrite letIn).toBaseIO
   repeat
     let some line ← talk.line | break
     if strayed then
@@ -571,6 +596,7 @@ private def relayDown (talk : Talk) (ours letIn : UInt32) (id : Id) (updates : S
         unless ended do
           tell ours [.err astray.toUTF8.toList]
           ended := true
+          over
       continue
     let response := ExactJSON.RPC.response? message
     if let some asks := asks then
@@ -588,121 +614,175 @@ private def relayDown (talk : Talk) (ours letIn : UInt32) (id : Id) (updates : S
             unless ended do
               tell ours [.err astray.toUTF8.toList]
               ended := true
+              over
           continue
-    if let some (answering, answer) := response then
-      if answering == id then
-        final.set (some answer)
-    if let some (method, params) := ExactJSON.RPC.notification? message then
-      if method == updates then
-        if let some closed := member? "closed" params then
-          final.set (some (.ok closed))
+    -- what the line holds of the host's answer of the attach: its request's response, or the
+    -- `closed` of its updates
+    let answer : Option (Except ExactJSON.RPC.Error ExactJSON.Value) :=
+      match response with
+      | some (answering, answer) => if answering == id then some answer else none
+      | none =>
+        (ExactJSON.RPC.notification? message).bind fun (method, params) =>
+          if method == updates then (member? "closed" params).map Except.ok else none
     let frames ← down message
     if !frames.isEmpty && !ended then
       tell ours frames
       if frames.any Linger.Session.Wire.Msg.ends then
+        -- the answer kept is the one the line that ended the attach holds, and none where it holds
+        -- none, as an update of a table that serve-table 2 does not admit
+        final.set answer
         ended := true
+        over
     -- an answer that refuses the attach ended it
     if !ended && response.any (·.1 == id) then
-      discard <| (shutWrite letIn).toBaseIO
+      discard <| (writeAll letIn (ByteArray.mk #[1])).toBaseIO
+  over
   unless ended do
-    tell ours [.err "connection to the host lost".toUTF8.toList]
-
-/-- How many lines the relay to a host keeps, while the host has yet to let the attach in, before it
-reads no more of its client's line (`relayUp`), which any slower reader holds back as well. -/
-private def waitingCap : Nat := 256
+    tell ours [.err lost.toUTF8.toList]
 
 /-- Relay to the host's `serve`, as the attach `id`'s conversation, what the attach client sends on
 its connection, `ours`, the lines `up` writes of each message (`Serve.Remote.up`,
-`Serve.Remote.noted`), and what it types on its line, `keys`, each read of it, at most
-`Wire.inputChunk` bytes, as `session/input`, a notification (`Serve.Remote.forwarded`), in the order
-it reads them, until the client lets both go, then let the attach go (`Serve.Remote.leave`) and end
-the host's input. Each line is written whole before anything more is read (`Talk.say`), so that
-while the host takes nothing the relay holds the one read it has and reads no more of the client's
-line, whose client then holds back its terminal (`Attach.room`): nothing typed is dropped. A host's
-`serve` refuses what names an attach it has yet to answer, so nothing follows the attach's request
-until the host let the attach in, as `entry` tells once it has nothing more to read (`relayDown`).
-What was typed waits for that, in order, the line read no further once `waitingCap` lines do, and
-then goes before the latest size of the client's terminal, without which its session offers it no
-line that a resume has (`Offer.next`): so a key pressed before anything showed keeps that line from
-the prompt. For an attach or a table of `serve`, each control the step forwards (`asks`) is written
-from then on, in the order it did, all of them before the attach is let go, each thing it hands the
-session as a request, whose id is awaited (`awaited`) before it is written, or, of a control that
-awaits no answer, as a notification (`Serve.Remote.forwarded`). -/
+`Serve.Remote.noted`), and what it types on its line, `keys`, as linger's relay says
+(`Linger.App.Serve.relay`, of which `remote_typed_told` states what becomes of every byte typed),
+whose state is `held`. It reads the line, at most `Wire.inputChunk` bytes a read, only while the
+relay reads it, and tells the relay each read (`typed`); it writes the host the read the relay gives
+next, as `session/input`, a notification (`Serve.Remote.forwarded`), and tells the relay that the
+read went whole (`wrote`), or, once a line it writes does not go whole (`Talk.say`), that the
+transport takes nothing more (`stopped`); and it tells the relay that the host let the attach in
+(`admitted`), as a byte on `entry` says (`relayDown`), and that the client let the line go (`left`),
+which a line it does not read tells by hanging up. Each line is written whole before anything more
+is read, so that while the host takes nothing the relay holds the one read it has and reads no more
+of the client's line, whose client then holds back its terminal (`Attach.room`). A host's `serve`
+refuses what names an attach it has yet to answer, so nothing follows the attach's request until the
+host let the attach in. In each round the line is read before the let-in is heard, so that what was
+typed before it goes, in order, before the latest size of the client's terminal, without which its
+session offers it no line that a resume has (`Offer.next`): a key pressed before anything showed
+keeps that line from the prompt.
+
+It goes on until the client let both its connection and its line go and the relay holds nothing
+typed, and no longer than the transport takes what it writes or than a let-in can come, as `entry`
+ends with no byte once none can; then it lets the attach go (`Serve.Remote.leave`), ends the host's
+input, and tells the relay that it stopped, so that what it still held is counted in what it will
+never write (`unsent`), which the bridge's `join` gives with what the line still holds; and it ends
+the line for its client (`Os.Shell.shutWrite`), which so hears at once that the line takes no more,
+as one whose session's holder closed its keyboard does, and counts what it holds as not taken rather
+than give a line nobody reads its whole leaving. For an attach or a table of `serve`, each control
+the step forwards (`asks`) is written once the host let the attach in, in the order it did, all of
+them before the attach is let go, each thing it hands the session as a request, whose id is awaited
+(`awaited`) before it is written, or, of a control that awaits no answer, as a notification
+(`Serve.Remote.forwarded`). -/
 private def relayUp (talk : Talk) (ours keys entry : UInt32) (id : Id)
     (up : Linger.Session.Wire.Msg → List String) (asks : Option Asks)
-    (awaited : IO.Ref (List Asked.Control)) : IO Unit := do
+    (awaited : IO.Ref (List Asked.Control)) (held : IO.Ref Linger.App.Serve.relay.S) : IO Unit := do
   let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   let next ← IO.mkRef 3
+  -- whether the transport took every line whole so far: once it did not, it takes nothing more
+  let taking ← IO.mkRef true
+  let say (line : String) : IO Bool := do
+    let whole ← talk.say line
+    unless whole do
+      taking.set false
+    return whole
+  let feed (event : Relay.Event) : IO Unit := held.modify (Linger.App.Serve.relay.step · event)
   let forward (asker : Option Id) (handed : List Handed) : IO Unit := do
     for handed in handed do
       let number ← next.modifyGet fun n => (n, n + 1)
       if let some asker := asker then
         awaited.modify (· ++ [{ number, asker }])
-      discard <| talk.say (Linger.App.Serve.remote.forwarded id asker.isSome number handed)
-  -- what waits for the host to let the attach in, none once it did: lines in order, and the one of
-  -- the terminal's size, which goes last
-  let mut waiting : Option (Array String × Option String) := some (#[], none)
-  -- whether the client still holds its connection, and its line
-  let mut conversing := true
-  let mut typing := true
-  while conversing || typing do
-    let line := if typing then keys else closedFd
-    let typed := if waiting.all (·.1.size < waitingCap) then POLLIN else 0
-    let awaits := if waiting.isSome then entry else (asks.map (·.woken)).getD closedFd
-    let revs ←
-      poll #[if conversing then ours else closedFd, awaits, line] #[POLLIN, POLLIN, typed] (-1)
-    if revs[1]! != 0 then
-      if let some (lines, size) := waiting then
-        for line in lines ++ size.toArray do
-          discard <| talk.say line
-      waiting := none
+      discard <| say (Linger.App.Serve.remote.forwarded id asker.isSome number handed)
+  -- write the host each read that goes next, the oldest first, until none does
+  let pump : IO Unit := do
+    repeat
+      let some bytes := Linger.App.Serve.relay.next (← held.get) | break
+      let whole ← say (Linger.App.Serve.remote.forwarded id false (← next.get) (.type bytes))
+      feed (if whole then .wrote else .stopped)
+  try
+    -- the size of the client's terminal that waits for the host to let the attach in, the latest
+    let mut size : Option String := none
+    -- whether the host let the attach in
+    let mut entered := false
+    -- whether the client still holds its connection, and its line
+    let mut conversing := true
+    let mut typing := true
+    while
+      (conversing || typing || Linger.App.Serve.relay.holds (← held.get) != 0) && (← taking.get) do
+      let reads := Linger.App.Serve.relay.reads (← held.get)
+      let line := if typing then keys else closedFd
+      let typed := if reads then POLLIN else 0
+      let awaits := if entered then (asks.map (·.woken)).getD closedFd else entry
+      let revs ←
+        poll #[if conversing then ours else closedFd, awaits, line] #[POLLIN, POLLIN, typed] (-1)
+      -- the line first: what was typed before the host let the attach in goes before its size
+      if typing && revs[2]! != 0 then
+        -- a line the relay does not read tells only that its client let it go
+        let bytes ←
+          if reads then
+            try
+              read keys (USize.ofNat Linger.Session.Wire.inputChunk)
+            catch _ =>
+              pure none
+          else
+            pure none
+        match bytes with
+        | none =>
+          typing := false
+          feed .left
+        | some bytes =>
+          unless bytes.isEmpty do
+            feed (.typed bytes.toList)
+            pump
+      if revs[1]! != 0 then
+        if entered then
+          if let some asks := asks then
+            asks.each forward
+        else
+          -- a byte once the host let the attach in, and the end with none once it never will
+          let came ←
+            try
+              read entry 1
+            catch _ =>
+              pure none
+          if (came.getD .empty).isEmpty then
+            break
+          entered := true
+          feed .admitted
+          pump
+          for line in size.toList do
+            discard <| say line
+          size := none
+          if let some asks := asks then
+            asks.each forward
+      if revs[0]! != 0 then
+        let bytes ←
+          try
+            read ours 65536
+          catch _ =>
+            pure none
+        let (decoder, messages) := Linger.Session.wire.feed dec (bytes.getD .empty).toList
+        dec := decoder
+        -- a client that says what is no message of the wire's is let go, whatever it types
+        if Linger.Session.wire.failed dec then
+          break
+        conversing := bytes.isSome
+        for message in messages do
+          let lines := up message
+          -- the first line of an attach is its request, which waits for nothing
+          let now := if entered then lines.length else if message matches .attach .. then 1 else 0
+          for line in lines.take now do
+            discard <| say line
+          -- of the sizes that wait, the latest
+          size := (lines.drop now).head? <|> size
+    -- what the step forwarded before the client left goes before its leaving
+    if entered then
       if let some asks := asks then
         asks.each forward
-    if revs[0]! != 0 then
-      let bytes ←
-        try
-          read ours 65536
-        catch _ =>
-          pure none
-      let (decoder, messages) := Linger.Session.wire.feed dec (bytes.getD .empty).toList
-      dec := decoder
-      -- a client that says what is no message of the wire's is let go, whatever it types
-      if Linger.Session.wire.failed dec then
-        break
-      conversing := bytes.isSome
-      for message in messages do
-        let lines := up message
-        -- the first line of an attach is its request, which waits for nothing
-        let now :=
-          if waiting.isNone then lines.length else if message matches .attach .. then 1 else 0
-        for line in lines.take now do
-          discard <| talk.say line
-        -- of the sizes that wait, the latest
-        waiting := waiting.map fun (held, size) => (held, (lines.drop now).head? <|> size)
-    -- a line that its client let go is heard however many lines wait
-    if typing && revs[2]! != 0 then
-      let bytes ←
-        try
-          read keys (USize.ofNat Linger.Session.Wire.inputChunk)
-        catch _ =>
-          pure none
-      match bytes with
-      | none =>
-        typing := false
-      | some bytes =>
-        unless bytes.isEmpty do
-          let line := Linger.App.Serve.remote.forwarded id false (← next.get) (.type bytes.toList)
-          match waiting with
-          | some (held, size) =>
-            waiting := some (held.push line, size)
-          | none =>
-            discard <| talk.say line
-  -- what the step forwarded before the client left goes before its leaving
-  if waiting.isNone then
-    if let some asks := asks then
-      asks.each forward
-  discard <| talk.say (Linger.App.Serve.remote.leave id (← next.get))
-  talk.hangUp
+    discard <| say (Linger.App.Serve.remote.leave id (← next.get))
+    talk.hangUp
+  finally
+    -- the relay ended: what it still holds will never be written, and nothing reads the line any
+    -- more, which its client hears as the end of its line
+    feed .stopped
+    discard <| (shutWrite keys).toBaseIO
 
 /-- Bridge a client to a host's `serve` as the attach `id`, request 2, for the client `client`: once
 the host's `serve` has shaken hands, write it `opening`, then the ends of a connection on which the
@@ -761,6 +841,8 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
     let id : Id := .integer 2
     let final ← IO.mkRef (none : Option (Except ExactJSON.RPC.Error ExactJSON.Value))
     let awaited ← IO.mkRef ([] : List Asked.Control)
+    -- what the relay to the host holds of what its client types
+    let held ← IO.mkRef Linger.App.Serve.relay.start
     let down ←
       try
         Os.Shell.dedicated "the relay from the host"
@@ -771,23 +853,36 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
         throw err
     let up ←
       try
-        Os.Shell.dedicated "the relay to the host" (relayUp talk ours keys entry id up asks awaited)
+        Os.Shell.dedicated "the relay to the host"
+            (relayUp talk ours keys entry id up asks awaited held)
       catch err =>
         talk.stop
         leaves
         discard <| IO.wait down
         closes
         throw err
-    let join : IO Asked := do
-      -- the client let its ends go, which ends the relay up at once, unless a write of its waits
-      -- on a transport that takes nothing: once `endMs` passed, the transport is stopped, which
-      -- ends that write within a slice (`Command.Talk.writeBy`)
+    let join : IO (Asked × Nat) := do
+      -- the client let its ends go, which ends the relay up once it holds nothing typed, unless a
+      -- write of its waits on a transport that takes nothing or the host has yet to let the attach
+      -- in: once `endMs` passed, the transport is stopped, which ends that write within a slice
+      -- (`Command.Talk.writeBy`) and the host's output, after which no let-in comes
       let letGo := (← monotonicMs) + endMs
       while !(← IO.hasFinished up) do
         unless ← nap letGo 20 do
           talk.stop
           break
       discard <| IO.wait up
+      -- what the relay will never write the host, and what the line still holds, which the relay
+      -- never read: its client let the line go, so a look that waits for nothing finds all of it
+      let mut unsent := Linger.App.Serve.relay.unsent (← held.get)
+      repeat
+        let revs ← poll #[keys] #[POLLIN] 0
+        if revs[0]! &&& POLLIN == 0 then
+          break
+        let some bytes := (← (read keys 65536).toBaseIO).toOption.join | break
+        if bytes.isEmpty then
+          break
+        unsent := unsent + bytes.size
       -- the attach is let go and the host's input ended: its `serve` ends, unless it hangs
       let deadline := (← monotonicMs) + endMs
       while !(← IO.hasFinished down) do
@@ -801,8 +896,9 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
         match ← final.get with
         | some answer => [hello, ExactJSON.RPC.response id answer]
         | none => [hello]
-      return { heard := Linger.App.Serve.remote.heard answered status,
-               errors := errorLines (← talk.errors) }
+      return ({ heard := Linger.App.Serve.remote.heard answered status,
+                errors := errorLines (← talk.errors) },
+          unsent)
     return .ok { fd := theirs, line, join }
   catch err =>
     talk.stop

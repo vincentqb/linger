@@ -2985,6 +2985,46 @@ private def threadlessChecks (e : Env) : IO Unit := do
   finally
     reapOrKill q.child 1000
 
+/-- `serve` refuses as the terminal does: its attach of a session with no keyboard, here one whose
+keyboard's file is gone, which took a line until then, is refused where it types, with the
+terminal's words (`Api.noKeyboard`) and the code of its answer, and is let in where it does not
+(`readOnly`), and shows the session. In a directory of its own (`Env.apart`), with a `serve` of its
+own. -/
+private def keylessAttach (e : Env) : IO Unit := do
+  let e ← e.apart "keyless"
+  let name := "keyless"
+  let keys := s!"{e.dir}/{name}.keys"
+  let (started, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", "echo KEYLESS-$((6*7)); exec sleep 600"]
+  let q ← Peer.ready e "keyless-suite"
+  try
+    -- the path: the file removed is the session's keyboard, which took a line until then
+    let took := (← (e.line name >>= close).toBaseIO).toOption.isSome
+    IO.FS.removeFile keys
+    q.say (request 2 "session/attach" (named name))
+    let typing ← q.answer 2
+    q.say (request 3 "session/attach" (named name [("readOnly", .bool true)]))
+    let watching ← q.answer 3
+    let shown ← await "stream 3 to show KEYLESS-42" (return hasText (← q.stream 3) "KEYLESS-42")
+    q.say (request 4 "session/detach" (onAttach 3))
+    let left ← q.answer 4
+    let refusal := Linger.App.cli.answer .refused
+    expect
+        (started == 0 && took &&
+          answerOf typing == some (answerName refusal, toString refusal.code) &&
+          resultSaid typing == [Linger.App.Api.noKeyboard name] &&
+          (← q.outputs 2).isEmpty &&
+          answerOf watching == some ("done", "0") &&
+          shown &&
+          answerOf left == some ("done", "0"))
+        s!"session/attach of a session with no keyboard, {name}.keys removed, is refused where it \
+          types, with the terminal's words and the code of its answer, and let in where it does \
+          not, and shows the session ({started}, took a line {took}; typing {answerOf typing}, said \
+          {resultSaid typing}; read-only {answerOf watching}, {shown}, {answerOf left})"
+  finally
+    e.killAll #[name]
+    reapOrKill q.child 1000
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -3024,6 +3064,7 @@ private def peerChecks (e : Env) : IO Unit := do
     endedChecks e
     closedChecks e
     unreadableChecks e
+    keylessAttach e
     let rc ← p.close
     expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
   finally

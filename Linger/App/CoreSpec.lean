@@ -9,6 +9,7 @@ public import Linger.App.CoreSpec.Screen
 public import Linger.App.CoreSpec.Commands
 public import Linger.App.CoreSpec.Patience
 public import Linger.App.CoreSpec.Remote
+public import Linger.App.CoreSpec.Relay
 public import Linger.App.CoreSpec.Serve
 public import Linger.App.CoreSpec.Frozen
 public import ExactJSON.Value

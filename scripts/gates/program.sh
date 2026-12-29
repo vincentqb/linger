@@ -152,7 +152,7 @@ expected_tty_gives='Linger/Session/WorldCode/Client.lean: private def Tty.of (fd
 Linger/Session/WorldCode/Client.lean: Os.Shell.close t.fd
 Linger/Session/WorldCode/Client.lean: let found ← poll #[t.fd] #[POLLOUT] (Int32.ofNat (min wait 0x7FFFFFFF))
 Linger/Session/WorldCode/Client.lean: match ← writePiece t.fd bytes sent most with
-Linger/Session/WorldCode/Client.lean: throw (IO.userError s!"write_all: peer gone (fd {t.fd})")
+Linger/Session/WorldCode/Client.lean: throw (IO.userError s!"the terminal is gone (fd {t.fd})")
 Linger/Session/WorldCode/Client.lean: let errors ← Tty.of stderrFd
 Linger/Session/WorldCode/Client.lean: private def Screen.offer (s : Screen) (more : ByteArray) (own : Bool) : Screen :=
 Linger/Session/WorldCode/Client.lean: screen.modify (·.offer own.toByteArray true)

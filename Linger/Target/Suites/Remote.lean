@@ -1495,12 +1495,23 @@ private def burstChecks (e : Env) (h : Hosts) : IO Unit := do
     c.bye (sendDetach := false)
     h.far.killAll #[name]
 
+/-- The most an attach on `name@host` takes of a paste while its host reads nothing: what its client
+holds (`Attach.holdCap`) and the read that filled it (`Attach.readCap`), the one read its relay
+holds, since a relay reads its client's line no further while a read waits
+(`Linger.App.Serve.relay`, `Wire.inputChunk`), and what its line and the transport's pipe keep,
+which the system sizes: half the hold again bounds them here, where all but the hold came to
+208384 bytes on Linux (2026-12). -/
+private def heldMost : Nat :=
+  Linger.Session.Attach.holdCap + Linger.Session.Attach.readCap + Linger.Session.Wire.inputChunk +
+    Linger.Session.Attach.holdCap / 2
+
 /-- What an attach on `name@host` types waits where it was typed while the host reads nothing, and
 none of it is lost: the host's `serve` stopped, the attach takes of a paste what it holds
-(`Attach.holdCap`) and what its line, its bridge and the transport's pipe keep, and reads its
-terminal no further; once the host reads again it takes the rest, though the far session's program
-reads nothing yet; and once that program reads, it reads every byte of the paste, in order. The host
-is the far one, through a transport that writes down the id of the `serve` it becomes. -/
+(`Attach.holdCap`) and what its line, its bridge and the transport's pipe keep, no more than a
+relay that holds one read lets it (`heldMost`), and reads its terminal no further; once the host
+reads again it takes the rest, though the far session's program reads nothing yet; and once that
+program reads, it reads every byte of the paste, in order. The host is the far one, through a
+transport that writes down the id of the `serve` it becomes. -/
 private def heldChecks (e : Env) (h : Hosts) : IO Unit := do
   let name := "held"
   let got := s!"{h.far.dir}/{name}.typed"
@@ -1557,15 +1568,17 @@ private def heldChecks (e : Env) (h : Hosts) : IO Unit := do
         c.detach
         let code ← c.awaitExit
         expect
-            (started == 0 && painted && halted && kept && held < paste.size && rest && unread &&
+            (started == 0 && painted && halted && kept && held < paste.size && held ≤ heldMost &&
+              rest &&
+              unread &&
               whole &&
               read == paste &&
               code == 0)
             s!"an attach on name@host whose host reads nothing holds a paste back once it keeps \
-              {held} of its {paste.size} bytes, takes the rest once the host reads, and the far \
-              session's program, which read nothing meanwhile, then reads all of it, in order \
-              ({started}, {painted}, {halted}, {kept}, {rest}, {unread}, {whole}; read \
-              {read.size}, the same: {read == paste}; exit {code})"
+              {held} of its {paste.size} bytes, {heldMost} at most, takes the rest once the host \
+              reads, and the far session's program, which read nothing meanwhile, then reads all \
+              of it, in order ({started}, {painted}, {halted}, {kept}, {rest}, {unread}, {whole}; \
+              read {read.size}, the same: {read == paste}; exit {code})"
       finally
         c.bye (sendDetach := false)
         h.far.killAll #[name]
@@ -2357,6 +2370,394 @@ private def deadChecks (e : Env) : IO Unit := do
   expect (isDone read)
       s!"a wait reads the lines its host wrote before it looks, even once the silence passed, and keeps the link ({read.dead}, {read.overdue})"
 
+/-- What a pipe holds of typed bytes as the lines that carry them (`Serve.Remote.forwarded`), at
+most: base64's three bytes in four of the 64 KiB a pipe holds. What a host's transport took whole
+and its `serve` never read is no byte an attach tells of, and no more than this. -/
+private def pipeTyped : Nat := 65536 * 3 / 4
+
+/-- A paste of `size` bytes for the checks of what an attach on `name@host` types, in an order that
+shows a byte lost, moved or come twice, none of them the marker that ends what a far program read
+(`readOf`). -/
+private def pasteOf (size : Nat) : ByteArray :=
+  ByteArray.mk ((Array.range size).map fun i => UInt8.ofNat (0x21 + i % 89))
+
+/-- Shell lines with which a transport of the checks (`fakeTransport`) answers as its host does and
+lets through the host's welcome alone until the file `go` is there: the host's `serve` lets an
+attach in, and the attach does not hear of it until a check says so. What holds the lines back ends
+once the transport is gone, as the programs of a transport that was ended do. -/
+private def gateLines (go : String) : String :=
+  "answer \"$@\" | {\n" ++ "  IFS= read -r welcome\n" ++ "  printf '%s\\n' \"$welcome\"\n" ++
+    s!"  until [ -e {shellQuote go} ] || ! kill -0 $$ 2>/dev/null; do sleep 0.05; done\n" ++
+    "  exec cat\n" ++
+    "}\n" ++
+    "exit\n"
+
+/-- Shell lines with which a transport of the checks (`fakeTransport`) writes its process id, which
+the far `serve` it becomes keeps, to the file `path`, by rename, so that one that is there is
+whole. -/
+def pidLines (path : String) : String :=
+  s!"echo $$ > {shellQuote path}.tmp && mv {shellQuote path}.tmp {shellQuote path}\n"
+
+/-- How many bytes typed for `target`, a session at a host, an attach whose terminal showed `said`
+told were not sent (`Linger.App.client.unsentSays`), none when it told of none. -/
+private def toldUnsent (target : String) (said : ByteArray) : Option Nat :=
+  let text := String.ofList ((said.data.toList.filter (· < 0x80)).map fun b => Char.ofNat b.toNat)
+  (text.splitOn "linger: ").findSome? fun line =>
+    ((line.splitOn " ").head?.bind String.toNat?).filter fun n =>
+      has line (Linger.App.client.unsentSays target n)
+
+/-- What the program of the far session `name`, which writes what it reads to the file `got`, read
+of an attach that is gone from the session, once it read the `owed` bytes it is to read of it at
+least: a marker typed at its keyboard then (`send`), which is no byte of a paste (`pasteOf`), ends
+what the program read of the attach, and all before the marker is that. None where the session keeps
+a client, or where the marker is not the last byte its program read. -/
+private def readOf (far : Env) (name got : String) (owed : Nat) : IO (Option ByteArray) := do
+  let read : IO ByteArray := return (← (IO.FS.readBinFile got).toBaseIO).toOption.getD .empty
+  unless ← far.awaitClients name 0 do
+    return none
+  discard <| await s!"the program of {name} to read {owed} bytes" (return owed ≤ (← read).size)
+  let (sent, _, _) ← far.cli #["send", name, "~"]
+  let marked ←
+    await s!"the program of {name} to read the marker typed after its attach" do
+        return (← read).data.back? == some 0x7E
+  unless sent == 0 && marked do
+    return none
+  let bytes ← read
+  return some (bytes.extract 0 (bytes.size - 1))
+
+/-- Where the checks of what an attach on `name@host` types run (`relayChecks`): a linger here
+whose home, and so whose remotes file, is their own, since the suite's other checks rewrite theirs
+as they run (`Hosts.naming`), and a far linger of their own, which each host's transport, a script
+a check writes, runs. -/
+private structure Relayed where
+  /-- The linger here. -/
+  here : Env
+  /-- The far linger's namespace. -/
+  far : Env
+
+/-- The transport of the host `host`, the script the remotes file names for it. -/
+private def Relayed.via (r : Relayed) (host : String) : String := s!"{r.here.dir}/{host}.via"
+
+/-- Write the transport of the host `host`, which runs the far linger once it ran the shell lines
+`first` (`fakeTransport`). -/
+private def Relayed.reach (r : Relayed) (host : String) (first : String := "") : IO Unit :=
+  writeProgram (r.via host) (fakeTransport r.here.bin s!"{r.via host}.log" r.far.dir first)
+
+/-- Start the far session `name`, whose program writes what it reads, its terminal raw, to the file
+`got`: whether it runs. -/
+private def Relayed.reader (r : Relayed) (name got : String) : IO Bool := do
+  let (started, _, _) ←
+    r.far.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"stty raw -echo; echo {name}-ready; exec cat > {shellQuote got}"]
+  return started == 0 && (← r.far.awaitCapture name s!"{name}-ready")
+
+/-- The id of the far `serve` the transport of a host became, which the transport wrote to the file
+`path` (`pidLines`). -/
+def servedBy (path : String) : IO UInt32 := do
+  let some pid := (← readText path).trimAscii.toString.toNat?
+    | throw (IO.userError s!"a host's transport wrote no id to {path}")
+  return pid.toUInt32
+
+/-- Stop the far `serve` whose id is `serve`, one of the suite's own (`Env.signalOwn`): whether it
+stopped. -/
+private def Relayed.halt (r : Relayed) (serve : UInt32) : IO Bool := do
+  if ← r.here.signalOwn serve Os.Shell.sigstop then
+    await s!"the far serve {serve} to stop" (stopped serve)
+  else
+    pure false
+
+/-- What is typed at an attach on `name@host` before its host let it in, by a person who left before
+the host did, is typed at the far program once the host lets the attach in, whole and in order, and
+none of it is told as unsent: the attach's terminal was handed back, and the far program had read
+nothing, when the host's answer came. The host lets the attach in, as its transport holds the answer
+(`gateLines`), once the check says so, within the bound on a bridge's end (`Remote.endMs`); a play
+whose host was heard later than that, which tells what it did not type, is played again
+(`inTime`). -/
+private def gatedChecks (r : Relayed) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"gated{play}"
+    let host := s!"gate{play}"
+    let target := s!"{name}@{host}"
+    let got := s!"{r.far.dir}/{name}.typed"
+    let go := s!"{r.via host}.go"
+    r.reach host (gateLines go)
+    let paste := pasteOf 3000
+    let reads ← r.reader name got
+    let c ← r.here.spawnEnv #[] #["attach", target] 100 24
+    try
+      let raw ←
+        await s!"the attach on {target} to make its terminal raw"
+            (return (← Os.Shell.echoOf c.fd) == some false)
+      let typed ← c.put paste s!"the attach on {target} to take what is typed before it is let in"
+      c.detach
+      let back ←
+        await s!"the attach on {target} to hand its terminal back"
+            (return (← Os.Shell.echoOf c.fd) == some true)
+      -- the path: the person left, and the far program, whose host's answer waits, read nothing
+      let unread := ((← (IO.FS.readBinFile got).toBaseIO).toOption.getD .empty).isEmpty
+      IO.FS.writeFile go ""
+      let said ←
+        drainToEnd c.fd s!"the attach on {target} to end" (ms := Linger.App.Remote.endMs + hangMs)
+      let code ← c.awaitExit s!"the attach on {target} to exit"
+      let told := (toldUnsent target said).getD 0
+      let read ← readOf r.far name got (paste.size - told)
+      let exact :=
+        read.any fun read => read == paste.extract 0 read.size && read.size + told == paste.size
+      tell (read == some paste) (reads && raw && typed && back && unread && code == 0 && exact)
+          (expect ·
+            s!"what is typed at an attach on name@host before its host lets it in, by a person \
+              who left before the host did, is typed at the far program, whole and in order, once \
+              the host lets the attach in ({reads}, {raw}, {typed}, {back}, unread then {unread}; \
+              exit {code}, told unsent {told}, the far program read {read.map (·.size)} of \
+              {paste.size}, each byte typed there or told: {exact})")
+    finally
+      IO.FS.writeFile go ""
+      c.bye (sendDetach := false)
+      r.far.killAll #[name]
+
+/-- An attach on `name@host` whose host never lets it in waits for it, once its person left, as long
+as a bridge's end lasts (`Remote.endMs`) and no longer than that and a client's leaving
+(`Attach.leaveMs`), and tells that all that was typed was not sent, none of which the far program
+read. A play that only lasted longer is played again (`inTime`). -/
+private def shutChecks (r : Relayed) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"ungated{play}"
+    let host := s!"shut{play}"
+    let target := s!"{name}@{host}"
+    let got := s!"{r.far.dir}/{name}.typed"
+    let go := s!"{r.via host}.go"
+    r.reach host (gateLines go)
+    let paste := pasteOf 3000
+    let reads ← r.reader name got
+    let c ← r.here.spawnEnv #[] #["attach", target] 100 24
+    try
+      let raw ←
+        await s!"the attach on {target} to make its terminal raw"
+            (return (← Os.Shell.echoOf c.fd) == some false)
+      let typed ← c.put paste s!"the attach on {target} to take what is typed before it is let in"
+      let since ← Os.Shell.monotonicMs
+      c.detach
+      let back ←
+        await s!"the attach on {target} to hand its terminal back"
+            (return (← Os.Shell.echoOf c.fd) == some true)
+      let said ←
+        drainToEnd c.fd s!"the attach on {target} to end" (ms :=
+            Linger.Session.Attach.leaveMs + Linger.App.Remote.endMs + hangMs)
+      let code ← c.awaitExit s!"the attach on {target} to exit"
+      let stayed := (← Os.Shell.monotonicMs) - since
+      let told := toldUnsent target said
+      let read ← readOf r.far name got 0
+      tell (stayed < Linger.App.Remote.endMs + Linger.Session.Attach.leaveMs)
+          (reads && raw && typed && back && code == 0 && told == some paste.size &&
+            read == some .empty &&
+            Linger.App.Remote.endMs ≤ stayed)
+          (expect ·
+            s!"an attach on name@host whose host never lets it in waits for it as long as a \
+              bridge's end lasts once its person left, no longer than that and a client's \
+              leaving, and tells that all that was typed was not sent, none of which the far \
+              program read ({reads}, {raw}, {typed}, {back}; exit {code} after {stayed} ms, told \
+              unsent {told} of {paste.size}, the far program read {read.map (·.size)})")
+    finally
+      IO.FS.writeFile go ""
+      c.bye (sendDetach := false)
+      r.far.killAll #[name]
+
+/-- An attach on `name@host` whose host takes nothing more, its `serve` stopped, left by its person
+with a paste on its way, waits for the host as long as a bridge's end lasts (`Remote.endMs`) and no
+longer than that and a client's leaving (`Attach.leaveMs`), and tells of what was typed that the
+host did not take: all of the paste but what the transport's pipe took (`pipeTyped`), none of which
+the far program read. A play that only lasted longer is played again (`inTime`). -/
+private def stuckChecks (r : Relayed) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"left{play}"
+    let host := s!"stuck{play}"
+    let target := s!"{name}@{host}"
+    let got := s!"{r.far.dir}/{name}.typed"
+    let pid := s!"{r.via host}.pid"
+    r.reach host (pidLines pid)
+    let paste := pasteOf 100000
+    let reads ← r.reader name got
+    let c ← r.here.spawnEnv #[] #["attach", target] 100 24
+    try
+      let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · s!"{name}-ready")
+      let serve ← servedBy pid
+      try
+        let halted ← r.halt serve
+        let pasted ← c.put paste s!"the attach on {target} to take a paste"
+        let since ← Os.Shell.monotonicMs
+        c.detach
+        let said ←
+          drainToEnd c.fd s!"the attach on {target} to end" (ms :=
+              Linger.Session.Attach.leaveMs + Linger.App.Remote.endMs + hangMs)
+        let code ← c.awaitExit s!"the attach on {target} to exit"
+        let stayed := (← Os.Shell.monotonicMs) - since
+        let told := toldUnsent target said
+        let read ← readOf r.far name got 0
+        tell (stayed < Linger.App.Remote.endMs + Linger.Session.Attach.leaveMs)
+            (reads && painted && halted && pasted && code == 0 &&
+              (told.any fun told => paste.size ≤ told + pipeTyped && told ≤ paste.size) &&
+              read == some .empty &&
+              Linger.App.Remote.endMs ≤ stayed)
+            (expect ·
+              s!"an attach on name@host whose host takes nothing more, left by its person, waits \
+                for the host as long as a bridge's end lasts, no longer than that and a client's \
+                leaving, and tells of what was typed that the host did not take, all but what its \
+                transport's pipe took, none of which the far program read ({reads}, {painted}, \
+                {halted}, {pasted}; exit {code} after {stayed} ms, told unsent {told} of \
+                {paste.size}, the far program read {read.map (·.size)})")
+      finally
+        discard <| r.here.signalOwn serve Os.Shell.sigcont
+    finally
+      c.bye (sendDetach := false)
+      r.far.killAll #[name]
+
+/-- An attach on `name@host` whose transport dies while the attach holds a paste back, its host's
+`serve` having read nothing of it, ends sooner than a client's leaving lasts (`Attach.leaveMs`),
+since the relay ends its client's line, and tells of all its terminal took of the paste but what
+the transport's pipe took (`pipeTyped`), none of which the far program read. It says that its
+connection to the host is lost (`Remote.lost`) and exits 1, as an attach here that lost its session
+does, though its host let it in and answered so. The transport is the far `serve` itself, which the
+check kills. A play that only lasted longer is played again (`inTime`). -/
+private def lostChecks (r : Relayed) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"cut{play}"
+    let host := s!"lost{play}"
+    let target := s!"{name}@{host}"
+    let got := s!"{r.far.dir}/{name}.typed"
+    let pid := s!"{r.via host}.pid"
+    r.reach host (pidLines pid)
+    -- more than the attach, its line, its bridge and the transport's pipe keep
+    let paste := pasteOf (4 * Linger.Session.Attach.holdCap)
+    let reads ← r.reader name got
+    let c ← r.here.spawnEnv #[] #["attach", target] 100 24
+    try
+      let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · s!"{name}-ready")
+      let serve ← servedBy pid
+      try
+        let halted ← r.halt serve
+        let took ← IO.mkRef 0
+        let kept ←
+          await s!"the attach on {target} to take what it holds of a paste" do
+              let before ← took.get
+              let more ← c.fill (paste.extract before paste.size) 1000
+              took.set (before + more)
+              return Linger.Session.Attach.holdCap ≤ before + more
+        let held ← took.get
+        let since ← Os.Shell.monotonicMs
+        -- the path: the transport dies with the paste held back
+        let killed ← r.here.signalOwn serve Os.Shell.sigkill
+        let said ←
+          drainToEnd c.fd s!"the attach on {target} to end" (ms :=
+              Linger.Session.Attach.leaveMs + Linger.App.Remote.endMs + hangMs)
+        let code ← c.awaitExit s!"the attach on {target} to exit"
+        let stayed := (← Os.Shell.monotonicMs) - since
+        let told := toldUnsent target said
+        let mourned := hasText said Linger.App.Remote.lost
+        let read ← readOf r.far name got 0
+        tell (stayed < Linger.Session.Attach.leaveMs)
+            (reads && painted && halted && kept && held < paste.size && killed && mourned &&
+              code == 1 &&
+              (told.any fun told => held ≤ told + pipeTyped && told ≤ held) &&
+              read == some .empty)
+            (expect ·
+              s!"an attach on name@host whose transport dies while it holds a paste back ends, \
+                sooner than a client's leaving lasts, saying that its connection to the host is \
+                lost and exiting 1, as an attach that lost its session does, and tells of all its \
+                terminal took of the paste but what the transport's pipe took, none of which the \
+                far program read ({reads}, {painted}, {halted}, {kept}, {killed}; said so \
+                {mourned}, exit {code} after {stayed} ms, told unsent {told} of the {held} its \
+                terminal took, the far program read {read.map (·.size)})")
+      finally
+        discard <| r.here.signalOwn serve Os.Shell.sigcont
+    finally
+      c.bye (sendDetach := false)
+      r.far.killAll #[name]
+
+/-- An attach on `name@host` that types to a far session with no keyboard, here one whose keyboard's
+file is gone, which took a line until then, is refused as the terminal's attach is on that host, in
+its words (`Api.noKeyboard`) and with its status, and the far session keeps no client of either; and
+one that does not type, `--read-only`, is let in and shows the session. -/
+private def unkeyedChecks (r : Relayed) : IO Unit := do
+  let name := "unkeyed"
+  let host := "plain"
+  let target := s!"{name}@{host}"
+  let words := Linger.App.Api.noKeyboard name
+  r.reach host
+  let (started, _, _) ←
+    r.far.cli #["start", name, "/bin/sh", "-c", "echo UNKEYED-$((6*7)); exec sleep 600"]
+  try
+    let up ← r.far.awaitCapture name "UNKEYED-42"
+    -- the path: the file removed is the far session's keyboard, which took a line until then
+    let took := (← (r.far.line name >>= Os.Shell.close).toBaseIO).toOption.isSome
+    IO.FS.removeFile s!"{r.far.dir}/{name}.keys"
+    -- whether an attach said the words of the refusal, and its status once it did: one that is
+    -- let in runs on, and is not waited for
+    let refusal (c : Verify.Harness.Client) (what : String) : IO (Bool × Int64) := do
+      try
+        let said ←
+          c.awaitText (← IO.mkRef ByteArray.empty) (hasText · words) (what :=
+              s!"{what} to be refused")
+        return (said,
+            ←
+              if said then
+                c.awaitExit s!"{what} to exit"
+              else
+                pure (-1))
+      finally
+        c.bye (sendDetach := false)
+    let (thereSaid, thereCode) ←
+      refusal (← r.far.spawn #["attach", name]) s!"the attach of {name} on its host"
+    let (hereSaid, hereCode) ←
+      refusal (← r.here.spawnEnv #[] #["attach", target] 100 24) s!"the attach on {target}"
+    let kept := (← r.far.info name "clients") == some "0"
+    let watcher ← r.here.spawnEnv #[] #["attach", "--read-only", target] 100 24
+    let (shown, left) ←
+      try
+        let shown ← watcher.awaitNeedle "UNKEYED-42"
+        watcher.detach
+        pure (shown, ← watcher.awaitExit s!"the watcher on {target} to exit")
+      finally
+        watcher.bye (sendDetach := false)
+    expect
+        (started == 0 && up && took && thereSaid && thereCode == 1 && hereSaid &&
+          hereCode == thereCode &&
+          kept &&
+          shown &&
+          left == 0)
+        s!"an attach on name@host that types to a far session with no keyboard, {name}.keys \
+          removed there, is refused as the terminal's attach is on that host, in its words and \
+          with its status, and a read-only one shows the session ({started}, {up}, took a line \
+          {took}; there {thereSaid}, exit {thereCode}; here {hereSaid}, exit {hereCode}; {kept}, \
+          {shown}, watcher {left})"
+  finally
+    r.far.killAll #[name]
+
+/-- What is typed at an attach on `name@host` is written its host or told (`remote_typed_told`), of
+hosts whose transports the checks hold, and such an attach is refused where the terminal's is: what
+was typed before a host let the attach in (`gatedChecks`) or never did (`shutChecks`), a leave while
+the host takes nothing (`stuckChecks`), a transport that dies under a paste (`lostChecks`) and a far
+session with no keyboard (`unkeyedChecks`). The checks have a home, and so a remotes file, of their
+own, which names each host a play of them reaches, and a far linger of their own (`Relayed`). -/
+private def relayChecks (e : Env) : IO Unit := do
+  let root := System.FilePath.mk e.dir
+  let here ← Env.at e.bin e.dir (root / "home").toString
+  let r : Relayed := { here, far := { here with dir := (root / "far").toString } }
+  makeClosed r.far.dir
+  let hosts :=
+    "plain" ::
+      (List.range 5).flatMap fun play =>
+        [s!"gate{play}", s!"shut{play}", s!"stuck{play}", s!"lost{play}"]
+  let config := root / "home" / ".config" / "linger"
+  IO.FS.createDirAll config
+  IO.FS.writeFile (config / "remotes")
+      (String.intercalate "\n" (hosts.map fun host => s!"{host} {r.via host}") ++ "\n")
+  gatedChecks r
+  shutChecks r
+  stuckChecks r
+  lostChecks r
+  unkeyedChecks r
+
 /-- The checks of the suite's hosts: a fake `ssh` and a far linger on `PATH`, a `HOME` of the
 suite's own, so no check reads the user's remotes file, and the far linger also reached through the
 command a remotes file names. -/
@@ -2433,13 +2834,17 @@ private def hostChecks (e : Env) : IO Unit := do
 
 /-- The hermetic remote suite: the checks of its hosts (`hostChecks`), and beside them
 (`together`) the discovery checks, which wait out the deadline of hosts that never answer, the
-checks of hosts that give no answer in time (`overdueChecks`) and those of hosts whose link goes
-quiet as a wait waits (`deadChecks`), each in a directory of their own (`Env.apart`). -/
+checks of hosts that give no answer in time (`overdueChecks`), those of hosts whose link goes
+quiet as a wait waits (`deadChecks`) and those of what an attach on `name@host` types, which wait
+out a bridge's end (`relayChecks`), each in a directory of their own (`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "remote" fun e => do
     let discovery ← e.apart "discovery"
     let overdue ← e.apart "overdue"
     let dead ← e.apart "dead"
-    together [discoveryChecks discovery, hostChecks e, overdueChecks overdue, deadChecks dead]
+    let relayed ← e.apart "relayed"
+    together
+        [discoveryChecks discovery, hostChecks e, overdueChecks overdue, deadChecks dead,
+          relayChecks relayed]
 
 end Linger.Target.Suites.Remote

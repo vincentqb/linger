@@ -65,9 +65,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection and its line
 #     of the keyboard, with no timeout: it wakes only for what the client sends and types, its
 #     leaving of each, the controls `serve` hands it and, once, for the host's letting the attach
-#     in, for which what goes to the host waits, the line unread once `waitingCap` lines do; and,
-#     once the client let both go, the relay of what it sent and then the host's end, each every
-#     20 ms for at most endMs (10 s), after which its transport is stopped. A command's reads and
+#     in, for which what goes to the host waits, the line unread while its relay reads none
+#     (`Serve.relay`); and, once the client let both go, the relay of what it sent and typed and
+#     then the host's end, each every 20 ms for at most endMs (10 s), after which its transport is
+#     stopped, and between them a look at what the line still holds, which does not wait
+#     (`join`). A command's reads and
 #     writes of its host's
 #     `serve` wait as its talk's do, below, each answer it awaits until its method's
 #     `Serve.remote.answerMs` (`remoteWaitMs`, 5 min) from when it began to write the call, the
@@ -248,6 +250,7 @@ Linger/App/WorldCode/Api.lean: pause 20
 Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: poll #[if conversing then ours else closedFd, awaits, line] #[POLLIN, POLLIN, typed] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
+Linger/App/WorldCode/Remote.lean: let revs ← poll #[keys] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[w.woken] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: if ← nap next sampleMs then

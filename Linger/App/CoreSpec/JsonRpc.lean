@@ -58,8 +58,8 @@ def Line.keys (data : String) : Except String Bool :=
   | some bytes => .ok !bytes.isEmpty
   | none => .error notBase64
 
-/-- Whether `session/keys`'s events are any, when each names an event that fits a message alone
-(`Stroke.events?`), or why its params are not taken (`unreadStroke`). -/
+/-- Whether `session/keys`'s events are any, when each names an event (`Stroke.events?`), or why
+its params are not taken (`unreadStroke`). -/
 @[expose]
 def Line.strokes (strokes : List Stroke) : Except String Bool :=
   match Stroke.events? strokes with

@@ -448,7 +448,9 @@ line that says how the session ended, which `ending` gives. Every session `linge
 ending nobody saw streams the repaint of the screen its program left, then `closed` with how its
 program ended, and stays saved, as an attach through `serve` discards nothing; a read-only attach
 of a saved one shows its screen until the client detaches, and keeps it saved; and a `name@host`
-session streams from its host's `session/attach`. A client that stops reading
+session streams from its host's `session/attach`. A writable attach of a session with no keyboard
+is refused as `linger attach` refuses it, answered `notDone` with what the command says, and a
+read-only one opens. A client that stops reading
 falls behind as an attached terminal does, and is never cut off:
 `serve` stops reading the daemon while 64 KiB wait for the client, the daemon then drops the output
 it owes the attach as it does a terminal's, and once the client reads again the stream carries a
@@ -526,7 +528,12 @@ lets the session go, which runs on, and it exits 0, as `serve` does; when the pa
 its standard output closed, it lets the session go at once and exits 1. It reaches every session
 `attach` reaches: a saved one, which it resumes, or shows read-only and keeps saved; an ended one
 whose ending nobody saw, whose final screen it shows before it exits with that ending, keeping it
-saved; and a `name@host` session, through its host's `serve`.
+saved; and a `name@host` session, through its host's `serve`. A table that types at a session with
+no keyboard is refused as an attach is, saying the same and exiting 1, and `--read-only` opens.
+A `name@host` table whose host is lost once it let the table in, answers out of turn or sends a
+frame serve-table 2 does not admit ends as a table that lost its session does, exit 1, saying
+`connection to the host lost`, `linger serve on the host answered out of turn` or `the host sent a
+frame serve-table 2 does not admit`.
 
 ## Upgrades
 
@@ -580,7 +587,11 @@ the names go, and refuses, changing nothing, when that takes longer. It asks the
 takes the names, so that a rename that waits on a daemon holds up no other.
 
 A command that starts nothing says why and, once it answers, leaves nothing of its request: a new
-session's name, files and daemon's log go, and a saved session stays as it was. Of a daemon that
+session's name, files and daemon's log go, and a saved session stays as it was. A session whose
+keyboard linger cannot make is not started, since nothing could be typed there: its start exits
+125, `session 'NAME' did not start: its keyboard cannot be made, so nothing could be typed there:`
+and why, in the system's words; one whose keyboard's file is removed while it runs goes on, with
+none. Of a daemon that
 ended, or did not answer, without saying why, it quotes the last line of that daemon's log, each
 control as a visible mark, since nothing keeps the log. When the command could not hear how its
 request ended, as when it gave up waiting or was killed, the daemon keeps that ending: its log
@@ -645,7 +656,15 @@ key, the title, the synchronized repaint and the handback are the same as for a 
 and the far end needs no terminal. It sends its keys and its size as notifications, which await no
 answer, so that none is refused while the session's daemon has yet to confirm those before it. Both
 wait until the host let the attach in: what you typed by then goes first, in
-order, and then the size. `ls -r` calls
+order, and then the size. When you leave, linger gives the host 10 s more to take what you typed and
+it has yet to write there, and then says how many bytes it never wrote, with those its client still
+held, as a local attach does: `N bytes typed for 'NAME@HOST' were not sent: its daemon did not take
+them in time`; once the transport ended, it says so at once. What the transport took and the far
+session never typed is not counted. An attach that would type at a far session with no keyboard is
+refused as that host's own attach is, with what it says and its exit status, and `--read-only`
+shows the session. An attach whose host is lost once it let the attach in, as when its transport
+ends, says `connection to the host lost` and exits 1, as an attach here that lost its session does.
+`ls -r` calls
 `sessions/list` of each host and lists the records it returns, each named `name@host`, and exits 1
 when a host lists nothing, which has no row: of a host that does not answer within 3 s it says each
 line the host's command wrote on standard error, prefixed with the host, then `no answer from

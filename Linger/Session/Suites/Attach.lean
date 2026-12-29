@@ -7,7 +7,9 @@ import Linger.App.CoreCode.Wait
 import Linger.App.WorldCode.Api
 import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Status
+import Linger.Os.CoreCode.Answer
 import Linger.Session.WorldCode.Client
+import Linger.Session.WorldCode.Daemon
 import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Session.Suites.Delivery
 import Linger.Session.Tests.Reads
@@ -1176,15 +1178,17 @@ private def olderSendChecks (e : Env) : IO Unit := do
       s!"a send to {name} says that it waits at a daemon that answers nothing, and, left with ^C, \
         has sent it nothing (told={left.told}, {repr left.ended}, daemon {left.served})"
 
-/-- An attach that types to a session with no keyboard, here one whose keyboard's file is gone, is
-refused as a send there is, saying that nothing can be typed there (`Api.noKeyboard`): what is typed
-goes on the keyboard alone, and never over the wire. The session goes on, and a read-only attach
-shows it. -/
+/-- An attach that types to a session with no keyboard, here one whose keyboard's file is gone,
+which took a line until then, is refused as a send there is, saying that nothing can be typed there
+(`Api.noKeyboard`): what is typed goes on the keyboard alone, and never over the wire. The session
+goes on, and a read-only attach shows it. -/
 private def keylessChecks (e : Env) : IO Unit := do
   let name := "keyless"
   try
     e.typeIn name #["echo KEYLESS-$((40+2))"]
     let up ← e.awaitCapture name "KEYLESS-42"
+    -- the path: the file removed is the session's keyboard, which took a line until then
+    let took := (← (e.line name >>= Os.Shell.close).toBaseIO).toOption.isSome
     IO.FS.removeFile s!"{e.dir}/{name}.keys"
     let client ← e.spawn #["attach", name]
     let (code, said) ←
@@ -1204,12 +1208,56 @@ private def keylessChecks (e : Env) : IO Unit := do
       finally
         watcher.bye (sendDetach := false)
     expect
-        (up && code == 1 && hasText said (Linger.App.Api.noKeyboard name) && kept && shown &&
+        (up && took && code == 1 && hasText said (Linger.App.Api.noKeyboard name) && kept &&
+          shown &&
           left == 0)
-        s!"an attach that types to a session with no keyboard is refused, saying that nothing can \
-          be typed there, and a read-only attach shows the session (exit {code}, said \
+        s!"an attach that types to a session with no keyboard, {name}.keys removed, is refused, \
+          saying that nothing can be typed there, and a read-only attach shows the session (took a \
+          line {took}, exit {code}, said \
           {((String.fromUTF8? said).getD "").trimAscii.toString.quote}, {kept}, {shown}, watcher \
           {left})"
+  finally
+    e.killAll #[name]
+
+/-- A start whose keyboard cannot be made, a directory standing where its socket goes, starts no
+program: it answers as a start that linger could not make (`Process.unsaved`), saying why, in the
+system's words (`Daemon.keyboardWhy`), and its daemon leaves nothing behind, no socket, record, log
+or lock, the directory standing as it was; and the same start, once the directory is gone, starts
+the session, with a keyboard. In a directory of its own (`Env.apart`), where nothing else is. -/
+private def unboundChecks (e : Env) : IO Unit := do
+  let name := "unbound"
+  let keys := s!"{e.dir}/{name}.keys"
+  let ran := s!"{e.dir}/{name}.ran"
+  let start := #["start", name, "/bin/sh", "-c", s!": > {shellQuote ran}; exec sleep 600"]
+  -- what the directory holds that is no directory: nothing before the start
+  let held : IO (List String) := do
+    return ((← entriesBelow (System.FilePath.mk e.dir)).toList.filter (·.2 != .dir)).map
+        (·.1.toString)
+  try
+    let empty := (← held).isEmpty
+    IO.FS.createDir keys
+    let (code, _, said) ← e.cli start
+    let clean ← await s!"the daemon of {name} to leave nothing behind" (return (← held).isEmpty)
+    let left ← held
+    let stands ← System.FilePath.isDir keys
+    IO.FS.removeDir keys
+    let (again, _, _) ← e.cli start
+    let runs ← await s!"the program of {name} to run" (System.FilePath.pathExists ran)
+    let typed := (← (e.line name >>= Os.Shell.close).toBaseIO).toOption.isSome
+    expect
+        (empty && code == Linger.Session.process.unsaved.code &&
+          has said
+            s!"linger: session '{name}' did not start: {Linger.Session.Shell.Daemon.keyboardWhy ""}" &&
+          clean &&
+          stands &&
+          again == 0 &&
+          runs &&
+          typed)
+        s!"a start whose keyboard cannot be made, a directory standing at {name}.keys, starts no \
+          program, answers as a start linger could not make, saying why, and leaves nothing \
+          behind, and the same start, the directory gone, starts the session, with a keyboard \
+          (exit {code}: {said.trimAscii.toString.quote}; left {left}, the directory stands \
+          {stands}; then exit {again}, runs {runs}, takes a line {typed})"
   finally
     e.killAll #[name]
 
@@ -3261,7 +3309,7 @@ def run : IO UInt32 :=
           olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stoppedKillChecks e,
           savingKillChecks e, groupExitChecks e, groupWaitChecks e,
           patienceChecks (← e.apart "patience") cols rows, keylessChecks (← e.apart "keyless"),
-          leftPasteChecks (← e.apart "left-paste") cols rows,
+          unboundChecks (← e.apart "unbound"), leftPasteChecks (← e.apart "left-paste") cols rows,
           heldPasteChecks (← e.apart "held-paste") cols rows false,
           heldPasteChecks (← e.apart "slow-paste") cols rows true, stalledGroup, slowGroup,
           endsGroup, threadlessChecks (← e.apart "threadless") cols rows,

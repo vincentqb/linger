@@ -540,9 +540,10 @@ private def pipelined (e : Env) : IO Unit := do
 
 /-- The words a client said what its person typed in, while that went over this wire, are words
 linger does not know: bytes under tag 0, which now carries none, and tags 22 and 23, each framed as
-the versions that said it framed it (`Wire.frame`), get a client that attached to type the refusal
-of a message the daemon does not know, each, and nothing of them reaches the program: the session
-goes on with its client, and what is typed at its keyboard after them runs. -/
+the versions that said it framed it (`Wire.frame`), tag 23 with the keys the last of them read, get
+a client that attached to type the refusal of a message the daemon does not know, each, and nothing
+of them reaches the program: the session goes on with its client, and what is typed at its keyboard
+after them runs. -/
 private def retiredWords (e : Env) : IO Unit := do
   let name := "retired"
   try
@@ -558,9 +559,15 @@ private def retiredWords (e : Env) : IO Unit := do
         let msgs := (({} : Linger.Session.Wire.Decoder).feed (← stream.get).toList).2
         return (msgs.filter (· == .err "unknown message".toUTF8.toList)).length
       -- a line the program would run, had the daemon typed it: the check reads its expansion
-      let line := "echo retired-$((6*7))\r".toUTF8.toList
+      let line (tag : UInt8) : String := s!"echo retired-{tag}-$((6*7))"
+      -- tag 0 carried the bytes typed, and tag 23 the keys pressed, each a kind, 0, a name, 0 and
+      -- its character's code point or 1 for Enter, and its modifiers, none: the line, then Enter
+      let pressed (text : String) : List UInt8 :=
+        (text.toList.flatMap fun c => [0, 0, UInt8.ofNat c.toNat, 0]) ++ [0, 1, 0]
       let mut refused := true
-      for (tag, payload) in [((0 : UInt8), line), (22, "5".toUTF8.toList), (23, line)] do
+      for (tag, payload) in
+        [((0 : UInt8), (line 0 ++ "\r").toUTF8.toList), (22, "5".toUTF8.toList),
+          (23, pressed (line 23))] do
         let before ← refusals
         Os.Shell.writeAll fd (ByteArray.mk (Linger.Session.Wire.frame tag payload).toArray)
         let heard ←
@@ -575,13 +582,15 @@ private def retiredWords (e : Env) : IO Unit := do
       -- before it, would have
       let (sendRc, _, _) ← e.cli #["send", name, "echo after-$((1+1))\n"]
       let ran ← e.awaitCapture name "after-2"
-      let unheard := !has (← e.out #["capture", "--history", name]) "retired-42"
+      let history ← e.out #["capture", "--history", name]
+      -- the tags whose line the program ran
+      let typed := [(0 : UInt8), 23].filter fun tag => has history s!"retired-{tag}-42"
       let kept := (← e.info name "clients") == some "1"
-      expect (up && attached && refused && sendRc == 0 && ran && unheard && kept)
+      expect (up && attached && refused && sendRc == 0 && ran && typed.isEmpty && kept)
           s!"a client that says tag 0 with a payload, tag 22 or tag 23, the words that what a \
             person typed went over the wire in, is refused, each as a message the daemon does not \
             know, types nothing at the program, and the session goes on with it ({up}, {attached}, \
-            {refused}, {sendRc}, {ran}, {unheard}, {kept})"
+            {refused}, {sendRc}, {ran}, the program ran the lines of tags {typed}, {kept})"
     finally
       Os.Shell.close fd
   finally

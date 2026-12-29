@@ -835,7 +835,9 @@ connection: long enough that the mirror gave its session up meanwhile, which tak
 that finds nothing. -/
 def watchlessMs : Nat := 500
 
-/-- A session's daemon at `socketPath` that answers `info` on every connection as this linger's
+/-- A session's daemon at `socketPath`, with a keyboard beside it, `<name>.keys`, as a session of
+this linger has one, since a table that types is let in only where something can be typed, and on
+which nothing is typed here, that answers `info` on every connection as this linger's
 daemon does, of a terminal of 80×24, and takes the attach it reads first, a table's own, and the
 next, the table's mirror's, each at once, with a screen and its word on its saves, the mirror's a
 synchronized repaint of `watchless-ready`. It answers the mirror's first ask for a look, and then
@@ -852,6 +854,8 @@ of that came before `outlastMs` passed. -/
 def watchlessDaemon (socketPath readyPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
+  let keysPath := ((System.FilePath.mk socketPath).withExtension "keys").toString
+  let keys ← Os.Shell.unixListen keysPath
   -- every connection, with what it sent so far
   let conns ← IO.mkRef (#[] : Array (UInt32 × Linger.Session.Wire.Decoder))
   try
@@ -868,10 +872,11 @@ def watchlessDaemon (socketPath readyPath mode : String) : IO UInt32 := do
       Os.Shell.close fd
       conns.modify (·.filter (·.1 != fd))
     let gone : IO Unit := do
-      try
-        IO.FS.removeFile socketPath
-      catch _ =>
-        pure ()
+      for path in [socketPath, keysPath] do
+        try
+          IO.FS.removeFile path
+        catch _ =>
+          pure ()
     let deadline := (← Os.Shell.monotonicMs) + outlastMs
     -- how many attaches came, the table's own first and its mirror's next
     let mut attaches := 0
@@ -961,6 +966,7 @@ def watchlessDaemon (socketPath readyPath mode : String) : IO UInt32 := do
   finally
     for (fd, _) in ← conns.get do
       Os.Shell.close fd
+    Os.Shell.close keys
     Os.Shell.close lfd
 
 /-- What a table of a session showed beside the fixture daemon `watchlessDaemon`
@@ -1010,7 +1016,7 @@ private def watchlessRun (panes : IO.Ref (List Peer)) (e : Env) (name mode : Str
   finally
     reapOrKill server 0
     discard <| e.cli #["kill", name]
-    for path in [socketPath, readyPath] do
+    for path in [socketPath, readyPath, s!"{e.dir}/{name}.keys"] do
       try
         IO.FS.removeFile path
       catch _ =>
@@ -1071,6 +1077,32 @@ private def readOnlyChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := d
     discard <| p.close
   finally
     reapOrKill p.child 1000
+
+/-- A table that types at a session with no keyboard, here one whose keyboard's file is gone, which
+took a line until then, is refused as an attach is, saying that nothing can be typed there
+(`Api.noKeyboard`), and `serve-table` exits as that attach does; a read-only one opens and shows the
+session. -/
+private def keylessChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let name := "keyless"
+  let ready ← started e name "printf 'keyless-ready'; read a" "keyless-ready"
+  -- the path: the file removed is the session's keyboard, which took a line until then
+  let took := (← (e.line name >>= Os.Shell.close).toBaseIO).toOption.isSome
+  IO.FS.removeFile s!"{e.dir}/{name}.keys"
+  let p ← Pane.start panes e #[name]
+  let (code, err) ←
+    try
+      let code ← awaitProcess p.child s!"serve-table of {name} to end"
+      pure (code, ← errors p)
+    finally
+      reapOrKill p.child 1000
+  let watcher ← Pane.start panes e #["--read-only", name]
+  try
+    let shown ← awaitShown watcher "keyless-ready"
+    expect (ready && took && code == some 1 && has err (Linger.App.Api.noKeyboard name) && shown)
+        s!"a table that types at a session with no keyboard, {name}.keys removed, is refused as an attach is, saying that nothing can be typed there, and a read-only one shows the session ({ready}, took a line {took}; exit {code}, said {err.trimAscii.toString.quote}; {shown})"
+    discard <| watcher.close
+  finally
+    reapOrKill watcher.child 1000
 
 /-- While as many read-only attaches watch a session as its daemon keeps, a table that types opens
 and shows what its keys do, and a read-only one is told why it is refused, as a watch of the
@@ -1288,7 +1320,9 @@ with its ending. A control's answer is its host's: a host whose table is read-on
 pane's `ui/input` and `ui/resize` with -32001, and the session receives nothing; a control whose
 host's `serve` ends before it answers is refused once, as no answer from the host; and so is one
 whose host answers its request by another id, or writes a request by its request's id, which is no
-response, either of which ends the bridge, though its keys reached the session. -/
+response, either of which ends the bridge, though its keys reached the session. A table whose host
+answered so out of turn, whose transport died, or whose host sent a frame serve-table 2 does not
+admit, ends as one that lost its session does, exit 1, though its host let it in and answered so. -/
 private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let root := System.FilePath.mk e.dir
   let home := root / "home"
@@ -1340,8 +1374,32 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
           "      *) printf '%s\\n' \"$out\" ;;\n" ++
           "    esac\n" ++
           "  done"))
+  -- a host whose transport, which the far `serve` it becomes keeps, writes its process id
+  let lostPid := transport / "lost.pid"
+  let lostHost := transport / "lost"
+  writeProgram lostHost
+      (Linger.Target.Suites.Remote.fakeTransport e.bin (transport / "lost.log").toString far.dir
+        (Linger.Target.Suites.Remote.pidLines lostPid.toString))
+  -- a host whose `serve` writes each update of its table, once the file `garbling` is there, with no
+  -- `version`, which is no frame serve-table 2 admits
+  let garbling := transport / "garbled.on"
+  let garbledHost := transport / "garbled"
+  writeProgram garbledHost
+      (filtered e.bin (transport / "garbled.log").toString far.dir ""
+        (" | while IFS= read -r out; do\n" ++ "    case \"$out\" in\n" ++
+          "      *'\"method\":\"session/table/changed\"'*)\n" ++
+          "        if [ -e " ++
+          shellQuote garbling.toString ++
+          " ]; then\n" ++
+          "          printf '%s\\n' \"$out\" | sed 's/\"version\":/\"versjon\":/'\n" ++
+          "        else\n" ++
+          "          printf '%s\\n' \"$out\"\n" ++
+          "        fi ;;\n" ++
+          "      *) printf '%s\\n' \"$out\" ;;\n" ++
+          "    esac\n" ++
+          "  done"))
   IO.FS.writeFile (home / ".config" / "linger" / "remotes")
-      s!"far {query}\nreadonly {readOnlyHost}\ncut {cutHost}\nstray {strayHost}\nasking {askingHost}\n"
+      s!"far {query}\nreadonly {readOnlyHost}\ncut {cutHost}\nstray {strayHost}\nasking {askingHost}\nlost {lostHost}\ngarbled {garbledHost}\n"
   let ready ←
     started far "yonder"
         "printf 'far-ready'; read a; echo far-$((5*5)); read b; stty size; read c; exit 4"
@@ -1441,14 +1499,16 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     -- the host's `serve` typed the keys, so it answered their request, by the id it heard
     let reached ← far.awaitCapture "astray" "astray-56"
     let said := has (← errors d) Linger.App.Remote.astray
+    let code ← awaitProcess d.child "serve-table of astray@stray to end"
     let answers :=
       (← d.lines.get).toList.filter fun line =>
         ((Json.parse line).toOption.bind (textAt? · ["id"])) == some "2"
     let lost := ExactJSON.Value.render (Linger.App.Serve.noAnswer "stray").value
     expect
         (astray && painted && reached && said && ended && errorText answered == some lost &&
-          answers.length == 1)
-        s!"a control of a table of name@host whose host answers its request by another id ends the bridge and is refused once, as no answer from the host ({reached}, {said}, {answered.map Json.render}, {answers.length})"
+          answers.length == 1 &&
+          code == some 1)
+        s!"a control of a table of name@host whose host answers its request by another id ends the bridge and is refused once, as no answer from the host, and the table ends as one that lost its session does, exit 1 ({reached}, {said}, {answered.map Json.render}, {answers.length}, exit {code})"
   finally
     reapOrKill d.child 1000
   let asking ←
@@ -1463,16 +1523,50 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     -- the host's `serve` typed the keys, then wrote a request by their request's id
     let reached ← far.awaitCapture "asking" "asking-72"
     let said := has (← errors u) Linger.App.Remote.astray
+    let code ← awaitProcess u.child "serve-table of asking@asking to end"
     let answers :=
       (← u.lines.get).toList.filter fun line =>
         ((Json.parse line).toOption.bind (textAt? · ["id"])) == some "2"
     let lost := ExactJSON.Value.render (Linger.App.Serve.noAnswer "asking").value
     expect
         (asking && painted && reached && said && ended && errorText answered == some lost &&
-          answers.length == 1)
-        s!"a control of a table of name@host whose host writes a request by its request's id, which is no response, ends the bridge and is refused once, as no answer from the host ({reached}, {said}, {answered.map Json.render}, {answers.length})"
+          answers.length == 1 &&
+          code == some 1)
+        s!"a control of a table of name@host whose host writes a request by its request's id, which is no response, ends the bridge and is refused once, as no answer from the host, and the table ends as one that lost its session does, exit 1 ({reached}, {said}, {answered.map Json.render}, {answers.length}, exit {code})"
   finally
     reapOrKill u.child 1000
+  let bereft ← started far "bereft" "printf 'bereft-ready'; read a" "bereft-ready"
+  let l ← Pane.start panes e #["bereft@lost"] #[("HOME", some home.toString)]
+  try
+    let painted ← awaitShown l "bereft-ready"
+    -- the path: the transport, the far `serve` itself, dies while the table is open
+    let killed ←
+      e.signalOwn (← Linger.Target.Suites.Remote.servedBy lostPid.toString) Os.Shell.sigkill
+    let ended ← awaitEnded l
+    let said := has (← errors l) Linger.App.Remote.lost
+    let code ← awaitProcess l.child "serve-table of bereft@lost to end"
+    expect (bereft && painted && killed && ended && said && code == some 1)
+        s!"a table of name@host whose transport dies ends as one that lost its session does: exit 1, saying that its connection to the host is lost ({painted}, {killed}, {ended}, {said}, exit {code})"
+  finally
+    reapOrKill l.child 1000
+  let marred ←
+    started far "marred" "printf 'marred-ready'; read a; echo marred-$((9*9)); read b"
+        "marred-ready"
+  let g ← Pane.start panes e #["marred@garbled"] #[("HOME", some home.toString)]
+  try
+    let painted ← awaitShown g "marred-ready"
+    -- the path: from here on, each update the host writes of its table is no frame serve-table 2
+    -- admits, and what is typed makes it write one
+    IO.FS.writeFile garbling ""
+    g.say (request 2 "ui/input" (typing "\r"))
+    let reached ← far.awaitCapture "marred" "marred-81"
+    let ended ← awaitEnded g
+    let said := hasBytes (← errors g).toUTF8 Linger.App.Serve.Remote.unadmitted
+    let code ← awaitProcess g.child "serve-table of marred@garbled to end"
+    expect (marred && painted && reached && ended && said && code == some 1)
+        s!"a table of name@host whose host sends a frame serve-table 2 does not admit ends as one that lost its session does: exit 1, saying so ({painted}, {reached}, {ended}, {said}, exit {code})"
+  finally
+    reapOrKill g.child 1000
 
 /-- Through `linger serve`, `session/table` refuses params it does not take, refuses a target as
 `session/attach` does, and a read-only table refuses `session/input` and `session/resize` with
@@ -1613,6 +1707,7 @@ def run : IO UInt32 :=
       resizedChecks panes e
       earlyChecks panes e
       readOnlyChecks panes e
+      keylessChecks panes e
       crowdChecks panes e
       lateChecks panes e
       endChecks panes e

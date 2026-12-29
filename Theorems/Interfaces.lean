@@ -11,6 +11,7 @@ public import Linger.App.CoreCode.RemoteClient
 public import Linger.App.CoreCode.Screener
 public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
+public import Linger.App.CoreCode.Relay
 public import Linger.Display.CoreCode.Status
 public import Linger.Session.CoreSpec
 public import Linger.Target.CoreCode.Remote
@@ -49,6 +50,7 @@ import all Linger.App.Proofs.Recovery
 import all Linger.App.Proofs.Send
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Here
+import all Linger.App.Proofs.Relay
 import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Table
 import all Linger.App.Proofs.Hosts
@@ -4160,6 +4162,32 @@ theorem controls_here_rejects_wordless :
     ¬App.Serve.Here.TypesAlike (App.Serve.Here.wordless App.Serve.here) App.client
         (App.Serve.json.result .done {}) :=
   App.Serve.Here.rejects_wordless _ _ _ (fun _ => rfl) fun _ _ _ => rfl
+
+theorem remote_typed_told : App.Serve.Relay.Told App.Serve.relay := App.Serve.Relay.relay_told
+
+theorem remote_typed_told_rejects_untold :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.untold App.Serve.relay) :=
+  App.Serve.Relay.rejects_untold
+
+theorem remote_typed_told_rejects_eager :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.eager App.Serve.relay) :=
+  App.Serve.Relay.rejects_eager
+
+theorem remote_typed_told_rejects_greedy :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.greedy App.Serve.relay) :=
+  App.Serve.Relay.rejects_greedy
+
+theorem remote_typed_told_rejects_idle :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.idle App.Serve.relay) :=
+  App.Serve.Relay.rejects_idle
+
+theorem remote_typed_told_rejects_hasty :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.hasty App.Serve.relay) :=
+  App.Serve.Relay.rejects_hasty
+
+theorem remote_typed_told_rejects_skipping :
+    ¬App.Serve.Relay.Told (App.Serve.Relay.Machine.skipping App.Serve.relay) :=
+  App.Serve.Relay.rejects_skipping
 
 theorem history_resumes : App.Serve.Resumes.of Terminal.ops App.Serve.screen :=
   App.Serve.history_resumes_holds

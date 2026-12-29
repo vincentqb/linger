@@ -131,7 +131,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   (`CoreCode/Named.lean`); `WorldCode/Api.lean`, the Lean API, performs
   the requests and writes to no standard stream, a remote session's through its host's `serve`
   (`WorldCode/Remote.lean`), as that host's client, one bundle, `Linger.App.Serve.remote`, of the
-  spec's `Serve.RemoteClient` (`CoreCode/RemoteClient.lean`), and `WorldCode.lean`, the command
+  spec's `Serve.RemoteClient` (`CoreCode/RemoteClient.lean`), an attach there typing through its
+  relay, one bundle, `Linger.App.Serve.relay`, of `CoreSpec/Relay.lean`'s `Serve.Relay.Machine`
+  (`CoreCode/Relay.lean`), and `WorldCode.lean`, the command
   line, renders their replies; `WorldCode/Main.lean` holds `main`; `CoreCode/Serve.lean` and
   `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection, one bundle,
   `Linger.App.Serve.impl`, of the spec's `Serve.Machine` (`CoreCode/Serve.lean`), and its messages'
