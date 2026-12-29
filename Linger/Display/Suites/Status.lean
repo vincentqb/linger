@@ -1076,7 +1076,11 @@ def run : IO UInt32 :=
     -- 3. output while detached makes it unread again
     -- the line is echoed by the terminal under the bottom of a full screen, so it enters the history
     let _ ← e.cli #["send", "st", "echo later\n"]
-    expect (← await "st to be unread" (return (← e.attention "st") == .unread))
+    -- the summary reads its record, which its daemon writes a moment later, and the fixture below
+    -- answers one summary only
+    expect
+        ((← await "st to be unread" (return (← e.attention "st") == .unread)) &&
+          (← summaryBecomes e unread))
         "output while away reads unread"
     -- `behind` is `toString (Session.behind s)`, a decimal `Nat`, so parse it
     -- rather than compare the string to "0": `!= "0"` also passes on a field that

@@ -603,8 +603,7 @@ private def withinSave (e : Env) : IO Unit := do
     let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
     let first ← await s!"the first checkpoint of {name}" (System.FilePath.pathExists path)
     let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
-    discard <| await s!"{tmp} to be free" (return !(← System.FilePath.pathExists tmp))
-    let made ← IO.Process.output { cmd := "mkfifo", args := #[tmp] }
+    let made ← plantFifo tmp
     let (sendRc, _, _) ← e.cli #["send", name, "kept\n"]
     let shown ← e.awaitCapture name "kept"
     -- the last detach asks a save
@@ -625,7 +624,7 @@ private def withinSave (e : Env) : IO Unit := do
     let killed ← killWorker e holder
     let after ← await s!"the checkpoint of {name} to show what was sent" (saved "kept")
     expectMeasured (reads && waits)
-        (startRc == 0 && first && made.exitCode == 0 && sendRc == 0 && shown && !before &&
+        (startRc == 0 && first && made && sendRc == 0 && shown && !before &&
           killed == some worker &&
           after)
         s!"a worker killed within a save leaves the checkpoint before it, and the next one saves \
@@ -644,9 +643,7 @@ private def withinEnding (e : Env) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
     let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
-    let made ←
-      await s!"{tmp} to be a FIFO"
-          (return (← IO.Process.output { cmd := "mkfifo", args := #[tmp] }).exitCode == 0)
+    let made ← plantFifo tmp
     let (sendRc, _, _) ← e.cli #["send", name, "\n"]
     let (waitRc, _, _) ← e.cli #["wait", name]
     let before ← endOf e name

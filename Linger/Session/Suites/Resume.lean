@@ -2190,15 +2190,14 @@ private def durableChecks (e : Env) : IO Unit := do
   let first ←
     await s!"the checkpoint of {name} to hold generation 1"
         (return (← savedDescription path) == some "1")
-  let made ← IO.Process.output { cmd := "mkfifo", args := #[tmp] }
+  let made ← plantFifo tmp
   askSave 2
   -- the save waits to open the FIFO, off the daemon's loop, so the daemon still answers
   let answered ← e.awaitClients name 0
   let crashed ← e.crashDaemon name
   IO.FS.removeFile tmp
   expect
-      (first && made.exitCode == 0 && answered && crashed &&
-        (← savedDescription path) == some "1" &&
+      (first && made && answered && crashed && (← savedDescription path) == some "1" &&
         (← recordDecodes))
       "a crash while a save waits to write leaves the previous checkpoint whole, and the daemon \
         answers meanwhile"

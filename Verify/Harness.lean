@@ -2217,6 +2217,11 @@ def Env.awaitClients (e : Env) (name : String) (n : Nat) : IO Bool :=
   await s!"{name} to count {n} client{if n == 1 then "" else "s"}"
     (return (← e.info name "clients") == some (toString n))
 
+/-- Wait, under the hang guard, for the first save of session `name` to land (`await`): its start
+answers before. -/
+def Env.awaitFirstSave (e : Env) (name : String) : IO Bool :=
+  await s!"the first save of {name} to land" (return (← e.info name "lastsave").isSome)
+
 /-- Wait, under the hang guard, for a capture of session `name`'s history to show `marker`
 (`await`). -/
 def Env.awaitCapture (e : Env) (name marker : String) : IO Bool :=

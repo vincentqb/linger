@@ -268,6 +268,10 @@ private def controlChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
         s!"ui/input types its text's UTF-8 into the session, which the frames show, answered by its id with a frame's number ({answered.map Json.render})"
     p.say (request 8 "ui/resize" (sizing 30 100))
     let resized ← p.answer 8
+    -- the keys wait for no size the session has yet to take
+    let taken ←
+      await "typed to be 100 by 30" do
+          return (← e.info "typed" "cols") == some "100" && (← e.info "typed" "rows") == some "30"
     p.say (request 11 "ui/input" (typing "\r"))
     let _ ← p.answer 11
     let read ← e.awaitCapture "typed" "30 100"
@@ -275,7 +279,7 @@ private def controlChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
       await "the frames of typed to be 30 by 100" do
           return ((← held p).map fun g => (g.rows, g.cols)) == some (30, 100) &&
               has (← shown p) "30 100"
-    expect (numbers resized && read && sized)
+    expect (numbers resized && taken && read && sized)
         s!"ui/resize sizes the session, as stty size reads it, and the frames take its size ({resized.map Json.render})"
     -- a control's params read as serve reads its own methods': a member it does not define left
     -- out, a member of another type refused by the codec's own words, and a size outside 1 to 1000
@@ -348,11 +352,17 @@ private def resizedChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   finally
     reapOrKill p.child 1000
 
+/-- The program of a session whose pane sends a size, 33 rows by 101 columns, and a line as it starts:
+it says `ready`, then the line it read, and then the size `stty size` reads once it is that one, for
+which the line, typed after it, does not wait. -/
+private def sizedLine (ready : String) : String :=
+  s!"printf '{ready}'; read line; printf 'got:%s\\n' \"$line\"; " ++
+    "until [ \"$(stty size)\" = '33 101' ]; do sleep 0.1; done; stty size; read b"
+
 /-- Controls the pane sends as it starts, before the table opens, reach the session: its size, as
 `stty size` reads it, and its keys, each answered by its id with a frame's number once it did. -/
 private def earlyChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
-  let script := "printf 'early-ready'; read line; printf 'got:%s\\n' \"$line\"; stty size; read b"
-  let ready ← started e "early" script "early-ready"
+  let ready ← started e "early" (sizedLine "early-ready") "early-ready"
   let p ← Pane.start panes e #["early"]
   try
     p.say (request 2 "ui/resize" (sizing 33 101))
@@ -468,7 +478,7 @@ private def slowDiskChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := d
       "echo left-$((6*7)); exit 4"
   let ready ← started e name script "slow-ready"
   let fifo := s!"{e.dir}/{name}.final.tmp"
-  let made := (← IO.Process.output { cmd := "mkfifo", args := #[fifo] }).exitCode == 0
+  let made ← plantFifo fifo
   let p ← Pane.start panes e #[name]
   try
     let painted ← awaitShown p "slow-ready"
@@ -488,13 +498,7 @@ private def slowDiskChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := d
         s!"a session that ends with its table attached, while the disk holds up its final screen, ends the table at once, its last frame the screen the program left with its whole history, and serve-table exits 4 ({code} in {took} ms, {final}, {whole}, {(← heldHistory p).length} rows held)"
   finally
     reapOrKill p.child 1000
-    let reader ←
-      IO.Process.spawn
-          { cmd := "/bin/sh",
-            args :=
-              #["-c", "mv \"$1\" \"$1.held\" && exec cat \"$1.held\" > /dev/null", "sh", fifo],
-            stdin := .null, stdout := .null, stderr := .null }
-    reapOrKill reader 2000
+    freeFifo fifo
 
 /-- A session whose daemon closes the table's connection before it lets the table in, as an ending
 daemon closes the connections it has not let attach, is looked at again: the table shows the screen
@@ -1428,10 +1432,7 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
         s!"the end of a name@host session ends serve-table with its ending, 4 ({code})"
   finally
     reapOrKill p.child 1000
-  let early ←
-    started far "hither"
-        "printf 'hither-ready'; read line; printf 'got:%s\\n' \"$line\"; stty size; read b"
-        "hither-ready"
+  let early ← started far "hither" (sizedLine "hither-ready") "hither-ready"
   let q ← Pane.start panes e #["hither@far"] #[("HOME", some home.toString)]
   try
     q.say (request 2 "ui/resize" (sizing 33 101))

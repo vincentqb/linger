@@ -1523,6 +1523,8 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     let drawn ←
       client.awaitText seen (hasBytes · Terminal.Render.syncEnd) (what :=
           s!"the attach of {name} to draw")
+    -- a first save yet to land would fail here in place of the new image's
+    let saved ← e.awaitFirstSave name
     let made ←
       await s!"a directory to take the place of {tmp}" do
           match ← (IO.FS.createDir tmp).toBaseIO with
@@ -1532,7 +1534,7 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
             return false
     let unsaved ← askUpgrade socket next
     let failed ← titled "(save failed)" s!"the title of {name} to say that its save failed"
-    expect (startRc == 0 && daemon.isSome && drawn && made && unsaved.isNone && failed)
+    expect (startRc == 0 && daemon.isSome && drawn && saved && made && unsaved.isNone && failed)
         s!"an upgrade goes though the session's saves fail, and an attached client's title then says \
           that the last one failed ({unsaved}; title {(← title)})"
     let joiner ← e.spawn #["attach", name]
@@ -1564,9 +1566,7 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     expect (removed && upgraded.isNone && image.all (· == next) && kept == daemon && clear)
         s!"once a new image's save lands, it tells the attached client, whose title says nothing of \
           saves ({upgraded}; title {(← title)})"
-    let fifoMade ←
-      await s!"a FIFO to take the place of {tmp}" do
-          return (← IO.Process.output { cmd := "mkfifo", args := #[tmp] }).exitCode == 0
+    let fifoMade ← plantFifo tmp
     let held ← askUpgrade socket next
     let late ← titled "(save late)" s!"the title of {name} to say that its save is late"
     expect (fifoMade && held.isNone && late)

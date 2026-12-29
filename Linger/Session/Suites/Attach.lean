@@ -380,7 +380,8 @@ private def finalChecks (e : Env) : IO Unit := do
     await "fin-kill to be listed as ended with status 5" do
         return (← e.state "fin-kill") == .exitedBad && (← e.field "fin-kill" "exit") == some "5"
   let (shownRc, shown, _) ← e.cli #["capture", "fin-kill"]
-  let left ← System.FilePath.pathExists s!"{e.dir}/fin-kill.final"
+  -- its daemon writes the final screen once it has told how the session ended
+  let left ← awaitPath s!"{e.dir}/fin-kill.final"
   let (discardRc, _, _) ← e.cli #["kill", "fin-kill"]
   discard <| e.letGo "fin-kill"
   let (goneRc, _, goneErr) ← e.cli #["capture", "fin-kill"]

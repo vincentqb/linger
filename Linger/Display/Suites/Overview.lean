@@ -79,12 +79,15 @@ def present (e : Env) : IO Unit :=
     let sleeper ← rowOf e "sleeper"
     expectMeasured measured (sleeper != "" && (!measured || busy))
         s!"a session running sleep 600 shows sleep 600 and its directory: {sleeper}"
-    let fg ← e.field "sleeper" "fg"
-    let fgdir ← e.field "sleeper" "fgdir"
-    expectMeasured measured
-        (if measured then fgdir == some dir && fg == some "sleep 600"
-        else fg.isNone && fgdir.isNone)
-        "porcelain carries the foreground program and its directory"
+    let carries (fg fgdir : Option String) : IO Bool := do
+      return (← e.field "sleeper" "fg") == fg && (← e.field "sleeper" "fgdir") == fgdir
+    let carried ←
+      if measured then
+        await "the record of sleeper to carry sleep 600 and its directory"
+            (carries (some "sleep 600") (some dir))
+      else
+        carries none none
+    expectMeasured measured carried "porcelain carries the foreground program and its directory"
     let client ← e.spawn #["attach", "prompt"]
     let _ ← await "prompt to run its program" (return (← e.info "prompt" "pid").isSome)
     client.bye

@@ -997,30 +997,6 @@ private def nativeRoundtrip (f : Fixture) : IO Bool := do
     ready := ready && resumed && there && here
   return ready && (← second.exportFields "second" fields)
 
-/-- `act` with the daemon of the program `shell` pinned (`Os.Shell.pin`): its parent (`procOf`),
-read while the program is pinned and judged the fixture's own (`Env.owns`), and taken only once that
-pin still reaches it and the daemon too is judged the fixture's own, as `Env.daemon` takes one. It
-throws when either is not the fixture's own, as of a program that has ended. -/
-private def Fixture.withDaemon {α : Type} (f : Fixture) (shell : UInt32)
-    (act : Os.Shell.Pin → IO α) : IO α := do
-  let pinned ← Os.Shell.pin shell (f.env.owns shell)
-  let some program := pinned | throw (IO.userError "the fixture shell is not the fixture's own")
-  let held ←
-    try
-      let some { parent := daemon, .. } ←
-        procOf shell | throw (IO.userError "fixture daemon pid is missing")
-      unless 1 < daemon && daemon < UInt32.size && (← program.alive) do
-        throw (IO.userError "invalid fixture daemon pid")
-      let pinned ← Os.Shell.pin daemon.toUInt32 (f.env.owns daemon.toUInt32)
-      let some held := pinned | throw (IO.userError "the fixture daemon is not the fixture's own")
-      pure held
-    finally
-      program.close
-  try
-    act held
-  finally
-    held.close
-
 private def resumableCwd (f : Fixture) : IO Bool := do
   let name := "resumed.name"
   let home := f.root / "home"
@@ -1057,9 +1033,8 @@ private def resumableCwd (f : Fixture) : IO Bool := do
             return (loadBytes bytes).any (·.cwd == kept.toString)) do
     throw (IO.userError s!"last detach did not checkpoint the cwd {kept}")
   try
-    f.withDaemon shellPid fun daemon => do
-        unless ← signalEnds daemon 9 s!"the fixture daemon {daemon.pid} to end" do
-          throw (IO.userError "fixture daemon did not stop")
+    unless ← f.env.crashDaemon name do
+      throw (IO.userError "the fixture daemon did not stop")
     return (← f.exportFields "resumable" [(name, kept.toString)]) && (← f.pid name).isNone
   finally
     discard <| f.env.signalOwn shellPid 9
