@@ -656,16 +656,9 @@ def run : IO UInt32 :=
     -- does not wake to print: the watcher writes that output and then its title (`Title.update`),
     -- and then nothing until its hand-back below.
     let _ ← e.cli #["send", "w", "exec sh -c 'printf quiet-$((3+4)); exec sleep 600'\n"]
-    let quietStart : List UInt8 := [0x1B, 0x5D, 0x32, 0x3B]
     let _ ←
-      obs.awaitText (← IO.mkRef ByteArray.empty)
-          (fun bytes =>
-            match findText bytes "quiet-7" with
-            | some i =>
-              let after := bytes.extract (i + "quiet-7".length) bytes.size
-              startsWithBytes after quietStart && after.toList.getLast? == some 0x07
-            | none => false)
-          (what := "the watcher to show the last output of w and then its title")
+      obs.awaitText (← IO.mkRef ByteArray.empty) (titledAfter · "quiet-7") (what :=
+          "the watcher to show the last output of w and then its title")
     let (rzc, _, _) ← e.cli #["resize", "w", "90", "25"]
     expect (rzc == 0 && (← e.info "w" "cols") == some "90")
         "a watcher does not own the size, so `linger resize` applies"

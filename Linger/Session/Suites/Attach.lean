@@ -2732,7 +2732,10 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   let _ ← e.awaitClients "held" 1
   IO.FS.writeFile heldBegin ""
   let heldSeen ← IO.mkRef ByteArray.empty
-  let marked ← held.awaitText heldSeen (hasText · "held-mark")
+  -- the client writes its own title after the mark, which a detach before it would drop, after CAN
+  let marked ←
+    held.awaitText heldSeen (titledAfter · "held-mark") (what :=
+        "the client attached to held to show its last output and then its title")
   held.detach
   let heldBack ← drainToEnd held.fd "the detached client of held to end its output"
   let heldShown ← heldSeen.get

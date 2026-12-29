@@ -920,6 +920,17 @@ def startsWithBytes (hay : ByteArray) (needle : List UInt8) : Bool :=
 The byte-level form of `has`, for streams that also carry escape sequences. -/
 def hasText (hay : ByteArray) (needle : String) : Bool := hasBytes hay needle.toUTF8.toList
 
+/-- Whether `shown`, what a client wrote its terminal, ends with the title the client writes once
+its session showed `mark`, its last output (`Terminal.Title.update`): its terminal then took all it
+held, so a detach that follows drops nothing and hands back with no CAN, where one between the two
+drops the title, after CAN. -/
+def titledAfter (shown : ByteArray) (mark : String) : Bool :=
+  match findText shown mark with
+  | some i =>
+    let after := shown.extract (i + mark.utf8ByteSize) shown.size
+    startsWithBytes after [0x1B, 0x5D, 0x32, 0x3B] && after.toList.getLast? == some 0x07
+  | none => false
+
 /-- The scratch root: `$TMPDIR` when it is set and nonempty, else `/tmp`, the same choice as
 the scripts' TMPDIR expansion. Logs, fixture trees and files without sockets go under it.
 `IO.FS.withTempDir` and `IO.FS.createTempDir` follow `TMPDIR` as well; prefer them when a
