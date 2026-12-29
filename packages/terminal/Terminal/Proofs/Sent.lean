@@ -307,7 +307,7 @@ theorem byteTold_strPass_st (u : Vt) :
 
 theorem byteTold_strDrop_body (u : Vt) (sos : Bool) {b : UInt8} (hesc : b ≠ ESC) (hbel : b ≠ BEL)
     (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) :
-    byteTold (.strDrop sos false false false) u b = { scan := .strDrop sos false false false } := by
+    byteTold (.strDrop sos false) u b = { scan := .strDrop sos false } := by
   have hc : (b == 0x18 || b == 0x1A) = false := by simp [hcan, hsub]
   have he : (b == ESC) = false := by simpa using hesc
   have hb : (b == BEL) = false := by simpa using hbel
@@ -316,8 +316,7 @@ theorem byteTold_strDrop_body (u : Vt) (sos : Bool) {b : UInt8} (hesc : b ≠ ES
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
 theorem byteTold_strDrop_esc (u : Vt) (sos : Bool) :
-    byteTold (.strDrop sos false false false) u ESC =
-      { scan := .strDrop sos true false false } := by
+    byteTold (.strDrop sos false) u ESC = { scan := .strDrop sos true } := by
   rw [byteTold_plain u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h) rfl rfl]
   have hb : (ESC == BEL) = false := rfl
   simp only [Scan.stepLow, Scan.hears, Scan.mark, Scan.clip, hb, beq_self_eq_true, Bool.false_and,
@@ -325,7 +324,7 @@ theorem byteTold_strDrop_esc (u : Vt) (sos : Bool) :
   rfl
 
 theorem byteTold_strDrop_st (u : Vt) (sos : Bool) :
-    byteTold (.strDrop sos true false false) u STFinal = { scan := .ground } := by
+    byteTold (.strDrop sos true) u STFinal = { scan := .ground } := by
   rw [byteTold_fold u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h)
       (fun h => Scan.noConfusion h) rfl (by decide) rfl]
   rfl
@@ -345,9 +344,7 @@ theorem told_strPass_run :
 
 theorem told_strDrop_run (sos : Bool) :
     ∀ (body : Bytes) (u : Vt),
-      StrBody body →
-        (feed u (.strDrop sos false false false) body).told =
-          { scan := .strDrop sos false false false }
+      StrBody body → (feed u (.strDrop sos false) body).told = { scan := .strDrop sos false }
   | [], _, _ => rfl
   | b :: bs, u, h => by
     obtain ⟨hesc, hbel, hcan, hsub⟩ := h b List.mem_cons_self
@@ -365,8 +362,7 @@ theorem told_strPass_end (u : Vt) (body : Bytes) (h : StrBody body) :
   rfl
 
 theorem told_strDrop_end (u : Vt) (sos : Bool) (body : Bytes) (h : StrBody body) :
-    (feed u (.strDrop sos false false false) (body ++ [ESC, STFinal])).told =
-      { scan := .ground } := by
+    (feed u (.strDrop sos false) (body ++ [ESC, STFinal])).told = { scan := .ground } := by
   rw [told_append_eq (told_strDrop_run sos body u h), Told.quiet_append]
   dsimp only
   rw [told_cons, byteTold_strDrop_esc, Told.quiet_append]
@@ -552,7 +548,7 @@ theorem byteTold_dcsHead_final (u : Vt) (rev : Bytes) {b : UInt8} (h1 : 0x40 ≤
 theorem byteTold_dcsHead_body (u : Vt) (rev : Bytes) {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x3F) :
     byteTold (.dcsHead rev) u b =
       if rev.length < csiCap then { scan := .dcsHead (b :: rev) }
-      else { scan := .strDrop false false false false } := by
+      else { scan := .strDrop false false } := by
   have hc : (b == 0x18 || b == 0x1A) = false := not_cancel_of_ge h1
   have hb : (b == BEL) = false := by u8
   have hf : (0x40 ≤ b && b ≤ 0x7E) = false := by u8
@@ -564,7 +560,7 @@ theorem byteTold_dcsHead_body (u : Vt) (rev : Bytes) {b : UInt8} (h1 : 0x20 ≤ 
 
 theorem byteTold_dcsHead_other (u : Vt) (rev : Bytes) {b : UInt8} (hesc : b ≠ ESC) (hbel : b ≠ BEL)
     (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) (hn : b < 0x20 ∨ 0x7E < b) :
-    byteTold (.dcsHead rev) u b = { scan := .strDrop false false false false } := by
+    byteTold (.dcsHead rev) u b = { scan := .strDrop false false } := by
   have hc : (b == 0x18 || b == 0x1A) = false := by simp [hcan, hsub]
   have he : (b == ESC) = false := by simpa using hesc
   have hb : (b == BEL) = false := by simpa using hbel
@@ -575,7 +571,7 @@ theorem byteTold_dcsHead_other (u : Vt) (rev : Bytes) {b : UInt8} (hesc : b ≠ 
     ↓reduceIte, Option.toList]
 
 theorem byteTold_dcsHead_esc (u : Vt) (rev : Bytes) :
-    byteTold (.dcsHead rev) u ESC = { scan := .strDrop false true false false } := by
+    byteTold (.dcsHead rev) u ESC = { scan := .strDrop false true } := by
   rw [byteTold_plain u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h) rfl rfl]
   rfl
 
@@ -583,7 +579,7 @@ theorem byteTold_dcs_body (u : Vt) (k : UInt8) (rev : Bytes) {b : UInt8} (hesc :
     (hbel : b ≠ BEL) (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) :
     byteTold (.dcs k rev false) u b =
       if rev.length + 5 ≤ dcsCap then { scan := .dcs k (b :: rev) false }
-      else { scan := .strDrop false false false false } := by
+      else { scan := .strDrop false false } := by
   have hc : (b == 0x18 || b == 0x1A) = false := by simp [hcan, hsub]
   have he : (b == ESC) = false := by simpa using hesc
   have hb : (b == BEL) = false := by simpa using hbel
@@ -595,7 +591,7 @@ theorem byteTold_dcs_body (u : Vt) (k : UInt8) (rev : Bytes) {b : UInt8} (hesc :
 theorem byteTold_dcs_esc (u : Vt) (k : UInt8) (rev : Bytes) :
     byteTold (.dcs k rev false) u ESC =
       if rev.length + 5 ≤ dcsCap then { scan := .dcs k rev true }
-      else { scan := .strDrop false true false false } := by
+      else { scan := .strDrop false true } := by
   rw [byteTold_plain u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h) rfl rfl]
   have hc : (ESC == 0x18 || ESC == 0x1A) = false := rfl
   have hb : (ESC == BEL) = false := rfl
@@ -647,22 +643,19 @@ theorem dcsHeadEnd_req {k : UInt8} (hk : k = 0x2B ∨ k = 0x24) :
   rcases hk with rfl | rfl <;> rfl
 
 theorem dcsHeadEnd_res :
-    dcsHeadEnd ([0x2B].reverse ++ [0x50, ESC]) 0x51 = { scan := .strDrop false false false false } :=
-  rfl
+    dcsHeadEnd ([0x2B].reverse ++ [0x50, ESC]) 0x51 = { scan := .strDrop false false } := rfl
 
-theorem dcsHeadEnd_other (h : Bytes) (b : UInt8)
-    (hreq : ¬(b = 0x71 ∧ (h = [0x2B] ∨ h = [0x24]))) (hres : ¬(b = 0x51 ∧ h = [0x2B])) :
+theorem dcsHeadEnd_other (h : Bytes) (b : UInt8) (hreq : ¬(b = 0x71 ∧ (h = [0x2B] ∨ h = [0x24])))
+    (hres : ¬(b = 0x51 ∧ h = [0x2B])) :
     dcsHeadEnd (h.reverse ++ [0x50, ESC]) b =
       if (Stream.strVerdict 0x50 (h ++ [b])).written then
         { scan := .strPass false false, visible := [ESC, 0x50] ++ h ++ [b] }
-      else { scan := .strDrop false false false false } := by
+      else { scan := .strDrop false false } := by
   unfold dcsHeadEnd
   have hd : (h.reverse ++ [0x50, ESC]).reverse.drop 2 = h := by simp
   simp only [hd]
-  have e1 : (b == 0x71 && (h == [0x2B] || h == [0x24])) = false := by
-    simpa [beq_iff_eq] using hreq
-  have e2 : (b == 0x51 && h == [0x2B]) = false := by
-    simpa [beq_iff_eq] using hres
+  have e1 : (b == 0x71 && (h == [0x2B] || h == [0x24])) = false := by simpa [beq_iff_eq] using hreq
+  have e2 : (b == 0x51 && h == [0x2B]) = false := by simpa [beq_iff_eq] using hres
   rw [e1, e2]
   simp only [Bool.false_eq_true, ↓reduceIte]
   split
@@ -678,8 +671,9 @@ theorem str_quiet_all {D : Bytes} (hD : ∀ x ∈ D, 0x20 ≤ x ∧ x ≤ 0x3F) 
   | [], _ => exact str_quiet_nil
   | [x], _ => exact str_quiet_one x
   | x :: y :: D', hD =>
-    exact str_quiet_run (a := [x, y]) (rest := D') (fun z hz => hD z (List.mem_append_left D' hz))
-      (by simp)
+    exact
+      str_quiet_run (a := [x, y]) (rest := D') (fun z hz => hD z (List.mem_append_left D' hz))
+        (by simp)
 
 theorem str_quiet_head {h : Bytes} (hh : ∀ x ∈ h, 0x20 ≤ x ∧ x ≤ 0x3F) {b : UInt8}
     (hb : b < 0x20 ∨ 0x3F < b) (hreq : ¬(b = 0x71 ∧ (h = [0x2B] ∨ h = [0x24])))
@@ -687,25 +681,36 @@ theorem str_quiet_head {h : Bytes} (hh : ∀ x ∈ h, 0x20 ≤ x ∧ x ≤ 0x3F)
     (Stream.Token.str 0x50 (h ++ b :: rest)).owned = false ∧
       ∀ s, (Stream.Token.str 0x50 (h ++ b :: rest)).reply versionNumber s = [] := by
   match h, hh, hreq, hres with
-  | [], _, _, _ => exact str_quiet_first ⟨by intro e; subst e; u8, by intro e; subst e; u8⟩
+  | [], _, _, _ =>
+    exact
+      str_quiet_first
+        ⟨by
+          intro e; subst e; u8, by
+          intro e; subst e; u8⟩
   | [x], _, hreq, hres =>
     by_cases hq : b = 0x71
     · subst hq
-      exact str_quiet_first ⟨fun e => hreq ⟨rfl, .inl (by rw [e])⟩,
-        fun e => hreq ⟨rfl, .inr (by rw [e])⟩⟩
+      exact
+        str_quiet_first
+          ⟨fun e => hreq ⟨rfl, .inl (by rw [e])⟩, fun e => hreq ⟨rfl, .inr (by rw [e])⟩⟩
     · exact str_quiet_two hq fun ⟨hx, hb'⟩ => hres ⟨hb', by rw [hx]⟩
   | x :: y :: h', hh, _, _ =>
-    exact str_quiet_run (a := [x, y]) (rest := h' ++ b :: rest)
-      (fun z hz => hh z (List.mem_append_left _ hz)) (by simp)
+    exact
+      str_quiet_run (a := [x, y]) (rest := h' ++ b :: rest)
+        (fun z hz => hh z (List.mem_append_left _ hz)) (by simp)
 
-theorem run_split : ∀ d : Bytes,
-    ∃ r y, d = r ++ y ∧ (∀ x ∈ r, 0x20 ≤ x ∧ x ≤ 0x3F) ∧
-      (y = [] ∨ ∃ c y', y = c :: y' ∧ (c < 0x20 ∨ 0x3F < c))
+theorem run_split :
+    ∀ d : Bytes,
+      ∃ r y,
+        d = r ++ y ∧
+          (∀ x ∈ r, 0x20 ≤ x ∧ x ≤ 0x3F) ∧ (y = [] ∨ ∃ c y', y = c :: y' ∧ (c < 0x20 ∨ 0x3F < c))
   | [] => ⟨[], [], rfl, by simp, .inl rfl⟩
   | x :: d => by
     by_cases hx : 0x20 ≤ x ∧ x ≤ 0x3F
     · obtain ⟨r, y, e, hr, hy⟩ := run_split d
-      refine ⟨x :: r, y, by rw [e]; rfl, ?_, hy⟩
+      refine
+        ⟨x :: r, y, by
+          rw [e]; rfl, ?_, hy⟩
       intro z hz
       rcases List.mem_cons.mp hz with rfl | hz
       · exact hx
@@ -726,13 +731,21 @@ theorem dcsHead_none_long {H : Bytes} (hH : ∀ x ∈ H, 0x20 ≤ x ∧ x ≤ 0x
   · have hc1 : (0x30 ≤ c && c ≤ 0x3F) = false := by u8
     have hc2 : (0x20 ≤ c && c ≤ 0x2F) = false := by u8
     rw [← List.append_assoc, dcsHead_split _ hc1 hc2]
-    exact dcsHead_none_of hHr hc (.inr (by simp only [List.length_append]; omega))
+    exact
+      dcsHead_none_of hHr hc
+        (.inr
+          (by
+            simp only [List.length_append]; omega))
 
-theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0x20 ≤ b ∧ b ≤ 0x3F) →
-    2 + h.length ≤ csiCap → ∀ s : Stream.Seen,
-      (feed u (.dcsHead (h.reverse ++ [0x50, ESC])) (d ++ [ESC, STFinal])).told =
-        { scan := .ground, visible := (Stream.Token.str 0x50 (h ++ d)).shown,
-          replies := (Stream.Token.str 0x50 (h ++ d)).reply versionNumber s }
+theorem told_dcsHead :
+    ∀ (d h : Bytes) (u : Vt),
+      StrBody d →
+        (∀ b ∈ h, 0x20 ≤ b ∧ b ≤ 0x3F) →
+        2 + h.length ≤ csiCap →
+        ∀ s : Stream.Seen,
+          (feed u (.dcsHead (h.reverse ++ [0x50, ESC])) (d ++ [ESC, STFinal])).told =
+            { scan := .ground, visible := (Stream.Token.str 0x50 (h ++ d)).shown,
+              replies := (Stream.Token.str 0x50 (h ++ d)).reply versionNumber s }
   | [], h, u, _, hh, _, s => by
     rw [List.nil_append, told_cons, byteTold_dcsHead_esc, Told.quiet_append]
     dsimp only
@@ -750,7 +763,7 @@ theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0
       have hnh : (0x30 ≤ b && b ≤ 0x3F) = false := by u8
       have hni : (0x20 ≤ b && b ≤ 0x2F) = false := by u8
       have hverdict :
-          Stream.strVerdict 0x50 (h ++ b :: d') = Stream.strVerdict 0x50 (h ++ [b]) := by
+        Stream.strVerdict 0x50 (h ++ b :: d') = Stream.strVerdict 0x50 (h ++ [b]) := by
         simp only [Stream.strVerdict, dcsHead_split h hnh hni d', ↓reduceIte]
       by_cases hreq : b = 0x71 ∧ (h = [0x2B] ∨ h = [0x24])
       · obtain ⟨rfl, hk⟩ := hreq
@@ -771,7 +784,8 @@ theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0
         by_cases hfit : d'.length + 5 ≤ dcsCap
         · have ho : (Stream.Token.str 0x50 (k :: 0x71 :: d')).owned = true := by
             rcases hk' with rfl | rfl <;> simp [Stream.Token.owned, hfit]
-          have hr : (Stream.Token.str 0x50 (k :: 0x71 :: d')).reply versionNumber s =
+          have hr :
+            (Stream.Token.str 0x50 (k :: 0x71 :: d')).reply versionNumber s =
               Stream.dcsReply k d' := by
             rcases hk' with rfl | rfl <;> simp [Stream.Token.reply, hfit]
           rw [ite_eq_left hfit, ho, hr]
@@ -789,8 +803,8 @@ theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0
           rw [told_strDrop_end _ false d' hd', str_shown]
           rfl
         · rw [dcsHeadEnd_other h b hreq hres]
-          obtain ⟨ho, hr⟩ := str_quiet_head hh (.inr (UInt8.lt_of_lt_of_le (by decide) hf1)) hreq
-            hres d'
+          obtain ⟨ho, hr⟩ :=
+            str_quiet_head hh (.inr (UInt8.lt_of_lt_of_le (by decide) hf1)) hreq hres d'
           rw [str_shown, ho, hr s, hverdict]
           by_cases hw : (Stream.strVerdict 0x50 (h ++ [b])).written = true
           · rw [ite_eq_left hw, ite_eq_right Bool.false_ne_true, ite_eq_left hw]
@@ -807,17 +821,26 @@ theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0
         rw [byteTold_dcsHead_body _ _ hb1 hb2]
         have hlen : (h.reverse ++ [0x50, ESC]).length = h.length + 2 := by simp
         by_cases hlt : 2 + h.length < csiCap
-        · rw [ite_eq_left (by rw [hlen]; omega), Told.quiet_append]
+        · rw [ite_eq_left
+              (by
+                rw [hlen]; omega),
+            Told.quiet_append]
           dsimp only
-          have hrev : b :: (h.reverse ++ [0x50, ESC]) = (h ++ [b]).reverse ++ [0x50, ESC] := by
-            simp
-          rw [hrev, told_dcsHead d' (h ++ [b]) _ hd' (fun x hx => by
-              rcases List.mem_append.mp hx with hx | hx
-              · exact hh x hx
-              · rw [List.mem_singleton.mp hx]; exact ⟨hb1, hb2⟩)
-            (by simp only [List.length_append, List.length_singleton]; omega) s,
+          have hrev : b :: (h.reverse ++ [0x50, ESC]) = (h ++ [b]).reverse ++ [0x50, ESC] := by simp
+          rw [hrev,
+            told_dcsHead d' (h ++ [b]) _ hd'
+              (fun x hx => by
+                rcases List.mem_append.mp hx with hx | hx
+                · exact hh x hx
+                · rw [List.mem_singleton.mp hx]; exact ⟨hb1, hb2⟩)
+              (by
+                simp only [List.length_append, List.length_singleton]; omega)
+              s,
             List.append_assoc, List.singleton_append]
-        · rw [ite_eq_right (by rw [hlen]; omega), Told.quiet_append]
+        · rw [ite_eq_right
+              (by
+                rw [hlen]; omega),
+            Told.quiet_append]
           dsimp only
           rw [told_strDrop_end _ false d' hd']
           have hH : ∀ x ∈ h ++ [b], 0x20 ≤ x ∧ x ≤ 0x3F := fun x hx => by
@@ -827,10 +850,13 @@ theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0
           have hlong : csiCap < 2 + (h ++ [b]).length := by
             simp only [List.length_append, List.length_singleton]; omega
           have hD : h ++ b :: d' = (h ++ [b]) ++ d' := by simp
-          obtain ⟨ho, hr⟩ := str_quiet_run (rest := d') hH (by
-            simp only [List.length_append, List.length_singleton]
-            have : 0 < h.length := by simp only [csiCap] at hlt; omega
-            omega)
+          obtain ⟨ho, hr⟩ :=
+            str_quiet_run (rest := d') hH
+              (by
+                simp only [List.length_append, List.length_singleton]
+                have : 0 < h.length := by
+                  simp only [csiCap] at hlt; omega
+                omega)
           rw [str_shown, hD, ho, hr s, strVerdict_none (dcsHead_none_long hH hlong d')]
           rfl
       · have hn : b < 0x20 ∨ 0x7E < b := by u8
@@ -839,11 +865,18 @@ theorem told_dcsHead : ∀ (d h : Bytes) (u : Vt), StrBody d → (∀ b ∈ h, 0
         rw [told_strDrop_end _ false d' hd']
         have hnh : (0x30 ≤ b && b ≤ 0x3F) = false := by u8
         have hni : (0x20 ≤ b && b ≤ 0x2F) = false := by u8
-        obtain ⟨ho, hr⟩ := str_quiet_head (b := b) hh (by u8) (fun ⟨e, _⟩ => by subst e; u8)
-          (fun ⟨e, _⟩ => by subst e; u8) d'
-        rw [str_shown, ho, hr s, strVerdict_none (by
-          rw [dcsHead_split h hnh hni d']
-          exact dcsHead_none_of hh (by u8) (.inl fun ⟨h1, h2⟩ => by u8))]
+        obtain ⟨ho, hr⟩ :=
+          str_quiet_head (b := b) hh (by u8)
+            (fun ⟨e, _⟩ => by
+              subst e; u8)
+            (fun ⟨e, _⟩ => by
+              subst e; u8)
+            d'
+        rw [str_shown, ho, hr s,
+          strVerdict_none
+            (by
+              rw [dcsHead_split h hnh hni d']
+              exact dcsHead_none_of hh (by u8) (.inl fun ⟨h1, h2⟩ => by u8))]
         rfl
 
 theorem str_quiet_intro {i : UInt8} (hi : i ≠ 0x50) (d : Bytes) :
@@ -861,14 +894,13 @@ theorem byteTold_apc_g (u : Vt) :
   rw [byteTold_plain u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h) rfl rfl]
   rfl
 
-theorem byteTold_apc_esc (u : Vt) :
-    byteTold .apcIntro u ESC = { scan := .strDrop false true false false } := by
+theorem byteTold_apc_esc (u : Vt) : byteTold .apcIntro u ESC = { scan := .strDrop false true } := by
   rw [byteTold_plain u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h) rfl rfl]
   rfl
 
-theorem byteTold_apc_other (u : Vt) {b : UInt8} (hesc : b ≠ ESC) (hbel : b ≠ BEL)
-    (hcan : b ≠ 0x18) (hsub : b ≠ 0x1A) (hg : b ≠ 0x47) :
-    byteTold .apcIntro u b = { scan := .strDrop false false false false } := by
+theorem byteTold_apc_other (u : Vt) {b : UInt8} (hesc : b ≠ ESC) (hbel : b ≠ BEL) (hcan : b ≠ 0x18)
+    (hsub : b ≠ 0x1A) (hg : b ≠ 0x47) :
+    byteTold .apcIntro u b = { scan := .strDrop false false } := by
   have hc : (b == 0x18 || b == 0x1A) = false := by simp [hcan, hsub]
   have he : (b == ESC) = false := by simpa using hesc
   have hb : (b == BEL) = false := by simpa using hbel
@@ -895,23 +927,27 @@ theorem str_told (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
   rw [tokenTold_str, str_bytes, told_esc_lead, told_cons]
   rcases hi with rfl | rfl | rfl | rfl
   · rw [show byteTold .esc (v.step ESC) 0x50 = { scan := .dcsHead ([].reverse ++ [0x50, ESC]) } by
-      rw [byteTold_esc _ (by decide) rfl]; rfl, Told.quiet_append]
+        rw [byteTold_esc _ (by decide) rfl]; rfl,
+      Told.quiet_append]
     dsimp only
     rw [told_dcsHead d [] _ hd' (by simp) (by simp [csiCap]), List.nil_append]
-  · rw [show byteTold .esc (v.step ESC) 0x58 = { scan := .strDrop true false false false } by
-      rw [byteTold_esc _ (by decide) rfl]; rfl, Told.quiet_append]
+  · rw [show byteTold .esc (v.step ESC) 0x58 = { scan := .strDrop true false } by
+        rw [byteTold_esc _ (by decide) rfl]; rfl,
+      Told.quiet_append]
     dsimp only
     obtain ⟨ho, hr⟩ := str_quiet_intro (i := 0x58) (by decide) d
     rw [told_strDrop_end _ true d hd', shown_eq, ho, hr]
     simp [Stream.Token.unowned, Stream.strVerdict, release, Stream.Verdict.written]
-  · rw [show byteTold .esc (v.step ESC) 0x5E = { scan := .strDrop false false false false } by
-      rw [byteTold_esc _ (by decide) rfl]; rfl, Told.quiet_append]
+  · rw [show byteTold .esc (v.step ESC) 0x5E = { scan := .strDrop false false } by
+        rw [byteTold_esc _ (by decide) rfl]; rfl,
+      Told.quiet_append]
     dsimp only
     obtain ⟨ho, hr⟩ := str_quiet_intro (i := 0x5E) (by decide) d
     rw [told_strDrop_end _ false d hd', shown_eq, ho, hr]
     simp [Stream.Token.unowned, Stream.strVerdict, release, Stream.Verdict.written]
   · rw [show byteTold .esc (v.step ESC) 0x5F = { scan := .apcIntro } by
-      rw [byteTold_esc _ (by decide) rfl]; rfl, Told.quiet_append]
+        rw [byteTold_esc _ (by decide) rfl]; rfl,
+      Told.quiet_append]
     dsimp only
     obtain ⟨ho, hr⟩ := str_quiet_intro (i := 0x5F) (by decide) d
     rw [shown_eq, ho, hr]
@@ -930,8 +966,8 @@ theorem str_told (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
         rw [byteTold_apc_g]
         dsimp only
         rw [told_strPass_end _ d'' hd2]
-        simp [Told.append, Stream.Token.unowned, Stream.strVerdict, release,
-          Stream.Verdict.written, Stream.Token.bytes, ESC, STFinal]
+        simp [Told.append, Stream.Token.unowned, Stream.strVerdict, release, Stream.Verdict.written,
+          Stream.Token.bytes, ESC, STFinal]
       · rw [byteTold_apc_other _ hesc hbel hcan hsub hg, Told.quiet_append]
         dsimp only
         rw [told_strDrop_end _ false d'' hd2]
@@ -980,8 +1016,8 @@ theorem str_ne_rep (i : UInt8) (d : Bytes) : Stream.strVerdict i d ≠ .repeated
   all_goals cases h
 
 /-- A token is restated, as its verdict has it, only as one the terminal does not own. -/
-theorem verdict_ne_restates {t : Stream.Token} {r : Stream.Restate}
-    (h : t.unowned ≠ .restates r) : t.verdict ≠ .restates r := by
+theorem verdict_ne_restates {t : Stream.Token} {r : Stream.Restate} (h : t.unowned ≠ .restates r) :
+    t.verdict ≠ .restates r := by
   unfold Stream.Token.verdict
   split
   · exact fun h' => Stream.Verdict.noConfusion h'
@@ -1069,8 +1105,9 @@ theorem clipSets_head {p : Bytes} (h : Mediation.clipSets p = true) :
 theorem shown_head {p : Bytes} (h : Mediation.clipSets p = true) :
     ∃ rest, Mediation.shownPayload p = 0x35 :: 0x32 :: 0x3B :: rest := by
   obtain ⟨rest, rfl⟩ := clipSets_head h
-  exact ⟨rest.filter (!Mediation.formatEffector ·), by
-    simp [Mediation.shownPayload, h, Mediation.formatEffector]⟩
+  exact
+    ⟨rest.filter (!Mediation.formatEffector ·), by
+      simp [Mediation.shownPayload, h, Mediation.formatEffector]⟩
 
 /-- …and an OSC whose payload begins so names no title. -/
 theorem retitle_clip (rest : Bytes) (title : String) (st : Bool) :
@@ -1093,8 +1130,7 @@ theorem str_ne_restates (i : UInt8) (d : Bytes) (r : Stream.Restate) :
   repeat' split at h
   all_goals cases h
 
-theorem verdict_ne_widens {t : Stream.Token} (h : t.unowned ≠ .widens) :
-    t.verdict ≠ .widens := by
+theorem verdict_ne_widens {t : Stream.Token} (h : t.unowned ≠ .widens) : t.verdict ≠ .widens := by
   unfold Stream.Token.verdict
   split
   · exact fun h' => Stream.Verdict.noConfusion h'
@@ -1133,7 +1169,10 @@ theorem char_widens (c : Char) : Stream.charVerdict c = .widens ↔ c = '\uFE0F'
   · intro h
     unfold Stream.charVerdict at h
     repeat' split at h
-    all_goals first | assumption | cases h
+    all_goals
+      first
+      | assumption
+      | cases h
   · rintro rfl
     unfold Stream.charVerdict
     rw [ite_eq_right (by decide), ite_eq_right (by decide +kernel), ite_eq_left rfl]
@@ -1148,9 +1187,11 @@ theorem widens_char {t : Stream.Token} (ht : t.Ok) (h : t.verdict = .widens) :
     · exact h
   have seq_ne (ps is : Bytes) (f : UInt8) : (Stream.Token.seq ps is f).unowned ≠ .widens := by
     intro hs
-    replace hs : (if 2 + ps.length + is.length ≤ Mediation.csiCap then
-        Stream.csiVerdict (ps ++ is) f else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
-        .widens := hs
+    replace hs :
+      (if 2 + ps.length + is.length ≤ Mediation.csiCap then Stream.csiVerdict (ps ++ is) f
+        else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
+        .widens :=
+      hs
     split at hs
     · exact csi_ne_widens _ _ hs
     · exact long_ne_widens _ _ hs
@@ -1188,16 +1229,30 @@ theorem widens_char {t : Stream.Token} (ht : t.Ok) (h : t.verdict = .widens) :
 /-- What `vs16Dropped` judges of a terminal holding all of a character but its last byte, from one
 between sequences and characters: whether that one drops a VS16 (`Stream.dropsVs16`). -/
 theorem vs16Dropped_of {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) (k : Nat) :
-    vs16Dropped { X with u8need := 1, u8acc := k } =
+    vs16Dropped
+        { X with
+          u8need := 1, u8acc := k } =
       Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes X := by
-  have hb : Ref.utf8 [0x300] =
-      [UInt8.ofNat (0xC0 + 0x300 / 64), UInt8.ofNat (0x80 + 0x300 % 64)] := by decide
-  have e : Vt.feed { X with u8need := 0, u8acc := k } (Ref.utf8 [0x300]) =
+  have hb :
+    Ref.utf8 [0x300] = [UInt8.ofNat (0xC0 + 0x300 / 64), UInt8.ofNat (0x80 + 0x300 % 64)] := by
+    decide
+  have e :
+    Vt.feed
+        { X with
+          u8need := 0, u8acc := k }
+        (Ref.utf8 [0x300]) =
       Vt.feed X (Ref.utf8 [0x300]) := by
-    rw [hb, feed2, feed2, step_lead2 (v := { X with u8need := 0, u8acc := k }) hg rfl (by omega),
+    rw [hb, feed2, feed2,
+      step_lead2 (v :=
+        { X with
+          u8need := 0, u8acc := k })
+        hg rfl (by omega),
       step_lead2 hg hu (by omega)]
-  show Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes
-      { X with u8need := 0, u8acc := k } = _
+  show
+    Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes
+        { X with
+          u8need := 0, u8acc := k } =
+      _
   unfold Stream.dropsVs16
   rw [e]
   rfl
@@ -1214,9 +1269,14 @@ theorem beq_vs16_of_length {l : Bytes} (h : l.length ≠ 3) : (l == Ref.utf8 [0x
 when it is VS16. -/
 theorem rev3_vs16 {n : Nat} (h1 : 0x800 ≤ n) (h2 : n < 0x10000) :
     ([UInt8.ofNat (0x80 + n % 64), UInt8.ofNat (0x80 + n / 64 % 64),
-          UInt8.ofNat (0xE0 + n / 4096)].reverse == Ref.utf8 [0xFE0F]) = decide (n = 0xFE0F) := by
-  show ([UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
-      UInt8.ofNat (0x80 + n % 64)] == Ref.utf8 [0xFE0F]) = _
+            UInt8.ofNat (0xE0 + n / 4096)].reverse ==
+        Ref.utf8 [0xFE0F]) =
+      decide (n = 0xFE0F) := by
+  show
+    ([UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
+          UInt8.ofNat (0x80 + n % 64)] ==
+        Ref.utf8 [0xFE0F]) =
+      _
   rw [show Ref.utf8 [0xFE0F] = [0xEF, 0xB8, 0x8F] by decide]
   by_cases hn : n = 0xFE0F
   · subst hn
@@ -1259,16 +1319,14 @@ when it is restated, and what the terminal repeats when it is REP. -/
 def Tells (v : Vt) (t : Stream.Token) (vis : Bytes) : Prop :=
   (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis ∧
     (t.verdict ≠ .repeated → (∀ r, t.verdict ≠ .restates r) → vis = t.shown) ∧
-    (v.atBoundary = true → ∀ r, t.verdict = .restates r →
-      vis = r.bytes v.getModes v.getSlots) ∧
-    (v.atBoundary = true → t.verdict = .repeated →
-      vis = repSeen v v.last t.repCount (v.colCount * v.rowCount))
+    (v.atBoundary = true → ∀ r, t.verdict = .restates r → vis = r.bytes v.getModes v.getSlots) ∧
+    (v.atBoundary = true →
+      t.verdict = .repeated → vis = repSeen v v.last t.repCount (v.colCount * v.rowCount))
 
 /-- A control sequence's bytes between `ESC [` and its final byte, written by its numbers: each
 from space to `?`. -/
 theorem csi_body {m : Option UInt8} {ps : List Nat} {f : UInt8}
-    (ht : (Stream.Token.csi m ps f).Ok) :
-    ∀ b ∈ m.toList ++ Ref.params ps, 0x20 ≤ b ∧ b ≤ 0x3F := by
+    (ht : (Stream.Token.csi m ps f).Ok) : ∀ b ∈ m.toList ++ Ref.params ps, 0x20 ≤ b ∧ b ≤ 0x3F := by
   obtain ⟨hm, -, -, -, -⟩ := ht
   have hbody := body_marker_params m hm ps
   exact fun b hb => ⟨UInt8.le_trans (by decide) (hbody b hb).1, (hbody b hb).2⟩
@@ -1294,8 +1352,9 @@ theorem csi_tells (v : Vt) (m : Option UInt8) (ps : List Nat) (f : UInt8)
       cases h
     · rw [rep_release hb ps ht]
       exact Option.getD_some
-  · refine ⟨_, csi_told v m ps f ht hr, fun _ hq => shownFrom_eq _ hq, fun hb r h => ?_,
-      fun _ h => absurd ((csi_verdict_rep ht).mp h) hr⟩
+  · refine
+      ⟨_, csi_told v m ps f ht hr, fun _ hq => shownFrom_eq _ hq, fun hb r h => ?_, fun _ h =>
+        absurd ((csi_verdict_rep ht).mp h) hr⟩
     obtain ⟨e1, e2⟩ := prefix_keeps hb (csi_body ht)
     rw [shownFrom_restates _ h, e1, e2]
 
@@ -1303,7 +1362,8 @@ theorem seq_tells (v : Vt) (ps is : Bytes) (f : UInt8) (ht : (Stream.Token.seq p
     ∃ vis, Tells v (.seq ps is f) vis := by
   have hb := seq_body ht
   have h2 : f ≤ 0x7E := ht.2.2.2.2
-  have hnone : (Stream.Token.seq ps is f).verdict ≠ .repeated →
+  have hnone :
+    (Stream.Token.seq ps is f).verdict ≠ .repeated →
       repRelease (v.feed ([ESC, 0x5B] ++ (ps ++ is))) f = none := by
     intro hn
     have hrel :=
@@ -1320,28 +1380,31 @@ theorem seq_tells (v : Vt) (ps is : Bytes) (f : UInt8) (ht : (Stream.Token.seq p
   refine ⟨_, seq_told v ps is f ht, fun hn hq => ?_, fun hv r hr => ?_, fun hv hr => ?_⟩
   · rw [hnone hn, Option.getD_none, shownFrom_eq _ hq]
   · obtain ⟨e1, e2⟩ := prefix_keeps hv hb
-    rw [hnone (by rw [hr]; intro h; cases h), Option.getD_none, shownFrom_restates _ hr, e1, e2]
+    rw [hnone
+        (by
+          rw [hr]; intro h; cases h),
+      Option.getD_none, shownFrom_restates _ hr, e1, e2]
   · rw [seq_rep_release hv hb h2, ite_eq_left ((seq_verdict_rep ps is f).mp hr)]
     exact Option.getD_some
 
 theorem esc_tells (v : Vt) (f : UInt8) (ht : (Stream.Token.esc f).Ok) :
     ∃ vis, Tells v (.esc f) vis :=
-  ⟨_, esc_told v f ht, fun _ _ => rfl,
-    fun _ r h => absurd h (verdict_ne_restates (esc_ne_restates f r)),
-    fun _ h => absurd h (verdict_ne (esc_ne_rep f))⟩
+  ⟨_, esc_told v f ht, fun _ _ => rfl, fun _ r h =>
+    absurd h (verdict_ne_restates (esc_ne_restates f r)), fun _ h =>
+    absurd h (verdict_ne (esc_ne_rep f))⟩
 
 theorem escSeq_tells (v : Vt) (is : Bytes) (f : UInt8) (ht : (Stream.Token.escSeq is f).Ok) :
     ∃ vis, Tells v (.escSeq is f) vis :=
-  ⟨_, escSeq_told v is f ht, fun _ _ => rfl,
-    fun _ r h => absurd h (verdict_ne_restates (escSeq_ne_restates is f r)),
-    fun _ h => absurd h (verdict_ne (escSeq_ne_rep is f))⟩
+  ⟨_, escSeq_told v is f ht, fun _ _ => rfl, fun _ r h =>
+    absurd h (verdict_ne_restates (escSeq_ne_restates is f r)), fun _ h =>
+    absurd h (verdict_ne (escSeq_ne_rep is f))⟩
 
 /-! ## Tokens written with a byte raised -/
 
 /-- A scanner state within an escape or a control sequence: after ESC, after an intermediate byte,
 past a second one, or within a control sequence, one it holds or one longer than it holds. -/
 def InSeq (s : Scan) : Prop :=
-  s = .esc ∨ (∃ x, s = .escInter x) ∨ (∃ c, s = .escDrop c) ∨ (∃ rev, s = .csi rev) ∨ s = .csiLong
+  s = .esc ∨ (∃ x, s = .escInter x) ∨ s = .escDrop ∨ (∃ rev, s = .csi rev) ∨ s = .csiLong
 
 /-- Where a byte from space to `~`, raised by 0x80, is read as the byte itself: the scanner within
 a sequence, and a terminal that holds no C1 byte and steps the raised byte as the byte. -/
@@ -1356,8 +1419,11 @@ theorem advance_raise {s : Scan} (hc : ∀ inner, s ≠ .c1 inner) (hs : s.folds
     rw [resume_of_ps _ hu, resume_of_ps _ hu, Conform.fold_raised h1 h2, fold_of_le_7e h2]
   have hst : s.step u v (b + 0x80) = s.step u v b := by
     rw [step_folds u v hc hs (Bool.eq_false_iff.mpr (Conform.raised_not_cancel h1 h2))
-        (by rw [Conform.fold_raised h1 h2]; u8),
-      step_folds u v hc hs (not_cancel_of_ge h1) (by rw [fold_of_le_7e h2]; u8),
+        (by
+          rw [Conform.fold_raised h1 h2]; u8),
+      step_folds u v hc hs (not_cancel_of_ge h1)
+        (by
+          rw [fold_of_le_7e h2]; u8),
       Conform.fold_raised h1 h2, fold_of_le_7e h2]
   have hres : s.resumed (b + 0x80) = s.resumed b := by
     cases s
@@ -1366,13 +1432,13 @@ theorem advance_raise {s : Scan} (hc : ∀ inner, s ≠ .c1 inner) (hs : s.folds
   unfold Scan.advance
   rw [hres, hr, hst]
 
-theorem byteTold_raise {s : Scan} (hs : InSeq s) {u : Vt} (hu : ∀ p, u.pstate ≠ .c1 p)
-    {b : UInt8} (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) (hv : u.step (b + 0x80) = u.step b) :
+theorem byteTold_raise {s : Scan} (hs : InSeq s) {u : Vt} (hu : ∀ p, u.pstate ≠ .c1 p) {b : UInt8}
+    (h1 : 0x20 ≤ b) (h2 : b ≤ 0x7E) (hv : u.step (b + 0x80) = u.step b) :
     byteTold s u (b + 0x80) = byteTold s u b := by
   have hc : ∀ inner, s ≠ .c1 inner := by
-    rcases hs with rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> exact fun _ h => Scan.noConfusion h
-  have hf : s.folds = true := by
-    rcases hs with rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> rfl
+    rcases hs with rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;>
+      exact fun _ h => Scan.noConfusion h
+  have hf : s.folds = true := by rcases hs with rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> rfl
   have hn := Conform.raised_toNat h1 h2
   have hb1 : (b + 0x80 == BEL) = false := by u8
   have hb2 : (b == BEL) = false := by u8
@@ -1402,8 +1468,8 @@ theorem step_raised_escInter {u : Vt} {x : UInt8} (hu : u.pstate = .escInter x) 
 
 theorem raises_escInter {s : Scan} {u : Vt} {x : UInt8} (hu : u.pstate = .escInter x)
     (hz : u.u8need = 0) (hs : InSeq s) : Raises s u :=
-  ⟨hs, fun _ => by rw [hu]; exact (fun h => nomatch h),
-    fun _ h1 h2 => step_raised_escInter hu hz h1 h2⟩
+  ⟨hs, fun _ => by
+    rw [hu]; exact (fun h => nomatch h), fun _ h1 h2 => step_raised_escInter hu hz h1 h2⟩
 
 theorem raises_esc (v : Vt) : Raises (feed v .ground [ESC]).scan (v.feed [ESC]) := by
   have hs : (feed v .ground [ESC]).scan = .esc := congrArg Told.scan (told_esc_lead v [])
@@ -1426,14 +1492,17 @@ theorem told_raise (v : Vt) (l : Bytes) (i : Nat) (hi : i < l.length) (h1 : 0x20
     rw [← List.drop_eq_getElem_cons hi, List.take_append_drop]
   rw [e1]
   constructor
-  · conv => rhs; rw [e2]
+  · conv =>
+      rhs; rw [e2]
     rw [told_append, told_append, told_cons, told_cons, hT, hv]
-  · conv => rhs; rw [e2]
+  · conv =>
+      rhs; rw [e2]
     rw [Vt.feed_append, Vt.feed_append]
     show ((v.feed (l.take i)).step (l[i] + 0x80)).feed _ = ((v.feed (l.take i)).step l[i]).feed _
     rw [hv]
 
-theorem release_lowered (w : Stream.Verdict) (a b : Bytes) : release (w.lowered b) a = release w b := by
+theorem release_lowered (w : Stream.Verdict) (a b : Bytes) :
+    release (w.lowered b) a = release w b := by
   unfold Stream.Verdict.lowered release
   cases w <;> simp [Stream.Verdict.written]
 
@@ -1444,7 +1513,9 @@ theorem raised_shown (t : Stream.Token) (i : Nat) : (Stream.Token.raised t i).sh
 
 theorem tokenTold_raised (t : Stream.Token) (i : Nat) (hr : t.Raisable) (w : Vt) (vis : Bytes) :
     tokenTold (.raised t i) w vis = tokenTold t w vis := by
-  have hq : (Stream.Token.raised t i).asks = t.asks ∧ (Stream.Token.raised t i).notice = t.notice ∧
+  have hq :
+    (Stream.Token.raised t i).asks = t.asks ∧
+      (Stream.Token.raised t i).notice = t.notice ∧
       (Stream.Token.raised t i).mark = t.mark ∧
       (Stream.Token.raised t i).progress = t.progress ∧
       (Stream.Token.raised t i).clip = t.clip := by
@@ -1459,7 +1530,8 @@ theorem tokenTold_raised (t : Stream.Token) (i : Nat) (hr : t.Raisable) (w : Vt)
   rw [h1, h2, h3, h4, h5]
   rfl
 
-theorem getElem_mem_tail {l : Bytes} {i : Nat} (h1 : 1 ≤ i) (h2 : i < l.length) : l[i] ∈ l.tail := by
+theorem getElem_mem_tail {l : Bytes} {i : Nat} (h1 : 1 ≤ i) (h2 : i < l.length) :
+    l[i] ∈ l.tail := by
   cases l with
   | nil => simp at h2
   | cons a rest =>
@@ -1471,8 +1543,11 @@ theorem getElem_mem_tail {l : Bytes} {i : Nat} (h1 : 1 ≤ i) (h2 : i < l.length
 tells and where its bytes before each raised byte leave the scanner and the terminal. -/
 theorem raised_of (v : Vt) (t : Stream.Token) (i : Nat) (hr : t.Raisable) (h1 : 1 ≤ i)
     (h2 : i < t.bytes.length)
-    (hR : ∀ j, 1 ≤ j → j < t.bytes.length →
-      Raises (feed v .ground (t.bytes.take j)).scan (v.feed (t.bytes.take j)))
+    (hR :
+      ∀ j,
+        1 ≤ j →
+          j < t.bytes.length →
+          Raises (feed v .ground (t.bytes.take j)).scan (v.feed (t.bytes.take j)))
     (hrange : ∀ b ∈ t.bytes.tail, 0x20 ≤ b ∧ b ≤ 0x7E) {vis : Bytes}
     (htold : (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis) :
     (feed v .ground (Stream.Token.raised t i).bytes).told =
@@ -1512,9 +1587,12 @@ theorem raised_restates (t : Stream.Token) (i : Nat) (r : Stream.Restate) :
 
 /-! ### Where a sequence's bytes leave the scanner and the terminal -/
 
-theorem feed_csi_frame : ∀ (bs : Bytes) (w : Vt) (s : CsiState), w.pstate = .csi s →
-    w.u8need = 0 → (∀ b ∈ bs, 0x20 ≤ b ∧ b ≤ 0x3F) →
-      ∃ s', (w.feed bs).pstate = .csi s' ∧ (w.feed bs).u8need = 0
+theorem feed_csi_frame :
+    ∀ (bs : Bytes) (w : Vt) (s : CsiState),
+      w.pstate = .csi s →
+        w.u8need = 0 →
+        (∀ b ∈ bs, 0x20 ≤ b ∧ b ≤ 0x3F) →
+        ∃ s', (w.feed bs).pstate = .csi s' ∧ (w.feed bs).u8need = 0
   | [], _, s, hw, hu, _ => ⟨s, hw, hu⟩
   | b :: bs, w, s, hw, hu, hb => by
     obtain ⟨h1, h2⟩ := hb b List.mem_cons_self
@@ -1531,16 +1609,19 @@ theorem raises_csi (v : Vt) (body : Bytes) (f : UInt8) (hb : ∀ b ∈ body, 0x2
   · obtain rfl : j = 1 := by omega
     exact raises_esc v
   · obtain ⟨k, rfl⟩ : ∃ k, j = k + 2 := ⟨j - 2, by omega⟩
-    have hk : k ≤ body.length := by simp at hj2; omega
+    have hk : k ≤ body.length := by
+      simp at hj2; omega
     have ht : ([ESC, 0x5B] ++ body ++ [f]).take (k + 2) = [ESC, 0x5B] ++ body.take k := by
-      rw [List.take_append_of_le_length (by simp; omega)]
+      rw [List.take_append_of_le_length
+          (by
+            simp; omega)]
       rfl
     rw [ht]
     have hb' : ∀ b ∈ body.take k, 0x20 ≤ b ∧ b ≤ 0x3F := fun b hm => hb b (List.mem_of_mem_take hm)
     obtain ⟨hu, hc⟩ := Conform.esc_open_csi v
     obtain ⟨s', hs', hz⟩ := feed_csi_frame (body.take k) _ {} hc hu hb'
-    have hfeed : v.feed ([ESC, 0x5B] ++ body.take k) =
-        ((v.step 0x1B).step 0x5B).feed (body.take k) := by
+    have hfeed :
+      v.feed ([ESC, 0x5B] ++ body.take k) = ((v.step 0x1B).step 0x5B).feed (body.take k) := by
       rw [Vt.feed_append]
       rfl
     rw [hfeed]
@@ -1597,16 +1678,19 @@ theorem esc_inter_frame (v : Vt) {j : UInt8} (h1 : 0x20 ≤ j) (h2 : j ≤ 0x2F)
     rw [stepEsc_intermediate _ j h1 h2]
     exact ⟨rfl, hz⟩
   · have e2 : (j == 0x5C) = false := by u8
-    rw [step_of_str j he, abortUtf8_of_uz j hz, prints_of_ps j (by simp [he]), Conform.stepStr_esc _ _ hc,
-      hf]
+    rw [step_of_str j he, abortUtf8_of_uz j hz, prints_of_ps j (by simp [he]),
+      Conform.stepStr_esc _ _ hc, hf]
     unfold Vt.strEscape
     simp only [e1, e2, e3, e4, Bool.false_eq_true, ↓reduceIte]
     rw [stepEsc_intermediate _ j h1 h2]
     exact ⟨rfl, hz⟩
 
-theorem feed_escInter_run : ∀ (js : Bytes) (w : Vt) (x : UInt8), w.pstate = .escInter x →
-    w.u8need = 0 → (∀ b ∈ js, 0x20 ≤ b ∧ b ≤ 0x2F) →
-      ∃ y, (w.feed js).pstate = .escInter y ∧ (w.feed js).u8need = 0
+theorem feed_escInter_run :
+    ∀ (js : Bytes) (w : Vt) (x : UInt8),
+      w.pstate = .escInter x →
+        w.u8need = 0 →
+        (∀ b ∈ js, 0x20 ≤ b ∧ b ≤ 0x2F) →
+        ∃ y, (w.feed js).pstate = .escInter y ∧ (w.feed js).u8need = 0
   | [], _, x, hw, hz, _ => ⟨x, hw, hz⟩
   | j :: js, w, _, hw, hz, hj => by
     obtain ⟨hj1, hj2⟩ := hj j List.mem_cons_self
@@ -1624,7 +1708,7 @@ theorem escSeq_prefix_scan (v : Vt) {i₁ : UInt8} (h1 : 0x20 ≤ i₁) (h2 : i�
     dsimp only
     rw [told_cons, byteTold_escInter_inter _ i₁ hj1 hj2, Told.quiet_append,
       told_escDrop_run _ rest fun b hb => hj b (List.mem_cons_of_mem _ hb)]
-    exact .inr (.inr (.inl ⟨false, rfl⟩))
+    exact .inr (.inr (.inl rfl))
 
 theorem raises_escSeq (v : Vt) {i₁ : UInt8} (rest : Bytes) (f : UInt8) (h1 : 0x20 ≤ i₁)
     (h2 : i₁ ≤ 0x2F) (hr : ∀ b ∈ rest, 0x20 ≤ b ∧ b ≤ 0x2F) {j : Nat} (hj1 : 1 ≤ j)
@@ -1635,7 +1719,8 @@ theorem raises_escSeq (v : Vt) {i₁ : UInt8} (rest : Bytes) (f : UInt8) (h1 : 0
   · obtain rfl : j = 1 := by omega
     exact raises_esc v
   · obtain ⟨k, rfl⟩ : ∃ k, j = k + 2 := ⟨j - 2, by omega⟩
-    have hk : k ≤ rest.length := by simp at hj2; omega
+    have hk : k ≤ rest.length := by
+      simp at hj2; omega
     have ht : (ESC :: i₁ :: (rest ++ [f])).take (k + 2) = ESC :: i₁ :: rest.take k := by
       show ESC :: i₁ :: (rest ++ [f]).take k = _
       rw [List.take_append_of_le_length hk]
@@ -1659,8 +1744,10 @@ theorem raised_both (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.ra
     case escSeq is f => exact escSeq_tells v is f hok
     all_goals exact (hr : False).elim
   have hRR :
-    (∀ j, 1 ≤ j → j < t.bytes.length →
-        Raises (feed v .ground (t.bytes.take j)).scan (v.feed (t.bytes.take j))) ∧
+    (∀ j,
+        1 ≤ j →
+          j < t.bytes.length →
+          Raises (feed v .ground (t.bytes.take j)).scan (v.feed (t.bytes.take j))) ∧
       ∀ b ∈ t.bytes.tail, 0x20 ≤ b ∧ b ≤ 0x7E := by
     cases t
     case csi m ps f =>
@@ -1680,7 +1767,8 @@ theorem raised_both (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.ra
       exact ⟨fun j hj1 hj2 => raises_csi v _ f hb hj1 hj2, csi_tail_range _ f hb hf1 hf2⟩
     case esc f =>
       refine ⟨fun j hj1 hj2 => ?_, ?_⟩
-      · obtain rfl : j = 1 := by simp [Stream.Token.bytes] at hj2; omega
+      · obtain rfl : j = 1 := by
+          simp [Stream.Token.bytes] at hj2; omega
         exact raises_esc v
       · obtain ⟨hf1, hf2, -⟩ := hok
         intro b hb
@@ -1704,17 +1792,17 @@ theorem raised_both (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.ra
   obtain ⟨vis, hT1, hT2, hT3, hT4⟩ := hT
   obtain ⟨hR, hrange⟩ := hRR
   obtain ⟨e1, e2⟩ := raised_of v t i hr h1 h2 hR hrange hT1
-  refine ⟨⟨vis, e1, fun hn hn' => ?_,
-    fun hb r hres => hT3 hb r ((raised_restates t i r).mp hres),
-    fun hb hrep => hT4 hb ((raised_verdict t i).mp hrep)⟩, e2⟩
+  refine
+    ⟨⟨vis, e1, fun hn hn' => ?_, fun hb r hres => hT3 hb r ((raised_restates t i r).mp hres),
+        fun hb hrep => hT4 hb ((raised_verdict t i).mp hrep)⟩,
+      e2⟩
   rw [raised_shown]
-  exact hT2 (fun h => hn ((raised_verdict t i).mpr h)) fun r h =>
-    hn' r ((raised_restates t i r).mpr h)
+  exact
+    hT2 (fun h => hn ((raised_verdict t i).mpr h)) fun r h => hn' r ((raised_restates t i r).mpr h)
 
 /-- **A raised token reaches the terminal as the token itself**, fed from any terminal. -/
 theorem raised_feed (v : Vt) (t : Stream.Token) (i : Nat) (ht : (Stream.Token.raised t i).Ok) :
-    v.feed (Stream.Token.raised t i).bytes = v.feed t.bytes :=
-  (raised_both v t i ht).2
+    v.feed (Stream.Token.raised t i).bytes = v.feed t.bytes := (raised_both v t i ht).2
 
 /-! ## A character from U+0080, and a byte that begins none -/
 
@@ -1765,8 +1853,8 @@ theorem byteTold_lead_last (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
     byteTold (.lead rev) u b =
       { scan := .ground,
         visible :=
-          if (u.prints b && !((b :: rev).reverse == Ref.utf8 [0xFE0F] && vs16Dropped u)) = true
-          then (b :: rev).reverse
+          if (u.prints b && !((b :: rev).reverse == Ref.utf8 [0xFE0F] && vs16Dropped u)) = true then
+            (b :: rev).reverse
           else [] } := by
   have hc := not_cancel_of_ge (UInt8.le_trans (by decide) h80)
   have hbel : (b == BEL) = false := by u8
@@ -1778,8 +1866,7 @@ theorem byteTold_lead_last (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
 /-- The byte that ends a character the scanner holds of other than three bytes: its bytes, unless
 the terminal ignores it as a C1 control. -/
 theorem byteTold_lead_last_other (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
-    (hcut : (u.u8need == 0 || !u.fits b) = false) (h1 : u.u8need = 1)
-    (hl : (b :: rev).length ≠ 3) :
+    (hcut : (u.u8need == 0 || !u.fits b) = false) (h1 : u.u8need = 1) (hl : (b :: rev).length ≠ 3) :
     byteTold (.lead rev) u b =
       { scan := .ground, visible := if u.prints b = true then (b :: rev).reverse else [] } := by
   rw [byteTold_lead_last u rev h80 hcut h1, beq_vs16_of_length (by rwa [List.length_reverse]),
@@ -1801,13 +1888,14 @@ theorem byteTold_lead_cut (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b) 
     hbel, Bool.false_eq_true, ↓reduceIte, Option.toList]
 
 /-- A run of continuation bytes in ground tells nothing but what clients are shown. -/
-theorem told_ground_conts : ∀ (bs : Bytes) (u : Vt), (∀ b ∈ bs, 0x80 ≤ b ∧ b < 0xC0) →
-    ∃ vis, (feed u .ground bs).told = { scan := .ground, visible := vis }
+theorem told_ground_conts :
+    ∀ (bs : Bytes) (u : Vt),
+      (∀ b ∈ bs, 0x80 ≤ b ∧ b < 0xC0) →
+        ∃ vis, (feed u .ground bs).told = { scan := .ground, visible := vis }
   | [], _, _ => ⟨[], rfl⟩
   | b :: bs, u, hb => by
     obtain ⟨h1, h2⟩ := hb b List.mem_cons_self
-    obtain ⟨vis, hv⟩ :=
-      told_ground_conts bs (u.step b) fun c hc => hb c (List.mem_cons_of_mem b hc)
+    obtain ⟨vis, hv⟩ := told_ground_conts bs (u.step b) fun c hc => hb c (List.mem_cons_of_mem b hc)
     rw [told_cons, byteTold_ground_stray u (.inl ⟨h1, by u8⟩)]
     dsimp only
     rw [hv]
@@ -1850,8 +1938,10 @@ theorem resume_high (v : Vt) {b : UInt8} (h : 0x80 ≤ b) (p : PState) :
 /-- Where a step meets neither a held C1 byte nor a pending character, it is the step from the
 terminal `resume` and `abortUtf8` leave. -/
 theorem step_abort_eq (v : Vt) (b : UInt8) (hc : ∀ p, ((v.resume b).abortUtf8 b).pstate ≠ .c1 p)
-    (hz : ((v.resume b).abortUtf8 b).u8need = 0) : v.step b = ((v.resume b).abortUtf8 b).step b := by
-  conv => rhs; unfold Vt.step
+    (hz : ((v.resume b).abortUtf8 b).u8need = 0) :
+    v.step b = ((v.resume b).abortUtf8 b).step b := by
+  conv =>
+    rhs; unfold Vt.step
   rw [resume_of_ps b hc, abortUtf8_of_uz b hz]
   rfl
 
@@ -1875,8 +1965,7 @@ theorem lead_any (v : Vt) {b : UInt8} (h : 0xC0 ≤ b) :
 /-- The bytes of a character from U+0080, by their count. -/
 theorem char_bytes (c : Char) (hc : 0x80 ≤ c.toNat) :
     String.utf8EncodeChar c =
-      if c.toNat < 0x800 then
-        [UInt8.ofNat (0xC0 + c.toNat / 64), UInt8.ofNat (0x80 + c.toNat % 64)]
+      if c.toNat < 0x800 then [UInt8.ofNat (0xC0 + c.toNat / 64), UInt8.ofNat (0x80 + c.toNat % 64)]
       else
         if c.toNat < 0x10000 then
           [UInt8.ofNat (0xE0 + c.toNat / 4096), UInt8.ofNat (0x80 + c.toNat / 64 % 64),
@@ -1905,8 +1994,9 @@ theorem lead_range {k : Nat} (h1 : 0xC2 ≤ k) (h2 : k < 0xF5) :
 
 /-- A character from U+0080 is a byte that begins it and the continuation bytes after it. -/
 theorem char_split (c : Char) (hc : 0x80 ≤ c.toNat) :
-    ∃ b0 b1 rest, String.utf8EncodeChar c = b0 :: b1 :: rest ∧ 0xC2 ≤ b0 ∧ b0 < 0xF5 ∧
-      ∀ b ∈ b1 :: rest, 0x80 ≤ b ∧ b < 0xC0 := by
+    ∃ b0 b1 rest,
+      String.utf8EncodeChar c = b0 :: b1 :: rest ∧
+        0xC2 ≤ b0 ∧ b0 < 0xF5 ∧ ∀ b ∈ b1 :: rest, 0x80 ≤ b ∧ b < 0xC0 := by
   have hle := char_le c
   rw [char_bytes c hc]
   by_cases h2 : c.toNat < 0x800
@@ -1940,25 +2030,37 @@ theorem char_split (c : Char) (hc : 0x80 ≤ c.toNat) :
 
 /-- A byte the terminal fits to the character it holds does not cut it. -/
 theorem cut_false {u : Vt} {b : UInt8} (hn : u.u8need ≠ 0) (hf : u.fits b = true) :
-    (u.u8need == 0 || !u.fits b) = false := by
-  simp [hn, hf]
+    (u.u8need == 0 || !u.fits b) = false := by simp [hn, hf]
 
-theorem char2_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat}
-    (h1 : 0x80 ≤ n) (h2 : n < 0x800) :
+theorem char2_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat} (h1 : 0x80 ≤ n)
+    (h2 : n < 0x800) :
     (feed X .ground [UInt8.ofNat (0xC0 + n / 64), UInt8.ofNat (0x80 + n % 64)]).told =
         { scan := .ground,
           visible :=
             if n < 0xA0 then [] else [UInt8.ofNat (0xC0 + n / 64), UInt8.ofNat (0x80 + n % 64)] } ∧
       X.feed [UInt8.ofNat (0xC0 + n / 64), UInt8.ofNat (0x80 + n % 64)] =
-        if n < 0xA0 then { X with u8need := 0, u8acc := 0, last := none }
-        else Vt.acceptChar { X with u8need := 0, u8acc := 0 } n := by
+        if n < 0xA0 then
+          { X with
+            u8need := 0, u8acc := 0, last := none }
+        else
+          Vt.acceptChar
+            { X with
+              u8need := 0, u8acc := 0 }
+            n := by
   obtain ⟨l1, l2⟩ := lead_range (k := 0xC0 + n / 64) (by omega) (by omega)
   obtain ⟨c1, c2⟩ := cont_range (m := n % 64) (by omega)
   have hb := u8_ofNat_toNat _ (show 0x80 + n % 64 < 256 by omega)
   have e0 := step_lead2 (m := n / 64) hg hu (by omega)
-  have hfit : Vt.fits { X with u8need := 1, u8acc := n / 64 } (UInt8.ofNat (0x80 + n % 64)) =
+  have hfit :
+    Vt.fits
+        { X with
+          u8need := 1, u8acc := n / 64 }
+        (UInt8.ofNat (0x80 + n % 64)) =
       true := by
-    rw [fits_of_one (v := { X with u8need := 1, u8acc := n / 64 }) rfl]
+    rw [fits_of_one (v :=
+        { X with
+          u8need := 1, u8acc := n / 64 })
+        rfl]
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨c1, c2⟩
   constructor
@@ -1966,7 +2068,11 @@ theorem char2_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat
     dsimp only
     rw [told_single, e0, byteTold_lead_last_other _ _ c1 (cut_false (by simp) hfit) rfl (by simp)]
     by_cases hn : n < 0xA0
-    · have hp : Vt.prints { X with u8need := 1, u8acc := n / 64 } (UInt8.ofNat (0x80 + n % 64)) =
+    · have hp :
+        Vt.prints
+            { X with
+              u8need := 1, u8acc := n / 64 }
+            (UInt8.ofNat (0x80 + n % 64)) =
           false := by
         unfold Vt.prints
         rw [hfit]
@@ -1974,129 +2080,225 @@ theorem char2_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat
         omega
       rw [hp, ite_eq_left hn]
       rfl
-    · have hp := prints_of_toNat (v := { X with u8need := 1, u8acc := n / 64 })
-        (b := UInt8.ofNat (0x80 + n % 64)) hg
-        (Or.inr ⟨by omega, by omega, rfl, by show ¬(n / 64 = 2 ∧ _); omega⟩)
+    · have hp :=
+        prints_of_toNat (v :=
+          { X with
+            u8need := 1, u8acc := n / 64 })
+          (b := UInt8.ofNat (0x80 + n % 64)) hg
+          (Or.inr
+            ⟨by omega, by omega, rfl, by
+              show ¬(n / 64 = 2 ∧ _); omega⟩)
       rw [hp, ite_eq_right hn]
       rfl
   · rw [feed2, e0]
     by_cases hn : n < 0xA0
     · rw [ite_eq_left hn]
-      exact Controls.step_c1_char (W := { X with u8need := 1, u8acc := n / 64 }) (m := n % 64) hg
-        rfl (by show n / 64 = 2; omega) (by omega)
+      exact
+        Controls.step_c1_char (W :=
+          { X with
+            u8need := 1, u8acc := n / 64 })
+          (m := n % 64) hg rfl
+          (by
+            show n / 64 = 2; omega)
+          (by omega)
     · rw [ite_eq_right hn]
-      have h := step_cont_last (v := { X with u8need := 1, u8acc := n / 64 }) (acc := n / 64)
-        (m := n % 64) hg rfl rfl (by omega) (by omega) (by omega)
+      have h :=
+        step_cont_last (v :=
+          { X with
+            u8need := 1, u8acc := n / 64 })
+          (acc := n / 64) (m := n % 64) hg rfl rfl (by omega) (by omega) (by omega)
       rw [show n / 64 * 64 + n % 64 = n by omega] at h
       exact h
 
-theorem char3_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat}
-    (h1 : 0x800 ≤ n) (h2 : n < 0x10000) (hs : n < 0xD800 ∨ 0xDFFF < n) :
-    (feed X .ground [UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
-          UInt8.ofNat (0x80 + n % 64)]).told =
+theorem char3_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat} (h1 : 0x800 ≤ n)
+    (h2 : n < 0x10000) (hs : n < 0xD800 ∨ 0xDFFF < n) :
+    (feed X .ground
+            [UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
+              UInt8.ofNat (0x80 + n % 64)]).told =
         { scan := .ground,
           visible :=
-            if n = 0xFE0F ∧
-                Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes X = true
-            then []
-            else [UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
-              UInt8.ofNat (0x80 + n % 64)] } ∧
-      X.feed [UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
-          UInt8.ofNat (0x80 + n % 64)] =
-        Vt.acceptChar { X with u8need := 0, u8acc := 0 } n := by
+            if
+                n = 0xFE0F ∧
+                  Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes X =
+                    true then
+              []
+            else
+              [UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
+                UInt8.ofNat (0x80 + n % 64)] } ∧
+      X.feed
+          [UInt8.ofNat (0xE0 + n / 4096), UInt8.ofNat (0x80 + n / 64 % 64),
+            UInt8.ofNat (0x80 + n % 64)] =
+        Vt.acceptChar
+          { X with
+            u8need := 0, u8acc := 0 }
+          n := by
   obtain ⟨l1, l2⟩ := lead_range (k := 0xE0 + n / 4096) (by omega) (by omega)
   obtain ⟨c1, -⟩ := cont_range (m := n / 64 % 64) (by omega)
   obtain ⟨d1, d2⟩ := cont_range (m := n % 64) (by omega)
   have hb := u8_ofNat_toNat _ (show 0x80 + n % 64 < 256 by omega)
   have e0 := step_lead3 (m := n / 4096) hg hu (by omega)
-  have hfit1 := fits_cont (v := { X with u8need := 2, u8acc := n / 4096 }) (k := 0)
-    (acc := n / 4096) (m := n / 64 % 64) rfl rfl (by omega) (by omega)
-  have e1 : Vt.step { X with u8need := 2, u8acc := n / 4096 } (UInt8.ofNat (0x80 + n / 64 % 64)) =
-      { X with u8need := 1, u8acc := n / 64 } := by
-    have h := step_cont_more (v := { X with u8need := 2, u8acc := n / 4096 }) (k := 0)
-      (acc := n / 4096) (m := n / 64 % 64) hg rfl rfl (by omega) (by omega)
+  have hfit1 :=
+    fits_cont (v :=
+      { X with
+        u8need := 2, u8acc := n / 4096 })
+      (k := 0) (acc := n / 4096) (m := n / 64 % 64) rfl rfl (by omega) (by omega)
+  have e1 :
+    Vt.step
+        { X with
+          u8need := 2, u8acc := n / 4096 }
+        (UInt8.ofNat (0x80 + n / 64 % 64)) =
+      { X with
+        u8need := 1, u8acc := n / 64 } := by
+    have h :=
+      step_cont_more (v :=
+        { X with
+          u8need := 2, u8acc := n / 4096 })
+        (k := 0) (acc := n / 4096) (m := n / 64 % 64) hg rfl rfl (by omega) (by omega)
     rw [show n / 4096 * 64 + n / 64 % 64 = n / 64 by omega] at h
     exact h
-  have hfit2 : Vt.fits { X with u8need := 1, u8acc := n / 64 } (UInt8.ofNat (0x80 + n % 64)) =
+  have hfit2 :
+    Vt.fits
+        { X with
+          u8need := 1, u8acc := n / 64 }
+        (UInt8.ofNat (0x80 + n % 64)) =
       true := by
-    rw [fits_of_one (v := { X with u8need := 1, u8acc := n / 64 }) rfl]
+    rw [fits_of_one (v :=
+        { X with
+          u8need := 1, u8acc := n / 64 })
+        rfl]
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨d1, d2⟩
-  have hp := prints_of_toNat (v := { X with u8need := 1, u8acc := n / 64 })
-    (b := UInt8.ofNat (0x80 + n % 64)) hg
-    (Or.inr ⟨by omega, by omega, rfl, by show ¬(n / 64 = 2 ∧ _); omega⟩)
+  have hp :=
+    prints_of_toNat (v :=
+      { X with
+        u8need := 1, u8acc := n / 64 })
+      (b := UInt8.ofNat (0x80 + n % 64)) hg
+      (Or.inr
+        ⟨by omega, by omega, rfl, by
+          show ¬(n / 64 = 2 ∧ _); omega⟩)
   constructor
   · rw [told_cons, byteTold_ground_lead X l1 l2, Told.quiet_append]
     dsimp only
-    rw [told_cons, e0, byteTold_lead_hold _ [UInt8.ofNat (0xE0 + n / 4096)] c1
-      (cut_false (by simp) hfit1) rfl (by simp), Told.quiet_append]
+    rw [told_cons, e0,
+      byteTold_lead_hold _ [UInt8.ofNat (0xE0 + n / 4096)] c1 (cut_false (by simp) hfit1) rfl
+        (by simp),
+      Told.quiet_append]
     dsimp only
     rw [told_single, e1, byteTold_lead_last _ _ d1 (cut_false (by simp) hfit2) rfl, hp,
       rev3_vs16 h1 h2, vs16Dropped_of hg hu]
     congr 1
     exact ite_vs16 _ _ _ _ rfl
   · rw [feed3, e0, e1]
-    have h := step_cont_last (v := { X with u8need := 1, u8acc := n / 64 }) (acc := n / 64)
-      (m := n % 64) hg rfl rfl (by omega) (by omega) (by omega)
+    have h :=
+      step_cont_last (v :=
+        { X with
+          u8need := 1, u8acc := n / 64 })
+        (acc := n / 64) (m := n % 64) hg rfl rfl (by omega) (by omega) (by omega)
     rw [show n / 64 * 64 + n % 64 = n by omega] at h
     exact h
 
-theorem char4_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat}
-    (h1 : 0x10000 ≤ n) (h2 : n ≤ 0x10FFFF) :
-    (feed X .ground [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
-          UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)]).told =
+theorem char4_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) {n : Nat} (h1 : 0x10000 ≤ n)
+    (h2 : n ≤ 0x10FFFF) :
+    (feed X .ground
+            [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
+              UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)]).told =
         { scan := .ground,
-          visible := [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
-            UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)] } ∧
-      X.feed [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
-          UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)] =
-        Vt.acceptChar { X with u8need := 0, u8acc := 0 } n := by
+          visible :=
+            [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
+              UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)] } ∧
+      X.feed
+          [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
+            UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)] =
+        Vt.acceptChar
+          { X with
+            u8need := 0, u8acc := 0 }
+          n := by
   obtain ⟨l1, l2⟩ := lead_range (k := 0xF0 + n / 262144) (by omega) (by omega)
   obtain ⟨c1, -⟩ := cont_range (m := n / 4096 % 64) (by omega)
   obtain ⟨d1, -⟩ := cont_range (m := n / 64 % 64) (by omega)
   obtain ⟨f1, f2⟩ := cont_range (m := n % 64) (by omega)
   have hb := u8_ofNat_toNat _ (show 0x80 + n % 64 < 256 by omega)
   have e0 := step_lead4 (m := n / 262144) hg hu (by omega)
-  have hfit1 := fits_cont (v := { X with u8need := 3, u8acc := n / 262144 }) (k := 1)
-    (acc := n / 262144) (m := n / 4096 % 64) rfl rfl (by omega) (by omega)
-  have s1 : Vt.step { X with u8need := 3, u8acc := n / 262144 }
-      (UInt8.ofNat (0x80 + n / 4096 % 64)) = { X with u8need := 2, u8acc := n / 4096 } := by
-    have h := step_cont_more (v := { X with u8need := 3, u8acc := n / 262144 }) (k := 1)
-      (acc := n / 262144) (m := n / 4096 % 64) hg rfl rfl (by omega) (by omega)
+  have hfit1 :=
+    fits_cont (v :=
+      { X with
+        u8need := 3, u8acc := n / 262144 })
+      (k := 1) (acc := n / 262144) (m := n / 4096 % 64) rfl rfl (by omega) (by omega)
+  have s1 :
+    Vt.step
+        { X with
+          u8need := 3, u8acc := n / 262144 }
+        (UInt8.ofNat (0x80 + n / 4096 % 64)) =
+      { X with
+        u8need := 2, u8acc := n / 4096 } := by
+    have h :=
+      step_cont_more (v :=
+        { X with
+          u8need := 3, u8acc := n / 262144 })
+        (k := 1) (acc := n / 262144) (m := n / 4096 % 64) hg rfl rfl (by omega) (by omega)
     rw [show n / 262144 * 64 + n / 4096 % 64 = n / 4096 by omega] at h
     exact h
-  have hfit2 := fits_cont (v := { X with u8need := 2, u8acc := n / 4096 }) (k := 0)
-    (acc := n / 4096) (m := n / 64 % 64) rfl rfl (by omega) (by omega)
-  have s2 : Vt.step { X with u8need := 2, u8acc := n / 4096 } (UInt8.ofNat (0x80 + n / 64 % 64)) =
-      { X with u8need := 1, u8acc := n / 64 } := by
-    have h := step_cont_more (v := { X with u8need := 2, u8acc := n / 4096 }) (k := 0)
-      (acc := n / 4096) (m := n / 64 % 64) hg rfl rfl (by omega) (by omega)
+  have hfit2 :=
+    fits_cont (v :=
+      { X with
+        u8need := 2, u8acc := n / 4096 })
+      (k := 0) (acc := n / 4096) (m := n / 64 % 64) rfl rfl (by omega) (by omega)
+  have s2 :
+    Vt.step
+        { X with
+          u8need := 2, u8acc := n / 4096 }
+        (UInt8.ofNat (0x80 + n / 64 % 64)) =
+      { X with
+        u8need := 1, u8acc := n / 64 } := by
+    have h :=
+      step_cont_more (v :=
+        { X with
+          u8need := 2, u8acc := n / 4096 })
+        (k := 0) (acc := n / 4096) (m := n / 64 % 64) hg rfl rfl (by omega) (by omega)
     rw [show n / 4096 * 64 + n / 64 % 64 = n / 64 by omega] at h
     exact h
-  have hfit3 : Vt.fits { X with u8need := 1, u8acc := n / 64 } (UInt8.ofNat (0x80 + n % 64)) =
+  have hfit3 :
+    Vt.fits
+        { X with
+          u8need := 1, u8acc := n / 64 }
+        (UInt8.ofNat (0x80 + n % 64)) =
       true := by
-    rw [fits_of_one (v := { X with u8need := 1, u8acc := n / 64 }) rfl]
+    rw [fits_of_one (v :=
+        { X with
+          u8need := 1, u8acc := n / 64 })
+        rfl]
     simp only [Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨f1, f2⟩
-  have hp := prints_of_toNat (v := { X with u8need := 1, u8acc := n / 64 })
-    (b := UInt8.ofNat (0x80 + n % 64)) hg
-    (Or.inr ⟨by omega, by omega, rfl, by show ¬(n / 64 = 2 ∧ _); omega⟩)
+  have hp :=
+    prints_of_toNat (v :=
+      { X with
+        u8need := 1, u8acc := n / 64 })
+      (b := UInt8.ofNat (0x80 + n % 64)) hg
+      (Or.inr
+        ⟨by omega, by omega, rfl, by
+          show ¬(n / 64 = 2 ∧ _); omega⟩)
   constructor
   · rw [told_cons, byteTold_ground_lead X l1 l2, Told.quiet_append]
     dsimp only
-    rw [told_cons, e0, byteTold_lead_hold _ [UInt8.ofNat (0xF0 + n / 262144)] c1
-      (cut_false (by simp) hfit1) rfl (by simp), Told.quiet_append]
+    rw [told_cons, e0,
+      byteTold_lead_hold _ [UInt8.ofNat (0xF0 + n / 262144)] c1 (cut_false (by simp) hfit1) rfl
+        (by simp),
+      Told.quiet_append]
     dsimp only
     rw [told_cons, s1,
-      byteTold_lead_hold _ [UInt8.ofNat (0x80 + n / 4096 % 64), UInt8.ofNat (0xF0 + n / 262144)]
-        d1 (cut_false (by simp) hfit2) rfl (by simp), Told.quiet_append]
+      byteTold_lead_hold _ [UInt8.ofNat (0x80 + n / 4096 % 64), UInt8.ofNat (0xF0 + n / 262144)] d1
+        (cut_false (by simp) hfit2) rfl (by simp),
+      Told.quiet_append]
     dsimp only
     rw [told_single, s2, byteTold_lead_last_other _ _ f1 (cut_false (by simp) hfit3) rfl (by simp),
       hp]
     rfl
   · rw [feed4, e0, s1, s2]
-    have h := step_cont_last (v := { X with u8need := 1, u8acc := n / 64 }) (acc := n / 64)
-      (m := n % 64) hg rfl rfl (by omega) (by omega) (by omega)
+    have h :=
+      step_cont_last (v :=
+        { X with
+          u8need := 1, u8acc := n / 64 })
+        (acc := n / 64) (m := n % 64) hg rfl rfl (by omega) (by omega) (by omega)
     rw [show n / 64 * 64 + n % 64 = n by omega] at h
     exact h
 
@@ -2108,14 +2310,22 @@ theorem char_at {X : Vt} (hg : X.pstate = .ground) (hu : X.u8need = 0) (c : Char
     (feed X .ground (String.utf8EncodeChar c)).told =
         { scan := .ground,
           visible :=
-            if c.toNat < 0xA0 ∨
-                c = '\uFE0F' ∧
-                  Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes X = true
-            then []
+            if
+                c.toNat < 0xA0 ∨
+                  c = '\uFE0F' ∧
+                    Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes X =
+                      true then
+              []
             else String.utf8EncodeChar c } ∧
       X.feed (String.utf8EncodeChar c) =
-        if c.toNat < 0xA0 then { X with u8need := 0, u8acc := 0, last := none }
-        else Vt.print { X with u8need := 0, u8acc := 0 } c := by
+        if c.toNat < 0xA0 then
+          { X with
+            u8need := 0, u8acc := 0, last := none }
+        else
+          Vt.print
+            { X with
+              u8need := 0, u8acc := 0 }
+            c := by
   have hle := char_le c
   have hsur := char_not_surrogate c
   rw [char_bytes c hc]
@@ -2180,10 +2390,12 @@ theorem tokenTold_stray (b : UInt8) (w : Vt) (vis : Bytes) :
 theorem char_told {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.Token.char c).Ok) :
     (feed v .ground (Stream.Token.char c).bytes).told =
       tokenTold (.char c) (v.feed (Stream.Token.char c).bytes)
-        (if c.toNat < 0xA0 ∨
-            c = '\uFE0F' ∧
-              Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true
-        then []
+        (if
+            c.toNat < 0xA0 ∨
+              c = '\uFE0F' ∧
+                Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v =
+                  true then
+          []
         else (Stream.Token.char c).bytes) := by
   obtain ⟨hg, hu⟩ := Conform.boundary hb
   rw [tokenTold_char]
@@ -2192,8 +2404,9 @@ theorem char_told {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.T
 /-- A character from U+0080, fed from any terminal: the scanner ends in ground, having told
 nothing but what clients are shown. -/
 theorem char_quiet (v : Vt) (c : Char) (ht : (Stream.Token.char c).Ok) :
-    ∃ vis, (feed v .ground (Stream.Token.char c).bytes).told =
-      tokenTold (.char c) (v.feed (Stream.Token.char c).bytes) vis := by
+    ∃ vis,
+      (feed v .ground (Stream.Token.char c).bytes).told =
+        tokenTold (.char c) (v.feed (Stream.Token.char c).bytes) vis := by
   obtain ⟨b0, b1, rest, hbytes, l1, l2, hconts⟩ := char_split c ht
   simp only [tokenTold_char]
   have hb : (Stream.Token.char c).bytes = b0 :: b1 :: rest := hbytes
@@ -2235,8 +2448,9 @@ theorem char_vt {v : Vt} (hb : v.atBoundary = true) (c : Char) (ht : (Stream.Tok
   · rw [ite_eq_left hn]
     exact ⟨rfl, Conform.atBoundary_of hg rfl⟩
   · rw [ite_eq_right hn]
-    exact ⟨Conform.tt_print _ c,
-      Conform.atBoundary_of ((ps_print _ c).trans hg) ((un_print _ c).trans rfl)⟩
+    exact
+      ⟨Conform.tt_print _ c,
+        Conform.atBoundary_of ((ps_print _ c).trans hg) ((un_print _ c).trans rfl)⟩
 
 /-- The terminal prints U+FFFD for a byte that begins no character, fed between sequences and
 characters. -/
@@ -2269,8 +2483,9 @@ theorem stray_vt {v : Vt} (hb : v.atBoundary = true) (b : UInt8) (ht : (Stream.T
       (v.feed (Stream.Token.stray b).bytes).atBoundary = true := by
   obtain ⟨hg, hu⟩ := Conform.boundary hb
   rw [show (Stream.Token.stray b).bytes = [b] from rfl, stray_feed hg hu b ht]
-  exact ⟨Conform.tt_print _ _,
-    Conform.atBoundary_of ((ps_print _ _).trans hg) ((un_print _ _).trans hu)⟩
+  exact
+    ⟨Conform.tt_print _ _,
+      Conform.atBoundary_of ((ps_print _ _).trans hg) ((un_print _ _).trans hu)⟩
 
 /-! ## What a token tells, and where it leaves the terminal -/
 
@@ -2291,102 +2506,127 @@ sequences and characters, when it is neither REP (`Verdict.repeated`), restated
 in it (`Restate.bytes`) when it is restated, and the character the terminal repeats when it is
 REP. -/
 theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
-    ∃ vis, (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis ∧
-      (t.Standalone → vis = t.shown) ∧
-      (v.atBoundary = true → t.verdict ≠ .repeated → (∀ r, t.verdict ≠ .restates r) →
-        t.verdict ≠ .widens → vis = t.shown) ∧
-      (v.atBoundary = true → t.verdict = .widens →
-        vis =
-          if Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v then []
-          else t.bytes) ∧
-      (v.atBoundary = true → ∀ r, t.verdict = .restates r →
-        vis = r.bytes v.getModes v.getSlots) ∧
-      (v.atBoundary = true → t.verdict = .repeated →
-        vis = repSeen v v.last t.repCount (v.colCount * v.rowCount)) := by
-  have of_tells : (∀ c, t ≠ .char c) → (∃ vis, Tells v t vis) → ∃ vis,
+    ∃ vis,
       (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis ∧
         (t.Standalone → vis = t.shown) ∧
-        (v.atBoundary = true → t.verdict ≠ .repeated → (∀ r, t.verdict ≠ .restates r) →
-          t.verdict ≠ .widens → vis = t.shown) ∧
-        (v.atBoundary = true → t.verdict = .widens →
+        (v.atBoundary = true →
+          t.verdict ≠ .repeated →
+          (∀ r, t.verdict ≠ .restates r) → t.verdict ≠ .widens → vis = t.shown) ∧
+        (v.atBoundary = true →
+          t.verdict = .widens →
           vis =
             if Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v then []
             else t.bytes) ∧
-        (v.atBoundary = true → ∀ r, t.verdict = .restates r →
-          vis = r.bytes v.getModes v.getSlots) ∧
-        (v.atBoundary = true → t.verdict = .repeated →
-          vis = repSeen v v.last t.repCount (v.colCount * v.rowCount)) :=
+        (v.atBoundary = true → ∀ r, t.verdict = .restates r → vis = r.bytes v.getModes v.getSlots) ∧
+        (v.atBoundary = true →
+          t.verdict = .repeated → vis = repSeen v v.last t.repCount (v.colCount * v.rowCount)) := by
+  have of_tells :
+    (∀ c, t ≠ .char c) →
+      (∃ vis, Tells v t vis) →
+      ∃ vis,
+        (feed v .ground t.bytes).told = tokenTold t (v.feed t.bytes) vis ∧
+          (t.Standalone → vis = t.shown) ∧
+          (v.atBoundary = true →
+            t.verdict ≠ .repeated →
+            (∀ r, t.verdict ≠ .restates r) → t.verdict ≠ .widens → vis = t.shown) ∧
+          (v.atBoundary = true →
+            t.verdict = .widens →
+            vis =
+              if Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v then []
+              else t.bytes) ∧
+          (v.atBoundary = true →
+            ∀ r, t.verdict = .restates r → vis = r.bytes v.getModes v.getSlots) ∧
+          (v.atBoundary = true →
+            t.verdict = .repeated → vis = repSeen v v.last t.repCount (v.colCount * v.rowCount)) :=
     fun hc ⟨vis, h⟩ =>
-      ⟨vis, h.1, fun hs => h.2.1 hs.1 hs.2.1, fun _ hr hq _ => h.2.1 hr hq,
-        fun _ hw => absurd hw (ne_widens_of_ne_char ht hc), h.2.2.1, h.2.2.2⟩
+    ⟨vis, h.1, fun hs => h.2.1 hs.1 hs.2.1, fun _ hr hq _ => h.2.1 hr hq, fun _ hw =>
+      absurd hw (ne_widens_of_ne_char ht hc), h.2.2.1, h.2.2.2⟩
   cases t with
   | text c =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) ⟨_, text_told v c ht,
-      fun _ _ => rfl,
-      fun _ r h => absurd h (verdict_ne_restates (by simp [Stream.Token.unowned])),
-      fun _ h => absurd h (verdict_ne (by simp [Stream.Token.unowned]))⟩
+    exact
+      of_tells (fun _ h => Stream.Token.noConfusion h)
+        ⟨_, text_told v c ht, fun _ _ => rfl, fun _ r h =>
+          absurd h (verdict_ne_restates (by simp [Stream.Token.unowned])), fun _ h =>
+          absurd h (verdict_ne (by simp [Stream.Token.unowned]))⟩
   | control b =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) ⟨_, control_told v b ht,
-      fun _ _ => rfl,
-      fun _ r h => absurd h (verdict_ne_restates (control_ne_restates b r)),
-      fun _ h => absurd h (verdict_ne (control_ne_rep b))⟩
-  | csi m ps f =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) (csi_tells v m ps f ht)
+    exact
+      of_tells (fun _ h => Stream.Token.noConfusion h)
+        ⟨_, control_told v b ht, fun _ _ => rfl, fun _ r h =>
+          absurd h (verdict_ne_restates (control_ne_restates b r)), fun _ h =>
+          absurd h (verdict_ne (control_ne_rep b))⟩
+  | csi m ps f => exact of_tells (fun _ h => Stream.Token.noConfusion h) (csi_tells v m ps f ht)
   | osc p st =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) ⟨_, osc_told v p st ht,
-      fun _ _ => rfl,
-      fun _ r h => absurd h (verdict_ne_restates (osc_unowned_ne_restates p st r)),
-      fun _ h => absurd h (verdict_ne (osc_unowned_ne_rep p st))⟩
+    exact
+      of_tells (fun _ h => Stream.Token.noConfusion h)
+        ⟨_, osc_told v p st ht, fun _ _ => rfl, fun _ r h =>
+          absurd h (verdict_ne_restates (osc_unowned_ne_restates p st r)), fun _ h =>
+          absurd h (verdict_ne (osc_unowned_ne_rep p st))⟩
   | str i d =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) ⟨_, str_told v i d ht,
-      fun _ _ => rfl,
-      fun _ r h => absurd h (verdict_ne_restates (str_ne_restates i d r)),
-      fun _ h => absurd h (verdict_ne (str_ne_rep i d))⟩
+    exact
+      of_tells (fun _ h => Stream.Token.noConfusion h)
+        ⟨_, str_told v i d ht, fun _ _ => rfl, fun _ r h =>
+          absurd h (verdict_ne_restates (str_ne_restates i d r)), fun _ h =>
+          absurd h (verdict_ne (str_ne_rep i d))⟩
   | esc f => exact of_tells (fun _ h => Stream.Token.noConfusion h) (esc_tells v f ht)
-  | raised t i =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) (raised_both v t i ht).1
-  | seq ps is f =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) (seq_tells v ps is f ht)
-  | escSeq is f =>
-    exact of_tells (fun _ h => Stream.Token.noConfusion h) (escSeq_tells v is f ht)
+  | raised t i => exact of_tells (fun _ h => Stream.Token.noConfusion h) (raised_both v t i ht).1
+  | seq ps is f => exact of_tells (fun _ h => Stream.Token.noConfusion h) (seq_tells v ps is f ht)
+  | escSeq is f => exact of_tells (fun _ h => Stream.Token.noConfusion h) (escSeq_tells v is f ht)
   | char c =>
     obtain ⟨vis, h⟩ := char_quiet v c ht
-    have hv : v.atBoundary = true →
+    have hv :
+      v.atBoundary = true →
         vis =
-          if c.toNat < 0xA0 ∨
-              c = '\uFE0F' ∧
-                Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true
-          then []
-          else (Stream.Token.char c).bytes := fun hb =>
-      (congrArg Told.visible h).symm.trans (congrArg Told.visible (char_told hb c ht))
-    refine ⟨vis, h, fun hs => absurd rfl (hs.2.2.1 c), fun hb _ _ hw => ?_, fun hb hw => ?_,
-      fun _ r h' => absurd h' (verdict_ne_restates (char_ne_restates c r)),
-      fun _ h' => absurd h' (verdict_ne (char_ne_rep c))⟩
-    · have hne : c ≠ '\uFE0F' := fun e => hw (by rw [e]; exact vs16_verdict)
+          if
+              c.toNat < 0xA0 ∨
+                c = '\uFE0F' ∧
+                  Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v =
+                    true then
+            []
+          else (Stream.Token.char c).bytes :=
+      fun hb => (congrArg Told.visible h).symm.trans (congrArg Told.visible (char_told hb c ht))
+    refine
+      ⟨vis, h, fun hs => absurd rfl (hs.2.2.1 c), fun hb _ _ hw => ?_, fun hb hw => ?_,
+        fun _ r h' => absurd h' (verdict_ne_restates (char_ne_restates c r)), fun _ h' =>
+        absurd h' (verdict_ne (char_ne_rep c))⟩
+    · have hne : c ≠ '\uFE0F' := fun e =>
+        hw
+          (by
+            rw [e]; exact vs16_verdict)
       rw [hv hb, char_shown]
-      exact ite_cond_congr (propext ⟨fun h => h.elim .inl fun h' => .inr h'.1,
-        fun h => h.elim .inl fun h' => absurd h' hne⟩)
+      exact
+        ite_cond_congr
+          (propext
+            ⟨fun h => h.elim .inl fun h' => .inr h'.1, fun h =>
+              h.elim .inl fun h' => absurd h' hne⟩)
     · obtain rfl : c = '\uFE0F' := (char_widens c).mp hw
       rw [hv hb]
-      exact ite_cond_congr (propext ⟨fun h => h.elim (fun h' => absurd h' (by decide)) And.right,
-        fun h => .inr ⟨rfl, h⟩⟩)
+      exact
+        ite_cond_congr
+          (propext
+            ⟨fun h => h.elim (fun h' => absurd h' (by decide)) And.right, fun h => .inr ⟨rfl, h⟩⟩)
   | stray b =>
-    exact ⟨_, stray_told v b ht, fun _ => rfl, fun _ _ _ _ => rfl,
-      fun _ hw => absurd hw (ne_widens_of_ne_char ht fun _ h => Stream.Token.noConfusion h),
-      fun _ r h' => absurd h' (verdict_ne_restates (by simp [Stream.Token.unowned])),
-      fun _ h' => absurd h' (verdict_ne (by simp [Stream.Token.unowned]))⟩
+    exact
+      ⟨_, stray_told v b ht, fun _ => rfl, fun _ _ _ _ => rfl, fun _ hw =>
+        absurd hw (ne_widens_of_ne_char ht fun _ h => Stream.Token.noConfusion h), fun _ r h' =>
+        absurd h' (verdict_ne_restates (by simp [Stream.Token.unowned])), fun _ h' =>
+        absurd h' (verdict_ne (by simp [Stream.Token.unowned]))⟩
 
 /-- Bytes from space to `?` within a control sequence keep it one, with no character pending, and
 keep the title. -/
-theorem feed_csi_keeps : ∀ (bs : Bytes) (w : Vt) (s : CsiState), w.pstate = .csi s →
-    w.u8need = 0 → (∀ b ∈ bs, 0x20 ≤ b ∧ b ≤ 0x3F) →
-      ∃ s', (w.feed bs).pstate = .csi s' ∧ (w.feed bs).u8need = 0 ∧ (w.feed bs).title = w.title
+theorem feed_csi_keeps :
+    ∀ (bs : Bytes) (w : Vt) (s : CsiState),
+      w.pstate = .csi s →
+        w.u8need = 0 →
+        (∀ b ∈ bs, 0x20 ≤ b ∧ b ≤ 0x3F) →
+        ∃ s', (w.feed bs).pstate = .csi s' ∧ (w.feed bs).u8need = 0 ∧ (w.feed bs).title = w.title
   | [], _, s, hw, hu, _ => ⟨s, hw, hu, rfl⟩
   | b :: bs, w, s, hw, hu, hb => by
     obtain ⟨h1, h2⟩ := hb b List.mem_cons_self
     obtain ⟨s1, e1, -, -⟩ := step_csi_body w hw hu h1 h2
-    show ∃ s', ((w.step b).feed bs).pstate = .csi s' ∧ ((w.step b).feed bs).u8need = 0 ∧
-      ((w.step b).feed bs).title = w.title
+    show
+      ∃ s',
+        ((w.step b).feed bs).pstate = .csi s' ∧
+          ((w.step b).feed bs).u8need = 0 ∧ ((w.step b).feed bs).title = w.title
     rw [e1]
     exact feed_csi_keeps bs _ s1 rfl hu fun c hc => hb c (List.mem_cons_of_mem b hc)
 
@@ -2407,7 +2647,8 @@ theorem csi_inter_step_eq {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .
   exact settle_false (ps_csiInterEnd _ _ _) ((un_csiInterEnd _ _ _).trans hu)
 
 /-- A control sequence's end keeps the title. -/
-theorem csiFinish_title (w : Vt) (s : CsiState) (f : UInt8) : (w.csiFinish s f).title = w.title := by
+theorem csiFinish_title (w : Vt) (s : CsiState) (f : UInt8) :
+    (w.csiFinish s f).title = w.title := by
   unfold Vt.csiFinish
   exact Conform.tt_csiDispatch _ _ _
 
@@ -2438,25 +2679,29 @@ theorem seq_vt {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ps is : B
   obtain ⟨s', e1, e2, e3⟩ := feed_csi_keeps (ps ++ is) { v with pstate := .csi {} } {} rfl hu hb
   by_cases hi : s'.inter = 0
   · rw [csi_final_step_eq f e1 e2 hi hf1 hf2]
-    exact ⟨(csiFinish_title _ s' f).trans e3, by unfold Vt.csiFinish; rfl,
-      (un_csiFinish _ s' f).trans e2, rfl⟩
+    exact
+      ⟨(csiFinish_title _ s' f).trans e3, by
+        unfold Vt.csiFinish; rfl, (un_csiFinish _ s' f).trans e2, rfl⟩
   · rw [csi_inter_step_eq f e1 e2 hi hf1 hf2]
-    exact ⟨(csiInterEnd_title _ s' f).trans e3, ps_csiInterEnd _ s' f,
-      (un_csiInterEnd _ s' f).trans e2, rfl⟩
+    exact
+      ⟨(csiInterEnd_title _ s' f).trans e3, ps_csiInterEnd _ s' f, (un_csiInterEnd _ s' f).trans e2,
+        rfl⟩
 
 /-- Intermediate bytes after an ESC keep the terminal collecting them, with no character pending,
 and keep the title. -/
-theorem escInter_run_title : ∀ (js : Bytes) (w : Vt) (x : UInt8), w.pstate = .escInter x →
-    w.u8need = 0 → (∀ b ∈ js, 0x20 ≤ b ∧ b ≤ 0x2F) →
-      ∃ y, (w.feed js).pstate = .escInter y ∧ (w.feed js).u8need = 0 ∧
-        (w.feed js).title = w.title
+theorem escInter_run_title :
+    ∀ (js : Bytes) (w : Vt) (x : UInt8),
+      w.pstate = .escInter x →
+        w.u8need = 0 →
+        (∀ b ∈ js, 0x20 ≤ b ∧ b ≤ 0x2F) →
+        ∃ y, (w.feed js).pstate = .escInter y ∧ (w.feed js).u8need = 0 ∧ (w.feed js).title = w.title
   | [], _, x, hw, hz, _ => ⟨x, hw, hz, rfl⟩
   | j :: js, w, _, hw, hz, hj => by
     obtain ⟨hj1, hj2⟩ := hj j List.mem_cons_self
     obtain ⟨e1, e2⟩ := escInter_inter hw hz hj1 hj2
     have e3 : (w.step j).title = w.title :=
       (step_escInter_pending j hw (by u8) (fun ⟨h, _⟩ => absurd h (by u8)) (by u8) (by u8)
-        (by u8)).2
+          (by u8)).2
     obtain ⟨y, f1, f2, f3⟩ :=
       escInter_run_title js (w.step j) 0 e1 e2 fun b hb => hj b (List.mem_cons_of_mem _ hb)
     exact ⟨y, f1, f2, f3.trans e3⟩
@@ -2465,8 +2710,8 @@ theorem escInter_run_title : ∀ (js : Bytes) (w : Vt) (x : UInt8), w.pstate = .
 with no character pending, nothing for REP to repeat, and the title kept. -/
 theorem escInter_final {w : Vt} {y : UInt8} (hw : w.pstate = .escInter y) (hz : w.u8need = 0)
     {f : UInt8} (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E) :
-    (w.step f).title = w.title ∧ (w.step f).pstate = .ground ∧ (w.step f).u8need = 0 ∧
-      (w.step f).last = none := by
+    (w.step f).title = w.title ∧
+      (w.step f).pstate = .ground ∧ (w.step f).u8need = 0 ∧ (w.step f).last = none := by
   rw [step_of_escInter_quiet f hw hz, stepEscInter_final _ y f h1 h2]
   split
   · exact ⟨rfl, rfl, hz, by simp [hz]⟩
@@ -2508,24 +2753,30 @@ theorem token_vt {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht : t.
     have hb' : (UInt8.ofNat c.toNat).toNat = c.toNat := by
       simp [UInt8.toNat_ofNat']; omega
     rw [Stream.Token.bytes,
-      Conform.print_feed _ (by simp [UInt8.le_iff_toNat_le, hb']; omega)
-        (by simp [UInt8.lt_iff_toNat_lt, hb']; omega) hg hu,
+      Conform.print_feed _
+        (by
+          simp [UInt8.le_iff_toNat_le, hb']; omega)
+        (by
+          simp [UInt8.lt_iff_toNat_lt, hb']; omega)
+        hg hu,
       hb', acceptChar_toNat v (c := c) (by omega)]
-    exact ⟨Conform.tt_print v c,
-      Conform.atBoundary_of ((ps_print v c).trans hg) ((un_print v c).trans hu)⟩
+    exact
+      ⟨Conform.tt_print v c,
+        Conform.atBoundary_of ((ps_print v c).trans hg) ((un_print v c).trans hu)⟩
   | control b =>
     rw [Stream.Token.bytes]
     rcases ht with ⟨h1, h2⟩ | rfl
     · rw [Conform.ctl_feed b h1 h2 hg hu]
-      exact ⟨Conform.tt_ctl v b,
-        Conform.atBoundary_of ((ps_ctl v b).trans hg) ((un_ctl v b).trans hu)⟩
+      exact
+        ⟨Conform.tt_ctl v b, Conform.atBoundary_of ((ps_ctl v b).trans hg) ((un_ctl v b).trans hu)⟩
     · rw [Conform.del_feed hg hu]
       exact ⟨rfl, hb⟩
   | csi m ps f =>
     obtain ⟨t, p, he⟩ := Conform.csi_token_feed hg hu m ps f ht
     rw [he]
-    exact ⟨Conform.tt_csiDispatch { v with pstate := p } t f,
-      Conform.atBoundary_of rfl ((un_csiDispatch { v with pstate := p } t f).trans hu)⟩
+    exact
+      ⟨Conform.tt_csiDispatch { v with pstate := p } t f,
+        Conform.atBoundary_of rfl ((un_csiDispatch { v with pstate := p } t f).trans hu)⟩
   | osc pl st =>
     rw [Conform.osc_token_feed hg hu pl st ht]
     obtain ⟨e1, e2, e3⟩ :=
@@ -2652,19 +2903,17 @@ theorem visible_rep (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
         Vt.repeats v (t :: ts) =
       repSeen v v.last t.repCount (v.colCount * v.rowCount) ++
         Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
-          Vt.getSlots Vt.repeats (v.feed t.bytes) ts :=
-  visible_cons_rep _ _ _ _ _ _ _ _ v ts h
+          Vt.getSlots Vt.repeats (v.feed t.bytes) ts := visible_cons_rep _ _ _ _ _ _ _ _ v ts h
 
 /-- What clients are shown of a stream whose first token is restated: what the terminal reads it
 as from the modes it holds and what XTSAVE saved in it, then the rest, after it. -/
-theorem visible_restates (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
-    {r : Stream.Restate} (h : t.verdict = .restates r) :
+theorem visible_restates (v : Vt) {t : Stream.Token} (ts : List Stream.Token) {r : Stream.Restate}
+    (h : t.verdict = .restates r) :
     Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
         Vt.repeats v (t :: ts) =
       r.bytes v.getModes v.getSlots ++
         Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
-          Vt.getSlots Vt.repeats (v.feed t.bytes) ts :=
-  visible_cons_restates _ _ _ _ _ _ _ _ v ts h
+          Vt.getSlots Vt.repeats (v.feed t.bytes) ts := visible_cons_restates _ _ _ _ _ _ _ _ v ts h
 
 /-- What clients are shown of a stream whose first token is VS16: nothing when the terminal drops
 it, else its bytes, then the rest, after it. -/
@@ -2675,8 +2924,7 @@ theorem visible_widens (v : Vt) {t : Stream.Token} (ts : List Stream.Token)
       (if Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v then []
         else t.bytes) ++
         Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
-          Vt.getSlots Vt.repeats (v.feed t.bytes) ts :=
-  visible_cons_widens _ _ _ _ _ _ _ _ v ts h
+          Vt.getSlots Vt.repeats (v.feed t.bytes) ts := visible_cons_widens _ _ _ _ _ _ _ _ v ts h
 
 /-! ## A stream of whole tokens -/
 
@@ -2685,7 +2933,8 @@ theorem notice_foldl (ts : List Stream.Token) (acc : Option Bytes) :
       (ts.foldl (fun n t => t.notice.or n) none).or acc := by
   induction ts generalizing acc with
   | nil => simp
-  | cons t ts ih =>
+  | cons t ts
+    ih =>
     rw [List.foldl_cons, List.foldl_cons, ih, ih (t.notice.or none), Option.or_assoc]
     simp
 
@@ -2694,7 +2943,8 @@ theorem progress_foldl (ts : List Stream.Token) (acc : Option (Option Progress))
       (ts.foldl (fun p t => t.progress.or p) none).or acc := by
   induction ts generalizing acc with
   | nil => simp
-  | cons t ts ih =>
+  | cons t ts
+    ih =>
     rw [List.foldl_cons, List.foldl_cons, ih, ih (t.progress.or none), Option.or_assoc]
     simp
 
@@ -2715,10 +2965,9 @@ marks, whether any asks, the last notice and the last progress report. -/
 theorem stream_heard (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).told.scan = .ground ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).told.replies =
-        Stream.replies Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick
-          versionNumber v ts ∧
-      (feed v .ground (ts.flatMap Stream.Token.bytes)).told.marks =
-        ts.filterMap Stream.Token.mark ∧
+        Stream.replies Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick versionNumber
+          v ts ∧
+      (feed v .ground (ts.flatMap Stream.Token.bytes)).told.marks = ts.filterMap Stream.Token.mark ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).told.asks = ts.any Stream.Token.asks ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).told.notice = Stream.notice ts ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).told.progress =
@@ -2729,7 +2978,8 @@ theorem stream_heard (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     obtain ⟨vis, ht, -⟩ := token_sent v t (ok t List.mem_cons_self)
     obtain ⟨i1, i2, i3, i4, i5, i6⟩ :=
       ih (v.feed t.bytes) fun t' h => ok t' (List.mem_cons_of_mem _ h)
-    have hs : (feed v .ground t.bytes).scan = .ground := by rw [← told_scan, ht]; rfl
+    have hs : (feed v .ground t.bytes).scan = .ground := by
+      rw [← told_scan, ht]; rfl
     rw [List.flatMap_cons, told_append, ht, hs]
     simp only [Told.append, tokenTold]
     refine ⟨i1, ?_, ?_, ?_, ?_, ?_⟩
@@ -2753,8 +3003,8 @@ written unless the terminal drops it. -/
 theorem stream_visible_at {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.Token)
     (ok : ∀ t ∈ ts, t.Ok) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).told.visible =
-      Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
-        Vt.getSlots Vt.repeats v ts := by
+      Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
+        Vt.repeats v ts := by
   induction ts generalizing v with
   | nil => rfl
   | cons t ts ih =>
@@ -2762,7 +3012,8 @@ theorem stream_visible_at {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.
     have okr : ∀ t' ∈ ts, t'.Ok := fun t' h => ok t' (List.mem_cons_of_mem _ h)
     obtain ⟨-, hb'⟩ := token_vt hb t okt
     obtain ⟨vis, e1, -, e2, e5, e4, e3⟩ := token_sent v t okt
-    have hs : (feed v .ground t.bytes).scan = .ground := by rw [← told_scan, e1]; rfl
+    have hs : (feed v .ground t.bytes).scan = .ground := by
+      rw [← told_scan, e1]; rfl
     by_cases hr : t.verdict = .repeated
     · rw [List.flatMap_cons, told_append, e1, hs, visible_rep v ts hr, e3 hb hr]
       simp only [Told.append, tokenTold]
@@ -2777,8 +3028,7 @@ theorem stream_visible_at {v : Vt} (hb : v.atBoundary = true) (ts : List Stream.
         · rw [List.flatMap_cons, told_append, e1, hs, visible_widens v ts hw, e5 hb hw]
           simp only [Told.append, tokenTold]
           rw [ih hb' okr]
-        · rw [List.flatMap_cons, told_append, e1, hs, visible_other v ts hr hq' hw,
-            e2 hb hr hq' hw]
+        · rw [List.flatMap_cons, told_append, e1, hs, visible_other v ts hr hq' hw, e2 hb hr hq' hw]
           simp only [Told.append, tokenTold]
           rw [ih hb' okr]
 
@@ -2787,8 +3037,8 @@ any terminal**: what each token shows. -/
 theorem stream_visible_free (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (alone : ∀ t ∈ ts, t.Standalone) :
     (feed v .ground (ts.flatMap Stream.Token.bytes)).told.visible =
-      Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
-        Vt.getSlots Vt.repeats v ts := by
+      Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
+        Vt.repeats v ts := by
   induction ts generalizing v with
   | nil => rfl
   | cons t ts ih =>
@@ -2796,12 +3046,13 @@ theorem stream_visible_free (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts
     have okt := ok t List.mem_cons_self
     obtain ⟨vis, e1, ev, -⟩ := token_sent v t okt
     rw [ev hst] at e1
-    have hs : (feed v .ground t.bytes).scan = .ground := by rw [← told_scan, e1]; rfl
+    have hs : (feed v .ground t.bytes).scan = .ground := by
+      rw [← told_scan, e1]; rfl
     rw [List.flatMap_cons, told_append, e1, hs,
       visible_other v ts hst.1 hst.2.1 (ne_widens_of_ne_char okt hst.2.2.1)]
     simp only [Told.append, tokenTold]
-    rw [ih (v.feed t.bytes) (fun t' h => ok t' (List.mem_cons_of_mem _ h))
-      fun t' h => alone t' (List.mem_cons_of_mem _ h)]
+    rw [ih (v.feed t.bytes) (fun t' h => ok t' (List.mem_cons_of_mem _ h)) fun t' h =>
+        alone t' (List.mem_cons_of_mem _ h)]
 
 /-- **What a stream of whole tokens is shown and answered, fed from ground**: from any terminal,
 the replies and marks of its tokens; and what clients are shown, `Stream.visible`, between
@@ -2812,8 +3063,8 @@ theorem stream_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) 
           Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
             Vt.getSlots Vt.repeats v ts) ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
-        Stream.replies Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick
-          versionNumber v ts ∧
+        Stream.replies Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick versionNumber
+          v ts ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).marks = ts.filterMap Stream.Token.mark := by
   obtain ⟨-, h2, h3, -, -, -⟩ := stream_heard v ts ok
   refine ⟨fun h => ?_, h2, h3⟩
@@ -2931,8 +3182,9 @@ theorem unsub_close {c : Stream.Csi.Collect} (h : Unsub c) : Unsub c.close := by
   · exact h
   · exact unsub_push h
 
-theorem unsub_fold : ∀ (bs : Bytes) {c : Stream.Csi.Collect}, Unsub c → (∀ x ∈ bs, x ≠ 0x3A) →
-    Unsub (bs.foldl Stream.Csi.Collect.step c)
+theorem unsub_fold :
+    ∀ (bs : Bytes) {c : Stream.Csi.Collect},
+      Unsub c → (∀ x ∈ bs, x ≠ 0x3A) → Unsub (bs.foldl Stream.Csi.Collect.step c)
   | [], _, h, _ => h
   | b :: bs, _, h, hb =>
     unsub_fold bs (unsub_step h (hb b (List.mem_cons_self ..)))
@@ -3009,8 +3261,9 @@ theorem modes_dec {body : Bytes} {ns : List Nat} {on : Bool} {final : UInt8} {b 
   obtain ⟨kept, hne, hlt, -, rfl⟩ := modes_rewrites h
   simp only [↓reduceIte]
   obtain ⟨k, ks, rfl⟩ := List.exists_cons_of_ne_nil hne
-  refine ⟨fun heq => ?_, low_append.mpr
-    ⟨low_append.mpr ⟨low_append.mpr ⟨by decide, by decide⟩, params_low _⟩, ?_⟩⟩
+  refine
+    ⟨fun heq => ?_,
+      low_append.mpr ⟨low_append.mpr ⟨low_append.mpr ⟨by decide, by decide⟩, params_low _⟩, ?_⟩⟩
   · have hb : body = [0x3F] ++ Ref.params (k :: ks) := by
       have := List.append_cancel_right heq
       simp only [List.append_assoc] at this
@@ -3038,8 +3291,9 @@ theorem adds_rewrites {head : Bytes} {M K E : List Ref.Seq} {body : Bytes} {fina
         head ++ (M ++ K ++ E).flatMap Ref.Seq.bytes ≠ [0x1B, 0x5B] ++ body ++ [final]) ∧
       Low (head ++ (M ++ K ++ E).flatMap Ref.Seq.bytes) := by
   obtain ⟨hs, hk⟩ := adds_kinds hM hK hE
-  exact ⟨fun hesc => adds_ne hs (hk.resolve_left hne) hesc hfe,
-    low_append.mpr ⟨hh, fun x hx => (sets_byte hs x hx).1⟩⟩
+  exact
+    ⟨fun hesc => adds_ne hs (hk.resolve_left hne) hesc hfe,
+      low_append.mpr ⟨hh, fun x hx => (sets_byte hs x hx).1⟩⟩
 
 /-- A DEC private mode set or reset rewritten (`Stream.decModes`) is shown to clients as bytes none
 raised, other than its own when no ESC is among them. -/
@@ -3076,7 +3330,8 @@ theorem decModes_rewrites {body : Bytes} {ns : List Nat} {on : Bool} {final : UI
 
 theorem plain_rewrites {body : Bytes} {ps : List (Nat × Bool)} {f : UInt8} {b : Bytes}
     (hl : ps.length ≤ seps body + 1) (hnil : body = [] → ps = []) (h6 : f ≠ 0x6D)
-    (h : Stream.plainVerdict body ps f = .rewrites b) : b ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low b := by
+    (h : Stream.plainVerdict body ps f = .rewrites b) :
+    b ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low b := by
   unfold Stream.plainVerdict at h
   dsimp only at h
   split at h
@@ -3143,8 +3398,10 @@ theorem dec_rewrites {body : Bytes} {c : Stream.Csi} (hc : Stream.Csi.read body 
     rw [eraseSaved_eq]
     refine ⟨fun _ heq => ?_, by decide⟩
     have hb : body = [0x33] := by
-      have := List.append_cancel_right (heq.symm.trans
-        (show ([0x1B, 0x5B, 0x33, 0x4A] : Bytes) = [0x1B, 0x5B] ++ [0x33] ++ [0x4A] from rfl))
+      have :=
+        List.append_cancel_right
+          (heq.symm.trans
+            (show ([0x1B, 0x5B, 0x33, 0x4A] : Bytes) = [0x1B, 0x5B] ++ [0x33] ++ [0x4A] from rfl))
       exact List.append_cancel_left this
     subst hb
     have := congrArg Stream.Csi.marker hc
@@ -3161,8 +3418,10 @@ theorem colon_rewrites {body : Bytes} {f : UInt8} (hf : f < 0x80) {c : Stream.Cs
   have hm : ∀ x ∈ c.marker.toList, 0x3C ≤ x ∧ x ≤ 0x3F := fun x hx =>
     hk.1 x (Option.mem_toList.mp hx)
   refine ⟨fun heq => ?_, ?_⟩
-  · have heq' : [0x1B, 0x5B] ++ (c.marker.toList ++ Ref.params c.values ++ c.inters) ++ [f] =
-        [0x1B, 0x5B] ++ body ++ [f] := by simpa only [List.append_assoc] using heq
+  · have heq' :
+      [0x1B, 0x5B] ++ (c.marker.toList ++ Ref.params c.values ++ c.inters) ++ [f] =
+        [0x1B, 0x5B] ++ body ++ [f] := by
+      simpa only [List.append_assoc] using heq
     have hb := List.append_cancel_left (List.append_cancel_right heq')
     have hno : ∀ x ∈ body, x ≠ 0x3A := by
       rw [← hb]
@@ -3184,8 +3443,9 @@ theorem colon_rewrites {body : Bytes} {f : UInt8} (hf : f < 0x80) {c : Stream.Cs
     obtain ⟨p, hp, hp2⟩ := hany
     rw [hs p hp] at hp2
     exact absurd hp2 (by decide)
-  · refine low_append.mpr ⟨low_append.mpr ⟨low_append.mpr ⟨low_append.mpr ⟨by decide, ?_⟩,
-      params_low _⟩, ?_⟩, ?_⟩
+  · refine
+      low_append.mpr
+        ⟨low_append.mpr ⟨low_append.mpr ⟨low_append.mpr ⟨by decide, ?_⟩, params_low _⟩, ?_⟩, ?_⟩
     · intro x hx
       exact UInt8.lt_of_le_of_lt (hm x hx).2 (by decide)
     · intro x hx
@@ -3218,9 +3478,14 @@ theorem csi_rewrites (body : Bytes) (f : UInt8) (hf : f < 0x80) (b : Bytes)
   · exact ne_low_of (colon_rewrites hf hk hu hany)
   split at h
   · rename_i hm hi
-    exact ne_low_of
-      (plain_rewrites (by rw [List.length_map]; exact hl) (fun h0 => by rw [← hc, h0]; rfl)
-        (fun h6 => hs ⟨hm, hi, h6⟩) h)
+    exact
+      ne_low_of
+        (plain_rewrites
+          (by
+            rw [List.length_map]; exact hl)
+          (fun h0 => by
+            rw [← hc, h0]; rfl)
+          (fun h6 => hs ⟨hm, hi, h6⟩) h)
   · rename_i hm _
     exact dec_rewrites hc hm hl h
   · obtain ⟨-, -, rfl, ⟨k, -, hlen, rfl⟩ | ⟨-, rfl⟩⟩ := interVerdict_rewrites h
@@ -3232,11 +3497,14 @@ theorem csi_rewrites (body : Bytes) (f : UInt8) (hf : f < 0x80) (b : Bytes)
       rfl
     · rw [seven_bytes]
       refine ⟨fun _ heq => ?_, by decide⟩
-      have := List.append_inj_right'
-        ((show ([0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] : Bytes) =
-          [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32] ++ [0x6C] from
-            rfl).symm.trans
-            heq) rfl
+      have :=
+        List.append_inj_right'
+          ((show
+                ([0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C] : Bytes) =
+                  [0x1B, 0x5B, 0x30, 0x20, 0x71, 0x1B, 0x5B, 0x3F, 0x31, 0x32] ++ [0x6C]
+                from rfl).symm.trans
+            heq)
+          rfl
       exact absurd this (by decide)
   · cases h
 
@@ -3303,8 +3571,8 @@ theorem raisable_tail : ∀ (t : Stream.Token), t.Ok → t.Raisable → ∀ b �
     have hbody := body_marker_params m hm ps
     have hb : ∀ b ∈ m.toList ++ Ref.params ps, 0x20 ≤ b ∧ b ≤ 0x3F := fun b hb' =>
       ⟨UInt8.le_trans (by decide) (hbody b hb').1, (hbody b hb').2⟩
-    have hbytes : (Stream.Token.csi m ps f).bytes =
-        [ESC, 0x5B] ++ (m.toList ++ Ref.params ps) ++ [f] := by
+    have hbytes :
+      (Stream.Token.csi m ps f).bytes = [ESC, 0x5B] ++ (m.toList ++ Ref.params ps) ++ [f] := by
       simp [Stream.Token.bytes, ESC]
     rw [hbytes]
     exact fun b h => UInt8.lt_of_le_of_lt (csi_tail_range _ f hb hf1 hf2 b h).2 (by decide)
@@ -3323,23 +3591,24 @@ theorem raisable_tail : ∀ (t : Stream.Token), t.Ok → t.Raisable → ∀ b �
     rcases this with h | rfl
     · exact UInt8.lt_of_le_of_lt (hi b h).2 (by decide)
     · exact UInt8.lt_of_le_of_lt hf2 (by decide)
-  | .text _, _, hr | .control _, _, hr | .osc .., _, hr | .str .., _, hr | .raised .., _, hr
-  | .char _, _, hr | .stray _, _, hr => (hr : False).elim
+  | .text _, _, hr | .control _, _, hr | .osc .., _, hr | .str .., _, hr | .raised .., _, hr |
+    .char _, _, hr | .stray _, _, hr => (hr : False).elim
 
 theorem osc_rewrites {p b : Bytes} (h : Stream.oscVerdict p = .rewrites b) : False := by
   unfold Stream.oscVerdict Stream.titleVerdict Stream.itermVerdict at h
   repeat' split at h
   all_goals cases h
 
-theorem str_rewrites {i : UInt8} {d b : Bytes} (h : Stream.strVerdict i d = .rewrites b) : False := by
+theorem str_rewrites {i : UInt8} {d b : Bytes} (h : Stream.strVerdict i d = .rewrites b) :
+    False := by
   unfold Stream.strVerdict at h
   repeat' split at h
   all_goals cases h
 
 /-- A token rewritten is shown to clients as bytes other than its own, none raised when the
 token may be written with a byte raised. -/
-theorem rewrites_of : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewrites b →
-    b ≠ t.bytes ∧ (t.Raisable → Low b)
+theorem rewrites_of :
+    ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewrites b → b ≠ t.bytes ∧ (t.Raisable → Low b)
   | .text _, _, _, h => by cases h
   | .control x, _, b, h => by
     change Stream.controlVerdict x = _ at h
@@ -3363,10 +3632,10 @@ theorem rewrites_of : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewri
     split at h
     · exact (osc_rewrites h).elim
     · next hs =>
-      injection h with h
-      subst h
-      refine ⟨fun heq => hs ?_, fun hr => (hr : False).elim⟩
-      simpa [Stream.Token.bytes] using heq
+        injection h with h
+        subst h
+        refine ⟨fun heq => hs ?_, fun hr => (hr : False).elim⟩
+        simpa [Stream.Token.bytes] using heq
   | .str .., _, _, h => (str_rewrites h).elim
   | .esc f, _, _, h => by
     change Stream.escVerdict f = _ at h
@@ -3403,8 +3672,10 @@ theorem rewrites_of : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewri
       rw [he] at this
       exact absurd this (by decide)
     obtain ⟨-, -, -, hf1, hf2⟩ := ok
-    change (if 2 + ps.length + is.length ≤ csiCap then Stream.csiVerdict (ps ++ is) f
-      else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) = _ at h
+    change
+      (if 2 + ps.length + is.length ≤ csiCap then Stream.csiVerdict (ps ++ is) f
+        else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
+        _ at h
     have hf : f < 0x80 := UInt8.lt_of_le_of_lt hf2 (by decide)
     have hfe : f ≠ 0x1B := fun he => by
       rw [he] at hf1
@@ -3430,8 +3701,8 @@ theorem rewrites_of : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewri
       injection h with h
       subst h
       refine ⟨fun heq => ?_, fun _ => by decide⟩
-      simp only [Stream.Token.bytes, List.cons_append, List.nil_append, List.cons.injEq,
-        true_and, and_true] at heq
+      simp only [Stream.Token.bytes, List.cons_append, List.nil_append, List.cons.injEq, true_and,
+        and_true] at heq
       exact h42 heq.symm
   | .char c, _, _, h => by
     change Stream.charVerdict c = _ at h
@@ -3446,25 +3717,34 @@ theorem rewrites_of : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewri
 /-- A head of what `Stream.decModes` restates: none, or a DECSET or DECRST, ending with `final`,
 of some modes of `ns`, fewer than `ns`, as written. -/
 def Head (ns : List Nat) (final : UInt8) (H : Bytes) : Prop :=
-  H = [] ∨ ∃ plain : List Nat, plain ≠ [] ∧ plain.length < ns.length ∧ (∀ n ∈ plain, n ∈ ns) ∧
-    H = [0x1B, 0x5B, 0x3F] ++ Ref.params plain ++ [final]
+  H = [] ∨
+    ∃ plain : List Nat,
+      plain ≠ [] ∧
+        plain.length < ns.length ∧
+        (∀ n ∈ plain, n ∈ ns) ∧ H = [0x1B, 0x5B, 0x3F] ++ Ref.params plain ++ [final]
 
 /-- What clients are shown of an encodings' reset restated, a head of `Stream.decModes` then the
 sequences it adds before the encodings', from any modes and whatever XTSAVE saved: bytes none
 raised, and no control sequence's that ends with `final`, with no ESC between its `ESC [` and its
 final byte, and that is no DECSET or DECRST of fewer modes of `ns`. -/
 theorem resets_of {ns : List Nat} {final : UInt8} {H : Bytes} {M K : List Ref.Seq}
-    (hf : final < 0x80) (hfe : final ≠ 0x1B) (hH : Head ns final H) (hM : Several M)
-    (hK : Lone K) (es : List Encoding) (m : Vt.Modes) (sl : Vt.Slots) :
+    (hf : final < 0x80) (hfe : final ≠ 0x1B) (hH : Head ns final H) (hM : Several M) (hK : Lone K)
+    (es : List Encoding) (m : Vt.Modes) (sl : Vt.Slots) :
     Low ((Stream.Restate.resets (H ++ (M ++ K).flatMap Ref.Seq.bytes) es).bytes m sl) ∧
-      ∀ body : Bytes, (∀ x ∈ body, x ≠ 0x1B) →
-        (∀ plain : List Nat, plain ≠ [] → plain.length < ns.length → (∀ n ∈ plain, n ∈ ns) →
-          body ≠ [0x3F] ++ Ref.params plain) →
-        (Stream.Restate.resets (H ++ (M ++ K).flatMap Ref.Seq.bytes) es).bytes m sl ≠
-          [0x1B, 0x5B] ++ body ++ [final] := by
-  obtain ⟨E, hE, e⟩ : ∃ E, Several E ∧
-      (Stream.Restate.resets (H ++ (M ++ K).flatMap Ref.Seq.bytes) es).bytes m sl =
-        H ++ (M ++ K ++ E).flatMap Ref.Seq.bytes := by
+      ∀ body : Bytes,
+        (∀ x ∈ body, x ≠ 0x1B) →
+          (∀ plain : List Nat,
+            plain ≠ [] →
+              plain.length < ns.length →
+              (∀ n ∈ plain, n ∈ ns) → body ≠ [0x3F] ++ Ref.params plain) →
+          (Stream.Restate.resets (H ++ (M ++ K).flatMap Ref.Seq.bytes) es).bytes m sl ≠
+            [0x1B, 0x5B] ++ body ++ [final] := by
+  obtain ⟨E, hE, e⟩ :
+    ∃ E,
+      Several E ∧
+        (Stream.Restate.resets (H ++ (M ++ K).flatMap Ref.Seq.bytes) es).bytes m sl =
+          H ++ (M ++ K ++ E).flatMap Ref.Seq.bytes :=
+    by
     simp only [Stream.Restate.bytes]
     by_cases hm : m.mouseEncoding ∈ es
     · refine ⟨Ref.encodingOff, several_of sets_encodingOff (by decide), ?_⟩
@@ -3499,10 +3779,13 @@ theorem decModes_restates {on : Bool} {ns : List Nat} {final : UInt8} {r : Strea
     (hf : final < 0x80) (hfe : final ≠ 0x1B) (h : Stream.decModes on ns final = .restates r)
     (m : Vt.Modes) (sl : Vt.Slots) :
     Low (r.bytes m sl) ∧
-      ∀ body : Bytes, (∀ x ∈ body, x ≠ 0x1B) →
-        (∀ plain : List Nat, plain ≠ [] → plain.length < ns.length → (∀ n ∈ plain, n ∈ ns) →
-          body ≠ [0x3F] ++ Ref.params plain) →
-        r.bytes m sl ≠ [0x1B, 0x5B] ++ body ++ [final] := by
+      ∀ body : Bytes,
+        (∀ x ∈ body, x ≠ 0x1B) →
+          (∀ plain : List Nat,
+            plain ≠ [] →
+              plain.length < ns.length →
+              (∀ n ∈ plain, n ∈ ns) → body ≠ [0x3F] ++ Ref.params plain) →
+          r.bytes m sl ≠ [0x1B, 0x5B] ++ body ++ [final] := by
   unfold Stream.decModes at h
   dsimp only at h
   obtain ⟨hc, rfl⟩ := ite3_restates (modes_ne_restates _ _ _ _) h
@@ -3541,9 +3824,9 @@ theorem restore_ne (ns : List Nat) (m : Vt.Modes) (sl : Vt.Slots) {bs : Bytes} :
 /-- A control sequence restated, with no ESC between its `ESC [` and its final byte, which is no
 ESC, is shown to clients, from any modes and whatever XTSAVE saved, as bytes other than its own,
 none raised. -/
-theorem csi_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B)
-    (hf : f < 0x80) (hfe : f ≠ 0x1B) {r : Stream.Restate}
-    (h : Stream.csiVerdict body f = .restates r) (m : Vt.Modes) (sl : Vt.Slots) :
+theorem csi_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B) (hf : f < 0x80)
+    (hfe : f ≠ 0x1B) {r : Stream.Restate} (h : Stream.csiVerdict body f = .restates r)
+    (m : Vt.Modes) (sl : Vt.Slots) :
     r.bytes m sl ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low (r.bytes m sl) := by
   rcases csiVerdict_restates h with ⟨rfl, rfl⟩ | ⟨on, h⟩
   · exact restore_ne _ m sl
@@ -3551,10 +3834,10 @@ theorem csi_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠
     exact ⟨hne body hesc fun plain hp hlt _ => plain_short body plain hp hlt, hlow⟩
 
 /-- …and so is one longer than the scanner holds. -/
-theorem long_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B)
-    (hf : f < 0x80) (hfe : f ≠ 0x1B) (hlong : 182 < body.length) {r : Stream.Restate}
-    (h : Stream.longVerdict (Stream.Csi.read body) f = .restates r) (m : Vt.Modes)
-    (sl : Vt.Slots) : r.bytes m sl ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low (r.bytes m sl) := by
+theorem long_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x ≠ 0x1B) (hf : f < 0x80)
+    (hfe : f ≠ 0x1B) (hlong : 182 < body.length) {r : Stream.Restate}
+    (h : Stream.longVerdict (Stream.Csi.read body) f = .restates r) (m : Vt.Modes) (sl : Vt.Slots) :
+    r.bytes m sl ≠ [0x1B, 0x5B] ++ body ++ [f] ∧ Low (r.bytes m sl) := by
   rcases csiVerdict_restates (long_restates h) with ⟨rfl, rfl⟩ | ⟨on, h⟩
   · exact restore_ne _ m sl
   · obtain ⟨hlow, hne⟩ := decModes_restates hf hfe h m sl
@@ -3571,8 +3854,12 @@ theorem long_restates_ne {body : Bytes} {f : UInt8} (hesc : ∀ x ∈ body, x �
 
 /-- A token restated is shown to clients, from any modes and whatever XTSAVE saved, as bytes
 other than its own, none raised. -/
-theorem restates_of : ∀ (t : Stream.Token), t.Ok → ∀ r, t.unowned = .restates r →
-    ∀ (m : Vt.Modes) (sl : Vt.Slots), r.bytes m sl ≠ t.bytes ∧ Low (r.bytes m sl)
+theorem restates_of :
+    ∀ (t : Stream.Token),
+      t.Ok →
+        ∀ r,
+          t.unowned = .restates r →
+            ∀ (m : Vt.Modes) (sl : Vt.Slots), r.bytes m sl ≠ t.bytes ∧ Low (r.bytes m sl)
   | .text _, _, _, h, _, _ => by cases h
   | .control x, _, r, h, _, _ => absurd h (control_ne_restates x r)
   | .csi mm ps f, ⟨hm, _, _, hf1, hf2⟩, r, h, md, sl => by
@@ -3584,8 +3871,7 @@ theorem restates_of : ∀ (t : Stream.Token), t.Ok → ∀ r, t.unowned = .resta
     have hfe : f ≠ 0x1B := fun he => by
       rw [he] at hf1
       exact absurd hf1 (by decide)
-    obtain ⟨hne, hlow⟩ :=
-      csi_restates_ne hesc (UInt8.lt_of_le_of_lt hf2 (by decide)) hfe h md sl
+    obtain ⟨hne, hlow⟩ := csi_restates_ne hesc (UInt8.lt_of_le_of_lt hf2 (by decide)) hfe h md sl
     refine ⟨fun heq => hne (heq.trans ?_), hlow⟩
     simp [Stream.Token.bytes]
   | .osc p st, _, r, h, _, _ => absurd h (osc_unowned_ne_restates p st r)
@@ -3615,8 +3901,10 @@ theorem restates_of : ∀ (t : Stream.Token), t.Ok → ∀ r, t.unowned = .resta
       rw [he] at this
       exact absurd this (by decide)
     obtain ⟨-, -, -, hf1, hf2⟩ := ok
-    change (if 2 + ps.length + is.length ≤ csiCap then Stream.csiVerdict (ps ++ is) f
-      else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) = _ at h
+    change
+      (if 2 + ps.length + is.length ≤ csiCap then Stream.csiVerdict (ps ++ is) f
+        else Stream.longVerdict (Stream.Csi.read (ps ++ is)) f) =
+        _ at h
     have hf : f < 0x80 := UInt8.lt_of_le_of_lt hf2 (by decide)
     have hfe : f ≠ 0x1B := fun he => by
       rw [he] at hf1
@@ -3627,7 +3915,10 @@ theorem restates_of : ∀ (t : Stream.Token), t.Ok → ∀ r, t.unowned = .resta
     · rename_i hlong
       have hc : csiCap = 192 := rfl
       obtain ⟨hne, hlow⟩ :=
-        long_restates_ne hesc hf hfe (by rw [List.length_append]; omega) h md sl
+        long_restates_ne hesc hf hfe
+          (by
+            rw [List.length_append]; omega)
+          h md sl
       exact ⟨fun heq => hne (heq.trans (seq_bytes ps is f)), hlow⟩
   | .escSeq is f, _, r, h, _, _ => absurd h (escSeq_ne_restates is f r)
   | .char c, _, r, h, _, _ => absurd h (char_ne_restates c r)
@@ -3642,8 +3933,8 @@ theorem bytes_ne_nil : ∀ (t : Stream.Token), t.Ok → t.bytes ≠ []
     have := ht.2.2.2
     simp_all
   | .char _, _ => String.utf8EncodeChar_ne_nil
-  | .text _, _ | .control _, _ | .stray _, _ | .csi .., _ | .osc .., _ | .str .., _ | .esc _, _
-  | .seq .., _ | .escSeq .., _ => by simp [Stream.Token.bytes]
+  | .text _, _ | .control _, _ | .stray _, _ | .csi .., _ | .osc .., _ | .str .., _ | .esc _, _ |
+    .seq .., _ | .escSeq .., _ => by simp [Stream.Token.bytes]
 
 /-- A token clients are shown as written passes. -/
 theorem passes_of_shown {t : Stream.Token} (ht : t.Ok) (h : t.shown = t.bytes) :
@@ -3692,8 +3983,9 @@ theorem rep_seen_ne (v : Vt) (last : Option Char) (n cells : Nat) {bs : Bytes}
     | cons b bs =>
       simp only [List.head?_cons, Option.some.injEq] at h
       subst h
-      generalize Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes v (some c)
-        (min n cells) = runs at he
+      generalize
+        Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes v (some c) (min n cells) =
+        runs at he
       cases runs with
       | nil => cases he
       | cons m rest =>
@@ -3729,8 +4021,8 @@ theorem rep_head : ∀ (t : Stream.Token), t.Ok → t.verdict = .repeated → t.
     | cons a rest =>
       rw [hbt] at hh
       simpa using hh
-  | .csi .., _, _ | .osc .., _, _ | .str .., _, _ | .esc _, _, _ | .seq .., _, _
-  | .escSeq .., _, _ => rfl
+  | .csi .., _, _ | .osc .., _, _ | .str .., _, _ | .esc _, _, _ | .seq .., _, _ | .escSeq .., _,
+    _ => rfl
 
 /-- **A token passes, or is VS16 the terminal does not drop, when clients are shown it as
 written**, fed between sequences. -/
@@ -3747,8 +4039,9 @@ theorem passes_of_visible (v : Vt) (between : v.atBoundary = true) (t : Stream.T
   · by_cases hq : ∃ r, t.verdict = .restates r
     · obtain ⟨r, hq⟩ := hq
       rw [e4 between r hq] at h2
-      exact absurd (h2.symm.trans shown)
-        (restates_of t ok r (unowned_restates hq) v.getModes v.getSlots).1
+      exact
+        absurd (h2.symm.trans shown)
+          (restates_of t ok r (unowned_restates hq) v.getModes v.getSlots).1
     · by_cases hw : t.verdict = .widens
       · refine .inr ⟨hw, ?_⟩
         rw [e5 between hw] at h2

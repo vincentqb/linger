@@ -77,7 +77,7 @@ theorem stepLow_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s =
       all_goals simp_all [Output.outside]
     · simp only [Output.outside, Scan.stepLow]
       repeat' split
-      all_goals simp_all [Output.outside, outside_self _ (passes_escStep _)]
+      all_goals simp_all [Output.outside, outside_self _ (passes_escStep _), BEL]
   | c1 inner => rfl
   | _ => simp [Output.passes] at h
 

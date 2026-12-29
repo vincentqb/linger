@@ -165,8 +165,9 @@ def rHeld : R Mediation.Held := fun l =>
   | 2 :: rest => some (.control, rest)
   | _ => none
 
-/-- The mediator's scanner, as its kind and what it holds. No state has the kinds 3, 5 to 7 and 9
-to 11. -/
+/-- The mediator's scanner, as its kind and what it holds. No state has the kinds 3, 5 to 7, 9 to 11
+and 16, and the kinds 15, 20 and 24 end with a byte for each flag their states once had, written 0
+and ignored when read. -/
 def wScan : Mediation.Scan → List UInt8
   | .ground => [0]
   | .esc => [1]
@@ -176,18 +177,16 @@ def wScan : Mediation.Scan → List UInt8
   | .c1 inner => 12 :: wScan inner
   | .lead rev => 13 :: wBytes rev
   | .escInter first => [14, first]
-  | .escDrop cancels => 15 :: wBool cancels
-  | .csiDrop cancels => 16 :: wBool cancels
+  | .escDrop => 15 :: wBool false
   | .csiLong => [17]
   | .oscHeld kind rev count escSeen =>
     18 :: (wHeld kind ++ wBytes rev ++ wNat count ++ wBool escSeen)
   | .oscPass escSeen => 19 :: wBool escSeen
-  | .oscDrop escSeen cancels => 20 :: (wBool escSeen ++ wBool cancels)
+  | .oscDrop escSeen => 20 :: (wBool escSeen ++ wBool false)
   | .dcsHead rev => 21 :: wBytes rev
   | .apcIntro => [22]
   | .strPass escSeen rang => 23 :: (wBool escSeen ++ wBool rang)
-  | .strDrop sos escSeen cancels rang =>
-    24 :: (wBool sos ++ wBool escSeen ++ wBool cancels ++ wBool rang)
+  | .strDrop sos escSeen => 24 :: (wBool sos ++ wBool escSeen ++ wBool false ++ wBool false)
 
 /-- Inverse of `wScan`; an unknown kind fails. -/
 def rScan : R Mediation.Scan := fun l =>
@@ -206,8 +205,7 @@ def rScan : R Mediation.Scan := fun l =>
   | 12 :: rest => (rScan rest).map fun (inner, rest) => (.c1 inner, rest)
   | 13 :: rest => (rBytes rest).map fun (rev, rest) => (.lead rev, rest)
   | 14 :: first :: rest => some (.escInter first, rest)
-  | 15 :: rest => (rBool rest).map fun (cancels, rest) => (.escDrop cancels, rest)
-  | 16 :: rest => (rBool rest).map fun (cancels, rest) => (.csiDrop cancels, rest)
+  | 15 :: rest => (rBool rest).map fun (_, rest) => (.escDrop, rest)
   | 17 :: rest => some (.csiLong, rest)
   | 18 :: rest => do
     let (kind, rest) ← rHeld rest
@@ -218,8 +216,8 @@ def rScan : R Mediation.Scan := fun l =>
   | 19 :: rest => (rBool rest).map fun (escSeen, rest) => (.oscPass escSeen, rest)
   | 20 :: rest => do
     let (escSeen, rest) ← rBool rest
-    let (cancels, rest) ← rBool rest
-    some (.oscDrop escSeen cancels, rest)
+    let (_, rest) ← rBool rest
+    some (.oscDrop escSeen, rest)
   | 21 :: rest => (rBytes rest).map fun (rev, rest) => (.dcsHead rev, rest)
   | 22 :: rest => some (.apcIntro, rest)
   | 23 :: rest => do
@@ -229,9 +227,9 @@ def rScan : R Mediation.Scan := fun l =>
   | 24 :: rest => do
     let (sos, rest) ← rBool rest
     let (escSeen, rest) ← rBool rest
-    let (cancels, rest) ← rBool rest
-    let (rang, rest) ← rBool rest
-    some (.strDrop sos escSeen cancels rang, rest)
+    let (_, rest) ← rBool rest
+    let (_, rest) ← rBool rest
+    some (.strDrop sos escSeen, rest)
   | _ => none
 
 /-- A command line as the mediator read it. -/

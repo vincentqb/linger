@@ -3218,9 +3218,8 @@ an XTGETTCAP or DECRQSS request within `dcsCap`, an APC until its first byte, an
 until its last byte, so that clients are shown it whole, or the U+FFFD the terminal draws for it
 when a byte cuts it short; it is then released, rewritten or withheld, and a string that passes
 streams its payload. Passthrough states retain no payload, but the ESC that may begin a string's
-ST. A state that withholds the rest of a sequence keeps whether clients are inside it (`cancels`),
-as they are when an older linger released its start: clients are then owed a CAN, released when
-the sequence ends, is cancelled or is abandoned. -/
+ST. A sequence withheld is one clients are not inside: they were shown nothing of it, or its start
+and the CAN that cancelled it, and are owed nothing of it. -/
 inductive Scan where
   /-- Outside any sequence and character: every byte but ESC and a UTF-8 lead byte is released at
   once, or withheld or rewritten when the terminal reads it otherwise than a client would. -/
@@ -3232,14 +3231,10 @@ inductive Scan where
   | esc
   /-- After ESC and its first intermediate byte, `first`, held until the final byte. -/
   | escInter (first : UInt8)
-  /-- An escape sequence withheld until its final byte; `cancels` marks that clients are inside
-  it, and are owed a CAN. -/
-  | escDrop (cancels : Bool)
+  /-- An escape sequence withheld until its final byte. -/
+  | escDrop
   /-- A control sequence, held within `csiCap` bytes. -/
   | csi (rev : Bytes)
-  /-- A control sequence withheld until its final byte; `cancels` marks that clients are inside
-  it, and are owed a CAN. -/
-  | csiDrop (cancels : Bool)
   /-- A control sequence longer than `csiCap` bytes, of which the scanner holds nothing and
   clients have seen nothing: the terminal collects it, its parameters as numbers, and at its
   final byte clients are shown what `Stream.longVerdict` shows of what the terminal read. -/
@@ -3255,9 +3250,8 @@ inductive Scan where
   /-- A data string clients are shown past `holdCap` bytes, released byte by byte until BEL or ST;
   `escSeen` marks an ESC held, which may begin ST. -/
   | oscPass (escSeen : Bool)
-  /-- An OSC withheld until BEL or ST; `escSeen` marks an ESC, which may begin ST, and `cancels`
-  that clients are inside it, and are owed a CAN. -/
-  | oscDrop (escSeen : Bool) (cancels : Bool)
+  /-- An OSC withheld until BEL or ST; `escSeen` marks an ESC, which may begin ST. -/
+  | oscDrop (escSeen : Bool)
   /-- A DCS's `ESC P` and its parameter and intermediate bytes, held within `csiCap` bytes until
   its final byte. -/
   | dcsHead (rev : Bytes)
@@ -3271,10 +3265,9 @@ inductive Scan where
   the terminal and which clients are owed once the string ends; `escSeen` marks an ESC held,
   which may begin ST. -/
   | strPass (escSeen : Bool) (rang : Bool)
-  /-- A DCS, SOS, PM or APC string withheld until ST: `sos` marks SOS, whose BEL is data;
-  `escSeen` marks an ESC, which may begin ST; `cancels` marks that clients are inside the string,
-  and are owed a CAN; and `rang` that they are owed a BEL that rang the terminal within it. -/
-  | strDrop (sos : Bool) (escSeen : Bool) (cancels : Bool) (rang : Bool)
+  /-- A DCS, SOS, PM or APC string withheld until ST: `sos` marks SOS, whose BEL is data, and
+  `escSeen` an ESC, which may begin ST. -/
+  | strDrop (sos : Bool) (escSeen : Bool)
   /-- After a C1 byte within the sequence `inner`, which no client is shown, held for the byte
   after it. -/
   | c1 (inner : Scan)
@@ -3301,35 +3294,24 @@ def Scan.held : Scan → Bytes
   | .apcIntro => [ESC, 0x5F]
   | .strPass escSeen _ => if escSeen then [ESC] else []
   | .c1 inner => inner.held
-  | .ground | .escDrop _ | .csiDrop _ | .csiLong | .oscHeld .. | .oscDrop _ _ | .strDrop _ _ _ _ =>
-    []
+  | .ground | .escDrop | .csiLong | .oscHeld .. | .oscDrop _ | .strDrop _ _ => []
 
-/-- The bell the scanner owes clients: a BEL within a DCS, PM or APC string that clients were
-inside, which rang the terminal and reaches clients once the string ends. -/
+/-- The bell the scanner owes clients: a BEL within a DCS or APC string that clients are shown
+(`strPass`), which rang the terminal and reaches clients once the string ends. -/
 @[expose]
 def Scan.owed : Scan → Bytes
-  | .strPass _ rang | .strDrop _ _ _ rang => if rang then [0x07] else []
+  | .strPass _ rang => if rang then [0x07] else []
   | .c1 inner => inner.owed
   | _ => []
 
-/-- Whether clients are inside a sequence the scanner withholds the rest of, and are owed the CAN
-that ends it. -/
-@[expose]
-def Scan.cancels : Scan → Bool
-  | .escDrop cancels | .csiDrop cancels | .oscDrop _ cancels | .strDrop _ _ cancels _ => cancels
-  | .c1 inner => inner.cancels
-  | _ => false
-
 /-- Whether clients are inside the sequence the scanner is in once they are shown what it holds
 (`Scan.held`), and so are owed the CAN that cancels it should it be cut short: inside a sequence
-it holds the start of or passes, and inside one it withholds the rest of where they were inside it
-before (`Scan.cancels`); not inside a character, a control sequence longer than `csiCap`, an OSC
-held whole or a sequence withheld, of which they were shown nothing, so that their terminal is in
-ground, where a CAN would be a signal with nothing to mean. -/
+it holds the start of or passes; not inside a character, a control sequence longer than `csiCap`,
+an OSC held whole or a sequence withheld, of which they were shown nothing or a CAN already, so
+that their terminal is in ground, where a CAN would be a signal with nothing to mean. -/
 @[expose]
 def Scan.inside : Scan → Bool
-  | .ground | .lead _ | .csiLong | .oscHeld .. => false
-  | .escDrop cancels | .csiDrop cancels | .oscDrop _ cancels | .strDrop _ _ cancels _ => cancels
+  | .ground | .lead _ | .escDrop | .csiLong | .oscHeld .. | .oscDrop _ | .strDrop _ _ => false
   | .c1 inner => inner.inside
   | _ => true
 

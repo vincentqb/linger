@@ -177,12 +177,29 @@ example :
       true := by
   native_decide
 
+/-- **A sequence that a worker of build 619 withheld is read as one withheld**, from the bytes that
+build wrote of its scanner: an escape sequence, an OSC and a string of each kind, before and after
+an ESC within it, a held C1 byte in one, and, last, each with its flags set, which are ignored. -/
+example :
+    ([([15, 0], .escDrop), ([20, 0, 0], .oscDrop false), ([20, 1, 0], .oscDrop true),
+              ([24, 0, 0, 0, 0], .strDrop false false), ([24, 0, 1, 0, 0], .strDrop false true),
+              ([24, 1, 0, 0, 0], .strDrop true false), ([24, 1, 1, 0, 0], .strDrop true true),
+              ([12, 24, 0, 1, 0, 0], .c1 (.strDrop false true)), ([15, 1], .escDrop),
+              ([20, 1, 1], .oscDrop true), ([24, 1, 0, 1, 1], .strDrop true false)] :
+            List (List UInt8 × Mediation.Scan)).all
+        (fun (bytes, scan) =>
+          (Handoff.load (withScan attached bytes)).any fun r =>
+            r.1.scan == scan &&
+              Handoff.encode r.1 r.2 == Handoff.encode { attached with scan } world) =
+      true := by
+  native_decide
+
 /-- A scanner of a kind no state has is refused (`Handoff.wScan`), whatever follows it. -/
 example :
-    ([3, 5, 6, 7, 9, 10, 11, 25] : List UInt8).all
+    ([3, 5, 6, 7, 9, 10, 11, 16, 25] : List UInt8).all
         (fun kind =>
-          (Handoff.decode (withScan attached [kind])).isNone &&
-            (Handoff.decode (withScan attached [kind, 0, 0, 0])).isNone) =
+          (List.range 4).all fun zeros =>
+            (Handoff.decode (withScan attached (kind :: List.replicate zeros 0))).isNone) =
       true := by
   native_decide
 

@@ -493,7 +493,7 @@ theorem osc_hold (u w : Vt) {rev : Bytes} {b : UInt8} {kind : Held}
 /-- …or withholds it, where those bytes are withheld. -/
 theorem osc_drop (u w : Vt) {rev : Bytes} {b : UInt8} (hb : b ≠ BEL ∧ b ≠ 0x18 ∧ b ≠ 0x1A)
     (hr : ¬rev.length < oscCap) (hk : Stream.oscKind (rev.reverse.drop 2) = none) :
-    (Scan.osc rev false).advance u w b = { scan := .oscDrop (b == ESC) false } := by
+    (Scan.osc rev false).advance u w b = { scan := .oscDrop (b == ESC) } := by
   obtain ⟨hbel, hcan, hsub⟩ := hb
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by simp [hcan, hsub])]
   simp [Scan.stepLow, hbel, hr, hk]
@@ -529,25 +529,23 @@ theorem held_esc (u w : Vt) {kind : Held} {rev : Bytes} {count : Nat} (hc : coun
 
 /-- An OSC withheld whole holds none of its payload… -/
 theorem drop_stay (u w : Vt) {b : UInt8} (hb : b ≠ BEL ∧ b ≠ ESC ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
-    (Scan.oscDrop false false).advance u w b = { scan := .oscDrop false false } := by
+    (Scan.oscDrop false).advance u w b = { scan := .oscDrop false } := by
   obtain ⟨hbel, hesc, hcan, hsub⟩ := hb
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by simp [hcan, hsub])]
   simp [Scan.stepLow, hbel, hesc]
 
 /-- …but the ESC that may begin ST… -/
-theorem drop_esc (u w : Vt) :
-    (Scan.oscDrop false false).advance u w ESC = { scan := .oscDrop true false } := by
+theorem drop_esc (u w : Vt) : (Scan.oscDrop false).advance u w ESC = { scan := .oscDrop true } := by
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by decide)]
   simp [Scan.stepLow, esc_ne_bel]
 
 /-- …and BEL ends it, showing clients nothing… -/
-theorem drop_bel (u w : Vt) : (Scan.oscDrop false false).advance u w BEL = { scan := .ground } := by
+theorem drop_bel (u w : Vt) : (Scan.oscDrop false).advance u w BEL = { scan := .ground } := by
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by decide)]
   simp [Scan.stepLow]
 
 /-- …as ST does. -/
-theorem drop_st (u w : Vt) :
-    (Scan.oscDrop true false).advance u w STFinal = { scan := .ground } := by
+theorem drop_st (u w : Vt) : (Scan.oscDrop true).advance u w STFinal = { scan := .ground } := by
   rw [advance_st u w rfl (by simp) (by simp) (by simp)]
   simp [Scan.stepLow]
 
@@ -589,7 +587,7 @@ def oscAfter (q : Bytes) : Scan :=
     | some .title =>
       .oscHeld .title ((q.take oscKept).reverse ++ [0x5D, ESC]) (min q.length oscKept + 2) false
     | some kind => .oscHeld kind (q.reverse ++ [0x5D, ESC]) (q.length + 2) false
-    | none => .oscDrop false false
+    | none => .oscDrop false
 
 /-- The state of a payload within `oscCap`… -/
 theorem oscAfter_short {q : Bytes} (h : q.length + 2 ≤ oscCap) :
@@ -614,7 +612,7 @@ theorem oscAfter_whole {q : Bytes} {kind : Held} (h : ¬q.length + 2 ≤ oscCap)
 
 /-- …and of one withheld. -/
 theorem oscAfter_none {q : Bytes} (h : ¬q.length + 2 ≤ oscCap)
-    (hk : Stream.oscKind (q.take (oscCap - 2)) = none) : oscAfter q = .oscDrop false false := by
+    (hk : Stream.oscKind (q.take (oscCap - 2)) = none) : oscAfter q = .oscDrop false := by
   simp [oscAfter, h, hk]
 
 /-- A plain payload byte within `holdCap` moves the scanner on to the state of the payload with

@@ -322,13 +322,12 @@ def Output.passes : Terminal.Mediation.Scan → Bool
   | _ => false
 
 /-- **The scanner of a connection outside the string** the scanner `s` passes, one that attached
-after the string began: it withholds the rest of the string to its end, as a scanner that showed
-the connection none of it does, owing it no CAN and no bell (`Scan.oscDrop`, `Scan.strDrop`); any
-other scanner is as it is. -/
+after the string began: it withholds the rest of the string to its end (`Scan.oscDrop`,
+`Scan.strDrop`), owing the connection no CAN and no bell; any other scanner is as it is. -/
 @[expose]
 def Output.outside : Terminal.Mediation.Scan → Terminal.Mediation.Scan
-  | .oscPass escSeen => .oscDrop escSeen false
-  | .strPass escSeen _ => .strDrop false escSeen false false
+  | .oscPass escSeen => .oscDrop escSeen
+  | .strPass escSeen _ => .strDrop false escSeen
   | .c1 inner => .c1 (Output.outside inner)
   | s => s
 

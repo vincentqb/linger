@@ -1386,20 +1386,19 @@ def heldCancelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes → M
   | .oscHeld _ _ _ true => { feed v s bytes with visible := 0x18 :: (feed v s bytes).visible }
   | _ => feed v s bytes
 
-/-- A wrong mediator that shows clients a CAN where an escape abandons a string it withholds and
-showed them nothing of (`Mediation.Scan.strDrop`, `Mediation.Scan.oscDrop`, not `cancels`): their
-terminal, in ground, meets a CAN with nothing to cancel. -/
+/-- A wrong mediator that shows clients a CAN where an escape abandons a string it withholds
+(`Mediation.Scan.strDrop`, `Mediation.Scan.oscDrop`): their terminal, in ground, meets a CAN with
+nothing to cancel. -/
 @[expose]
 def withheldCancelled {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V)
     (v : V) (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   match s with
-  | .strDrop _ true false _ | .oscDrop true false =>
+  | .strDrop _ true | .oscDrop true =>
     { feed v s bytes with visible := 0x18 :: (feed v s bytes).visible }
   | _ => feed v s bytes
 
-/-- A wrong mediator that shows clients an OSC longer than `Mediation.oscCap` as it comes, as an
-older linger streamed one: a client then holds part of it, and its terminal stays inside it should
-the rest never come. -/
+/-- A wrong mediator that shows clients an OSC longer than `Mediation.oscCap` as it comes: a client
+then holds part of it, and its terminal stays inside it should the rest never come. -/
 @[expose]
 def streamsLong {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=

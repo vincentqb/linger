@@ -45,12 +45,12 @@ string, its ESC with an ESC within it, and SOS with SOS; and a held C1 byte with
 abbrev PsIn : Scan → PState → Prop
   | .ground, p | .lead _, p => p = .ground
   | .esc, p => p = .esc
-  | .escInter _, p | .escDrop _, p => ∃ i, p = .escInter i
-  | .csi _, p | .csiLong, p | .csiDrop _, p => ∃ s, p = .csi s
-  | .osc _ e, p | .oscHeld _ _ _ e, p | .oscPass e, p | .oscDrop e _, p => ∃ acc, p = .osc acc e
+  | .escInter _, p | .escDrop, p => ∃ i, p = .escInter i
+  | .csi _, p | .csiLong, p => ∃ s, p = .csi s
+  | .osc _ e, p | .oscHeld _ _ _ e, p | .oscPass e, p | .oscDrop e, p => ∃ acc, p = .osc acc e
   | .dcsHead _, p | .apcIntro, p => p = .str false false
   | .dcs _ _ e, p | .strPass e _, p => p = .str false e
-  | .strDrop sos e _ _, p => p = .str sos e
+  | .strDrop sos e, p => p = .str sos e
   | .c1 _, _ => False
 
 /-- **The scanner is abreast of the terminal** when its state goes with the terminal's parser
@@ -134,14 +134,13 @@ theorem folding_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
   cases s with
   | esc => exact .inl ⟨hn, .inl hp⟩
   | escInter _
-  | escDrop _ => exact .inr ⟨hp, hn⟩
+  | escDrop => exact .inr ⟨hp, hn⟩
   | csi _
-  | csiLong
-  | csiDrop _ => exact .inl ⟨hn, .inr (.inr (.inr hp))⟩
+  | csiLong => exact .inl ⟨hn, .inr (.inr (.inr hp))⟩
   | osc _ e
   | oscHeld _ _ _ e
   | oscPass e
-  | oscDrop e _ =>
+  | oscDrop e =>
     cases e
     · simp [Scan.folds] at hs
     · exact .inl ⟨hn, .inr (.inl hp)⟩
@@ -150,7 +149,7 @@ theorem folding_of {s : Scan} {v : Vt} (hs : s.folds = true) (h : Abreast s v) :
     cases e
     · simp [Scan.folds] at hs
     · exact .inl ⟨hn, .inr (.inr (.inl ⟨false, hp⟩))⟩
-  | strDrop sos e _ _ =>
+  | strDrop sos e =>
     cases e
     · simp [Scan.folds] at hs
     · exact .inl ⟨hn, .inr (.inr (.inl ⟨sos, hp⟩))⟩
@@ -597,10 +596,10 @@ theorem Abreast.low_strPass {e rang : Bool} {u x y : Vt} {c : UInt8}
     · exact ⟨hopen (by u8), hz⟩
 
 /-- …and one within a string withheld until ST. -/
-theorem Abreast.low_strDrop {sos e cancels rang : Bool} {u x y : Vt} {c : UInt8}
-    (h : Abreast (.strDrop sos e cancels rang) u) (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
-    (hf : (Scan.strDrop sos e cancels rang).folds = true → c.toNat < 0x80) :
-    Abreast ((Scan.strDrop sos e cancels rang).stepLow x y c).scan (u.step c) := by
+theorem Abreast.low_strDrop {sos e : Bool} {u x y : Vt} {c : UInt8} (h : Abreast (.strDrop sos e) u)
+    (hk : c.toNat ≠ 0x18 ∧ c.toNat ≠ 0x1A)
+    (hf : (Scan.strDrop sos e).folds = true → c.toNat < 0x80) :
+    Abreast ((Scan.strDrop sos e).stepLow x y c).scan (u.step c) := by
   obtain ⟨hg, hu⟩ := h
   cases e with
   | true =>
@@ -609,10 +608,6 @@ theorem Abreast.low_strDrop {sos e cancels rang : Bool} {u x y : Vt} {c : UInt8}
     simp only [Scan.stepLow, ↓reduceIte]
     split
     · exact hend (by u8)
-    split
-    · split
-      · exact ⟨hkeep (by u8), hz⟩
-      · exact ⟨hkeep (by u8), hz⟩
     split
     · exact ⟨hkeep (by u8), hz⟩
     split
@@ -625,9 +620,7 @@ theorem Abreast.low_strDrop {sos e cancels rang : Bool} {u x y : Vt} {c : UInt8}
     split
     · exact ⟨hesc (by u8), hz⟩
     split
-    · split
-      · exact ⟨hopen (by u8), hz⟩
-      · exact ⟨hopen (by u8), hz⟩
+    · exact ⟨hopen (by u8), hz⟩
     · exact ⟨hopen (by u8), hz⟩
 
 /-- **A byte a state reads keeps the scanner abreast of the terminal**: one it reads as it came,
@@ -681,7 +674,7 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
     split
     · exact ⟨hstay (by u8) (by u8), hz⟩
     · exact ⟨hstay (by u8) (by u8), hz⟩
-  | escDrop cancels =>
+  | escDrop =>
     obtain ⟨⟨j, hg⟩, hu⟩ := h
     obtain ⟨hz, hfin, hesc, hstay⟩ := inter_next hg hu (hf rfl) hk
     simp only [Scan.stepLow]
@@ -715,17 +708,6 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
     split
     · rw [csiLongEnd_scan]
       exact hfin (by u8)
-    split
-    · exact ⟨hesc (by u8), hz⟩
-    split
-    · exact ⟨hstay (by u8) (by u8), hz⟩
-    · exact ⟨hstay (by u8) (by u8), hz⟩
-  | csiDrop cancels =>
-    obtain ⟨⟨t, hg⟩, hu⟩ := h
-    obtain ⟨hz, hfin, hesc, hstay⟩ := csi_next hg hu (hf rfl) hk
-    simp only [Scan.stepLow]
-    split
-    · exact hfin (by u8)
     split
     · exact ⟨hesc (by u8), hz⟩
     split
@@ -817,7 +799,7 @@ theorem Abreast.low {s : Scan} {u x y : Vt} {c : UInt8} (h : Abreast s u) (hn : 
         split
         · next he => exact ⟨⟨a, by rw [ha, he]⟩, hz⟩
         · next he => exact ⟨⟨a, by rw [ha, show (c == ESC) = false by simpa using he]⟩, hz⟩
-  | oscDrop e cancels =>
+  | oscDrop e =>
     obtain ⟨⟨acc, hg⟩, hu⟩ := h
     cases e with
     | true =>

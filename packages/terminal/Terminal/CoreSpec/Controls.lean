@@ -170,8 +170,8 @@ held within `oscCap`, held whole, passed or withheld, a held DCS's, or a passed 
 SOS, PM or APC string's. -/
 @[expose]
 def EscapedString : Scan → Prop
-  | .osc _ escSeen | .oscHeld _ _ _ escSeen | .oscPass escSeen | .oscDrop escSeen _ |
-    .dcs _ _ escSeen | .strPass escSeen _ | .strDrop _ escSeen _ _ => escSeen = true
+  | .osc _ escSeen | .oscHeld _ _ _ escSeen | .oscPass escSeen | .oscDrop escSeen |
+    .dcs _ _ escSeen | .strPass escSeen _ | .strDrop _ escSeen => escSeen = true
   | _ => False
 
 end Terminal.Mediation

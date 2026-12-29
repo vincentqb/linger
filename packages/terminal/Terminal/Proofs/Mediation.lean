@@ -769,39 +769,35 @@ notification's text is never longer than the OSC buffer's cap. -/
 theorem hears_bell : Scan.ground.hears BEL = { asks := true } := by simp [Scan.hears, BEL]
 
 /-- …as it does after ESC and within a control sequence, where a terminal executes a control. -/
-theorem hears_bell_sequence (rev : Bytes) (cancels : Bool) :
-    Scan.esc.hears BEL = { asks := true } ∧
-      (Scan.csi rev).hears BEL = { asks := true } ∧
-      (Scan.csiDrop cancels).hears BEL = { asks := true } := by
+theorem hears_bell_sequence (rev : Bytes) :
+    Scan.esc.hears BEL = { asks := true } ∧ (Scan.csi rev).hears BEL = { asks := true } := by
   simp [Scan.hears, BEL]
 
 /-- Outside a string, every other byte asks nothing. -/
-theorem hears_outside (b : UInt8) (h : b ≠ BEL) (rev : Bytes) (cancels : Bool) :
-    Scan.ground.hears b = {} ∧
-      Scan.esc.hears b = {} ∧
-      (Scan.csi rev).hears b = {} ∧ (Scan.csiDrop cancels).hears b = {} := by
+theorem hears_outside (b : UInt8) (h : b ≠ BEL) (rev : Bytes) :
+    Scan.ground.hears b = {} ∧ Scan.esc.hears b = {} ∧ (Scan.csi rev).hears b = {} := by
   simp [Scan.hears, h]
 
 /-- A byte within a DCS, SOS, PM or APC string, or within an OSC string the scanner streams or
 withholds, asks nothing but a BEL. -/
-theorem hears_string (sos escSeen cancels rang : Bool) (kind : UInt8) (rev payloadRev : Bytes)
-    (b : UInt8) (h : b ≠ BEL) :
+theorem hears_string (sos escSeen rang : Bool) (kind : UInt8) (rev payloadRev : Bytes) (b : UInt8)
+    (h : b ≠ BEL) :
     (Scan.strPass escSeen rang).hears b = {} ∧
-      (Scan.strDrop sos escSeen cancels rang).hears b = {} ∧
+      (Scan.strDrop sos escSeen).hears b = {} ∧
       (Scan.dcsHead rev).hears b = {} ∧
       Scan.apcIntro.hears b = {} ∧
       (Scan.dcs kind payloadRev escSeen).hears b = {} ∧
-      (Scan.oscPass escSeen).hears b = {} ∧ (Scan.oscDrop escSeen cancels).hears b = {} := by
+      (Scan.oscPass escSeen).hears b = {} ∧ (Scan.oscDrop escSeen).hears b = {} := by
   simp [Scan.hears, h]
 
 /-- A BEL rings within a DCS, PM or APC string, and after a string's ESC, where a terminal
 executes it; it asks nothing within SOS, whose data it is, nor where it ends an OSC the scanner
 streams, a data string past `holdCap`. -/
-theorem hears_string_bell (escSeen cancels rang : Bool) (kind : UInt8) (payloadRev : Bytes) :
+theorem hears_string_bell (escSeen rang : Bool) (kind : UInt8) (payloadRev : Bytes) :
     (Scan.strPass escSeen rang).hears BEL = { asks := true } ∧
-      (Scan.strDrop false escSeen cancels rang).hears BEL = { asks := true } ∧
-      (Scan.strDrop true true cancels rang).hears BEL = { asks := true } ∧
-      (Scan.strDrop true false cancels rang).hears BEL = {} ∧
+      (Scan.strDrop false escSeen).hears BEL = { asks := true } ∧
+      (Scan.strDrop true true).hears BEL = { asks := true } ∧
+      (Scan.strDrop true false).hears BEL = {} ∧
       (Scan.dcs kind payloadRev escSeen).hears BEL = { asks := true } ∧
       (Scan.oscPass escSeen).hears BEL = {} := by
   simp [Scan.hears, BEL]

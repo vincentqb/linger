@@ -244,7 +244,7 @@ theorem escape_released_rejects_withheld_cancelled :
   intro h
   have :=
     congrArg Mediation.Result.visible
-      (h (Vt.Vt.init 2 1) (.strDrop false true false false) 0x37 rfl (by decide +kernel))
+      (h (Vt.Vt.init 2 1) (.strDrop false true) 0x37 rfl (by decide +kernel))
   exact absurd this (by decide +kernel)
 
 theorem scan_capped (v : Vt.Vt) (s : Mediation.Scan) (bytes : Render.Bytes)

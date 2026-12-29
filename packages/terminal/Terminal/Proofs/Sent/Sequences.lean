@@ -1001,7 +1001,7 @@ theorem byteTold_escInter_final (u : Vt) (i : UInt8) {f : UInt8} (h1 : 0x30 ≤ 
     ↓reduceIte, Option.toList]
 
 theorem byteTold_escInter_inter (u : Vt) (i : UInt8) {j : UInt8} (h1 : 0x20 ≤ j) (h2 : j ≤ 0x2F) :
-    byteTold (.escInter i) u j = { scan := .escDrop false } := by
+    byteTold (.escInter i) u j = { scan := .escDrop } := by
   have hc : (j == 0x18 || j == 0x1A) = false := not_cancel_of_ge h1
   have hbel : (j == BEL) = false := by u8
   have hr : (0x30 ≤ j && j ≤ 0x7E) = false := by u8
@@ -1013,7 +1013,7 @@ theorem byteTold_escInter_inter (u : Vt) (i : UInt8) {j : UInt8} (h1 : 0x20 ≤ 
     ↓reduceIte, Option.toList]
 
 theorem byteTold_escDrop_inter (u : Vt) {j : UInt8} (h1 : 0x20 ≤ j) (h2 : j ≤ 0x2F) :
-    byteTold (.escDrop false) u j = { scan := .escDrop false } := by
+    byteTold .escDrop u j = { scan := .escDrop } := by
   have hc : (j == 0x18 || j == 0x1A) = false := not_cancel_of_ge h1
   have hbel : (j == BEL) = false := by u8
   have hr : (0x30 ≤ j && j ≤ 0x7E) = false := by u8
@@ -1026,7 +1026,7 @@ theorem byteTold_escDrop_inter (u : Vt) {j : UInt8} (h1 : 0x20 ≤ j) (h2 : j �
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
 theorem byteTold_escDrop_final (u : Vt) {f : UInt8} (h1 : 0x30 ≤ f) (h2 : f ≤ 0x7E) :
-    byteTold (.escDrop false) u f = { scan := .ground } := by
+    byteTold .escDrop u f = { scan := .ground } := by
   have hc : (f == 0x18 || f == 0x1A) = false := not_cancel_of_ge (UInt8.le_trans (by decide) h1)
   have hbel : (f == BEL) = false := by u8
   have hr : (0x30 ≤ f && f ≤ 0x7E) = true := by u8
@@ -1037,7 +1037,7 @@ theorem byteTold_escDrop_final (u : Vt) {f : UInt8} (h1 : 0x30 ≤ f) (h2 : f �
     ↓reduceIte, Option.toList]
 
 theorem told_escDrop_run (v : Vt) (is : Bytes) (hi : ∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) :
-    (feed v (.escDrop false) is).told = { scan := .escDrop false } := by
+    (feed v .escDrop is).told = { scan := .escDrop } := by
   induction is generalizing v with
   | nil => rfl
   | cons j rest ih =>
@@ -1046,8 +1046,7 @@ theorem told_escDrop_run (v : Vt) (is : Bytes) (hi : ∀ b ∈ is, 0x20 ≤ b �
     exact ih _ fun b hb => hi b (List.mem_cons_of_mem _ hb)
 
 theorem scan_escDrop_run (v : Vt) (is : Bytes) (hi : ∀ b ∈ is, 0x20 ≤ b ∧ b ≤ 0x2F) :
-    (feed v (.escDrop false) is).scan = .escDrop false := by
-  rw [← told_scan, told_escDrop_run v is hi]
+    (feed v .escDrop is).scan = .escDrop := by rw [← told_scan, told_escDrop_run v is hi]
 
 theorem escSeq_told (v : Vt) (is : Bytes) (f : UInt8) (ht : (Stream.Token.escSeq is f).Ok) :
     (feed v .ground (Stream.Token.escSeq is f).bytes).told =

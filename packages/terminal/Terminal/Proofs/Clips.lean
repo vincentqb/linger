@@ -93,7 +93,7 @@ def oscAt (q : Bytes) : Scan :=
     match Stream.oscKind (q.take (oscCap - 2)) with
     | some .title => oscAfter q
     | some .data => .oscPass false
-    | _ => .oscDrop false false
+    | _ => .oscDrop false
 
 /-- The state of a payload within `holdCap`… -/
 theorem oscAt_fit {q : Bytes} (h : q.length + 2 ≤ holdCap) : oscAt q = oscAfter q := by
@@ -118,7 +118,7 @@ theorem oscAt_data {q : Bytes} (h : ¬q.length + 2 ≤ holdCap)
 /-- …and of any other. -/
 theorem oscAt_cut {q : Bytes} (h : ¬q.length + 2 ≤ holdCap)
     (hd : Stream.oscKind (q.take (oscCap - 2)) ≠ some .data)
-    (ht : Stream.oscKind (q.take (oscCap - 2)) ≠ some .title) : oscAt q = .oscDrop false false := by
+    (ht : Stream.oscKind (q.take (oscCap - 2)) ≠ some .title) : oscAt q = .oscDrop false := by
   unfold oscAt
   rw [ite_eq_right h]
   split
@@ -155,7 +155,7 @@ theorem held_pass_esc (u w : Vt) {rev : Bytes} :
 /-- …and any other OSC held whole to `holdCap` is withheld from its next byte. -/
 theorem held_cut (u w : Vt) {kind : Held} {rev : Bytes} {b : UInt8} (hk : kind ≠ .data)
     (hb : b ≠ BEL ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
-    ((Scan.oscHeld kind rev holdCap false).advance u w b).scan = .oscDrop (b == ESC) false := by
+    ((Scan.oscHeld kind rev holdCap false).advance u w b).scan = .oscDrop (b == ESC) := by
   obtain ⟨hbel, hcan, hsub⟩ := hb
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by simp [hcan, hsub])]
   cases kind
@@ -217,7 +217,7 @@ theorem clip_cancel (s : Scan) (u : Vt) {b : UInt8} (hb : b = 0x18 ∨ b = 0x1A)
   rcases hb with rfl | rfl <;> rfl
 
 /-- An OSC withheld hears no clipboard write. -/
-theorem clip_drop (e c : Bool) (u : Vt) (b : UInt8) : (Scan.oscDrop e c).clip u b = none := by
+theorem clip_drop (e : Bool) (u : Vt) (b : UInt8) : (Scan.oscDrop e).clip u b = none := by
   unfold Scan.clip
   split <;> rfl
 
@@ -375,9 +375,9 @@ theorem oscAt_bel (u : Vt) {p : Bytes} (h : Plain p)
               rw [hk]; simp))]
       by_cases h2 : p.length + 2 ≤ holdCap
       · rw [oscAt_fit h2, oscAfter_none h1 hk]
-        exact clip_drop _ _ u BEL
+        exact clip_drop _ u BEL
       · rw [oscAt_cut h2 (by simp [hk]) (by simp [hk])]
-        exact clip_drop _ _ u BEL
+        exact clip_drop _ u BEL
     | some kind =>
       cases kind with
       | title =>
@@ -406,7 +406,7 @@ theorem oscAt_bel (u : Vt) {p : Bytes} (h : Plain p)
               (kind_unbegun
                 (by
                   rw [hk]; simp))]
-          exact clip_drop _ _ u BEL
+          exact clip_drop _ u BEL
 
 /-- **The byte after an OSC's ESC completes the clipboard write its plain payload asks for**, as
 it ends the OSC (`ended`), from a terminal whose collector holds the payload's first `oscCap - 2`
@@ -473,9 +473,9 @@ theorem oscAt_esc (x y : Vt) {p : Bytes} (h : Plain p)
           ended_none]
         by_cases h4 : p.length + 2 ≤ holdCap
         · rw [oscAt_fit h4, oscAfter_none h3 hk, drop_esc]
-          exact clip_drop _ _ y t
+          exact clip_drop _ y t
         · rw [oscAt_cut h4 (by simp [hk]) (by simp [hk]), drop_esc]
-          exact clip_drop _ _ y t
+          exact clip_drop _ y t
       | some kind =>
         cases kind with
         | title => exact title hk h3
@@ -501,9 +501,9 @@ theorem oscAt_esc (x y : Vt) {p : Bytes} (h : Plain p)
             by_cases h5 : p.length + 2 ≤ holdCap
             · rw [oscAt_fit h5, oscAfter_whole h3 hk (by simp),
                 show p.length + 2 = holdCap by omega, held_cut x y (by simp) hesc]
-              exact clip_drop _ _ y t
+              exact clip_drop _ y t
             · rw [oscAt_cut h5 (by simp [hk]) (by simp [hk]), drop_esc]
-              exact clip_drop _ _ y t
+              exact clip_drop _ y t
 
 /-! ## An OSC fed whole -/
 
