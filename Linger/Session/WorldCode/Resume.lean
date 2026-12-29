@@ -14,11 +14,11 @@ public section
 
 /-! # Linger.Session.Shell.Resume — checkpoint hooks
 
-The daemon decides *when*; this module serializes with the proven codec and replaces the file
-whole and durably (`Os.Shell.replaceFile`, the world claim `Disk.Durable`), but for a new
-session's first save, which creates it and never replaces one (`saver`), reads the file's
-bytes for `Linger.App.Recovery.decide` to judge, and surfaces save, read and delete errors for
-the daemon to log without exiting.
+The daemon decides *when*; this module looks at what runs in its session (`look`), serializes with
+the proven codec and replaces the file whole and durably (`Os.Shell.replaceFile`, the world claim
+`Disk.Durable`), but for a new session's first save, which creates it and never replaces one
+(`saver`), reads the file's bytes for `Linger.App.Recovery.decide` to judge, and surfaces save, read
+and delete errors for the daemon to log without exiting.
 -/
 
 namespace Linger.Session.Shell.Resume
@@ -76,80 +76,64 @@ private def talkOf (group : UInt32) (words : List String) :
       return some (Linger.Session.Offer.codex, id, ← Os.Shell.cmdlineOf pid)
   return none
 
-/-- What the save `asked` sees of the command that runs in the session of the session machine `M`'s
-state `st`, whose last known line is `last`: in the foreground of its terminal, the session's shell,
-which its metadata names, or a program with its words (`Os.Shell.foreground`) and the conversation
-it is in, if it is an agent (`talkOf`). It cannot tell while the shell has written nothing, since
-what runs then is the shell's own start; nor of a session that ended, but that nothing runs once its
-shell exited by itself, and that a program still there as a signal ended the session was
-running. -/
-private def looked {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (st : M.State)
-    (asked : Save) (last : Option String) : IO Linger.Session.Offer.Seen := do
-  let seen : Linger.Session.Offer.Seen := { last := asked.offer.or last, due := asked.offer.isSome }
-  if let some (.ended outcome) := asked.ended then
-    return if asked.login && !outcome.interrupts then { seen with front := .ended } else seen
-  if asked.login && (M.record st).lookup "outseq" == some "0" then
-    return seen
-  let .ok (some (pid, words, _)) ← (Os.Shell.foreground asked.ptyFd).toBaseIO | return seen
-  if asked.login && (M.metadata st).lookup "pid" == some (toString pid) then
-    return if asked.ended.isSome then seen else { seen with front := .shell }
-  return { seen with
-      front := .program (Linger.Session.Offer.listed words), talk := ← talkOf pid words }
+/-- What runs in the session whose program is the process `pid`, on the terminal `fd`, as the system
+tells it now, of what its daemon knew of it: the words of that program and those of the one in the
+terminal's foreground (`Os.Shell.foreground`), and, where a command runs (`Offer.Seen.command`), the
+conversation it is in when it is an agent (`talkOf`); none when the system tells no foreground, as on
+a host without `/proc` or once the leader of its process group ended. With it, the directory the
+session's program is in, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`), or `""`
+when it cannot be read. -/
+def look (fd pid : UInt32) (known : Linger.Session.Offer.Seen) :
+    IO (Option Linger.Session.Offer.Seen × String) := do
+  let dir ← Os.Shell.dirOf pid
+  let some (leader, words, _) ← Os.Shell.foreground fd | return (none, dir)
+  let own ←
+    if leader == pid then
+      pure words
+    else
+      Os.Shell.cmdlineOf pid
+  let seen :=
+    { known with
+      own := Linger.Session.Offer.listed own,
+      front := if leader == pid then none else some (Linger.Session.Offer.listed words),
+      talk := none }
+  if seen.command.isNone then
+    return (some seen, dir)
+  return (some { seen with talk := ← talkOf leader words }, dir)
 
 /-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
-snapshot, its terminal state and record fields, with its working directory and when the daemon asked
-for the save, the second since the epoch it is given (`Checkpoint.Ckpt.asked`), to its checkpoint,
-whole and durably. With `first`, the save is a new session's first, placed as the session's
-process says (`Process.firstSave`): by a link, which the file system refuses where a file is there
-(`Os.Shell.createFile`), so that a checkpoint a start's look missed, or one that came since, stays
-as it is, and the save then throws, saying so (`start_keeps_saved`); its bytes go first to the
-sibling every save of the checkpoint writes, `<id>.ckpt.tmp`, which only the daemon that holds the
-session's locks writes. Otherwise it replaces the file (`Os.Shell.replaceFile`): a crash leaves the
-previous checkpoint or this one, and this one once the hook returns. The directory is the live cwd
-of the program its metadata names, as the daemon reads it itself, running nothing
-(`Os.Shell.dirOf`), when readable; else the last one this hook read, as for the save after the
-program has ended, whose directory can no longer be read; else the snapshot's, the start directory
-the daemon recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). The
-checkpoint also holds the line of the command that runs (`Offer.Holds`), from what the save finds in
-the foreground (`looked`), so that a resume offers it. -/
-def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (Bool → M.State → Save → IO Unit) := do
-  let lastDir ← IO.mkRef ""
-  let lastRan ← IO.mkRef (none : Option (Option String))
-  return fun first st asked => do
-    let path ← Paths.ckptPath name
-    -- live cwd beats the recorded start_dir: resume should reopen where
-    -- the user actually was
-    let live ←
-      match ((M.metadata st).lookup "pid").bind String.toNat? with
-      | some p =>
-        Os.Shell.dirOf (UInt32.ofNat p)
-      | none =>
-        pure ""
-    if !live.isEmpty then
-      lastDir.set live
-    let known ← lastDir.get
-    let last := (← lastRan.get).getD ((M.metadata st).lookup "offer")
-    let ran := Linger.Session.offer.holds (M.screen st) (← looked M st asked last)
-    lastRan.set (some ran)
-    let snap := M.snapshot st
-    let ck : Ckpt Terminal.Vt.Vt :=
-      { snap with
-        cwd := if known.isEmpty then snap.cwd else known,
-        fields := snap.fields ++ Linger.Session.Offer.fields ran, asked := some asked.wall }
-    let bytes := Linger.Session.store.save ck
-    unless first do
-      Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
-      return
-    match Linger.Session.process.firstSave with
-    | .link =>
-      unless
-        ←
-          Os.Shell.createFile Linger.Os.Env.fileMode path bytes (sibling :=
-              some (path ++ ".tmp")) do
-        throw (IO.userError s!"a checkpoint is already at {path}, which stays as it is")
-    | .renameNew | .replace =>
-      throw (IO.userError "linger places a new session's first checkpoint only by a link")
+snapshot, its terminal state and record fields, with what the daemon gives it, when it asked for the
+save, the second since the epoch (`Checkpoint.Ckpt.asked`), and what runs in the session, to its
+checkpoint, whole and durably. With `first`, the save is a new session's first, placed as the
+session's process says (`Process.firstSave`): by a link, which the file system refuses where a file
+is there (`Os.Shell.createFile`), so that a checkpoint a start's look missed, or one that came
+since, stays as it is, and the save then throws, saying so (`start_keeps_saved`); its bytes go first
+to the sibling every save of the checkpoint writes, `<id>.ckpt.tmp`, which only the daemon that holds
+the session's locks writes. Otherwise it replaces the file (`Os.Shell.replaceFile`): a crash leaves
+the previous checkpoint or this one, and this one once the hook returns. A resume reopens where the
+session's program was, and in the snapshot's directory, the start's, where the daemon knows no other,
+as on a host without `/proc` (`Os.Lack.directory`); and it offers the line of the command that ran
+(`Offer.Holds`). -/
+def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) (first : Bool)
+    (st : M.State) (asked : Save) : IO Unit := do
+  let path ← Paths.ckptPath name
+  let (line, dir) := asked.ran
+  let snap := M.snapshot st
+  let ck : Ckpt Terminal.Vt.Vt :=
+    { snap with
+      cwd := if dir.isEmpty then snap.cwd else dir,
+      fields := snap.fields ++ Linger.Session.Offer.fields line, asked := some asked.wall }
+  let bytes := Linger.Session.store.save ck
+  unless first do
+    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
+    return
+  match Linger.Session.process.firstSave with
+  | .link =>
+    unless
+      ← Os.Shell.createFile Linger.Os.Env.fileMode path bytes (sibling := some (path ++ ".tmp")) do
+      throw (IO.userError s!"a checkpoint is already at {path}, which stays as it is")
+  | .renameNew | .replace =>
+    throw (IO.userError "linger places a new session's first checkpoint only by a link")
 
 /-- Delete the session's checkpoint; no file, which `ENOENT` alone says, is not an error, and any
 other failure throws. -/

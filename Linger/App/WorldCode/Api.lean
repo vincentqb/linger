@@ -1051,10 +1051,12 @@ def serveResume (report id name cwd client : String) (handed : Option (List (Lis
           (some req) (resume := true) (handed := handed)
 
 /-- The worker of the session with ID `id`, which its holder began at the other end of `chan`,
-holding the session's connections when `held`, as `__work` runs it (`Daemon.work`). -/
+holding the session's connections when `held`, as `__work` runs it (`Daemon.work`), in the
+session's own environment, whose SHELL a resume opens; one that is no text names no shell. -/
 def serveWorker (id : String) (chan : UInt32) (held : Bool) : IO Unit := do
-  Daemon.work Session.impl id chan held (← Resume.saver Session.impl id) (Resume.dropCkpt id)
-      (recordFile id)
+  let shell := (← (Paths.pathVar "SHELL").toBaseIO).toOption.join
+  Daemon.work Session.impl id chan held (Linger.Os.Env.shellOf shell) Resume.look
+      (Resume.saver Session.impl id) (Resume.dropCkpt id) (recordFile id)
 
 /-- A resumed session whose directory is gone runs in the home (`Paths.home`): say where it runs and
 where it was saved, from the fields start_dir and saved_dir of its daemon's `info` answer, `info`.

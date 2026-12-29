@@ -694,8 +694,8 @@ worker that an exec put in the place of another, `held`, hears in its first roun
 signal pipe still held, and what came since on a pipe of its own. The terminal takes the session's
 size, where its predecessor may have set another. A session that has ended is served as an ended
 one, and the writes its ending asked are asked again (`Hold.Resumed.ending`), since its predecessor
-may have ended before they were over; for one that runs a save is asked, unless its first tick asks
-one, since a save its predecessor had asked may be lost.
+may have ended before they were over; for one that runs, the worker's first look at what runs in it
+(`look`) asks a save, since one its predecessor had asked may be lost.
 
 The session's checkpoint is its own once it loaded it, as a resume does, or placed it, as a new
 session's first save does, by a link that never replaces a file there (`start_keeps_saved`): until
@@ -708,6 +708,9 @@ Once the session is over the worker lets go of the listener, the terminal and th
 tells its holder so, which lets go of them in its turn: the name is free while the worker still
 waits for its log to take its last lines. -/
 def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32) (held : Bool)
+    (shell : String)
+    (look :
+      UInt32 → UInt32 → Linger.Session.Offer.Seen → IO (Option Linger.Session.Offer.Seen × String))
     (saver : Bool → M.State → Save → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) :
     IO Unit := do
   -- a stop signal ends a worker until its pipe is made, and its holder starts another
@@ -781,12 +784,13 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
   -- the line this session's resume offers is still to be offered while nobody has looked at the
   -- session, since it is offered to someone attached
   let shows := M.record r.st
+  let offered := (M.metadata r.st).lookup "offer"
   let offer : Option Linger.Session.Offer.Due :=
-    if shows.lookup "behind" == shows.lookup "outseq" then
-      ((M.metadata r.st).lookup "offer").map ({ line := · })
-    else none
+    if shows.lookup "behind" == shows.lookup "outseq" then offered.map ({ line := · }) else none
   let mut rt : Rt M :=
-    { st := r.st, listenFd, ptyFd, chan, part, offer, noted := (noted, start.base.size),
+    { st := r.st, listenFd, ptyFd, chan, part, offer, seen := { login := w.login, shell, offered },
+      wroteAt := ← monotonicMs, look := some (look ptyFd (UInt32.ofNat w.childPid)),
+      noted := (noted, start.base.size),
       world :=
         { w with
           signals := (0, 0), conns := [], asker := 0 },
@@ -806,17 +810,12 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
   -- its first round, which tells the holder that it serves, comes before its first save, after
   -- which the checkpoint is the session's own (`Hold.Start.own`)
   rt ← settle rt
-  if r.ending.isEmpty then
-    let now ← monotonicMs
-    if (M.wake r.st).all (now < ·) then
-      rt ← rt.saveNow
-  else
-    for effect in r.ending do
-      match effect with
-      | .record _ | .checkpoint | .dropCheckpoint | .finalScreen | .dropFinalScreen | .exit =>
-        rt := (← runEffect rt effect).1
-      | _ =>
-        pure ()
+  for effect in r.ending do
+    match effect with
+    | .record _ | .checkpoint | .dropCheckpoint | .finalScreen | .dropFinalScreen | .exit =>
+      rt := (← runEffect rt effect).1
+    | _ =>
+      pure ()
   if held && w.asker != 0 then
     let (asked, events) ← runEffect rt (.send w.asker .done)
     rt ← pump asked events

@@ -1773,9 +1773,30 @@ private def toldBehindSave (e : Env) : IO Unit :=
           {toldMs} ms, viewer {viewerCode}, held={held}, read={read}, freed={freed}, kept={kept}, \
           recorded={recorded}, after={after})")
 
+/-- Wait, under the hang guard, for a second in which the processes `pids` wake three times at most,
+or until `ended`: how many times they woke in the last second it looked at, none where there is no
+`/proc`. A process that looks again and again, however briefly it sleeps in between, has no such
+second. -/
+private def quietSecond (what : String) (pids : List UInt32) (ended : IO Bool := pure false) :
+    IO (Option Nat) := do
+  let woke ← IO.mkRef (none : Option Nat)
+  discard <|
+      await what do
+        if ← ended then
+          return true
+        -- kept, a claim about time: that nothing wakes what waits, which only time passing shows
+        match ← (Quiet.wakeupsOver pids 1000).toBaseIO with
+        | .ok counted =>
+          woke.set counted
+          return counted.all (· ≤ 3)
+        | .error _ =>
+          -- a thread that ended between the listing and the read: look again
+          return false
+  woke.get
+
 /-- A daemon whose write the disk holds up (`stallRecord`) sleeps until that write ends, and looks at
-no clock to hear of it (`Shell.Daemon.Writers.bell`): over a second it wakes for what its session is
-due at most. The end of the write wakes it, with nobody asking it anything: the write that waited
+no clock to hear of it (`Shell.Daemon.Writers.bell`): once it looked at what runs in its session, a
+second passes in which it wakes for what its session is due at most (`quietSecond`). The end of the write wakes it, with nobody asking it anything: the write that waited
 behind that one follows, the record of the progress the program told meanwhile, and then it sleeps
 again. Only `/proc` counts
 wakeups: where there is none, the check says SKIP. -/
@@ -1793,22 +1814,19 @@ private def sleepsBehindWrite (e : Env) : IO Unit := do
         await s!"the daemon of {name} to say that it heard the progress" do
             return ((← e.info name "progress").getD "none") != "none"
       let pids ← Quiet.processes e name
-      let settled ← await s!"the daemon of {name} to sleep" (Quiet.asleep pids)
-      -- kept, a claim about time: that nothing wakes the daemon while its write waits, which only
-      -- time passing shows
-      let woke ← Quiet.wakeupsOver pids 1000
+      let woke ← quietSecond s!"a second in which the daemon of {name} sleeps" pids
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
       let followed ←
         await s!"the record of {name} to tell the progress" do
             return (← recordAt record) matches some (.running (some { progress := some _, .. }))
       let again ← await s!"the daemon of {name} to sleep again" (Quiet.asleep pids)
       expectMeasured woke.isSome
-          (stalled && sendRc == 0 && shown && pids.length == 2 && settled && woke.all (· ≤ 3) &&
+          (stalled && sendRc == 0 && shown && pids.length == 2 && woke.all (· ≤ 3) &&
             read == some 0 &&
             followed &&
             again)
-          s!"{what} (stalled={stalled}, shown={shown}, settled={settled}, woke {woke} times in 1 s, \
-          read={read}, followed={followed}, again={again})"
+          s!"{what} (stalled={stalled}, shown={shown}, woke {woke} times in 1 s, read={read}, \
+          followed={followed}, again={again})"
 
 /-- A session a signal to its daemon saved, whose checkpoint the disk holds up, keeps its name until
 the checkpoint's write is over (`last_write_decides`): its daemon says at once that the signal saved
@@ -1871,8 +1889,8 @@ private def lateSaveTold (e : Env) : IO Unit := do
   let name := "late-save"
   let fifo := s!"{e.dir}/{name}.end.tmp"
   let what := "a save the disk holds up past its deadline is told late until it lands"
-  let (startRc, _, _) ←
-    e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\007'; exec sleep 1000"]
+  -- one shell to the end, so that no look at what runs asks a save before the detach does
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\007'; read y"]
   let first ← e.awaitFirstSave name
   let before := ((← e.info name "lastsave").bind (·.toNat?)).getD 0
   -- the save the check holds up is asked in a later second of the real-time clock
@@ -1895,7 +1913,10 @@ private def lateSaveTold (e : Env) : IO Unit := do
           client.bye (sendDetach := false)
       let left ← e.awaitClients name 0
       let pids ← Quiet.processes e name
-      let slept ← await s!"the daemon of {name} to sleep" (Quiet.asleep pids)
+      -- its look at what runs, a second after the bell, is over by the end of a second it slept
+      let slept ←
+        await s!"a second in which the daemon of {name} sleeps" do
+            return (← Quiet.wakeupsOver pids 1000).all (· == 0)
       let count ← Quiet.wakeups pids
       -- one that began once the save was due to be late may have missed the wakeup
       let sleeping :=
@@ -2562,27 +2583,6 @@ private def partedKill (e : Env) : IO Unit := do
     IO.FS.writeFile (file "go") ""
     daemon.close
 
-/-- Wait, under the hang guard, for a second in which the command `waiting`, which runs beside its
-check, and the processes `pids` wake three times at most, or for the command to end: how many times
-they woke in the last second it looked at, none where there is no `/proc`. A command that looks
-again and again, however briefly it sleeps in between, has no such second. -/
-private def quietSecond (what : String) (waiting : Beside) (pids : List UInt32) : IO (Option Nat) :=
-  do
-  let woke ← IO.mkRef (none : Option Nat)
-  discard <|
-      await what do
-        if ← waiting.ended then
-          return true
-        -- kept, a claim about time: that nothing wakes what waits, which only time passing shows
-        match ← (Quiet.wakeupsOver (waiting.child.pid :: pids) 1000).toBaseIO with
-        | .ok counted =>
-          woke.set counted
-          return counted.all (· ≤ 3)
-        | .error _ =>
-          -- a thread that ended between the listing and the read: look again
-          return false
-  woke.get
-
 /-- A kill of a session that a signal to its daemon ended says that it waits for the program, which
 ignores that signal and the hang-up and runs on, until a second kill ends it by force, when both
 answer 0 and leave no checkpoint or final screen (`kill_waits_for_program`). The first sleeps as it
@@ -2603,7 +2603,9 @@ private def outlivedKill (e : Env) : IO Unit := do
             (return sent && (← e.info name "saved") == some "15")
       let first ← e.beside #["kill", name]
       let told ← first.says (killWaits name)
-      let woke ← quietSecond s!"a second in which the kill of {name} sleeps" first served.pids
+      let woke ←
+        quietSecond s!"a second in which the kill of {name} sleeps" (first.child.pid :: served.pids)
+            first.ended
       let waits := !(← first.ended) && !(← gone program)
       let (secondRc, _, secondErr) ← e.cli #["kill", name]
       let ended ← gone program
@@ -2649,7 +2651,9 @@ private def signalledKill (e : Env) : IO Unit := do
     let saved ←
       await s!"the session {name} to end saved, its checkpoint written" do
           return sent && (← e.info name "saved") == some "15" && (← System.FilePath.pathExists ckpt)
-    let woke ← quietSecond s!"a second in which the kill of {name} sleeps" kill served.pids
+    let woke ←
+      quietSecond s!"a second in which the kill of {name} sleeps" (kill.child.pid :: served.pids)
+          kill.ended
     let waits := !(← kill.ended) && !(← System.FilePath.pathExists (file "work"))
     let before ← kill.said.get
     let began ← Os.Shell.monotonicMs

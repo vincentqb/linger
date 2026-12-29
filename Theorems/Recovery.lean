@@ -806,15 +806,21 @@ theorem command_held : Session.Offer.Held Terminal.ops Session.offer := Session.
 
 theorem command_held_rejects_entered :
     ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.enters Session.offer) := fun h =>
-  absurd (show some "a\r" = some "a" from h (Vt.Vt.init 1 1) { last := some "a" }) (by decide)
+  absurd
+    (show some "a\r" = some "a" from
+      h (Vt.Vt.init 1 1) { login := true, offered := some "a", due := true })
+    (by decide)
 
 theorem command_held_rejects_forgotten :
     ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.forgets Session.offer) := fun h =>
-  absurd (show none = some "a" from h (Vt.Vt.init 1 1) { last := some "a" }) (by decide)
+  absurd
+    (show none = some "a" from
+      h (Vt.Vt.init 1 1) { login := true, offered := some "a", due := true })
+    (by decide)
 
 theorem command_held_rejects_ended :
     ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.clings Session.offer) := fun h =>
-  absurd (show some "a" = none from h (Vt.Vt.init 1 1) { front := .shell, last := some "a" })
+  absurd (show some "a" = none from h (Vt.Vt.init 1 1) { login := true, offered := some "a" })
     (by decide)
 
 theorem command_held_rejects_unquoted :
@@ -822,7 +828,7 @@ theorem command_held_rejects_unquoted :
   intro h
   obtain ⟨line, held, -, read⟩ :
     ∃ line, some "a b" = some line ∧ _ ∧ Session.Offer.words line = some ["a b"] :=
-    h (Vt.Vt.init 1 1) { front := .program ["a b"] }
+    h (Vt.Vt.init 1 1) { own := ["a b"] }
   obtain rfl := Option.some.inj held
   exact absurd read (by decide)
 
@@ -832,7 +838,7 @@ theorem command_held_rejects_forgetful :
   obtain ⟨line, held, -, read⟩ :
     ∃ line, some "a -c" = some line ∧ _ ∧ Session.Offer.words line = some ["a", "-r", "7"] :=
     h (Vt.Vt.init 1 1)
-      { front := .program ["a", "-c"],
+      { own := ["a", "-c"],
         talk :=
           some
             ({ name := "a", resume := ["-r"], chooses := ["-c"], flags := [], singles := [] },
@@ -846,11 +852,34 @@ theorem command_held_rejects_believed :
   intro h
   have held :
     (Session.Offer.Offers.believes Terminal.ops Session.offer).holds
-        ((Vt.Vt.init 2 1).feed "a".toUTF8.toList) {} =
+        ((Vt.Vt.init 2 1).feed "a".toUTF8.toList) { login := true } =
       none :=
-    h _ {}
+    h _ { login := true }
   revert held
   decide +kernel
+
+theorem command_held_rejects_started :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.startled Session.offer) := fun h =>
+  absurd (show some "a" = none from h (Vt.Vt.init 1 1) { login := true, front := some ["a"] })
+    (by decide)
+
+theorem command_held_rejects_nested :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.nests Session.offer) := fun h =>
+  absurd (show some "a" = none from h (Vt.Vt.init 1 1) { login := true, own := ["a"] })
+    (by decide)
+
+theorem command_known : Session.Offer.Known Session.offer := Session.Offer.offer_known
+
+theorem command_known_rejects_awaited :
+    ¬Session.Offer.Known (Session.Offer.Offers.awaits Session.offer) := by
+  intro h
+  obtain ⟨due, at', -, busy⟩ := h.1 9000 0 (by decide)
+  obtain rfl : 10000 = due := Option.some.inj at'
+  exact absurd busy (by decide)
+
+theorem command_known_rejects_deferred :
+    ¬Session.Offer.Known (Session.Offer.Offers.defers Session.offer) := fun h =>
+  absurd (h.2 none (none, "") rfl) (by decide)
 
 theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := fun _ _ _ => rfl
 

@@ -191,18 +191,13 @@ def SaveAsk.now (saves : Bool) : IO SaveAsk := do
   return { mono := ← monotonicMs, wall := (← realtimeS).toNat, saves }
 
 /-- What a save of the session's checkpoint holds beside the session's state, as the daemon asks for
-it, or finds as it is made. -/
+it. -/
 structure Save where
   /-- When the daemon asked for it, in seconds since the epoch. -/
   wall : Nat
-  /-- The master of the session's terminal, whose foreground the save looks at. -/
-  ptyFd : UInt32
-  /-- Whether the session's program is its login shell. -/
-  login : Bool
-  /-- The line the session's resume has yet to offer (`Rt.offer`). -/
-  offer : Option String
-  /-- The end record the session asked to leave, once it ended (`Rt.final`). -/
-  ended : Option Linger.Session.Record
+  /-- What runs in the session: the line of its command, and the directory of its program, `""` where
+  the daemon knows none. -/
+  ran : Linger.Session.Offer.Ran
 
 /-- One accepted client transport: its socket, its framer and the output still owed to it. -/
 structure Conn where
@@ -347,9 +342,26 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- The line this session's resume has yet to offer a person at its shell's prompt
   (`Offer.next`). -/
   offer : Option Linger.Session.Offer.Due := none
+  /-- What the daemon knows of what runs in the session, as its last look that could tell found it, but
+  for what the runtime says as it saves, whether the resume's line has yet to be offered (`offer`)
+  and whether the program ended by itself (`final`). -/
+  seen : Linger.Session.Offer.Seen := {}
+  /-- The directory of the session's program, as the last look that could read it found it. -/
+  dir : String := ""
+  /-- When the session's program last wrote, by the monotonic clock, or the daemon began. -/
+  wroteAt : Nat := 0
+  /-- When the daemon last asked a look at what runs. -/
+  lookedAt : Nat := 0
+  /-- What the save last asked holds of what runs. -/
+  ran : Option Linger.Session.Offer.Ran := none
+  /-- Look at what runs in the session, of what the daemon knew of it: what it knows then, or none
+  when the system does not tell, and the directory of the session's program, `""` when it cannot be
+  read, as `Resume.look` does; none in a suite that serves without one. -/
+  look : Option (Linger.Session.Offer.Seen → IO (Option Linger.Session.Offer.Seen × String)) := none
+  /-- That look while it runs, off the loop (`lookRound`). -/
+  looking : Option (Task (Except IO.Error (Option Linger.Session.Offer.Seen × String))) := none
   /-- checkpoint hooks from `Linger.Session.Shell.Resume`: the save of a state, with what it holds
-  beside it, when its daemon asked for it (`Checkpoint.Ckpt.asked`) and the command that runs
-  (`Offer.Holds`) -/
+  beside it, when its daemon asked for it (`Checkpoint.Ckpt.asked`) and what runs (`Offer.Holds`) -/
   saveCkpt : M.State → Save → IO Unit
   /-- Delete the session's checkpoint; a failure is reported, not fatal. -/
   dropCkpt : IO Unit
@@ -464,12 +476,8 @@ private def Rt.heard (rt : Rt M) (k : Linger.Session.Disk.Kind) :
   | some (.error _) => { rt with failing := withKind rt.failing k }
   | none => rt
 
-/-- A save of the session's checkpoint (`saveCkpt`), asked at `wall`, the second since the epoch
-that the checkpoint holds as when its daemon asked for it, whose failure says what failed. -/
-private def Rt.saveWrite (rt : Rt M) (st : M.State) (wall : Nat) : IO Unit := do
-  let asked : Save :=
-    { wall, ptyFd := rt.ptyFd, login := rt.world.login, offer := rt.offer.map (·.line),
-      ended := rt.final }
+/-- A save of the session's checkpoint (`saveCkpt`), whose failure says what failed. -/
+private def Rt.saveWrite (rt : Rt M) (st : M.State) (asked : Save) : IO Unit := do
   try
     rt.saveCkpt st asked
   catch err =>
@@ -491,10 +499,27 @@ def Rt.askSave (rt : Rt M) (write : IO Unit) (ask : SaveAsk) : IO (Rt M) := do
       saves,
       saveAsks := if rt.saves.running.isSome then (rt.saveAsks.1, some ask) else (some ask, none) }
 
-/-- Ask a save of the session's checkpoint as it is now. -/
-def Rt.saveNow (rt : Rt M) : IO (Rt M) := do
+/-- What a save of the state `st` holds of what runs in the session, as far as the daemon knows. -/
+private def Rt.running (rt : Rt M) (st : M.State) : Linger.Session.Offer.Ran :=
+  let over :=
+    match rt.final with
+    | some (.ended outcome) => !outcome.interrupts
+    | _ => false
+  (Session.offer.holds (M.screen st)
+      { rt.seen with
+        due := rt.offer.isSome, over },
+    rt.dir)
+
+/-- Ask a save of the session's checkpoint at the state `st`, with what runs as far as the daemon
+knows, which the next look compares what it finds with (`lookRound`). -/
+def Rt.saveAt (rt : Rt M) (st : M.State) : IO (Rt M) := do
   let ask ← SaveAsk.now true
-  rt.askSave (rt.saveWrite rt.st ask.wall) ask
+  let ran := rt.running st
+  let rt ← rt.askSave (rt.saveWrite st { wall := ask.wall, ran }) ask
+  return { rt with ran := some ran }
+
+/-- Ask a save of the session's checkpoint as it is now. -/
+def Rt.saveNow (rt : Rt M) : IO (Rt M) := rt.saveAt rt.st
 
 /-- A save of the name's final screen (`saveFinal`), flushed to the device when `flush`, whose
 failure says what failed. -/
@@ -784,8 +809,7 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
   -- that waits for it; `collectSave` feeds how a save ended back to the session later, dated as
   -- the checkpoint is, by when it was asked
   | .checkpoint => do
-    let ask ← SaveAsk.now true
-    return (← rt.askSave (rt.saveWrite st ask.wall) ask, ())
+    return (← rt.saveAt st, ())
   -- the delete runs after a save in flight, in place of one waiting for it, so that no save puts
   -- the checkpoint back after it
   | .dropCheckpoint => do
@@ -934,6 +958,39 @@ private def refreshRound (rt : Rt M) (now : Nat) : IO (Rt M) := do
   return { rt with
       refreshing := some refreshing, refreshedAt := some now }
 
+/-- Look at what runs in the session when a look is due (`Offers.looks`), and ask a save when the
+look that ended found anything that the save last asked does not hold (`Offers.saves`), so that no
+save is far behind it (`command_known`), a worker's first among them. The look runs on the look's
+writer (`Writers.call`), and the loop never waits for it: a later round hears its end, and none is
+asked meanwhile, nor while an upgrade waits, which a look would hold up. What it cannot tell stays
+as the last one told it. A session that ended runs nothing, and is saved as its ending asked. With
+it, when the next look is due, if the round is to wake for it. -/
+private def lookRound (rt : Rt M) (now : Nat) : IO (Rt M × Option Nat) := do
+  let some look := rt.look | return (rt, none)
+  if rt.recorded then
+    return (rt, none)
+  let mut rt := rt
+  if let some task := rt.looking then
+    unless ← IO.hasFinished task do
+      return (rt, none)
+    rt := { rt with looking := none }
+    if let .ok (seen, dir)← IO.wait task then
+      rt :=
+        { rt with
+          seen := seen.getD rt.seen, dir := if dir.isEmpty then rt.dir else dir }
+    if Session.offer.saves rt.ran (rt.running rt.st) then
+      rt ← rt.saveNow
+  unless rt.upgrades.isEmpty do
+    return (rt, none)
+  let some due := Session.offer.looks rt.wroteAt rt.lookedAt | return (rt, none)
+  if now < due then
+    return (rt, some due)
+  let wrote := (M.record rt.st).lookup "outseq" != some "0"
+  let looking ← Writers.call .look (look { rt.seen with wrote })
+  return ({ rt with
+        looking := some looking, lookedAt := now },
+      none)
+
 /-- Say `word` to the holder, whole, waiting for it to take what its socket has no room for: it
 waits on nothing of this worker's. A holder that is gone takes none, and the session ends with this
 worker (`Rt.lost`). -/
@@ -1018,8 +1075,8 @@ private def Rt.takeItems (rt : Rt M) : IO (Rt M × List Event) := do
 /-- Whether an upgrade waits for nothing but the connections' framers: its probe has answered, and
 the image may end, as the session's process says (`Process.fenceDecides`, `Disk.Fence.exit`), its
 log holding every line its loop offered and no write of its session's in flight, nor a refresh of
-its files' times: the exec ends each thread of this image before it goes, and one that waits on a
-disk ends only once the disk answers. -/
+its files' times or a look at what runs, which reads the files an agent keeps: the exec ends each
+thread of this image before it goes, and one that waits on a disk ends only once the disk answers. -/
 private def Rt.replacing (rt : Rt M) : IO Bool := do
   let some probe := rt.probing | return false
   let busy ← Writers.logBusy
@@ -1027,14 +1084,16 @@ private def Rt.replacing (rt : Rt M) : IO Bool := do
     | .log => if busy then .running else .landed
     | k => rt.stands k
   return !rt.upgrades.isEmpty && (← IO.hasFinished probe) && rt.refreshing.isNone &&
+      rt.looking.isNone &&
       (Linger.Session.process.fenceDecides .exit stands).isSome
 
 /-- One poll round: gather events from fd readiness. It first tries again to start the writers'
 threads that could not start, once the try is due (`Writers.restart`), refreshes the times of the
-files the daemon keeps where a cleaner may clean once they are due (`refreshRound`), and then sleeps
-until an event or its first deadline (`Session.pollTimeout`): the session's next tick, when a save
-that runs is late, the next try to start those threads, a retired transport's drain, admission's
-retry and the next refresh. The end of a write or a probe that runs off the loop is an event
+files the daemon keeps where a cleaner may clean once they are due (`refreshRound`), looks at what
+runs in the session once that is (`lookRound`), and then sleeps until an event or its first deadline
+(`Session.pollTimeout`): the session's next tick, when a save that runs is late, the next try to
+start those threads, a retired transport's drain, admission's retry, the next look and the next
+refresh. The end of a write, a look or a probe that runs off the loop is an event
 (`Writers.bell`), which the next round collects before it sleeps. While a connection's framer holds
 a message, an item waits, an upgrade waits for no write (`Rt.replacing`), or the round holds events
 it collected before it polls, a transport that failed and what it heard of the session's saves
@@ -1061,6 +1120,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   let now ← monotonicMs
   let restartAt ← Writers.restart now
   let rt ← refreshRound rt now
+  let (rt, lookAt) ← lookRound rt now
   -- a write that has ended feeds back first, and the one that waited for it starts; then a save
   -- that runs past its deadline is told late
   let (rt, saved) ← collectSave rt
@@ -1073,7 +1133,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- round that steps one item alone
   let replacing ← rt.replacing
   let waiting := rt.alone || replacing
-  let mut deadlines : List Nat := (M.wake rt.st).toList ++ rt.saveLateAt.toList
+  let mut deadlines : List Nat := (M.wake rt.st).toList ++ rt.saveLateAt.toList ++ lookAt.toList
   if let some limit := limitMs then
     deadlines := (now + limit) :: deadlines
   if let some due := restartAt then
@@ -1524,15 +1584,17 @@ def drain (rt : Rt M) : IO (Rt M) := do
     rt ← endedRound none rt
   return rt
 
-/-- The runtime of a session whose resume has a line yet to offer, as a round that read `events`
-begins to step them: the line withdrawn when someone's command ran at the first prompt and ended
-within the round (`Offer.still`). -/
-private def Rt.passing (rt : Rt M) (events : List Event) : Rt M :=
+/-- The runtime as a round that read `events` by `now` begins to step them: when the program last
+wrote (`wroteAt`), and the line the session's resume has yet to offer, withdrawn when someone's
+command ran at the first prompt and ended within the round (`Offer.still`). -/
+private def Rt.passing (rt : Rt M) (events : List Event) (now : Nat) : Rt M :=
   let wrote : List UInt8 :=
     events.flatMap fun
       | .ptyOut bytes => bytes
       | _ => []
-  { rt with offer := rt.offer.bind (Linger.Session.Offer.still (M.screen rt.st) wrote) }
+  { rt with
+    wroteAt := if wrote.isEmpty then rt.wroteAt else now,
+    offer := rt.offer.bind (Linger.Session.Offer.still (M.screen rt.st) wrote) }
 
 /-- Offer the line the session's resume has yet to offer, as a round ends, or withdraw it
 (`Offer.next`): the client it goes to is sent it after what the round showed (`Wire.Msg.offer`), and
@@ -1613,7 +1675,7 @@ def run (id : String) (rt : Rt M) : IO Unit := do
     let now ← monotonicMs
     rt := polled
     unless events.isEmpty && (M.wake rt.st).all (now < ·) do
-      rt ← letGo now (← offering (← pump (rt.passing events) (events ++ [.tick now])))
+      rt ← letGo now (← offering (← pump (rt.passing events now) (events ++ [.tick now])))
     rt ← upgradeAsked id (← settle rt)
     rt ← publish (← rebase rt) now
     rt := { rt with rounds := ← rt.rounds.after }

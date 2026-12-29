@@ -10,11 +10,11 @@ public section
 
 /-! # Linger.Session.Offer — the command a resume offers
 
-What a save of a session's checkpoint holds of the command that runs in the session, and to which
-client a resume offers it, one bundle, `Linger.Session.offer`, of the spec's `Offer.Offers`. A save
-looks at what is in the foreground as it runs, off the daemon's loop (`Resume.saver`), and the
-daemon types nothing: it offers the bytes of a paste to one client (`Wire.Msg.offer`), which types
-them at the session's prompt as it types what its person does, unless they typed something first
+What a save of a session's checkpoint holds of the command that runs in the session, when the daemon
+looks at that and what it saves then, and to which client a resume offers it, one bundle,
+`Linger.Session.offer`, of the spec's `Offer.Offers`. The daemon looks off its loop (`Resume.look`),
+and types nothing: it offers the bytes of a paste to one client (`Wire.Msg.offer`), which types them
+at the session's prompt as it types what its person does, unless they typed something first
 (`Offer.typed`), and there the line waits for Enter. -/
 
 namespace Linger.Session.Offer
@@ -34,12 +34,21 @@ def line (ws : List String) : String :=
 
 /-- The line a save holds, as `Holds` says. -/
 def holds (v : Terminal.Vt.Vt) (s : Seen) : Option String :=
-  match s.front, goes s with
-  | .ended, _ => none
-  | _, some ws => some (line ws)
-  | .program ws, none => if whole ws then some (line ws) else none
-  | .shell, none => (s.last.filter fun last => s.due || stands Terminal.ops v last).filter typeable
-  | .unseen, none => s.last.filter typeable
+  if s.over && s.opens then none
+  else
+    match (goes s).or s.command with
+    | some ws => if whole ws then some (line ws) else none
+    | none =>
+      (s.offered.filter fun offered => s.due || stands Terminal.ops v offered).filter typeable
+
+/-- When the daemon next looks at what runs, of when the session's program last wrote and when the
+daemon last looked: once the program has written nothing for `quietMs`, or `busyMs` after the last
+look when it still writes then, and not before it writes again once the daemon looked since that. -/
+def looks (wrote looked : Nat) : Option Nat :=
+  if wrote + quietMs ≤ looked then none else some (min (wrote + quietMs) (looked + busyMs))
+
+/-- Whether a look that found `ran` asks a save: when the save last asked holds anything else. -/
+def saves (saved : Option Ran) (ran : Ran) : Bool := saved != some ran
 
 /-- The words a program runs with, as the system lists them, without the empty ones that end them,
 which a program that writes its title over its words leaves. -/
@@ -202,10 +211,12 @@ end Linger.Session.Offer
 
 namespace Linger.Session
 
-/-- What linger does with the command that runs in a session, the bundle `command_held` and
-`command_offered` state. -/
+/-- What linger does with the command that runs in a session, the bundle `command_held`,
+`command_known` and `command_offered` state. -/
 def offer : Offer.Offers Terminal.Vt.Vt where
   holds := Offer.holds
+  looks := Offer.looks
+  saves := Offer.saves
   next := fun v roster due => Offer.next (keyModes v.getModes) roster due
 
 end Linger.Session

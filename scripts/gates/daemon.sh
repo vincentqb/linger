@@ -92,22 +92,23 @@ loop_waits="$(code_grep 'IO[.]FS|IO[.]Process|asTask|dedicated|Task[.]spawn|(^|[
   && flat_has "$loop_code" 'let pack : IO [(]Option ByteArray[)] := IO[.]lazyPure fun _ => M[.]pack rt[.]st rt[.]world' \
   || fail "a daemon's loop touches a file, starts a process but the holder's worker, whose exec it does not wait for, or a thread but the packing's, or writes a standard stream itself:
 $loop_waits"
-loop_disk="$(code_grep 'rt[.](saveCkpt|dropCkpt|saveFinal|dropFinal|saveRecord|refreshFiles|saveWrite|dropWrite|finalWrite|dropFinalWrite)([^[:alnum:]_]|$)' \
+loop_disk="$(code_grep 'rt[.](saveCkpt|dropCkpt|saveFinal|dropFinal|saveRecord|refreshFiles|saveWrite|dropWrite|finalWrite|dropFinalWrite|look)([^[:alnum:]_]|$)|[(]look ' \
     'Linger/Session/WorldCode/Daemon/Loop.lean' | sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//')"
 expected_loop_disk='rt.saveCkpt st asked
 rt.dropCkpt
-rt.askSave (rt.saveWrite rt.st ask.wall) ask
+let rt ← rt.askSave (rt.saveWrite st { wall := ask.wall, ran }) ask
 rt.saveFinal flush st
 rt.dropFinal
 (rt.finalWrite (Linger.Session.process.fenceFlushes .release .final) st)
 let records ← rt.records.ask (.write .record) (rt.saveRecord (.running (some seen)))
-return (← rt.askSave (rt.saveWrite st ask.wall) ask, ())
 return (← rt.askSave rt.dropWrite (← SaveAsk.now false), ())
 let finals ← rt.finals.ask (.write .final) rt.dropFinalWrite
 let records ← rt.records.ask (.write .record) (rt.saveRecord r)
-let refreshing ← Writers.call .refresh rt.refreshFiles'
+let refreshing ← Writers.call .refresh rt.refreshFiles
+let some look := rt.look | return (rt, none)
+let looking ← Writers.call .look (look { rt.seen with wrote })'
 [ "$loop_disk" = "$expected_loop_disk" ] \
-  || fail "the daemon's loop calls a closure of the session's files other than to hand it to the disk's writer:
+  || fail "the daemon's loop calls a closure of the session's files, or its look at what runs, other than to hand it to a writer:
 $loop_disk"
 # The image an upgrade replaces loses no line of its log: from the round that finds the log's writer
 # at rest to the exec, the worker's loop says nothing and pumps its session for nothing

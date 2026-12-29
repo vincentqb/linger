@@ -7,7 +7,8 @@ public import Linger.Session.CoreSpec.Offer
 /-! # Proofs for the command a resume offers
 
 That sh, bash, zsh and fish read the line of a program's words as those words (`words_line`), and so
-that a save holds what the spec says (`holds_holds`). -/
+that a save holds what the spec says (`holds_holds`), and that it is never far behind what runs
+(`offer_known`). -/
 
 namespace Linger.Session.Offer
 
@@ -202,32 +203,26 @@ theorem ne_nil_of_whole {ws : List String} (h : whole ws = true) : ws ≠ [] := 
   rintro rfl
   simp [whole] at h
 
-/-- **A save holds the line the spec says**, at every terminal and whatever it sees. -/
+/-- **A save holds the line the spec says**, at every terminal and whatever the daemon knows. -/
 theorem holds_holds (v : Terminal.Vt.Vt) (s : Seen) : Holds Terminal.ops v s (holds v s) := by
   unfold Holds holds
-  have read {ws : List String} (h : whole ws = true) :
-    ∃ l, some (line ws) = some l ∧ typeable l = true ∧ words l = some ws :=
-    ⟨_, rfl, typeable_line h, words_line ws (ne_nil_of_whole h)⟩
-  cases hg : goes s with
-  | some
-    ws =>
-    have h : whole ws = true := by
-      unfold goes at hg
-      exact (Option.filter_eq_some_iff.mp hg).2
-    cases s.front <;>
-      first
-      | rfl
-      | exact read h
-  | none =>
-    cases s.front with
-    | ended
-    | unseen
-    | shell => rfl
-    | program ws =>
+  split
+  · rfl
+  · cases (goes s).or s.command with
+    | none => rfl
+    | some ws =>
       by_cases h : whole ws = true
       · simp only [h, ite_true]
-        exact read h
+        exact ⟨_, rfl, typeable_line h, words_line ws (ne_nil_of_whole h)⟩
       · simp [h]
+
+/-- **A save is never far behind what runs in its session**, as the spec says. -/
+theorem offer_known : Known offer := by
+  refine ⟨fun wrote looked since => ?_, fun saved ran none' => ?_⟩
+  · refine ⟨min (wrote + quietMs) (looked + busyMs), ?_, Nat.min_le_left .., Nat.min_le_right ..⟩
+    show looks wrote looked = _
+    simp [looks, Nat.not_le.mpr since]
+  · simpa [offer, saves] using none'
 
 /-- The files of `claudeFiles` are this agent's. -/
 theorem claudeFiles_agent : claudeFiles.agent = claude := rfl
@@ -241,5 +236,11 @@ namespace Linger.Session
 
 /-- The bundle's field is this definition: `offer.holds`. -/
 theorem offer_holds : offer.holds = Offer.holds := rfl
+
+/-- The bundle's field is this definition: `offer.looks`. -/
+theorem offer_looks : offer.looks = Offer.looks := rfl
+
+/-- The bundle's field is this definition: `offer.saves`. -/
+theorem offer_saves : offer.saves = Offer.saves := rfl
 
 end Linger.Session

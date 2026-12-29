@@ -559,6 +559,47 @@ private def offerChecks (e : Env) : IO Unit := do
       s!"{what} (ended {ended}, runs {runs}, held {held}, crashed {crashed}, offered {again})"
   e.killAll #["oh"]
 
+/-- **A save is never far behind what runs in its session** (`command_known`): with someone attached
+and typing, a save holds the command they ran and the directory they ran it in long before the next
+save of the screen is due, and soon after that command ended it holds none, their shell being no
+command though the session began with it by name; and the last save, as a signal stops the daemon and
+the program with it, which is how a host that shuts down ends a session, holds what ran then. A host
+without `/proc` tells none of it, and skips the check (`expectMeasured`). -/
+private def followChecks (e : Env) : IO Unit := do
+  let what :=
+    "a save soon holds a command that began, with its directory, and soon none once it ended, the \
+      shell the session began with being none, and still holds what ran as a signal stopped the daemon"
+  unless ← Os.Shell.procfs do
+    expectMeasured false true what
+    return
+  let name := "follow"
+  let shell := "/bin/sh"
+  let dir := s!"{← IO.FS.realPath e.dir}/followed"
+  IO.FS.createDir dir
+  let holds (line : Option String) : IO Bool := do
+    let .ok bytes ← (IO.FS.readBinFile s!"{e.dir}/{name}.ckpt").toBaseIO | return false
+    let some ck := Linger.Session.Checkpoint.loadBytes bytes | return false
+    return (ck.fields.lookup "ran").filter (!·.isEmpty) == line && ck.cwd == dir
+  -- kept, a claim about time: half the time from one save of a changing screen to the next
+  let soon (line : Option String) : IO Bool :=
+    waitFor (Linger.Session.ckptIntervalMs / 2) (holds line)
+  let (rc, _, _) ← e.cliEnv #[("SHELL", some shell)] #["start", name, shell, "-i"]
+  let client ← e.spawn #["attach", name]
+  client.type s!"cd {dir}; sleep 7373\r"
+  let began ← soon (some "sleep 7373")
+  client.type "\x03"
+  let ended ← soon none
+  client.type "sleep 7474\r"
+  let next ← soon (some "sleep 7474")
+  let stopped := (← e.withDaemon name (signalEnds · 15 s!"the daemon of {name} to end")).getD false
+  let freed ← e.letGo name
+  let kept ← holds (some "sleep 7474")
+  client.bye
+  expect (rc == 0 && began && ended && next && stopped && freed && kept)
+      s!"{what} (began {began}, ended {ended}, next {next}, stopped {stopped}, let go {freed}, \
+        kept {kept})"
+  e.killAll #[name]
+
 /-- Who types the line a resume offers, and when nobody does. The shell of these sessions runs each
 line typed at its prompt, where it takes pastes, and says that it left that prompt and is at the
 next in one write, so that one read of its output holds both. An Enter that waits in the terminal
@@ -2461,6 +2502,7 @@ private def mainChecks (e : Env) : IO Unit := do
   directoryChecks e
   renewedChecks e
   offerChecks e
+  followChecks e
   agentChecks e
   handedHomeChecks e
   answerChecks e

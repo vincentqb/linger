@@ -7,14 +7,14 @@ meta import Terminal.CoreCode.Ops
 
 /-! # Offer fixtures — the command a save holds and a resume offers, evaluated
 
-The headlines say that linger's part does what `Offer.Holds` and `Offer.next` say; these evaluate
-what they say of a program's words, of a line at a prompt, of a prompt used within one round and of
-what a checkpoint holds. -/
+The headlines say that linger's part does what `Offer.Holds`, `Offer.Known` and `Offer.next` say;
+these evaluate what they say of a program's words, of a session's shell, of a line at a prompt, of
+a prompt used within one round and of what a checkpoint holds. -/
 
 namespace Linger.Session.Offer.Tests
 
-/-- What a save sees of `program` in the foreground. -/
-def sees (program : List String) : Seen := { front := .program program }
+/-- What a daemon knows of a session whose shell runs `program`. -/
+def sees (program : List String) : Seen := { login := true, front := some program, wrote := true }
 
 /-- The terminal after these bytes. -/
 def after (bytes : String) : Terminal.Vt.Vt := (Terminal.Vt.Vt.init 20 3).feed bytes.toUTF8.toList
@@ -25,9 +25,20 @@ example :
       some "/usr/bin/ssh box 'rm -r x'" := by
   native_decide
 
+/-- The shell a resume opens in any case is no command, whether or not the session began with it by
+name, nor is what it runs as it starts; that shell begun for more is one, and so is another. -/
+example :
+    [{ login := true, own := ["-zsh"] }, { shell := "/bin/zsh", own := ["/usr/bin/zsh", "-i"] },
+            { login := true, front := some ["grep", "x"] },
+            { shell := "/bin/zsh", own := ["zsh", "-c", "make"] },
+            { shell := "/bin/zsh", own := ["bash"], front := some ["grep", "x"] }].map
+        (holds (after "")) =
+      [none, none, none, some "zsh -c make", some "bash"] := by
+  native_decide
+
 /-- Whether a save with the shell in front holds `line`, which a resume typed, after these bytes. -/
 def stays (line bytes : String) : Bool :=
-  holds (after bytes) { front := .shell, last := some line } == some line
+  holds (after bytes) { login := true, offered := some line, wrote := true } == some line
 
 /-- A line a resume typed is held while it stands at the prompt, over two rows as well, and not
 once it is cleared or was run. -/

@@ -9,8 +9,9 @@ public section
 /-! # Linger.Session.Suites.Quiet — an idle session costs no wakeup
 
 Work follows events: a daemon sleeps until something happens, its session's next tick
-(`Session.State.nextTick`) or the hourly refresh of the times of the files it keeps where a cleaner
-may clean (`files_outlast_cleaners`), so a session whose program is quiet and whose state is saved,
+(`Session.State.nextTick`), its next look at what runs, which comes once its program has written
+nothing for a second (`command_known`), or the hourly refresh of the times of the files it keeps
+where a cleaner may clean (`files_outlast_cleaners`), so a session whose program is quiet and whose state is saved,
 its boot's among it, wakes its daemon, neither its holder nor its worker, for nothing within the
 hour, and a summary reads what each daemon published to its name's end record instead of asking it.
 That sleep rests on poll(2) waiting out its timeout (`Poll.Sleeps`), which the suite times first on
@@ -213,16 +214,20 @@ def run : IO UInt32 :=
         return (Linger.Session.Record.published bytes.toList).any seen
       | .error _ =>
         return false
-    -- once each record says what its daemon has seen, q-idle's boot is saved, as its first tick
-    -- asks, and every thread of each process sleeps, nothing is left for any of them to do,
-    -- however late a loaded host ran it
+    -- once each record says what its daemon has seen, q-idle's boot is saved, every thread of each
+    -- process sleeps and each daemon has slept past its look at what runs, nothing is left for any
+    -- of them to do, however late a loaded host ran it
     let settled ←
       await "each record to say what its daemon saw, q-idle's boot to be saved, all to sleep" do
           return (← says "q-idle" (!·.unseen)) &&
               (← System.FilePath.pathExists s!"{e.dir}/q-idle.ckpt") &&
               (← says "q-burst" fun s => s.unseen && s.running) &&
               (← asleep (sender.pid :: idlePids ++ burstPids))
-    let settled := answered && accepted && settled
+    let looked ←
+      await "each daemon to sleep past its look at what runs" do
+          let woke ← wakeupsOver (idlePids ++ burstPids) (2 * Linger.Session.Offer.quietMs)
+          return woke.all (· == 0)
+    let settled := answered && accepted && settled && looked
     -- a burst read in more than one chunk is saved after the first and asks for its next save a
     -- save interval later, an event its daemon wakes for: each window says whether that save fell
     -- within it, by the checkpoint's time once the daemon is asleep again and so done with it

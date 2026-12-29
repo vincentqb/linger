@@ -194,8 +194,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     ends, and sleeps until it only where that poll fails (`Holding.round`).
 #   Session/WorldCode/Daemon, Daemon/Loop and Daemon/Writers: the worker's loop, until an event or a
 #     deadline, at the latest the next refresh of the times of the files it keeps where a cleaner
-#     may clean, an hour after the last (`refreshMs`), and when a save that runs is late, lateMs
-#     (5 s) after it was asked, which it tells (`lateSave`); the end of a call it handed a writer's
+#     may clean, an hour after the last (`refreshMs`), when it next looks at what runs in the
+#     session, quietMs (1 s) after its program last wrote or busyMs (5 s) after the last look, the
+#     sooner, and never again before the program writes once it looked since (`Offers.looks`), and
+#     when a save that runs is late, lateMs (5 s) after it was asked, which it tells (`lateSave`);
+#     the end of a call it handed a writer's
 #     thread is an event, which wakes it (`Writers.bell`); an ended session's rounds until its name
 #     is free, each stepping every event (`endedRound`): until those its ending told read it, for at
 #     most drainTimeoutMs (10 s) (`drain`), and until its last writes are over and its program has

@@ -2291,7 +2291,7 @@ inductive Call where
   directory. -/
   | name
   /-- A look at its program's foreground, its words and its directory, in `/proc`, which waits on
-  the memory of the foreground's process. -/
+  the memory of the foreground's process, and, for a save, at the files an agent there keeps. -/
   | look
   /-- A probe of the binary an upgrade names, which runs it. -/
   | probe

@@ -6948,6 +6948,24 @@ theorem command_held_rejects_believed :
         (Session.Offer.Offers.believes Terminal.ops Session.offer) := by
   sorry
 
+@[kills command_held]
+theorem command_held_rejects_started :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.startled Session.offer) := by sorry
+
+@[kills command_held]
+theorem command_held_rejects_nested :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.nests Session.offer) := by sorry
+
+theorem command_known : Session.Offer.Known Session.offer := by sorry
+
+@[kills command_known]
+theorem command_known_rejects_awaited :
+    ¬Session.Offer.Known (Session.Offer.Offers.awaits Session.offer) := by sorry
+
+@[kills command_known]
+theorem command_known_rejects_deferred :
+    ¬Session.Offer.Known (Session.Offer.Offers.defers Session.offer) := by sorry
+
 theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := by sorry
 
 @[kills command_offered]

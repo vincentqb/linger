@@ -12,7 +12,8 @@ public section
 Every program ends as its host loses power, and a resume starts its session's shell, never the
 program that ran there. So each save of a session's checkpoint holds the line of the command that
 runs in it (`Holds`), as the system tells it and never as the session's output does, which any
-program there may write; and a resume offers that line at the shell's first prompt, once, to a
+program there may write; the daemon looks at what runs, and saves what changed, before its host can
+be long without it (`Known`); and a resume offers that line at the shell's first prompt, once, to a
 person who is there to read it (`next`), whose client types it unless they typed first (`typed`),
 where it waits for them to run it with Enter or to clear it: linger runs no command by itself. -/
 
@@ -157,30 +158,47 @@ def goesOn (a : Agent) (id : String) (ws : List String) (lines : List (List Stri
 
 /-! ## What a save holds -/
 
-/-- What stands in the foreground of a session's terminal, as a save of its checkpoint finds it. -/
-inductive Front where
-  /-- The save cannot tell: the host reports none, the session's shell is still starting, or a
-  signal ends the session, which ends the programs in it as well. -/
-  | unseen
-  /-- The session's shell itself. -/
-  | shell
-  /-- A program, which runs with these words. -/
-  | program (words : List String)
-  /-- Nothing more: the session's shell ended by itself. -/
-  | ended
-  deriving DecidableEq, Repr
-
-/-- What a save sees of the command that runs in its session. -/
+/-- What a daemon knows of the command that runs in its session, as its last look that could tell
+found it. -/
 structure Seen where
-  /-- What stands in the foreground of the session's terminal. -/
-  front : Front := .unseen
-  /-- The line the last save held, or, before any, the line this session's resume offers. -/
-  last : Option String := none
-  /-- Whether that line is one a resume has yet to offer. -/
-  due : Bool := false
+  /-- Whether the session began with no command, so that its own program is its person's shell. -/
+  login : Bool := false
+  /-- The shell a resume opens, as SHELL names it. -/
+  shell : String := ""
+  /-- The words the session's own program runs with. -/
+  own : List String := []
+  /-- The words the program in the foreground of the session's terminal runs with, none where that is
+  the session's own. -/
+  front : Option (List String) := none
+  /-- Whether the session's own program had written anything before that look. -/
+  wrote : Bool := false
   /-- The agent in the foreground, the ID of the conversation it is in and the words it runs with,
-  when the save finds them. -/
+  when the look finds them. -/
   talk : Option (Agent × String × List String) := none
+  /-- The line this session's resume offers. -/
+  offered : Option String := none
+  /-- Whether that line has yet to be offered. -/
+  due : Bool := false
+  /-- Whether the session's own program ended by itself. -/
+  over : Bool := false
+
+/-- Whether the words `own` run the shell `shell` as a resume opens it: by its name, with no word but
+an option that makes it a person's or a login shell. -/
+@[expose]
+def opens (shell : String) (own : List String) : Bool :=
+  own.head?.any (fun w => baseName w.toList == baseName shell.toList) &&
+    (own.drop 1).all fun w => ["-i", "-l", "-il", "-li", "--login"].contains w
+
+/-- Whether the session's own program is the shell that a resume opens in any case. -/
+@[expose]
+def Seen.opens (s : Seen) : Bool := s.login || Offer.opens s.shell s.own
+
+/-- The words of the command that runs in a session: those of the program in the foreground, once
+the session's own has written anything, since what runs before is part of its start; and else those of
+the session's own, unless a resume opens it in any case (`Seen.opens`). -/
+@[expose]
+def Seen.command (s : Seen) : Option (List String) :=
+  (s.front.filter fun _ => s.wrote).or (if s.opens then none else some s.own)
 
 /-- Whether the words a program runs with are its whole command line and can be typed again: the
 first is not empty and begins with no dash, which marks a login shell's; every character is
@@ -193,16 +211,11 @@ def whole (ws : List String) : Bool :=
     decide ((ws.map fun w => w.utf8ByteSize + 1).sum < 4096)
 
 /-- The words of the command that goes on with the conversation of the agent in the foreground
-(`goesOn`), by the words its program and it run with, when the save found one and they can be typed
+(`goesOn`), by the words the command and it run with, when the look found one and they can be typed
 (`whole`). -/
 @[expose]
 def goes (s : Seen) : Option (List String) :=
-  (s.talk.map fun (a, id, ws) =>
-        goesOn a id ws
-          (match s.front with
-          | .program front => [front]
-          | _ => [])).filter
-    whole
+  (s.talk.map fun (a, id, ws) => goesOn a id ws s.command.toList).filter whole
 
 /-- Whether a line stands typed on the screen of the terminal `v`, of the emulator `T`, unrun: the
 characters the screen shows before its cursor, or up to it on the last column, where a cursor waits
@@ -217,24 +230,37 @@ def stands {V : Type} (T : Terminal.Ops V) (v : V) (line : String) : Bool :=
   line.toList.isSuffixOf (shown x) ||
     x + 1 == T.colCount v && line.toList.isSuffixOf (shown (x + 1))
 
-/-- **What a save holds of the command that runs in its session**, `held`, of what the save sees
-`s` and the session's terminal `v`, of the emulator `T`, so that a resume offers it: for an agent in
+/-- **What a save holds of the command that runs in its session**, `held`, of what the daemon knows,
+`s`, and the session's terminal `v`, of the emulator `T`, so that a resume offers it: for an agent in
 a conversation, a line that sh, bash, zsh and fish read (`words`) as the command that goes on with
-that very conversation (`goes`); else, with a program in the foreground, a line they read as the
-very words it runs with, when they can be typed again (`whole`); with the shell there, the line a
-resume offered while it is yet to be offered or stands at the prompt unrun (`stands`), and none once
-the command ended; when the save cannot tell what is there, the line it knew last; and none once the
-shell ended by itself. Every line it holds can be typed and then waits (`typeable`). -/
+that very conversation (`goes`); for any other command (`Seen.command`), a line they read as the very
+words it runs with, when they can be typed again (`whole`); where none runs, the line a resume
+offered while it is yet to be offered or stands at the prompt unrun (`stands`); and none once the
+session's shell ended by itself. Every line it holds can be typed and then waits (`typeable`). -/
 @[expose]
 def Holds {V : Type} (T : Terminal.Ops V) (v : V) (s : Seen) (held : Option String) : Prop :=
-  match s.front, goes s with
-  | .ended, _ => held = none
-  | _, some ws => ∃ line, held = some line ∧ typeable line = true ∧ words line = some ws
-  | .program ws, none =>
-    if whole ws then ∃ line, held = some line ∧ typeable line = true ∧ words line = some ws
-    else held = none
-  | .shell, none => held = (s.last.filter fun line => s.due || stands T v line).filter typeable
-  | .unseen, none => held = s.last.filter typeable
+  if s.over && s.opens then held = none
+  else
+    match (goes s).or s.command with
+    | some ws =>
+      if whole ws then ∃ line, held = some line ∧ typeable line = true ∧ words line = some ws
+      else held = none
+    | none => held = (s.offered.filter fun line => s.due || stands T v line).filter typeable
+
+/-! ## When a daemon looks, and what it then saves -/
+
+/-- What a save holds of what runs in its session: the line of its command, and the directory of the
+session's own program. -/
+abbrev Ran := Option String × String
+
+/-- How long a session's program has written nothing when its daemon looks at what runs: a second, by
+which a command someone typed runs and a shell whose command ended is back at its prompt. -/
+@[expose]
+def quietMs : Nat := 1000
+
+/-- How long after a look the next one comes while the program goes on writing. -/
+@[expose]
+def busyMs : Nat := 5000
 
 /-! ## When a resume offers it, and who types it -/
 
@@ -274,17 +300,35 @@ def typed (typed : Bool) (offered : List UInt8) : List UInt8 := if typed then []
 /-- What linger does with the command that runs in a session, over terminals of type `V`. -/
 structure Offers (V : Type) where
   /-- The line a save of the session's checkpoint holds, of the session's terminal and what the
-  save sees. -/
+  daemon knows. -/
   holds : V → Seen → Option String
+  /-- When the daemon next looks at what runs, if at all before the program writes again, of when the
+  program last wrote and when the daemon last looked, in milliseconds. -/
+  looks : Nat → Nat → Option Nat
+  /-- Whether a look asks a save, of what the save last asked holds and what the look found. -/
+  saves : Option Ran → Ran → Bool
   /-- What the daemon offers as a round ends, to which connection, and what it has yet to offer, of
   the session's terminal and connections after the round and what it had yet to offer. -/
   next : V → List Peer → Due → Option (Nat × List UInt8) × Option Due
 
 /-- **A save holds the command that runs in its session** (`command_held`), of linger's part `O`
-and the emulator `T`: at every terminal and whatever the save sees, the line `Holds` says. -/
+and the emulator `T`: at every terminal and whatever the daemon knows, the line `Holds` says. -/
 @[expose, reducible]
 def Held {V : Type} (T : Terminal.Ops V) (O : Offers V) : Prop :=
   ∀ (v : V) (s : Seen), Holds T v s (O.holds v s)
+
+/-- **A save is never far behind what runs in its session** (`command_known`), of linger's part `O`:
+the daemon's next look at the command and the directory comes no later than a second after the
+program last wrote and than five seconds after its last look, unless it looked since that second, and
+a look asks a save unless the save last asked holds what it found. So a host that loses power, or
+ends every program as it shuts down, takes no more with it than that, and what changed without a
+word. -/
+@[expose, reducible]
+def Known {V : Type} (O : Offers V) : Prop :=
+  (∀ wrote looked : Nat,
+      looked < wrote + quietMs →
+        ∃ due, O.looks wrote looked = some due ∧ due ≤ wrote + quietMs ∧ due ≤ looked + busyMs) ∧
+    ∀ (saved : Option Ran) (ran : Ran), O.saves saved ran = false → saved = some ran
 
 /-- **A resume offers the command once, to a person at a prompt** (`command_offered`), of linger's
 part `O` and the emulator `T`: at every terminal, connections and line, what `next` says under the
@@ -308,9 +352,10 @@ def enters {V : Type} (O : Offers V) : Offers V :=
 @[expose]
 def forgets {V : Type} (O : Offers V) : Offers V := { O with holds := fun _ _ => none }
 
-/-- A wrong part: `O`, whose saves go on holding a command that ended. -/
+/-- A wrong part: `O`, whose saves go on holding the line a resume offered once it was run. -/
 @[expose]
-def clings {V : Type} (O : Offers V) : Offers V := { O with holds := fun _ s => s.last }
+def clings {V : Type} (O : Offers V) : Offers V :=
+  { O with holds := fun v s => (O.holds v s).or s.offered }
 
 /-- A wrong part: `O`, whose saves join a program's words with blanks, quoting none, so that a shell
 reads a word that holds a blank as two. -/
@@ -318,9 +363,9 @@ reads a word that holds a blank as two. -/
 def unquoted {V : Type} (O : Offers V) : Offers V :=
   { O with
     holds := fun v s =>
-      match s.front with
-      | .program ws => some (String.ofList ([' '].intercalate (ws.map String.toList)))
-      | _ => O.holds v s }
+      match s.command with
+      | some ws => some (String.ofList ([' '].intercalate (ws.map String.toList)))
+      | none => O.holds v s }
 
 /-- A wrong part: `O`, whose saves hold an agent's command as it was typed, which begins another
 conversation or goes on with whichever was its directory's last. -/
@@ -337,6 +382,33 @@ def believes {V : Type} (T : Terminal.Ops V) (O : Offers V) : Offers V :=
       let (x, y) := T.cursorPos v
       let shown := String.ofList (((T.getRow v y).toList.take x).map (·.base))
       if typeable shown then some shown else O.holds v s }
+
+/-- A wrong part: `O`, whose saves take what the session's program runs as it starts for its
+command. -/
+@[expose]
+def startled {V : Type} (O : Offers V) : Offers V :=
+  { O with holds := fun v s => O.holds v { s with wrote := true } }
+
+/-- A wrong part: `O`, whose saves take the shell that a resume opens in any case for a command, which
+the resume then offers to run within itself. -/
+@[expose]
+def nests {V : Type} (O : Offers V) : Offers V :=
+  { O with
+    holds := fun v s =>
+      O.holds v
+        { s with
+          login := false, shell := "" } }
+
+/-- A wrong part: `O`, whose daemon looks only once the program is quiet, however long it goes on
+writing. -/
+@[expose]
+def awaits {V : Type} (O : Offers V) : Offers V :=
+  { O with looks := fun wrote _ => some (wrote + quietMs) }
+
+/-- A wrong part: `O`, whose looks ask no save, so that what they find waits for one that something
+else asks. -/
+@[expose]
+def defers {V : Type} (O : Offers V) : Offers V := { O with saves := fun _ _ => false }
 
 /-- A wrong part: `O`, which offers the line whatever reads it, so that a program the shell's start
 runs may read it. -/
