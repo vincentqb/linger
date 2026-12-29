@@ -1088,9 +1088,7 @@ that it then hangs as one that took its request and has yet to listen. The ticke
 daemon's log says that it waits for that write (`firstWritesLine`). Whether it said so and the
 ticket was there to take. -/
 private def takeUnheard (a : Env) (name : String) : IO Bool := do
-  let writes ←
-    await s!"the daemon of {name} to say that it waits for its first writes"
-        (return has (← a.log name) Linger.Session.Shell.Daemon.firstWritesLine)
+  let writes ← a.awaitLog name Linger.Session.Shell.Daemon.firstWritesLine
   let tickets := (← startFiles a name).filter (·.endsWith ".ticket")
   for ticket in tickets do
     IO.FS.removeFile s!"{a.dir}/logs/{ticket}"
@@ -1165,9 +1163,7 @@ private def lateFirstAttachChecks (e : Env) : IO Unit := do
     "an attach whose session's first write the disk holds up waits for it, and then shows the \
       session"
   atFirstWrite a "__daemon" name what (a.spawn #["attach", name]) (·.bye) fun client _ fifo => do
-      let says ←
-        await s!"the daemon of {name} to say that it waits for its first writes"
-            (return has (← a.log name) Linger.Session.Shell.Daemon.firstWritesLine)
+      let says ← a.awaitLog name Linger.Session.Shell.Daemon.firstWritesLine
       let listens ← System.FilePath.pathExists s!"{a.dir}/{name}.sock"
       let read ← readFifo fifo fifo
       let drawn ← client.awaitFrame s!"the attach of {name} to draw its first frame"
@@ -1310,9 +1306,7 @@ private def endedFirstChecks (e : Env) : IO Unit := do
             Task.Priority.dedicated
       if let some pid← requestDaemon a "__start" name then
         daemon.set (some pid)
-        let waiting ←
-          await s!"the log of {name} to show its daemon waiting for its locks"
-              (return has (← a.log name) (Linger.Session.Shell.Daemon.claimWaitLine name))
+        let waiting ← a.awaitLog name (Linger.Session.Shell.Daemon.claimWaitLine name)
         if
             waiting && (← a.signalOwn pid Os.Shell.sigstop) &&
               (← await s!"the daemon of {name} to stop" (stopped pid)) then
@@ -2135,8 +2129,7 @@ def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   let readRc ← reader.awaitExit "the attach of read-fail to exit"
   reader.bye (sendDetach := false)
   let readSockets ← e.dirNames ".sock"
-  -- the daemon tells the attach why before its log says it
-  discard <| await "the log of read-fail to say why" (return has (← e.log "read-fail") shown)
+  discard <| e.awaitLog "read-fail" shown
   let readLog ← e.log "read-fail"
   e.killAll #["read-fail"]
   IO.FS.removeDirAll readPath
@@ -2710,9 +2703,7 @@ private def mainChecks (e : Env) : IO Unit := do
   saveFail.detach
   let _ ← e.awaitClients "save-fail" 0
   saveFail.bye (sendDetach := false)
-  let saveReported ←
-    await "the log of save-fail to report the failed save"
-        (return has (← e.log "save-fail") "checkpoint save failed")
+  let saveReported ← e.awaitLog "save-fail" "checkpoint save failed"
   let saveLog ← e.log "save-fail"
   let savePid ← e.info "save-fail" "pid"
   expect (saveReported && savePid.isSome)
@@ -2783,9 +2774,7 @@ private def mainChecks (e : Env) : IO Unit := do
         catch _ =>
           return false
   let _ ← e.cli #["kill", "drop-fail"]
-  let dropReported ←
-    await "the log of drop-fail to report the failed delete"
-        (return has (← e.log "drop-fail") "checkpoint delete failed")
+  let dropReported ← e.awaitLog "drop-fail" "checkpoint delete failed"
   expect (dropSaved && dropBlocked && dropReported && (← System.FilePath.pathExists dropPath))
       "checkpoint delete failure is reported"
   -- …and reporting it is not the same as surviving it. A logged cleanup failure

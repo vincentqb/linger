@@ -1262,7 +1262,7 @@ private def failedImage (e : Env) (next : String) : IO Unit := do
     let kept := has (← e.out #["capture", name]) "got-1-one"
     let after ← e.daemonPid name
     let image ← imageOf (after.getD 0)
-    let told := has (← e.log name) "its worker ended; another goes on from there"
+    let told ← e.awaitLog name "its worker ended; another goes on from there"
     expect
         (startRc == 0 && oneRc == 0 && one && answer == some "the connection closed" &&
           twoRc == 0 &&

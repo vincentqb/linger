@@ -620,7 +620,7 @@ private def startChecks (e : Env) : IO Unit := do
   let unsavedTold ←
     await "the daemon of stu to say that a save failed"
         (return (← e.info "stu" "savefailed") == some "true")
-  let unsavedLogged := has (← e.log "stu") "checkpoint save failed"
+  let unsavedLogged ← e.awaitLog "stu" "checkpoint save failed"
   let unsavedKept ← System.FilePath.pathExists s!"{e.dir}/stu.ckpt"
   e.killAll #["stu"]
   IO.FS.removeDirAll unsavedTmp
@@ -645,7 +645,7 @@ private def startChecks (e : Env) : IO Unit := do
       pure (shown, told)
     finally
       client.bye
-  let attachLogged := has (← e.log "atu") "checkpoint save failed"
+  let attachLogged ← e.awaitLog "atu" "checkpoint save failed"
   let attachKept ← System.FilePath.pathExists s!"{e.dir}/atu.ckpt"
   e.killAll #["atu"]
   IO.FS.removeDirAll attachTmp

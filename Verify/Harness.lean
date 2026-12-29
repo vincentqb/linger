@@ -2029,6 +2029,11 @@ def Env.log (e : Env) (name : String) : IO String := do
   catch _ =>
     pure ""
 
+/-- Wait, under the hang guard, for the log of session `name` to say `line`: a daemon's loop hands
+its log's lines to a thread of its own, so that the log may say one after what it tells of. -/
+def Env.awaitLog (e : Env) (name line : String) : IO Bool :=
+  await s!"the log of {name} to say {line.quote}" (return has (← e.log name) line)
+
 /-- Parse `k<TAB>v` lines into an association list: the shape of a probe's report. -/
 def tabRecords (txt : String) : List (String × String) :=
   txt.splitOn "\n" |>.filterMap fun line =>

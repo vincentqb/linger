@@ -736,9 +736,7 @@ def heldClaim (e : Env) : IO Unit := do
               spawnGuarded
                 { cmd := e.bin, args := #["resume", name], env := e.procEnv, stdin := .null,
                   stdout := .null, stderr := .null }
-        whileHeld
-            (await s!"the log of {name} to show the resume waiting for its claim"
-              (return has (← e.log name) (claimWaitLine name)))
+        whileHeld (e.awaitLog name (claimWaitLine name))
             (do
               release
               return true)
@@ -1701,7 +1699,7 @@ private def lateFinal (e : Env) : IO Unit :=
         let held ← daemon.alive
         let read ← readFifo fifo sink
         let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-        let failed := has (← e.log name) "saving the final screen failed"
+        let failed ← e.awaitLog name "saving the final screen failed"
         let saved ← screenShows sink "final-42"
         tell (toldMs < Linger.Session.Disk.lateMs)
             (startRc == 0 && made && watched && told && viewerCode == 3 && waitRc == 3 &&
@@ -1842,7 +1840,7 @@ private def lateCheckpoint (e : Env) : IO Unit :=
         let held ← daemon.alive
         let read ← readFifo fifo sink
         let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-        let failed := has (← e.log name) "checkpoint save failed"
+        let failed ← e.awaitLog name "checkpoint save failed"
         let kept ← screenShows sink "saved-42"
         let record ← recordAt s!"{e.dir}/{name}.end"
         let recorded :=
@@ -2300,9 +2298,7 @@ private def lateClaim (e : Env) : IO Unit := do
   holding e name fifo what fun daemon => do
       let ended ← endUnseen e name
       let start ← cliTask e #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
-      let waits ←
-        await s!"the start of {name} to wait for its daemon"
-            (return has (← e.log name) (claimWaitLine name))
+      let waits ← e.awaitLog name (claimWaitLine name)
       -- a write that has yet to open the FIFO would open a file in its place once it is moved
       -- aside, and the reader would wait for good
       let writes ← awaitOpen daemon.pid
@@ -2349,9 +2345,7 @@ private def lateSuccessor (e : Env) : IO Unit := do
             let (rc, _, _) ← e.cli #["kill", name]
             pure (rc == Linger.Os.Answer.code .done)
         let again ← cliTask e args
-        let waits ←
-          await s!"the {args[0]!} of {name} to wait for its daemon"
-              (return has (← e.log name) (claimWaitLine name))
+        let waits ← e.awaitLog name (claimWaitLine name)
         let held ← daemon.alive
         let read ← readFifo fifo fifo
         let ((rc, _, err), _) ← IO.ofExcept (← IO.wait again)
@@ -2435,9 +2429,7 @@ private def stalledKill (e : Env) : IO Unit := do
   let made ← plantFifo fifo
   holding e name fifo what fun daemon => do
       let ended ← endUnseen e name
-      let holds ←
-        await s!"the daemon of {name} to hold the name for its last writes"
-            (return has (← e.log name) "holds its name until its last writes are over")
+      let holds ← e.awaitLog name "holds its name until its last writes are over"
       let reader ← IO.mkRef (none : Option (IO.Process.Child ⟨.null, .null, .null⟩))
       let resumed ← IO.mkRef 0
       let holder ← IO.mkRef (none : Option Os.Shell.Pin)
@@ -2734,7 +2726,7 @@ private def unheldStart (e : Env) : IO Unit :=
               (return
                 (← e.info name "lastsave").isSome && (← e.info name "savelate") == some "false" &&
                   (← e.info name "savefailed") == some "false")
-        let logged := has (← e.log name) "checkpoint save failed"
+        let logged ← e.awaitLog name "checkpoint save failed"
         let kept ← screenShows ckpt "begun-42"
         tell (startMs < Linger.Session.Disk.lateMs)
             (made && startRc == 0 && sendRc == 0 && shown && late &&
@@ -2775,7 +2767,7 @@ private def lateBegin (e : Env) : IO Unit := do
     let (resumeRc, _, resumeErr) ← e.cli #["resume", name]
     let resumeMs := (← Os.Shell.monotonicMs) - resumeBegan
     let waits := !(← IO.hasFinished start) && !(← System.FilePath.pathExists ran)
-    let logged := has (← e.log name) Linger.Session.Shell.Daemon.firstWritesLine
+    let logged ← e.awaitLog name Linger.Session.Shell.Daemon.firstWritesLine
     let ckpt := s!"{e.dir}/{name}.ckpt"
     IO.FS.writeFile ckpt "another's"
     -- a write that has yet to open the FIFO would open a file in its place once it is moved aside,
@@ -2785,9 +2777,7 @@ private def lateBegin (e : Env) : IO Unit := do
     let ((startRc, _, startErr), _) ← IO.ofExcept (← IO.wait start)
     let runs ← await s!"the program of {name} to run" (System.FilePath.pathExists ran)
     let live := (← e.info name "pid").isSome
-    let refused ←
-      await s!"the first save of {name} to find a checkpoint there"
-          (return has (← e.log name) s!"a checkpoint is already at {ckpt}")
+    let refused ← e.awaitLog name s!"a checkpoint is already at {ckpt}"
     let stays := (← IO.FS.readBinFile ckpt).data == "another's".toUTF8.data
     expect
         (made && locked && resumeRc == Linger.Os.Answer.code .failed &&
@@ -3203,8 +3193,7 @@ def failedRounds (e : Env) : IO Unit := do
             -- the rounds fail while the limit stays low, and the first tells the log
             let told ←
               if lowered then
-                await "the daemon of failed-rounds to tell a failed round"
-                    (return has (← e.log name) "a round of the session's loop failed")
+                e.awaitLog name "a round of the session's loop failed"
               else
                 pure false
             -- two more ticks, a second or more, in which the rounds go on failing untold
@@ -3224,12 +3213,8 @@ def failedRounds (e : Env) : IO Unit := do
           pure (true, true, true)
       let (sendRc, _, _) ← e.cli #["send", name, "after-rounds\n"]
       let reached ← e.awaitCapture name "after-rounds"
-      -- the log's writer writes that the loop runs again off the loop, after the round that ran,
-      -- so the input may reach the program before the line reaches the log
       if measured then
-        discard <|
-            await "the daemon of failed-rounds to tell that its loop runs again"
-              (return has (← e.log name) "the session's loop runs again after")
+        discard <| e.awaitLog name "the session's loop runs again after"
       let log ← e.log name
       let failures := (log.splitOn "a round of the session's loop failed").length - 1
       let recovered := (log.splitOn "the session's loop runs again after").length - 1
@@ -3709,9 +3694,7 @@ private def stalledNames (e : Env) : IO Unit := do
     let answered ← infoWithin sock
     let released ← releaseRead entry held
     let why := Linger.Session.Shell.Daemon.notAbsolute "relative"
-    let told ←
-      await s!"the log of {name} to tell the refusal"
-          (return has (← e.log name) s!"did not upgrade: {why}")
+    let told ← e.awaitLog name s!"did not upgrade: {why}"
     expectMeasured waits.isSome
         (startRc == 0 && made && waits != some false && refused == some why && answered.isSome &&
           released &&

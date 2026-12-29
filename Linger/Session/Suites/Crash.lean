@@ -227,10 +227,9 @@ private def removedBinary (e : Env) : IO Unit := do
           second &&
           kept)
         "a session whose binary's file is gone gets its next worker from its holder's own image"
-    let why := "its worker could not start: execve: "
     let told ←
       if outlives then
-        await s!"the log of {name} to say {why}" (return has (← e.log name) why)
+        e.awaitLog name "its worker could not start: execve: "
       else
         pure false
     expectMeasured outlives told
@@ -924,7 +923,7 @@ private def stalledWriting (e : Env) (attached : Bool) : IO Unit :=
               let back ← e.awaitClients name 1
               client.detach
               pure (seen, back, ← client.awaitExit s!"the attach of {name} to exit")
-          let told := has (← e.log name) (Shell.Daemon.silentLine Hold.stallMs)
+          let told ← e.awaitLog name (Shell.Daemon.silentLine Hold.stallMs)
           let stalled :=
             startRc == 0 && up && listed && held && ended && Hold.stallMs / 2 ≤ lasted && told
           let served' := next && shown && seen && back && code == 0
@@ -1091,7 +1090,7 @@ private def stalledQuiet (e : Env) (who : Comer) : IO Unit :=
                     s!"exit {got.map (·.1)}, {said.quote}, its end record {repr record}")
             | none, none =>
               pure (false, 0, "nobody came")
-          let told := has (← e.log name) (Shell.Daemon.silentLine Hold.stallMs)
+          let told ← e.awaitLog name (Shell.Daemon.silentLine Hold.stallMs)
           let stalled := startRc == 0 && up && held && ended && Hold.stallMs ≤ lasted && told
           let soon := answered ≤ who.asksMs + answerMs
           tell soon (stalled && next && found) fun _ => do
@@ -1194,7 +1193,7 @@ private def mutedEnd (e : Env) (attached : Bool) : IO Unit := do
         | none, none =>
           pure (false, "nobody waited")
       let lasted := (← monotonicMs) - since
-      let silent := has (← e.log name) (Shell.Daemon.silentLine Hold.stallMs)
+      let silent ← e.awaitLog name (Shell.Daemon.silentLine Hold.stallMs)
       expect (startRc == 0 && up && there && upgraded && took && heard && silent)
           s!"a session whose worker took its program's end and says nothing more tells {whom} how \
             it ended, once that knocked and the holder ended the worker (there={there}, \
@@ -1346,11 +1345,10 @@ private def flooded (e : Env) (unstartable : Bool) : IO Unit := do
           -- a worker its holder did not end fails the check, and the rest is of the one after it
           unless ended do
             discard <| killWorker e served.holder.pid
-          let told := has (← e.log name) (Shell.Daemon.silentLine Hold.stallMs)
+          let told ← e.awaitLog name (Shell.Daemon.silentLine Hold.stallMs)
           let unstarted ←
             if unstartable then
-              let why := "its worker could not start: "
-              let said ← await s!"the log of {name} to say {why}" (return has (← e.log name) why)
+              let said ← e.awaitLog name "its worker could not start: "
               let none' :=
                 !(←
                     waitFor (2 * Linger.Session.Failures.napCapMs)
@@ -1449,7 +1447,7 @@ private def floodedSmall (e : Env) : IO Unit :=
         unless ended do
           discard <| killWorker e served.holder.pid
         IO.FS.removeFile go
-        let told := has (← e.log name) (Shell.Daemon.silentLine Hold.stallMs)
+        let told ← e.awaitLog name (Shell.Daemon.silentLine Hold.stallMs)
         let next ← another name served.holder.pid worker.pid
         let began ← monotonicMs
         let got ← e.cliTimeout #["capture", name]
