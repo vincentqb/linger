@@ -788,7 +788,7 @@ def references : List Reference :=
                    foreground :=
                      some { pid := 3385058, argv := ["sleep", "7474"], dir := "/usr/include" },
                    echo := some false },
-             ready := false, status := none, progress := none },
+             ready := false, status := none },
          wake := some 555279757,
          record :=
            [("name", "w17"), ("pid", "3385058"), ("created", "1798263925"),
@@ -798,10 +798,10 @@ def references : List Reference :=
              ("start_dir", "/usr/include"), ("clients", "0"), ("unseen", "false"),
              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
              ("cols", "6"), ("rows", "3"), ("cursorx", "2"), ("cursory", "2"), ("alt", "false"),
-             ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"),
-             ("lastsave", "1798263925"), ("title", "t17"), ("idle", "0"), ("lastout", "1798263926"),
-             ("fg", "sleep 7474"), ("fgpid", "3385058"), ("fgdir", "/usr/include"),
-             ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
+             ("outseq", "1"), ("savefailed", "false"), ("lastsave", "1798263925"), ("title", "t17"),
+             ("idle", "0"), ("lastout", "1798263926"), ("fg", "sleep 7474"), ("fgpid", "3385058"),
+             ("fgdir", "/usr/include"), ("echo", "false"), ("ready", "false"),
+             ("started_by", "cli")],
          metadata :=
            [("name", "w17"), ("pid", "3385058"), ("created", "1798263925"),
              ("cmd",
@@ -1699,33 +1699,25 @@ namespace Linger.Session
 
 structure Saves where
   failed : Bool := false
-  late : Bool := false
   landed : Option Nat := none
   deriving DecidableEq, Repr
 
 @[expose]
 def Saves.hear (v : Saves) : Event → Saves
-  | .checkpointFailed =>
-    { v with
-      failed := true, late := false }
-  | .checkpointSaved wallS => { failed := false, late := false, landed := some wallS }
-  | .checkpointLate => { v with late := true }
+  | .checkpointFailed => { v with failed := true }
+  | .checkpointSaved wallS => { failed := false, landed := some wallS }
   | _ => v
 
 @[expose]
-def Saves.keys : List String := ["savefailed", "savelate", "lastsave"]
+def Saves.keys : List String := ["savefailed", "lastsave"]
 
 @[expose]
 def Saves.fields (v : Saves) : List (String × String) :=
-  [("savefailed", toString v.failed), ("savelate", toString v.late)] ++
-    v.landed.toList.map fun wallS => ("lastsave", toString wallS)
+  ("savefailed", toString v.failed) :: v.landed.toList.map fun wallS => ("lastsave", toString wallS)
 
 @[expose]
-def Saves.flags (v : Saves) : Bool × Bool := (v.failed, v.late)
-
-@[expose]
-def Effect.savesTo {Plan : Type} (id : Nat) : Effect Plan → Option (Bool × Bool)
-  | .send to (.saving failed late) => if to = id then some (failed, late) else none
+def Effect.savesTo {Plan : Type} (id : Nat) : Effect Plan → Option Bool
+  | .send to (.saving failed) => if to = id then some failed else none
   | _ => none
 
 structure Machine (V Plan : Type) where
@@ -1806,8 +1798,8 @@ def SavesShown.of {V Plan : Type} (M : Machine V Plan) : Prop :=
               Trace.unended pre = true ∧
                 (M.client? (M.step s ev).1 id).any (·.attached) = true ∧
                 ((M.client? s id).any (·.attached) = false ∨
-                  (M.saves (M.step s ev).1).flags ≠ (M.saves s).flags) then
-            [(M.saves (M.step s ev).1).flags]
+                  (M.saves (M.step s ev).1).failed ≠ (M.saves s).failed) then
+            [(M.saves (M.step s ev).1).failed]
           else []
 
 @[expose, reducible]

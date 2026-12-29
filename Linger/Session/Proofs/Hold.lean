@@ -367,8 +367,7 @@ theorem event_bytes (e : Session.Event) :
   | signal signal =>
     simp only [eventParts, eventBytes, framed_bytes]
     rfl
-  | checkpointFailed
-  | checkpointLate =>
+  | checkpointFailed =>
     simp only [eventParts, eventBytes, framed_bytes]
     rfl
   | _ =>
@@ -771,7 +770,6 @@ theorem eventOf_parts (e : Session.Event)
     simp only [eventParts, eventOf, wholeOf_bytes Handoff.rt_observation, Option.map_some]
   | checkpointFailed => rfl
   | checkpointSaved wallS => simp only [eventParts, eventOf, natOf_natB, Option.map_some]
-  | checkpointLate => rfl
   | notified datagram => simp only [eventParts, eventOf, toByteArray_toList]
 
 theorem note_bytes (events : List Session.Event) :
@@ -787,7 +785,7 @@ theorem note_bytes (events : List Session.Event) :
   rw [note, go, empty_bytes, List.nil_append]
 
 theorem eventParts_kept (events : List Session.Event) :
-    (events.map eventParts).filter (·.1 != 14) = events.map eventParts :=
+    ((events.map eventParts).filter fun f => !passedOver.contains f.1) = events.map eventParts :=
   List.filter_eq_self.mpr fun f mem => by
     obtain ⟨e, -, rfl⟩ := List.mem_map.mp mem
     cases e <;> rfl
@@ -886,16 +884,16 @@ theorem asked1_fed (id : Nat) (m : Wire.Msg) (mem : .msg id m ∈ asked1) :
 
 theorem note1_bytes : note asked1 = Frozen.note1.toByteArray := by decide +kernel
 
-theorem eventsOf_dropped (id bytes : Nat) (rest : List UInt8) :
-    eventsOf (droppedBytes id bytes ++ rest).toByteArray = eventsOf rest.toByteArray := by
-  rw [droppedBytes, framed_bytes]
-  simp only [eventsOf, frames_cons]
-  rfl
+theorem eventsOf_passed (kind : UInt8) (passed : kind ∈ passedOver) (held rest : List UInt8) :
+    eventsOf (framed kind held ++ rest).toByteArray = eventsOf rest.toByteArray := by
+  rw [framed_bytes]
+  simp only [eventsOf, frames_cons, List.filter_cons, List.contains_iff_mem.mpr passed,
+    Bool.not_true, Bool.false_eq_true, ↓reduceIte]
 
 theorem talk_frozen_holds : TalkFrozen talk eventNotes wire := by
   refine
     ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun word => ?_, fun word => ?_, fun typed => ?_,
-      fun events => ?_, ?_, eventsOf_dropped⟩
+      fun events => ?_, ?_, eventsOf_passed⟩
   · change bytesOf tell [word] = word.bytes
     rw [bytesOf_one, (told_framed word).bytes, told_bytes]
   · change bytesOf say [word] = word.bytes
@@ -974,8 +972,12 @@ theorem talk_refuses_holds : TalkRefuses talk eventNotes worker := by
       fun kind held past => words_unknown (saidOf_unknown past _), fun kind held past => ?_,
       fun M s unread => ?_⟩
   · change eventsOf (framed kind held).toByteArray = none
-    have other : (kind != 14) = true := bne_iff_ne.mpr fun is => absurd past (by simp [is])
-    simp only [eventsOf, frames_one, List.filter_cons, other, ↓reduceIte, List.filter_nil]
+    have other : passedOver.contains kind = false := by
+      simp only [passedOver, List.contains_cons, List.contains_nil, Bool.or_false,
+        Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+      constructor <;> rintro rfl <;> exact absurd past (by decide)
+    simp only [eventsOf, frames_one, List.filter_cons, other, Bool.not_false, ↓reduceIte,
+      List.filter_nil]
     simp [List.mapM_cons, eventOf_unknown past]
   · change resume M s = none
     simp only [resume, mapM_unread eventsOf unread]
@@ -2296,8 +2298,8 @@ theorem talk_exact_rejects_events_lost_holds :
     ¬∀ read : List UInt8 → List UInt8,
         Os.Channel.Kept read → TalkExact talk (Notes.losesLast eventNotes) wire read := by
   intro h
-  have noted := (of_kept h).2.2.2.2 [.checkpointLate] (by simp)
-  simp only [Notes.losesLast, eventNotes, eventsOf_note [.checkpointLate] (by simp)] at noted
+  have noted := (of_kept h).2.2.2.2 [.checkpointFailed] (by simp)
+  simp only [Notes.losesLast, eventNotes, eventsOf_note [.checkpointFailed] (by simp)] at noted
   simp at noted
 
 theorem talk_frozen_rejects_undirected_holds :
@@ -2326,7 +2328,11 @@ theorem talk_frozen_rejects_recounted_holds : ¬TalkFrozen (Talk.recounts talk) 
 theorem talk_frozen_rejects_events_renumbered_holds :
     ¬TalkFrozen talk (Notes.renumbered eventNotes) wire := by
   intro h
-  exact absurd (h.2.2.2.2.2.2.1 [.checkpointLate]) (by decide +kernel)
+  exact absurd (h.2.2.2.2.2.2.1 [.malformed 0]) (by decide +kernel)
+
+theorem talk_frozen_rejects_passed_refused_holds :
+    ¬TalkFrozen talk (Notes.refusesPassed eventNotes) wire := fun h =>
+  absurd (congrArg Option.isSome (h.2.2.2.2.2.2.2.2 12 (by decide) [] [])) (by decide +kernel)
 
 theorem talk_frozen_rejects_asks_renumbered_holds :
     ¬TalkFrozen talk (Notes.renumbersAsks eventNotes) (Wire.Codec.renumbersAsks wire) := by
@@ -2429,17 +2435,17 @@ theorem holder_exact_rejects_left_open_holds : ¬HolderExact eventNotes (Holder.
 
 theorem holder_exact_rejects_forgetting_notes_holds :
     ¬HolderExact eventNotes (Holder.forgetsNotes holder) := fun h =>
-  absurd (h.does [.said (.round { note := note [.checkpointLate] })] (.said (.here "")))
+  absurd (h.does [.said (.round { note := note [.checkpointFailed] })] (.said (.here "")))
     (by decide +kernel)
 
 theorem holder_exact_rejects_forgetting_items_holds :
     ¬HolderExact eventNotes (Holder.forgetsItems holder) := fun h =>
-  absurd (h.does [.read .checkpointLate] (.said (.here ""))) (by decide +kernel)
+  absurd (h.does [.read .checkpointFailed] (.said (.here ""))) (by decide +kernel)
 
 theorem holder_exact_rejects_telling_taken_holds :
     ¬HolderExact eventNotes (Holder.tellsTaken holder) := fun h =>
   absurd
-    (h.does [.said (.here ""), .read .checkpointLate, .said (.round { took := 1 })]
+    (h.does [.said (.here ""), .read .checkpointFailed, .said (.round { took := 1 })]
       (.said (.here "")))
     (by decide +kernel)
 
@@ -2712,7 +2718,7 @@ def counting : Machine Unit Unit where
   status _ := { progress := none, running := false, unseen := false, asks := false }
   owned _ :=
     { title := "", asks := false, notice := none, commands := {}, observed := none, ready := false,
-      status := none, progress := none }
+      status := none }
   saves _ := {}
   wake _ := none
   record _ := []
@@ -2756,7 +2762,7 @@ theorem counting_moves :
       eventNotes.events (eventNotes.note events) = some events ∧
         (eventNotes.note events).isEmpty = false ∧
         (trace counting.step (0 : Nat) events).1 ≠ (0 : Nat) :=
-  ⟨[.checkpointLate], one_noted .checkpointLate nofun, note_full _, Nat.succ_ne_zero 0⟩
+  ⟨[.checkpointFailed], one_noted .checkpointFailed nofun, note_full _, Nat.succ_ne_zero 0⟩
 
 theorem kills_counting {W : Worker} (heard : List Event)
     (honest : AllHonest counting eventNotes (0 : Nat) (Ledger.begin "" false .empty) heard)
@@ -2786,11 +2792,11 @@ theorem workers_cost_nothing_rejects_skipping_notes_holds :
         (M.unpack base).map Prod.fst = some s₀ →
           AllHonest M eventNotes s₀ (Ledger.begin exe own base) heard →
           WorkersCostNothing eventNotes (Worker.skipsNotes worker) M exe own base s₀ heard := by
-  have quiet : ∀ id m, Session.Event.checkpointLate ≠ .msg id m := by
+  have quiet : ∀ id m, Session.Event.checkpointFailed ≠ .msg id m := by
     intro _ _ is
     cases is
-  refine kills_counting [stepped .checkpointLate] (stepped_honest .checkpointLate quiet) ?_
-  rw [stepped_shown .checkpointLate quiet]
+  refine kills_counting [stepped .checkpointFailed] (stepped_honest .checkpointFailed quiet) ?_
+  rw [stepped_shown .checkpointFailed quiet]
   simp [Worker.skipsNotes, worker, resume, counting, shown]
 
 theorem workers_cost_nothing_rejects_untold_ending_holds :
@@ -2850,8 +2856,8 @@ theorem workers_cost_nothing_applies_holds :
     ∃ (V Plan : Type) (M : Machine V Plan) (exe : String) (own : Bool) (base : ByteArray) (s₀ :
       M.State) (heard : List Event) (_ : (M.unpack base).map Prod.fst = some s₀),
       AllHonest M eventNotes s₀ (Ledger.begin exe own base) heard :=
-  ⟨Unit, Unit, counting, "", false, .empty, (0 : Nat), [stepped .checkpointLate], rfl,
-    stepped_honest .checkpointLate
+  ⟨Unit, Unit, counting, "", false, .empty, (0 : Nat), [stepped .checkpointFailed], rfl,
+    stepped_honest .checkpointFailed
       (by
         intro _ _ is; cases is)⟩
 

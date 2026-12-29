@@ -1220,7 +1220,7 @@ private theorem views_stable_rejects_saves_untitled_parts :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.savesUntitled Display.listing) := by
   intro h
-  have k := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "" true false
+  have k := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "" true
   simp [Display.Listings.savesUntitled, Display.Title.attention, Listing.savesText,
     String.intercalate_singleton] at k
 
@@ -1240,7 +1240,7 @@ private theorem views_stable_rejects_saves_flagged_parts :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.savesFlagged Display.listing) := by
   intro h
-  have k := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "" true false
+  have k := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "" true
   simp [Display.Listings.savesFlagged, Display.Title.attention, Listing.savesText,
     String.isEmpty_iff, String.intercalate_singleton] at k
 
@@ -1822,17 +1822,25 @@ theorem chooser_shows_rejects_summed :
     decide +kernel
   have program :
     Listing.program
-        (Listing.only (Listing.cellSources.getD 1 [])
+        (Listing.only (Listing.cellSources.getD 2 [])
           [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]) =
       "" := by
     unfold Listing.program
     split <;> decide +kernel
-  have caption :
-    Listing.captionCell Status.ofName Status.ofAttentionName
-        (Listing.caption
-          (Listing.only (Listing.cellSources.getD 0 [])
-            [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]))
+  have note :
+    Listing.noteCell Status.ofName
         (Listing.only (Listing.cellSources.getD 0 [])
+          [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]) =
+      "" := by
+    unfold Listing.noteCell
+    rw [List.filter_eq_nil_iff.mpr ?_, String.intercalate_nil]
+    decide +kernel
+  have caption :
+    Listing.captionCell Status.ofAttentionName
+        (Listing.caption
+          (Listing.only (Listing.cellSources.getD 1 [])
+            [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]))
+        (Listing.only (Listing.cellSources.getD 1 [])
           [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]) =
       "" := by
     unfold Listing.captionCell
@@ -1841,8 +1849,8 @@ theorem chooser_shows_rejects_summed :
   have cells :
     Display.listing.cells
         [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")] =
-      ["", "", "x❤\uFE0Fy", "", "+1"] := by
-    simp only [Display.listing_cells, Listing.cells, program, caption]
+      ["", "", "", "x❤\uFE0Fy", "", "+1"] := by
+    simp only [Display.listing_cells, Listing.cells, program, note, caption]
     decide +kernel
   have laid :
     Display.Listing.Layout.of Display.listing.cells
@@ -1854,7 +1862,7 @@ theorem chooser_shows_rejects_summed :
                     ("clients", "1")]] })
           ["a"])
         true =
-      { nameCol := 1, widths := [0, 0, 4, 0, 2] } := by
+      { nameCol := 1, widths := [0, 0, 0, 4, 0, 2] } := by
     rw [rows]
     simp only [Display.Listing.Layout.of, List.foldl_cons, List.foldl_nil, cells,
       Display.Listing.Layout.mk.injEq]
@@ -1869,7 +1877,7 @@ theorem chooser_shows_rejects_summed :
                     ("clients", "1")]] })
           ["a"])
         true =
-      { nameCol := 1, widths := [0, 0, 3, 0, 2] } := by
+      { nameCol := 1, widths := [0, 0, 0, 3, 0, 2] } := by
     rw [rows]
     simp only [Display.Listing.layoutSummed, List.foldl_cons, List.foldl_nil, cells,
       Display.Listing.Layout.mk.injEq]
@@ -2293,10 +2301,9 @@ theorem listing_exact_rejects_ending_untold :
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("state", "resumable"), ("signal", "15")])
   have text : ∀ s : String, toString s = s := fun _ => rfl
-  simp [Display.Listings.endingUntold, Listing.cells, Listing.captionCell, Listing.stateText,
-    Listing.endingText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.caption,
-    Listing.notice, Listing.lastText, Listing.look, Listing.only, Listing.cellSources, List.lookup,
-    Display.Status.ofName, Display.Status.ofAttentionName, text] at shown
+  simp [Display.Listings.endingUntold, Listing.cells, Listing.noteCell, Listing.stateText,
+    Listing.endingText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.look,
+    Listing.only, Listing.cellSources, List.lookup, Display.Status.ofName, text] at shown
 
 theorem listing_exact_rejects_saved_running :
     ¬App.ListingExact (Display.Listings.savedRunning Display.listing) Display.status
@@ -2312,17 +2319,27 @@ theorem listing_exact_rejects_width_bare :
         Import.impl := by
   intro h
   have within :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 80 { nameCol := 1, widths := [0, 0, 1] }
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 80 { nameCol := 1, widths := [0, 0, 0, 1] }
       [("name", "a"), ("fgdir", "d")]
   revert within
   decide +kernel
+
+theorem listing_exact_rejects_notes_in_caption :
+    ¬App.ListingExact (Display.Listings.notesInCaption Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[0]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("savefailed", "true")])
+  simp [Display.Listings.notesInCaption, Listing.cells, Listing.noteCell, Listing.stateText,
+    Listing.reachText, Listing.saveText, Listing.savesText, Listing.look, Listing.only,
+    Listing.cellSources, List.lookup, Display.Status.ofName] at shown
 
 theorem listing_exact_rejects_blank_cells :
     ¬App.ListingExact (Display.Listings.blankCells Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1, widths := [0, 0, 1] }
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1, widths := [0, 0, 0, 1] }
       [("name", "a"), ("fgdir", "d")]
   revert shown
   decide +kernel
@@ -2332,12 +2349,11 @@ theorem listing_exact_rejects_unnoticed :
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
-    congrArg (fun cells => cells[0]?)
+    congrArg (fun cells => cells[1]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("attention", "asked"), ("notice", "n"), ("pid", "1")])
   simp [Display.Listings.unnoticed, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.caption,
-    Listing.notice, Listing.lastText, Listing.look, Listing.only, Listing.cellSources,
-    Listing.dropKeys, List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
+    Listing.caption, Listing.notice, Listing.lastText, Listing.look, Listing.only,
+    Listing.cellSources, Listing.dropKeys, List.lookup, Display.Status.ofAttentionName] at shown
 
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
@@ -2346,10 +2362,10 @@ theorem listing_exact_rejects_unreached :
   have shown :=
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("reach", "older"), ("pid", "1")])
-  simp [Display.Listings.unreached, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.caption,
-    Listing.notice, Listing.lastText, Listing.look, Listing.only, Listing.cellSources,
-    Listing.dropKeys, List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
+  simp [Display.Listings.unreached, Display.Listings.without, Listing.cells, Listing.noteCell,
+    Listing.stateText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.look,
+    Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup,
+    Display.Status.ofName] at shown
 
 private theorem program_vim : Listing.program [("fg", "vim"), ("pid", "1")] = "vim" := by
   have fg : Listing.foreground [("fg", "vim"), ("pid", "1")] = "vim" := by decide
@@ -2367,14 +2383,14 @@ theorem listing_exact_rejects_foregroundless :
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
-    congrArg (fun cells => cells[1]?)
+    congrArg (fun cells => cells[2]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fg", "vim"), ("pid", "1")])
   have kept :
-    Listing.only (Listing.cellSources.getD 1 []) [("fg", "vim"), ("pid", "1")] =
+    Listing.only (Listing.cellSources.getD 2 []) [("fg", "vim"), ("pid", "1")] =
       [("fg", "vim"), ("pid", "1")] := by
     decide
   have dropped :
-    Listing.only (Listing.cellSources.getD 1 [])
+    Listing.only (Listing.cellSources.getD 2 [])
         (Listing.dropKeys ["fg"] [("fg", "vim"), ("pid", "1")]) =
       [("pid", "1")] := by
     decide
@@ -2388,7 +2404,7 @@ theorem listing_exact_rejects_dirless :
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
-    congrArg (fun cells => cells[2]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fgdir", "d")])
+    congrArg (fun cells => cells[3]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fgdir", "d")])
   revert shown
   decide +kernel
 
@@ -2400,7 +2416,7 @@ theorem listing_exact_rejects_ageless :
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
-    congrArg (fun cells => cells[3]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("idle", Nat.repr 5)])
+    congrArg (fun cells => cells[4]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("idle", Nat.repr 5)])
   simp [Display.Listings.ageless, Display.Listings.without, Listing.cells, Listing.ageCell,
     Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup, Nat.toNat?_repr,
     toNat?_empty, Listing.ago, Display.Status.ofName] at shown
@@ -2410,7 +2426,7 @@ theorem listing_exact_rejects_unwatched :
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
-    congrArg (fun cells => cells[4]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("clients", "1")])
+    congrArg (fun cells => cells[5]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("clients", "1")])
   revert shown
   decide +kernel
 
@@ -2444,7 +2460,7 @@ theorem listing_exact_rejects_summed :
   intro h
   exact
     absurd
-      ((h.2.2.2.1 (some 9) { nameCol := 1, widths := [0, 0, 4] }
+      ((h.2.2.2.1 (some 9) { nameCol := 1, widths := [0, 0, 0, 4] }
             [("name", "a"), ("fgdir", "x❤\uFE0Fy")]).2
         9 rfl)
       (by decide +kernel)
@@ -2454,7 +2470,7 @@ theorem listing_exact_rejects_parted :
         Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have within :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 8 { nameCol := 1, widths := [0, 0, 3] }
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 8 { nameCol := 1, widths := [0, 0, 0, 3] }
       [("name", "a"), ("fgdir", "❤\uFE0Fx")]
   revert within
   decide +kernel

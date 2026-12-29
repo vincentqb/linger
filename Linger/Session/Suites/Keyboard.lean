@@ -823,8 +823,8 @@ private def turnSays (turn : String) (nth : Nat) : List Linger.Session.Wire.Msg 
   let screen := s!"turn {nth}\r\n"
   match turn with
   | "cut" => ([.output (screen ++ "\x1b[3").toUTF8.toList], true)
-  | "whole" => ([.output screen.toUTF8.toList, .saving false false], true)
-  | "stays" => ([.output screen.toUTF8.toList, .saving false false], false)
+  | "whole" => ([.output screen.toUTF8.toList, .saving false], true)
+  | "stays" => ([.output screen.toUTF8.toList, .saving false], false)
   | _ => ([], false)
 
 def losingSession (base : String) (turns : List String) : IO UInt32 := do

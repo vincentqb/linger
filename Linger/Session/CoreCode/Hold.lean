@@ -53,7 +53,6 @@ def eventParts : Session.Event → UInt8 × ByteArray
   | .observed observation => (9, (Handoff.wObservation observation).toByteArray)
   | .checkpointFailed => (10, .empty)
   | .checkpointSaved wallS => (11, natB .empty wallS)
-  | .checkpointLate => (12, .empty)
   | .notified datagram => (13, datagram.toByteArray)
 
 def natOf (b : ByteArray) : Option Nat :=
@@ -88,7 +87,6 @@ def eventOf (tag : UInt8) (b : ByteArray) : Option Session.Event :=
   | 9 => (wholeOf Handoff.rObservation b).map .observed
   | 10 => some .checkpointFailed
   | 11 => (natOf b).map .checkpointSaved
-  | 12 => some .checkpointLate
   | 13 => some (.notified b.data.toList)
   | _ => none
 
@@ -98,7 +96,9 @@ def note (events : List Session.Event) : ByteArray :=
 def eventsOf (b : ByteArray) : Option (List Session.Event) :=
   match frames b with
   | (whole, rest) =>
-    if rest.isEmpty then (whole.filter (·.1 != 14)).mapM fun f => eventOf f.1 f.2 else none
+    if rest.isEmpty then
+      (whole.filter fun f => !passedOver.contains f.1).mapM fun f => eventOf f.1 f.2
+    else none
 
 def within : Option (String × String) → List String
   | none => []

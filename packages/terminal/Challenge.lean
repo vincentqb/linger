@@ -5905,6 +5905,22 @@ theorem stream_exact_rejects_unmarked :
   sorry
 
 @[kills stream_exact]
+theorem stream_exact_rejects_undeclared :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.undeclared Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
+            ((Stream.undeclared Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.undeclared Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
+@[kills stream_exact]
 theorem stream_exact_rejects_unversioned :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →

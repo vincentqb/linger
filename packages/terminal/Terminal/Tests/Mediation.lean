@@ -836,6 +836,14 @@ example : marksAllSplits profileVt (osc "133;A;click_events=1" true) [.prompt] =
 
 example : marksAllSplits profileVt (osc "133;B" false) [.input] = true := by native_decide
 
+example :
+    marksAllSplits profileVt (osc "9;4;3" false) [.declares (some .indeterminate)] = true ∧
+      marksAllSplits profileVt (osc "9;4;1;50" true) [.declares (some .normal)] = true ∧
+      marksAllSplits profileVt (osc "9;4;0" false) [.declares none] = true ∧
+      marksAllSplits profileVt (osc "9;4;0;" true) [.declares none] = true ∧
+      marksAllSplits profileVt (osc "9;done" false) [] = true := by
+  native_decide
+
 example : marksAllSplits profileVt (osc "133;C" true) [.runs {}] = true := by native_decide
 
 example :

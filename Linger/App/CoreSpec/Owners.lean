@@ -34,8 +34,8 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
               (Session.recordField ·.1)) ∧
     (∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
       Session.reach boot load step o pre = some s →
-        (seen s).progress = (owned s).progress ∧
-          (seen s).running = (owned s).commands.running.isSome ∧
+        (seen s).progress = (owned s).commands.said.join ∧
+          (seen s).running = (owned s).commands.works ∧
           (seen s).asks = (owned s).asks ∧
           (∀ (master : UInt32) (ob : Session.Observation) (fg : Session.Foreground),
             ob.foreground = reportedFg master →
@@ -60,7 +60,6 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
                     (owned s).hear (windowTitle (mediate (terminal s) (scanner s) chunk).vt)
                       (mediate (terminal s) (scanner s) chunk).asks
                       (mediate (terminal s) (scanner s) chunk).notice
-                      (mediate (terminal s) (scanner s) chunk).progress
                       (mediate (terminal s) (scanner s) chunk).marks (Session.seenBy (peers s))) ∧
               (∀ ob, ev = .observed ob → owned (step s ev).1 = (owned s).observe ob) ∧
               (∀ d, ev = .notified d → owned (step s ev).1 = (owned s).notify d) ∧

@@ -325,10 +325,6 @@ theorem step_mediated (s : State) (ev : Event) :
     show _ = (resizedAt s.vt ((step s (.checkpointSaved wallS)).2.filterMap Effect.ptySize), s.scan)
     rw [quiet _ (by simp) (by simp) (by simp)]
     rfl
-  | checkpointLate =>
-    show _ = (resizedAt s.vt ((step s .checkpointLate).2.filterMap Effect.ptySize), s.scan)
-    rw [quiet _ (by simp) (by simp) (by simp)]
-    rfl
 
 theorem screen_is_output_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ScreenIsOutput State.boot load step State.terminal State.scanner Vt.Vt.feed Vt.Vt.resize
@@ -844,13 +840,12 @@ theorem admitted_fields_short :
       [("ready", toString admitted.owned.ready)] :=
     rfl
   have own : admitted.fields = [] := rfl
-  have saves : (StateRec.told admitted).fields = [("savefailed", "false"), ("savelate", "false")] :=
-    rfl
+  have saves : (StateRec.told admitted).fields = [("savefailed", "false")] := rfl
   intro kv mem
   simp only [infoFields, start, ended, title, notice, finished, present, notified, own, saves,
     List.filter_nil, List.mem_append, List.mem_cons, List.mem_nil_iff, or_false, List.nil_append,
     List.append_nil, or_assoc] at mem
-  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals
     subst h
     refine ⟨by decide +kernel, ?_⟩
@@ -1935,9 +1930,6 @@ theorem step_joinedAs (s : State) (held : Held s) (ev : Event) {id : Nat} {c : P
     exact own
   | checkpointSaved w =>
     rw [kept (.checkpointSaved w) rfl nofun]
-    exact own
-  | checkpointLate =>
-    rw [kept .checkpointLate rfl nofun]
     exact own
 
 theorem step_joined (s : State) (held : Held s) (ev : Event) (id : Nat) :

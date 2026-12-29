@@ -857,6 +857,15 @@ def unmarked {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediat
   { feed v s bytes with marks := [] }
 
 @[expose]
+def undeclared {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    marks :=
+      (feed v s bytes).marks.filter fun
+        | .declares _ => false
+        | _ => true }
+
+@[expose]
 def clipless {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with clips := [] }

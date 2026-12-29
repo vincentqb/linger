@@ -274,7 +274,7 @@ theorem handle_feedback_keeps_alive (execute : Interpreter World) (r : Result St
 theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State World)
     (ev : Event) (hactive : r.exiting = false)
     (save :
-      ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) :
+      ev = .checkpointFailed ∨ ∃ wallS, ev = .checkpointSaved wallS) :
     (handle step (m := Id) execute r ev).exiting = false := by
   have sends := Session.step_saves_sends r.st ev save
   have hnext : (batch execute r ev).1.exiting = false := by
@@ -284,7 +284,7 @@ theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State
     simpa [batch] using quiet
   have deep : ∀ eff ∈ (step r.st ev).2, effectDepth eff ≤ eventDepth ev := fun eff mem => by
     obtain ⟨-, _, -, -, rfl⟩ := sends eff mem
-    rcases save with rfl | ⟨_, rfl⟩ | rfl <;> exact Nat.le_refl 1
+    rcases save with rfl | ⟨_, rfl⟩ <;> exact Nat.le_refl 1
   have fed :
       (batch execute r ev).2 =
         ((step r.st ev).2.foldl

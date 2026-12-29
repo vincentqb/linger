@@ -496,6 +496,25 @@ theorem stream_exact_rejects_unmarked :
   have := (h (Vt.Vt.init 2 1) _ ok).2.2
   exact absurd this (by decide +kernel)
 
+theorem stream_exact_rejects_undeclared :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
+              ((Stream.undeclared Mediation.feed) v .ground
+                    (ts.flatMap Stream.Token.bytes)).visible =
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
+            ((Stream.undeclared Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick Mediation.versionNumber v ts ∧
+            ((Stream.undeclared Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  have ok : ∀ t ∈ [Stream.Token.osc [0x39, 0x3B, 0x34, 0x3B, 0x33] false], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  have := (h (Vt.Vt.init 2 1) _ ok).2.2
+  exact absurd this (by decide +kernel)
+
 theorem stream_exact_rejects_unversioned :
     ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
         (∀ t ∈ ts, t.Ok) →

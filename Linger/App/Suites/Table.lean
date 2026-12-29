@@ -746,14 +746,14 @@ def watchlessDaemon (socketPath readyPath mode : String) : IO UInt32 := do
             if attaches == 1 then
               own := some fd
               send fd (.output "\x1b[H\x1b[2Jwatchless-own".toUTF8.toList)
-              send fd (.saving false false)
+              send fd (.saving false)
             else if attaches == 2 then
               mirror := some fd
               send fd
                   (.output
                     (Terminal.Render.syncBegin ++ "watchless-ready".toUTF8.toList ++
                       Terminal.Render.syncEnd))
-              send fd (.saving false false)
+              send fd (.saving false)
             else
               drop fd
           | _ =>

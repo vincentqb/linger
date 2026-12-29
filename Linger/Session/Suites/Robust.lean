@@ -1486,73 +1486,6 @@ private def lateCheckpoint (e : Env) : IO Unit :=
               s!"{what} (saved={saved} in {savedMs} ms, writes={writes}, held={held}, read={read}, \
           freed={freed}, failed={failed}, kept={kept}, recorded={recorded})")
 
-private def lateSaveTold (e : Env) : IO Unit := do
-  let name := "late-save"
-  let fifo := s!"{e.dir}/{name}.end.tmp"
-  let what := "a save the disk holds up past its deadline is told late until it lands"
-  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\007'; read y"]
-  let first ← e.awaitFirstSave name
-  let before := ((← e.info name "lastsave").bind (·.toNat?)).getD 0
-  let later ←
-    await s!"the real-time clock to pass {before}" (return (← Os.Shell.realtimeS).toNat > before)
-  let made ← plantFifo fifo
-  let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
-  let asked ←
-    await s!"the daemon of {name} to say that it saw the bell"
-        (return (← e.info name "asks") == some "true")
-  holding e name fifo what fun daemon => do
-      let client ← e.spawn #["attach", name] 100 30
-      let began ← Os.Shell.monotonicMs
-      let detached ←
-        try
-          let attached ← e.awaitClients name 1
-          client.detach
-          pure attached
-        finally
-          client.bye (sendDetach := false)
-      let left ← e.awaitClients name 0
-      let pids ← Quiet.processes e name
-      let slept ←
-        await s!"a second in which the daemon of {name} sleeps" do
-            return (← Quiet.wakeupsOver pids 1000).all (· == 0)
-      let count ← Quiet.wakeups pids
-      let sleeping :=
-        if (← Os.Shell.monotonicMs) < began + Linger.Session.Disk.lateMs then count else none
-      let woke ←
-        await s!"the daemon of {name} to wake by itself" do
-            return sleeping.isNone || (← Quiet.wakeups pids) != sleeping
-      let lateMs := (← Os.Shell.monotonicMs) - began
-      let late ←
-        if sleeping.isSome then
-          pure ((← e.info name "savelate") == some "true")
-        else
-          await s!"the daemon of {name} to say that its save is late"
-              (return (← e.info name "savelate") == some "true")
-      let failedLate ← e.info name "savefailed"
-      let still ← e.info name "savelate"
-      let writes ← awaitOpen daemon.pid
-      let read ← readFifo fifo s!"{e.dir}/{name}.read"
-      let landed ←
-        await s!"the save of {name} to land" (return (← e.info name "savelate") == some "false")
-      let failedLanded ← e.info name "savefailed"
-      let after := ((← e.info name "lastsave").bind (·.toNat?)).getD 0
-      expect
-          (startRc == 0 && first && later && made && sendRc == 0 && asked && detached && left &&
-            slept &&
-            woke &&
-            late &&
-            lateMs ≥ Linger.Session.Disk.lateMs &&
-            failedLate == some "false" &&
-            still == some "true" &&
-            writes &&
-            read == some 0 &&
-            landed &&
-            failedLanded == some "false" &&
-            after > before)
-          s!"{what} (late={late} after {lateMs} ms, failed={failedLate}, still={still}, \
-          writes={writes}, read={read}, landed={landed}, failed={failedLanded}, last save \
-          {before} then {after})"
-
 private def cadenceTold (e : Env) : IO Unit := do
   let name := "cadence"
   let tmp := s!"{e.dir}/{name}.ckpt.tmp"
@@ -2177,9 +2110,10 @@ private def unheldStart (e : Env) : IO Unit :=
     let name := s!"unheld-start{play}"
     let fifo := s!"{e.dir}/{name}.ckpt.tmp"
     let ckpt := s!"{e.dir}/{name}.ckpt"
+    let cadenceMs := Linger.Session.ckptIntervalMs + hangMs
     let what :=
       "a start whose saves the disk holds up answers at once that its program runs, which reads \
-      its input, and its session tells its save late until one lands"
+      its input, and its session is saved once the disk lets it"
     let made ← plantFifo fifo
     let began ← Os.Shell.monotonicMs
     let (startRc, _, startErr) ←
@@ -2188,33 +2122,25 @@ private def unheldStart (e : Env) : IO Unit :=
     holding e name fifo what fun daemon => do
         let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
         let shown ← e.awaitCapture name "begun-42"
-        let late ←
-          await s!"the daemon of {name} to say that its save is late"
-              (return (← e.info name "savelate") == some "true")
-        let lateMs := (← Os.Shell.monotonicMs) - began
-        let unsaved := !(← System.FilePath.pathExists ckpt) && (← e.info name "lastsave").isNone
         let writes ← awaitOpen daemon.pid
+        let unsaved := !(← System.FilePath.pathExists ckpt) && (← e.info name "lastsave").isNone
         let read ← readFifo fifo s!"{e.dir}/{name}.read"
         let landed ←
           await s!"a save of {name} to land"
               (return
-                (← e.info name "lastsave").isSome && (← e.info name "savelate") == some "false" &&
-                  (← e.info name "savefailed") == some "false")
+                (← e.info name "lastsave").isSome && (← e.info name "savefailed") == some "false")
+              (ms := cadenceMs)
         let logged ← e.awaitLog name "checkpoint save failed"
-        let kept ← screenShows ckpt "begun-42"
+        let kept ← waitFor cadenceMs (screenShows ckpt "begun-42")
         tell (startMs < Linger.Session.Disk.lateMs)
-            (made && startRc == 0 && sendRc == 0 && shown && late &&
-              lateMs ≥ Linger.Session.Disk.lateMs &&
-              unsaved &&
-              writes &&
-              read == some 0 &&
+            (made && startRc == 0 && sendRc == 0 && shown && writes && unsaved && read == some 0 &&
               landed &&
               logged &&
               kept)
             (expect ·
               s!"{what} (start {startRc} in {startMs} ms {startErr.quote}, send {sendRc}, \
-          shown={shown}, late={late} after {lateMs} ms, unsaved={unsaved}, writes={writes}, \
-          read={read}, landed={landed}, logged={logged}, kept={kept})")
+          shown={shown}, writes={writes}, unsaved={unsaved}, read={read}, landed={landed}, \
+          logged={logged}, kept={kept})")
 
 private def lateBegin (e : Env) : IO Unit := do
   let name := "late-begin"
@@ -3042,21 +2968,21 @@ def run : IO UInt32 :=
           heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
           lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
           toldBehindSave (← e.apart "told-behind"), sleepsBehindWrite (← e.apart "sleeps-behind"),
-          lateCheckpoint (← e.apart "late-ckpt"), lateSaveTold (← e.apart "late-save"),
-          cadenceTold (← e.apart "cadence"), headListed (← e.apart "head"),
-          lateTwice (← e.apart "late-twice"), lateVisit (← e.apart "late-visit"),
-          lateResume (← e.apart "late-resume"), lateSend (← e.apart "late-send"),
-          lateClaim (← e.apart "late-claim"), lateSuccessor (← e.apart "late-successor"),
-          lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
-          leftKill (← e.apart "left-kill"), partedKill (← e.apart "parted-kill"),
-          outlivedKill (← e.apart "outlived-kill"), signalledKill (← e.apart "signalled-kill"),
-          unheldStart (← e.apart "unheld-start"), lateBegin (← e.apart "late-begin"),
-          lateResumeBegin (← e.apart "late-begin-resume"), stoppedClaim (← e.apart "stopped-claim"),
-          fullQueue (← e.apart "full"), quietWait (← e.apart "quiet-wait"),
-          lateRename (← e.apart "late-rename"), busyHolder (← e.apart "holder"),
-          failedRounds (← e.apart "failed-rounds"), threadlessCommand (← e.apart "threadless"),
-          threadRestart (← e.apart "restart"), lateLook, stalledLog (← e.apart "stalled-log"),
-          stalledNames (← e.apart "stalled-names"), admissionPressure e, mainChecks e]
+          lateCheckpoint (← e.apart "late-ckpt"), cadenceTold (← e.apart "cadence"),
+          headListed (← e.apart "head"), lateTwice (← e.apart "late-twice"),
+          lateVisit (← e.apart "late-visit"), lateResume (← e.apart "late-resume"),
+          lateSend (← e.apart "late-send"), lateClaim (← e.apart "late-claim"),
+          lateSuccessor (← e.apart "late-successor"), lostKill (← e.apart "lost-kill"),
+          stalledKill (← e.apart "stalled-kill"), leftKill (← e.apart "left-kill"),
+          partedKill (← e.apart "parted-kill"), outlivedKill (← e.apart "outlived-kill"),
+          signalledKill (← e.apart "signalled-kill"), unheldStart (← e.apart "unheld-start"),
+          lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
+          stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
+          quietWait (← e.apart "quiet-wait"), lateRename (← e.apart "late-rename"),
+          busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
+          threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"), lateLook,
+          stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
+          admissionPressure e, mainChecks e]
 
 def runStalls : IO UInt32 :=
   Env.suite "robust-stalls" fun e => do

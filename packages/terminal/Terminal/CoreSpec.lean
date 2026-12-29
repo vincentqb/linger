@@ -2114,12 +2114,41 @@ structure Cmdline where
   whole : Bool := true
   deriving Repr, DecidableEq
 
+-- \cite{conemu}
+inductive Progress where
+  | normal
+  | error
+  | indeterminate
+  | paused
+  deriving Repr, DecidableEq, Inhabited
+
+@[expose]
+def Progress.underway : Progress → Bool
+  | .normal | .indeterminate => true
+  | .error | .paused => false
+
+@[expose]
+def progressOf : List UInt8 → Option (Option Progress)
+  | 0x39 :: 0x3B :: 0x34 :: 0x3B :: state :: rest =>
+    if rest.head?.all (· == 0x3B) then
+      if state == 0x30 then some none
+      else
+        if state == 0x31 then some (some .normal)
+        else
+          if state == 0x32 then some (some .error)
+          else
+            if state == 0x33 then some (some .indeterminate)
+            else if state == 0x34 then some (some .paused) else none
+    else none
+  | _ => none
+
 -- \cite{semantic-prompts}
 inductive Mark where
   | prompt
   | input
   | runs (cmdline : Cmdline)
   | finished (status : Option Nat)
+  | declares (progress : Option Progress)
   deriving Repr, DecidableEq
 
 inductive Stop where
@@ -2255,7 +2284,7 @@ def markOf (payload : Bytes) (whole : Bool) : Option Mark :=
           if letter == 0x43 then some (.runs (cmdlineOf whole params))
           else if letter == 0x44 then some (.finished (statusOf params)) else none
     else none
-  | _ => none
+  | _ => if whole then (progressOf payload).map .declares else none
 
 end Terminal.Mediation
 
@@ -2277,34 +2306,6 @@ def noticeOf : List UInt8 → Option (List UInt8)
     some
       (if title.isEmpty then body
       else if body.isEmpty then title else title ++ [0x3A, 0x20] ++ body)
-  | _ => none
-
--- \cite{conemu}
-inductive Progress where
-  | normal
-  | error
-  | indeterminate
-  | paused
-  deriving Repr, DecidableEq, Inhabited
-
-@[expose]
-def Progress.underway : Progress → Bool
-  | .normal | .indeterminate => true
-  | .error | .paused => false
-
-@[expose]
-def progressOf : List UInt8 → Option (Option Progress)
-  | 0x39 :: 0x3B :: 0x34 :: 0x3B :: state :: rest =>
-    if rest.head?.all (· == 0x3B) then
-      if state == 0x30 then some none
-      else
-        if state == 0x31 then some (some .normal)
-        else
-          if state == 0x32 then some (some .error)
-          else
-            if state == 0x33 then some (some .indeterminate)
-            else if state == 0x34 then some (some .paused) else none
-    else none
   | _ => none
 
 structure Clip where

@@ -335,18 +335,6 @@ theorem saves_told_rejects_sticky :
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.checkpointFailed] _ rfl).2 (.checkpointSaved 7)
   exact absurd (congrArg Saves.failed told) (by decide +kernel)
 
-theorem saves_told_rejects_kept_late :
-    ¬Session.SavesTold.of (Session.Machine.savesKeepLate Session.impl) := by
-  intro h
-  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.checkpointLate] _ rfl).2 (.checkpointSaved 7)
-  exact absurd (congrArg Saves.late told) (by decide +kernel)
-
-theorem saves_told_rejects_ticked_late :
-    ¬Session.SavesTold.of (Session.Machine.savesTickLate Session.impl) := by
-  intro h
-  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [] _ rfl).2 (.tick 0)
-  exact absurd (congrArg Saves.late told) (by decide +kernel)
-
 theorem saves_told_rejects_sampled :
     ¬Session.SavesTold.of (Session.Machine.savesSampled Session.impl) := by
   intro h

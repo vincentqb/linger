@@ -1350,17 +1350,19 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
             (Display.drawnText textChar)) ∧
     (∀ info : List (String × String),
       L.cells info =
-        [Display.Listing.captionCell S.ofName S.ofAttentionName
-            (L.caption (Display.Listing.only (Display.Listing.cellSources.getD 0 []) info))
+        [Display.Listing.noteCell S.ofName
             (Display.Listing.only (Display.Listing.cellSources.getD 0 []) info),
-          L.program (Display.Listing.only (Display.Listing.cellSources.getD 1 []) info),
+          Display.Listing.captionCell S.ofAttentionName
+            (L.caption (Display.Listing.only (Display.Listing.cellSources.getD 1 []) info))
+            (Display.Listing.only (Display.Listing.cellSources.getD 1 []) info),
+          L.program (Display.Listing.only (Display.Listing.cellSources.getD 2 []) info),
           Display.Listing.dirCell
-            (L.caption (Display.Listing.only (Display.Listing.cellSources.getD 2 []) info))
-            (Display.Listing.only (Display.Listing.cellSources.getD 2 []) info),
-          Display.Listing.ageCell S.ofName
+            (L.caption (Display.Listing.only (Display.Listing.cellSources.getD 3 []) info))
             (Display.Listing.only (Display.Listing.cellSources.getD 3 []) info),
+          Display.Listing.ageCell S.ofName
+            (Display.Listing.only (Display.Listing.cellSources.getD 4 []) info),
           Display.Listing.watchCell
-            (Display.Listing.only (Display.Listing.cellSources.getD 4 []) info)]) ∧
+            (Display.Listing.only (Display.Listing.cellSources.getD 5 []) info)]) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info)[2]? =
         some
@@ -1623,8 +1625,8 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (∀ (session application summary : String) (capacity : Nat),
       L.compose session application summary capacity =
         Display.Title.composed session application summary capacity) ∧
-    (∀ (summary : String) (failed late : Bool),
-      L.attention summary failed late = Display.Title.attention summary failed late) ∧
+    (∀ (summary : String) (failed : Bool),
+      L.attention summary failed = Display.Title.attention summary failed) ∧
     L.before = Display.View.before
 
 end Linger.App

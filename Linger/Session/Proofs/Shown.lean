@@ -17,19 +17,19 @@ open Linger.Session.Wire (Msg)
 open Terminal.Replay (Plan)
 
 theorem savesTo_quiet {effs : List (Effect Plan)}
-    (quiet : ∀ to failed late, Effect.send to (.saving failed late) ∉ effs) (id : Nat) :
+    (quiet : ∀ to failed, Effect.send to (.saving failed) ∉ effs) (id : Nat) :
     effs.filterMap (Effect.savesTo id) = [] := by
   refine List.filterMap_eq_nil_iff.mpr fun e mem => ?_
   cases e
   case send to m =>
     cases m
-    case saving failed late => exact absurd mem (quiet to failed late)
+    case saving failed => exact absurd mem (quiet to failed)
     all_goals rfl
   all_goals rfl
 
-theorem savesTo_saving (to id : Nat) (failed late : Bool) :
-    Effect.savesTo (Plan := Plan) id (.send to (.saving failed late)) =
-      if to = id then some (failed, late) else none := rfl
+theorem savesTo_saving (to id : Nat) (failed : Bool) :
+    Effect.savesTo (Plan := Plan) id (.send to (.saving failed)) =
+      if to = id then some failed else none := rfl
 
 theorem savesTo_sized (to id : Nat) (w h : UInt32) :
     Effect.savesTo (Plan := Plan) id (.send to (.sized w h)) = none := rfl
@@ -37,12 +37,12 @@ theorem savesTo_sized (to id : Nat) (w h : UInt32) :
 theorem savesTo_replay (to id : Nat) (plan : Plan) : Effect.savesTo id (.replay to plan) = none :=
   rfl
 
-theorem told_no_saving (ending : Ending) (failed late : Bool) :
-    Msg.saving failed late ∉ ending.told := by cases ending <;> simp [Ending.told]
+theorem told_no_saving (ending : Ending) (failed : Bool) : Msg.saving failed ∉ ending.told := by
+  cases ending <;> simp [Ending.told]
 
 theorem onMsg_no_saving (s : State) (c : Peer) (m : Msg)
-    (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (to : Nat) (failed late : Bool) :
-    Effect.send to (.saving failed late) ∉ (onMsg s c m).2 := by
+    (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (to : Nat) (failed : Bool) :
+    Effect.send to (.saving failed) ∉ (onMsg s c m).2 := by
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   all_goals
@@ -51,24 +51,22 @@ theorem onMsg_no_saving (s : State) (c : Peer) (m : Msg)
     repeat' split
   all_goals simp [told_no_saving]
 
-theorem closeClient_no_saving (s : State) (id to : Nat) (failed late : Bool) :
-    Effect.send to (.saving failed late) ∉ (closeClient s id).2 := fun mem => by
+theorem closeClient_no_saving (s : State) (id to : Nat) (failed : Bool) :
+    Effect.send to (.saving failed) ∉ (closeClient s id).2 := fun mem => by
   rcases closeClient_effects s id _ mem with e | e | ⟨_, _, e⟩ | ⟨_, _, e⟩ <;> cases e
 
 theorem step_no_saving (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m)
-    (failed : ev ≠ .checkpointFailed) (saved : ∀ wallS, ev ≠ .checkpointSaved wallS)
-    (late : ev ≠ .checkpointLate) (to : Nat) (f l : Bool) :
-    Effect.send to (.saving f l) ∉ (step s ev).2 := by
+    (failed : ev ≠ .checkpointFailed) (saved : ∀ wallS, ev ≠ .checkpointSaved wallS) (to : Nat)
+    (f : Bool) : Effect.send to (.saving f) ∉ (step s ev).2 := by
   cases ev
   case msg id m => exact absurd rfl (message id m)
   case checkpointFailed => exact absurd rfl failed
   case checkpointSaved wallS => exact absurd rfl (saved wallS)
-  case checkpointLate => exact absurd rfl late
   case closed id =>
     simp only [step]
     split
     · simp
-    · exact closeClient_no_saving s id to f l
+    · exact closeClient_no_saving s id to f
   case malformed id =>
     simp only [step]
     split
@@ -78,7 +76,7 @@ theorem step_no_saving (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg
       · cases hm
       · split at hm
         · cases hm
-        · exact closeClient_no_saving s id to f l hm
+        · exact closeClient_no_saving s id to f hm
   all_goals
     simp only [step, conclude, flushOnly, broadcast]
     repeat' split
@@ -100,7 +98,7 @@ theorem resizeOwned_told (t : State) (c : Peer) : (resizeOwned t c).1.told = t.t
 theorem resizeOwned_savesTo (t : State) (c : Peer) (id : Nat) :
     (resizeOwned t c).2.filterMap (Effect.savesTo id) = [] :=
   savesTo_quiet
-    (fun _ _ _ mem => by
+    (fun _ _ mem => by
       rcases resizeOwned_effects t c _ mem with e | e <;>
         simp [Effect.resizes, Effect.restarts] at e)
     id
@@ -108,7 +106,7 @@ theorem resizeOwned_savesTo (t : State) (c : Peer) (id : Nat) :
 theorem onMsg_attach_saves (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (fresh : c.attached = false) (id : Nat) :
     (onMsg s c (.attach mode cols rows)).2.filterMap (Effect.savesTo id) =
-      if s.ended = none ∧ c.id = id then [(onMsg s c (.attach mode cols rows)).1.saves.flags]
+      if s.ended = none ∧ c.id = id then [(onMsg s c (.attach mode cols rows)).1.saves.failed]
       else [] := by
   have kept : (onMsg s c (.attach mode cols rows)).1.saves = s.saves := onMsg_told s c _
   rw [kept]
@@ -125,17 +123,16 @@ theorem onMsg_attach_saves (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
     simp only [fresh, Bool.false_eq_true, ↓reduceIte, State.setClient, hend]
     by_cases hi : c.id = id
     · simp [hi, List.filterMap_append, List.filterMap_cons, resizeOwned_savesTo, focus_savesTo,
-        savesTo_saving, savesTo_sized, savesTo_replay, Outbox.sized, resizeOwned_told, State.saves,
-        Saves.flags]
+        savesTo_saving, savesTo_sized, savesTo_replay, Outbox.sized, resizeOwned_told, State.saves]
     · simp [hi, List.filterMap_append, List.filterMap_cons, resizeOwned_savesTo, focus_savesTo,
         savesTo_saving, savesTo_sized, savesTo_replay, Outbox.sized]
 
-theorem sends_savesTo (clients : List Peer) (nodup : (clients.map (·.id)).Nodup) (f l : Bool)
+theorem sends_savesTo (clients : List Peer) (nodup : (clients.map (·.id)).Nodup) (f : Bool)
     (id : Nat) :
     ((clients.filter (·.attached)).map fun c =>
-            Effect.send (Plan := Plan) c.id (.saving f l)).filterMap
+            Effect.send (Plan := Plan) c.id (.saving f)).filterMap
         (Effect.savesTo id) =
-      if (clients.find? (·.id == id)).any (·.attached) = true then [(f, l)] else [] := by
+      if (clients.find? (·.id == id)).any (·.attached) = true then [f] else [] := by
   induction clients with
   | nil => rfl
   | cons c rest ih =>
@@ -152,12 +149,12 @@ theorem sends_savesTo (clients : List Peer) (nodup : (clients.map (·.id)).Nodup
 theorem showSaves_savesTo (s : State) (nodup : (s.clients.map (·.id)).Nodup) (told : Saves)
     (id : Nat) :
     (showSaves s told).filterMap (Effect.savesTo id) =
-      if s.ended = none ∧ told.flags ≠ s.told.flags ∧ (s.client? id).any (·.attached) = true then
-        [told.flags]
+      if s.ended = none ∧ told.failed ≠ s.told.failed ∧ (s.client? id).any (·.attached) = true then
+        [told.failed]
       else [] := by
   unfold showSaves
   by_cases hend : s.ended = none
-  · by_cases hf : told.flags = s.told.flags
+  · by_cases hf : told.failed = s.told.failed
     · simp [hend, hf]
     · simp only [hend, hf, ne_eq, not_false_eq_true, and_self, true_and, ↓reduceIte]
       rw [sends_savesTo _ nodup]
@@ -228,13 +225,11 @@ theorem step_saves_shown (s : State) (nodup : (s.clients.map (·.id)).Nodup) (ev
           s.ended = none ∧
             ((step s ev).1.client? id).any (·.attached) = true ∧
             ((s.client? id).any (·.attached) = false ∨
-              (step s ev).1.saves.flags ≠ s.saves.flags) then
-        [(step s ev).1.saves.flags]
+              (step s ev).1.saves.failed ≠ s.saves.failed) then
+        [(step s ev).1.saves.failed]
       else [] := by
-  by_cases save :
-    ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate
-  · have kept : (step s ev).1.clients = s.clients := by
-      rcases save with rfl | ⟨_, rfl⟩ | rfl <;> rfl
+  by_cases save : ev = .checkpointFailed ∨ ∃ wallS, ev = .checkpointSaved wallS
+  · have kept : (step s ev).1.clients = s.clients := by rcases save with rfl | ⟨_, rfl⟩ <;> rfl
     have same : (step s ev).1.client? id = s.client? id := by simp only [State.client?, kept]
     rw [step_saves_effects s ev save, showSaves_savesTo s nodup, same, step_saves s ev]
     refine ite_cond_congr (propext ?_)
@@ -282,9 +277,8 @@ theorem step_saves_shown (s : State) (nodup : (s.clients.map (·.id)).Nodup) (ev
                 savesTo_quiet
                   (onMsg_no_saving s c m fun mode cols rows e => isAttach ⟨mode, cols, rows, e⟩) id
         | checkpointFailed => exact absurd (.inl rfl) save
-        | checkpointSaved wallS => exact absurd (.inr (.inl ⟨wallS, rfl⟩)) save
-        | checkpointLate => exact absurd (.inr (.inr rfl)) save
-        | _ => exact savesTo_quiet (step_no_saving s _ (by simp) (by simp) (by simp) (by simp)) id
+        | checkpointSaved wallS => exact absurd (.inr ⟨wallS, rfl⟩) save
+        | _ => exact savesTo_quiet (step_no_saving s _ (by simp) (by simp) (by simp)) id
       rw [quiet]
       split
       · rename_i h

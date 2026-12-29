@@ -606,6 +606,30 @@ def checkDeclared (e : Env) : IO Unit := do
       s!"a program that cleared its report reads idle, with no flips: {progress} {names after}"
   e.killAll #["decl"]
 
+def checkRested (e : Env) : IO Unit := do
+  let report (state : Nat) : String := s!"printf '\\033]9;4;{state}\\007'"
+  let worked := s!"{e.dir}/rested-worked.read"
+  let rested := s!"{e.dir}/rested-rested.read"
+  e.typeIn "rested"
+      (#[s!"{mark "A"}; {mark "C"}; {report 3}; echo busy-$((1+1));"] ++ holdUntil worked ++
+        #[s!"{report 0}; echo rest-$((2+2));"] ++
+        holdUntil rested ++
+        #[s!"{mark "D;0"}; {mark "A"}; {mark "C"}; echo next-$((3+3)); sleep 600"])
+  let busy ← printed e "rested" "busy-2"
+  let during ← sampleStatus e "rested" 1000
+  IO.FS.writeFile worked ""
+  let rests ← printed e "rested" "rest-4"
+  let after ← sampleStatus e "rested" 2500
+  IO.FS.writeFile rested ""
+  let next ← printed e "rested" "next-6"
+  let again ← sampleStatus e "rested" 1000
+  expect (busy && during.all (·.state == .working) && rests && after.all (·.state == .idle))
+      s!"a program that reports itself at rest reads idle while its shell says that it runs: \
+        {names during} then {names after}"
+  expect (next && again.all (·.state == .working))
+      s!"the command after a program that reported itself at rest reads working: {names again}"
+  e.killAll #["rested"]
+
 def checkStates (e : Env) : IO Unit := do
   let report (state : Nat) : Array String := #["printf", s!"'\\033]9;4;{state};\\007'", "&&"]
   let failedRead := s!"{e.dir}/states-failed.read"
@@ -896,9 +920,10 @@ def run : IO UInt32 :=
         [checkLate (← e.apart "late"), checkLateSummary (← e.apart "late-summary"),
           checkDeclared (← e.apart "declared"), checkRedraw (← e.apart "redraw"),
           checkLines (← e.apart "lines"), checkStates (← e.apart "states"),
-          checkEndings (← e.apart "endings"), checkDeadline (← e.apart "deadline"),
-          checkBacklog (← e.apart "full"), checkEndedHeld (← e.apart "held"),
-          checkEndedRounds (← e.apart "ended"), checkUnnotified (← e.apart "unnotified"),
-          checkRecordLast (← e.apart "last"), checkRefused (← e.apart "refused")]
+          checkRested (← e.apart "rested"), checkEndings (← e.apart "endings"),
+          checkDeadline (← e.apart "deadline"), checkBacklog (← e.apart "full"),
+          checkEndedHeld (← e.apart "held"), checkEndedRounds (← e.apart "ended"),
+          checkUnnotified (← e.apart "unnotified"), checkRecordLast (← e.apart "last"),
+          checkRefused (← e.apart "refused")]
 
 end Linger.Display.Suites.Status

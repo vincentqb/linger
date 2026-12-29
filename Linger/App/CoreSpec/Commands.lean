@@ -215,8 +215,6 @@ def table : List Field :=
       role := "how this linger reaches the session's daemon" },
     { key := "savefailed", kind := .human, owner := .linger,
       role := "whether the session's last save failed" },
-    { key := "savelate", kind := .human, owner := .linger,
-      role := "whether the save that runs is late" },
     { key := "description", kind := .human, owner := .linger,
       role := "the caption an import gave the session" },
     { key := "fg", kind := .human, owner := .program, role := "the program in the foreground" },

@@ -83,6 +83,10 @@ theorem talk_frozen_rejects_asks_renumbered :
     ¬Hold.TalkFrozen Session.talk (Hold.Notes.renumbersAsks Session.eventNotes)
         (Wire.Codec.renumbersAsks Session.wire) := Hold.talk_frozen_rejects_asks_renumbered_holds
 
+theorem talk_frozen_rejects_passed_refused :
+    ¬Hold.TalkFrozen Session.talk (Hold.Notes.refusesPassed Session.eventNotes) Session.wire :=
+  Hold.talk_frozen_rejects_passed_refused_holds
+
 theorem talk_refuses : Hold.TalkRefuses Session.talk Session.eventNotes Session.worker :=
   Hold.talk_refuses_holds
 

@@ -660,7 +660,7 @@ private structure Shows where
   seen : Terminal.Vt.Parser := .of (Terminal.Vt.Vt.init 1 1)
   drew : Bool := false
   stale : Bool := false
-  saves : Bool × Bool := (false, false)
+  saveFailed : Bool := false
   summary : String := ""
   alerts : List (List UInt8) := []
   previous : Option (List (String × Linger.Display.Status.Attention)) := none
@@ -669,14 +669,14 @@ private structure Shows where
 
 private def Shows.told (s : Shows) (messages : List Msg) (shown : List UInt8)
     (seen : Terminal.Vt.Parser) : Shows :=
-  let flags :=
+  let failures :=
     messages.filterMap fun
-      | .saving failed late => some (failed, late)
+      | .saving failed => some failed
       | _ => none
-  let saves := flags.getLast?.getD s.saves
+  let saveFailed := failures.getLast?.getD s.saveFailed
   { s with
-    seen, saves, drew := s.drew || !shown.isEmpty,
-    stale := s.stale || !shown.isEmpty || saves != s.saves }
+    seen, saveFailed, drew := s.drew || !shown.isEmpty,
+    stale := s.stale || !shown.isEmpty || saveFailed != s.saveFailed }
 
 private def Shows.sampled (s : Shows) (made : Except IO.Error Sample) (due : Nat) : Shows :=
   let (s, summary) :=
@@ -709,8 +709,7 @@ private def Shows.dress (shows : IO.Ref Shows) (name : String) (screen : IO.Ref 
     if now.drew && now.stale then
       Terminal.Title.update now.seen
         (Linger.Display.listing.compose name now.seen.windowTitle
-          (Linger.Display.listing.attention now.summary now.saves.1 now.saves.2)
-          Terminal.Title.maxChars)
+          (Linger.Display.listing.attention now.summary now.saveFailed) Terminal.Title.maxChars)
     else []
   let alerts := if now.seen.atBoundary then now.alerts else []
   let own := title ++ alerts.flatten

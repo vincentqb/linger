@@ -56,12 +56,13 @@ structure RowPiece where
   deriving BEq, Repr
 
 def cells (info : List (String × String)) : List String :=
-  [captionCell Status.ofName Status.ofAttentionName (caption (only (cellSources.getD 0 []) info))
-      (only (cellSources.getD 0 []) info),
-    program (only (cellSources.getD 1 []) info),
-    dirCell (caption (only (cellSources.getD 2 []) info)) (only (cellSources.getD 2 []) info),
-    ageCell Status.ofName (only (cellSources.getD 3 []) info),
-    watchCell (only (cellSources.getD 4 []) info)]
+  [noteCell Status.ofName (only (cellSources.getD 0 []) info),
+    captionCell Status.ofAttentionName (caption (only (cellSources.getD 1 []) info))
+      (only (cellSources.getD 1 []) info),
+    program (only (cellSources.getD 2 []) info),
+    dirCell (caption (only (cellSources.getD 3 []) info)) (only (cellSources.getD 3 []) info),
+    ageCell Status.ofName (only (cellSources.getD 4 []) info),
+    watchCell (only (cellSources.getD 5 []) info)]
 
 def project (info : List (String × String)) : List (String × String) := only sources info
 

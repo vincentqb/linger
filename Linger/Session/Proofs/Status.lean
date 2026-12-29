@@ -21,43 +21,9 @@ open Linger.Session.Wire (Msg)
 open Terminal.Replay (Plan)
 open Terminal.Vt (Live LiveReachableVt Renderable)
 
-theorem seen_progress (s : State) : s.seen.progress = s.owned.progress := rfl
+theorem seen_progress (s : State) : s.seen.progress = s.owned.commands.said.join := rfl
 
-theorem seen_running (s : State) : s.seen.running = s.owned.commands.running.isSome := rfl
-
-theorem step_ptyOut_progress (s : State) (chunk : List UInt8) :
-    (step s (.ptyOut chunk)).1.seen.progress =
-      ((Terminal.Mediation.feed s.terminal s.scanner chunk).progress).getD s.seen.progress := rfl
-
-theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOut chunk) :
-    (step s ev).1.seen.progress = s.seen.progress := by
-  simp only [State.seen]
-  cases ev with
-  | msg id m =>
-    rw [step_msg]
-    exact
-      feedMsgs_preserves id [m] _ (P := fun t => t.progress = s.progress)
-        (fun t c' m _ ht => (onMsg_progress t c' m).trans ht) rfl
-  | malformed id =>
-    cases hc : s.client? id with
-    | none => rw [step_malformed_none s id hc]
-    | some c =>
-      rw [step_malformed s id c hc]
-      exact (closeClient_unseen s id).1
-  | ptyOut chunk => exact absurd rfl (out chunk)
-  | connected id =>
-    unfold step; dsimp only; split <;> rfl
-  | closed id => exact (closeClient_unseen s id).1
-  | childExited o => simp only [step, conclude]
-  | stopped o => simp only [step, conclude]
-  | signal n => simp only [step, conclude]
-  | tick now =>
-    unfold step; dsimp only; split <;> rfl
-  | observed o => rfl
-  | checkpointFailed => rfl
-  | notified d => rfl
-  | checkpointSaved w => rfl
-  | checkpointLate => rfl
+theorem seen_running (s : State) : s.seen.running = s.owned.commands.works := rfl
 
 theorem step_tick_seen (s : State) (now : Nat) : (step s (.tick now)).1.seen = s.seen := by
   unfold step
@@ -97,11 +63,11 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
     | none => rwa [step_malformed_none s id hc] at h
     | some c =>
       rw [step_malformed s id c hc] at h
-      exact (closeClient_unseen s id).2.symm.trans h
+      exact (closeClient_unseen s id).symm.trans h
   | ptyOut chunk => exact absurd rfl (out chunk)
   | connected id =>
     revert h; unfold step; dsimp only; split <;> exact fun x => x
-  | closed id => exact (closeClient_unseen s id).2.symm.trans h
+  | closed id => exact (closeClient_unseen s id).symm.trans h
   | childExited o =>
     revert h; simp only [step, conclude]; exact fun x => x
   | stopped o =>
@@ -114,7 +80,6 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | checkpointFailed => exact h
   | notified d => exact h
   | checkpointSaved w => exact h
-  | checkpointLate => exact h
 
 theorem step_ptyOut_unseen (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.seen.unseen =
@@ -143,14 +108,13 @@ def wroteUnticked : State :=
 
 theorem lookup_idle (s : State) (o : Observation) (hm : s.metaKv = []) (hfs : s.fields = [])
     (he : s.ended = none) (ho : s.observed = some o) (ht : s.vt.windowTitle = "")
-    (hn : s.notice = none) (hf : s.finished = none) :
+    (hn : s.notice = none) (hf : s.commands.finished = none) :
     (infoFields s).lookup "idle" = s.lastOutMs.map fun t => toString ((o.nowMs - t) / 1000) := by
   cases hl : s.lastOutMs <;> cases hs : s.status <;> cases hfg : o.foreground <;>
     cases hec : o.echo <;>
     cases htl : s.told.landed <;>
     simp [infoFields, hm, hfs, he, ho, ht, hn, hf, hl, hs, hfg, hec, htl, Saves.fields, titleFields,
-      noticeFields, finishedFields, presentFields, notifiedFields, State.owned, State.commands,
-      List.lookup] <;>
+      noticeFields, finishedFields, presentFields, notifiedFields, State.owned, List.lookup] <;>
     grind
 
 theorem lookup_behind (s : State) (hm : s.metaKv = []) :
@@ -168,7 +132,7 @@ theorem windowed_ticked :
   simp [atZero, Nat.toNat?_repr]
 
 theorem ticked_declares_nothing :
-    (step wroteUnticked (.tick 0)).1.owned.commands.running.isSome = false := by decide +kernel
+    (step wroteUnticked (.tick 0)).1.owned.commands.works = false := by decide +kernel
 
 theorem anyOutput_output :
     (Seen.anyOutput infoFields State.seen
@@ -187,124 +151,46 @@ theorem anyOutput_boot :
 
 def report (state : UInt8) : List UInt8 := [0x1B, 0x5D, 0x39, 0x3B, 0x34, 0x3B, state, 0x07]
 
-theorem feed_report (v : Vt.Vt) (state : UInt8)
-    (plain : state ≠ 0x07 ∧ state ≠ 0x1B ∧ state ≠ 0x18 ∧ state ≠ 0x1A) :
-    (Terminal.Mediation.feed v .ground (report state)).progress =
-      Terminal.Mediation.progressOf [0x39, 0x3B, 0x34, 0x3B, state] := by
-  have h :=
-    Terminal.Mediation.feed_osc_progress v [0x39, 0x3B, 0x34, 0x3B, state]
-      (by
-        intro b hb
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
-        rcases hb with rfl | rfl | rfl | rfl | rfl <;>
-          first
-          | exact plain
-          | decide)
-      (by simp [Terminal.Mediation.oscCap]) [0x07] (Or.inl rfl)
-  exact h
-
 def declaredError : State := (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x32))).1
 
-theorem declaredError_progress : declaredError.seen.progress = some .error := by
-  rw [declaredError, step_ptyOut_progress,
-    show State.terminal (State.boot (Vt.Vt.init 2 1) [] []) = Vt.Vt.init 2 1 from rfl,
-    show State.scanner (State.boot (Vt.Vt.init 2 1) [] []) = .ground from rfl,
-    feed_report _ _ (by decide)]
-  rfl
-
-theorem declaredError_scanner : declaredError.scanner = .ground := by decide +kernel
-
-theorem boot_report_progress (state : UInt8)
-    (plain : state ≠ 0x07 ∧ state ≠ 0x1B ∧ state ≠ 0x18 ∧ state ≠ 0x1A) :
-    (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report state))).1.seen.progress =
-      (Terminal.Mediation.progressOf [0x39, 0x3B, 0x34, 0x3B, state]).getD none := by
-  rw [step_ptyOut_progress,
-    show State.terminal (State.boot (Vt.Vt.init 2 1) [] []) = Vt.Vt.init 2 1 from rfl,
-    show State.scanner (State.boot (Vt.Vt.init 2 1) [] []) = .ground from rfl,
-    feed_report _ _ plain]
-  rfl
-
-theorem forgets_declaredError :
-    (forgetsProgress step declaredError (.ptyOut [])).1.seen.progress = none := by
-  show (step declaredError (.ptyOut (clearProgress ++ []))).1.seen.progress = none
-  rw [step_ptyOut_progress, declaredError_scanner, List.append_nil,
-    show clearProgress = report 0x30 from rfl, feed_report _ _ (by decide)]
-  rfl
-
-theorem boot_report_feed (state : UInt8)
-    (plain : state ≠ 0x07 ∧ state ≠ 0x1B ∧ state ≠ 0x18 ∧ state ≠ 0x1A) :
-    (Terminal.Mediation.feed (State.boot (Vt.Vt.init 2 1) [] []).terminal
-          (State.boot (Vt.Vt.init 2 1) [] []).scanner (report state)).progress =
-      Terminal.Mediation.progressOf [0x39, 0x3B, 0x34, 0x3B, state] := feed_report _ _ plain
-
-theorem errorWorks_report :
-    (Seen.errorWorks State.seen
-            (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x32))).1).progress =
-        some .normal ∧
-      ((Terminal.Mediation.feed (State.boot (Vt.Vt.init 2 1) [] []).terminal
-                (State.boot (Vt.Vt.init 2 1) [] []).scanner (report 0x32)).progress).getD
-          (Seen.errorWorks State.seen (State.boot (Vt.Vt.init 2 1) [] [])).progress =
-        some .error := by
-  refine ⟨?_, ?_⟩
-  · simp only [Seen.errorWorks]
-    rw [boot_report_progress _ (by decide)]
-    rfl
-  · rw [boot_report_feed _ (by decide)]
-    rfl
-
-theorem pauseWorks_report :
-    (Seen.pauseWorks State.seen
-            (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x34))).1).progress =
-        some .normal ∧
-      ((Terminal.Mediation.feed (State.boot (Vt.Vt.init 2 1) [] []).terminal
-                (State.boot (Vt.Vt.init 2 1) [] []).scanner (report 0x34)).progress).getD
-          (Seen.pauseWorks State.seen (State.boot (Vt.Vt.init 2 1) [] [])).progress =
-        some .paused := by
-  refine ⟨?_, ?_⟩
-  · simp only [Seen.pauseWorks]
-    rw [boot_report_progress _ (by decide)]
-    rfl
-  · rw [boot_report_feed _ (by decide)]
-    rfl
-
-theorem declaredError_kept :
-    ((Terminal.Mediation.feed declaredError.terminal declaredError.scanner []).progress).getD
-        declaredError.seen.progress =
-      some .error := declaredError_progress
-
 theorem errorWorks_declaredError :
-    (Seen.errorWorks State.seen declaredError).progress ≠ declaredError.owned.progress := by
-  rw [show (Seen.errorWorks State.seen declaredError).progress = some .normal from
-      errorWorks_report.1,
-    ← seen_progress, declaredError_progress]
-  decide
+    (Seen.errorWorks State.seen declaredError).progress ≠
+      declaredError.owned.commands.said.join := by
+  decide +kernel
 
 def declaredPause : State := (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x34))).1
 
 theorem pauseWorks_declaredPause :
-    (Seen.pauseWorks State.seen declaredPause).progress ≠ declaredPause.owned.progress := by
-  rw [show (Seen.pauseWorks State.seen declaredPause).progress = some .normal from
-      pauseWorks_report.1,
-    ← seen_progress, declaredPause, boot_report_progress _ (by decide)]
-  decide
+    (Seen.pauseWorks State.seen declaredPause).progress ≠
+      declaredPause.owned.commands.said.join := by
+  decide +kernel
 
 def forgotError : State :=
   (forgetsProgress step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x32))).1
 
-theorem forgotError_progress : forgotError.owned.progress = some .error := by decide +kernel
-
-theorem forgotError_scanner : forgotError.scanner = .ground := by decide +kernel
-
 theorem forgets_forgotError :
-    (forgetsProgress step forgotError (.ptyOut [])).1.owned.progress ≠
-      ((Terminal.Mediation.feed forgotError.terminal forgotError.scanner []).progress).getD
-        forgotError.owned.progress := by
-  show (step forgotError (.ptyOut (clearProgress ++ []))).1.seen.progress ≠ _
-  rw [step_ptyOut_progress, forgotError_scanner, List.append_nil,
-    show clearProgress = report 0x30 from rfl, feed_report _ _ (by decide)]
-  show none ≠ forgotError.owned.progress
-  rw [forgotError_progress]
-  decide
+    (forgetsProgress step forgotError (.ptyOut [])).1.owned.commands.said ≠
+      forgotError.owned.commands.said := by
+  decide +kernel
+
+def shellMark (mark : UInt8) : List UInt8 := [0x1B, 0x5D, 0x31, 0x33, 0x33, 0x3B, mark, 0x07]
+
+def rests : State :=
+  (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (shellMark 0x43 ++ report 0x30))).1
+
+theorem restWorks_rests :
+    (Seen.restWorks State.owned State.seen rests).running ≠ rests.owned.commands.works := by
+  decide +kernel
+
+def reported : State :=
+  (outlivesCommand State.seen step (State.boot (Vt.Vt.init 2 1) [] [])
+      (.ptyOut (shellMark 0x43 ++ report 0x33))).1
+
+theorem outlivesCommand_reported :
+    (outlivesCommand State.seen step reported (.ptyOut (shellMark 0x44))).1.owned.commands.said ≠
+      ((Terminal.Mediation.feed reported.terminal reported.scanner (shellMark 0x44)).marks.foldl
+          Commands.hear reported.owned.commands).said := by
+  decide +kernel
 
 theorem feed_nil_lines (v : Vt.Vt) (scan : Terminal.Mediation.Scan) :
     (Terminal.Mediation.feed v scan []).lines = false := rfl

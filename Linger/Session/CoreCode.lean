@@ -44,15 +44,13 @@ structure StateRec where
   private lookSeq : Nat := 0
   private asking : Bool := false
   private notice : Option (List UInt8) := none
-  private running : Option Mediation.Cmdline := none
-  private finished : Option Finished := none
+  private commands : Commands := {}
   private tickOutSeq : Nat := 0
   private lastOutMs : Option Nat := none
   private observed : Option Observation := none
   private ready : Bool := false
   private status : Option (List UInt8) := none
   private unseenLines : Bool := false
-  private progress : Option Mediation.Progress := none
   private told : Saves := {}
 
 abbrev State : Type := StateRec
@@ -71,11 +69,9 @@ def snapshot (s : State) : Checkpoint.Ckpt Vt.Vt :=
 
 def State.scanner (s : State) : Mediation.Scan := s.scan
 
-def State.commands (s : State) : Commands := { running := s.running, finished := s.finished }
-
 def State.owned (s : State) : Owned :=
   { title := s.vt.windowTitle, asks := s.asking, notice := s.notice, commands := s.commands,
-    observed := s.observed, ready := s.ready, status := s.status, progress := s.progress }
+    observed := s.observed, ready := s.ready, status := s.status }
 
 def State.saves (s : State) : Saves := s.told
 
@@ -168,16 +164,6 @@ private def unseen (s : State) : Bool := s.unseenLines
 
 private def behind (s : State) : Nat := s.outSeq - s.lookSeq
 
-private def hearMark (heard : Option Mediation.Cmdline × Option Finished) :
-    Mediation.Mark → Option Mediation.Cmdline × Option Finished
-  | .prompt => (none, heard.2)
-  | .input => heard
-  | .runs cmdline => (some cmdline, none)
-  | .finished status =>
-    match heard.1 with
-    | some cmdline => (none, some ⟨cmdline, status⟩)
-    | none => heard
-
 private def State.ticked (s : State) (now : Nat) : State :=
   let lastOut := if s.tickOutSeq < s.outSeq then some now else s.lastOutMs
   { s with
@@ -187,7 +173,8 @@ def State.nextTick (s : State) : Option Nat :=
   if s.dirty then some (s.lastCkptMs + ckptIntervalMs) else none
 
 def State.seen (s : State) : Seen :=
-  { progress := s.progress, running := s.running.isSome, unseen := unseen s, asks := s.asking }
+  { progress := s.commands.said.join, running := s.commands.works, unseen := unseen s,
+    asks := s.asking }
 
 def progressText : Option Mediation.Progress → String
   | some .normal => "normal"
@@ -240,9 +227,9 @@ def infoFields (s : State) : List (String × String) :=
     [("wire", toString Wire.protocol), ("version", Terminal.Mediation.versionNumber),
       ("build", toString Build.number), ("handoff", toString Handoff.version),
       ("renames", "true")] ++
-    [("unseen", toString (unseen s)), ("running", toString s.running.isSome),
+    [("unseen", toString (unseen s)), ("running", toString s.commands.works),
       ("asks", toString s.asking), ("behind", toString (behind s)),
-      ("progress", progressText s.progress)] ++
+      ("progress", progressText s.commands.said.join)] ++
     [("cols", toString s.vt.colCount), ("rows", toString s.vt.rowCount),
       ("cursorx", toString s.vt.cursorPos.1), ("cursory", toString s.vt.cursorPos.2),
       ("alt", toString s.vt.inAlt), ("outseq", toString s.outSeq)] ++
@@ -334,8 +321,8 @@ private def broadcast (s : State) (bytes after : List UInt8) : List (Effect Plan
       .send c.id (.output frame)
 
 def showSaves (s : State) (told : Saves) : List (Effect Plan) :=
-  if s.ended = none ∧ told.flags ≠ s.told.flags then
-    s.clients.filter (·.attached) |>.map fun c => .send c.id (.saving told.failed told.late)
+  if s.ended = none ∧ told.failed ≠ s.told.failed then
+    s.clients.filter (·.attached) |>.map fun c => .send c.id (.saving told.failed)
   else []
 
 private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan) :=
@@ -351,7 +338,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       let s :=
         { s.setClient c with
           attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
-          finished := none, unseenLines := false }
+          commands := { s.commands with finished := none }, unseenLines := false }
       match s.ended with
       | some ended =>
         (s,
@@ -362,7 +349,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         (s,
           effs ++ focusEffects typist before s ++
             [.send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt),
-              .replay c.id (Replay.start s.vt), .send c.id (.saving s.told.failed s.told.late)])
+              .replay c.id (Replay.start s.vt), .send c.id (.saving s.told.failed)])
   | .typed =>
     if s.ended.isNone && c.attached && c.mode == .writable then
       let r := freshen s c
@@ -414,8 +401,8 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
     if c.attached then (s, [.send c.id (.err "attached".toUTF8.toList)])
     else
       ({ s with
-          lookSeq := s.outSeq, asking := false, notice := none, finished := none,
-          unseenLines := false },
+          lookSeq := s.outSeq, asking := false, notice := none,
+          commands := { s.commands with finished := none }, unseenLines := false },
         outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done])
   | .wait =>
     match s.ended with
@@ -430,7 +417,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         | some ended => (s, ended.1.told.map (Effect.send c.id))
         | none => (s, [.upgrade c.id exe])
   | .output _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .missed _ _ | .sized _ _ |
-    .saving _ _ | .detached | .offer _ => (s, [])
+    .saving _ | .detached | .offer _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 private def conclude (s : State) (ending : Ending) (keep : Bool) : State × List (Effect Plan) :=
@@ -481,11 +468,11 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
         lookSeq := if s.clients.any (·.attached) then s.outSeq + 1 else s.lookSeq,
         asking := !s.clients.any (·.attached) && (s.asking || r.asks),
         notice := if s.clients.any (·.attached) then none else r.notice.or s.notice,
-        running := (r.marks.foldl hearMark (s.running, s.finished)).1,
-        finished :=
-          if s.clients.any (·.attached) then none
-          else (r.marks.foldl hearMark (s.running, s.finished)).2,
-        progress := r.progress.getD s.progress,
+        commands :=
+          { r.marks.foldl Commands.hear s.commands with
+            finished :=
+              if s.clients.any (·.attached) then none
+              else (r.marks.foldl Commands.hear s.commands).finished },
         unseenLines := !s.clients.any (·.attached) && (s.unseenLines || r.lines) },
       (if r.replies.isEmpty || s.ended.isSome then [] else [.writePty r.replies]) ++
         broadcast s r.visible outside.visible)
@@ -520,8 +507,6 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
   | .checkpointSaved wallS =>
     ({ s with told := s.told.hear (.checkpointSaved wallS) },
       showSaves s (s.told.hear (.checkpointSaved wallS)))
-  | .checkpointLate =>
-    ({ s with told := s.told.hear .checkpointLate }, showSaves s (s.told.hear .checkpointLate))
 
 def stepInPlace (s : State) (ev : Event) : State × List (Effect Plan) :=
   match ev with
@@ -536,11 +521,11 @@ def stepInPlace (s : State) (ev : Event) : State × List (Effect Plan) :=
           lookSeq := if s.clients.any (·.attached) then s.outSeq + 1 else s.lookSeq,
           asking := !s.clients.any (·.attached) && (s.asking || r.asks),
           notice := if s.clients.any (·.attached) then none else r.notice.or s.notice,
-          running := (r.marks.foldl hearMark (s.running, s.finished)).1,
-          finished :=
-            if s.clients.any (·.attached) then none
-            else (r.marks.foldl hearMark (s.running, s.finished)).2,
-          progress := r.progress.getD s.progress,
+          commands :=
+            { r.marks.foldl Commands.hear s.commands with
+              finished :=
+                if s.clients.any (·.attached) then none
+                else (r.marks.foldl Commands.hear s.commands).finished },
           unseenLines := !s.clients.any (·.attached) && (s.unseenLines || r.lines) },
         (if r.replies.isEmpty || s.ended.isSome then [] else [.writePty r.replies]) ++
           broadcast s r.visible r.visible)

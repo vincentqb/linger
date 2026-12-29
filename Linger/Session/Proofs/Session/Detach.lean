@@ -290,19 +290,16 @@ theorem closeClient_unsaved_kept (s : State) (id : Nat)
   · exact marked
 
 theorem closeClient_heard (s : State) (id : Nat) :
-    (closeClient s id).1.asking = s.asking ∧
-      (closeClient s id).1.notice = s.notice ∧
-      (closeClient s id).1.running = s.running ∧ (closeClient s id).1.finished = s.finished := by
-  obtain ⟨_, _, e⟩ := closeClient_fst s id
-  rw [e]
-  exact ⟨rfl, rfl, rfl, rfl⟩
-
-theorem closeClient_unseen (s : State) (id : Nat) :
-    (closeClient s id).1.progress = s.progress ∧
-      (closeClient s id).1.unseenLines = s.unseenLines := by
+    (closeClient s id).1.asking = s.asking ∧ (closeClient s id).1.notice = s.notice := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   rw [e]
   exact ⟨rfl, rfl⟩
+
+theorem closeClient_unseen (s : State) (id : Nat) :
+    (closeClient s id).1.unseenLines = s.unseenLines := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
 
 theorem setClient_ended (s : State) (c : Peer) : (s.setClient c).ended = s.ended := rfl
 
@@ -464,19 +461,6 @@ theorem step_closed_frame (s : State) (id : Nat) (unended : s.ended = none) :
   split
   · exact .inr rfl
   · exact .inl rfl
-
-theorem step_ptyOut_no_clients (s : State) (chunk : List UInt8) (h : s.clients = [])
-    (unended : s.ended = none) :
-    step s (.ptyOut chunk) =
-      let r := Terminal.Mediation.feed s.vt s.scan chunk
-      ({ s with
-          vt := r.vt, scan := r.scan, dirty := true, outSeq := s.outSeq + 1,
-          asking := s.asking || r.asks, notice := r.notice.or s.notice,
-          running := (r.marks.foldl hearMark (s.running, s.finished)).1,
-          finished := (r.marks.foldl hearMark (s.running, s.finished)).2,
-          progress := r.progress.getD s.progress, unseenLines := s.unseenLines || r.lines },
-        if r.replies.isEmpty then [] else [Effect.writePty r.replies]) := by
-  simp [step, broadcast, h, unended]
 
 theorem step_ptyOut_vt (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.vt = s.vt.feed chunk := by

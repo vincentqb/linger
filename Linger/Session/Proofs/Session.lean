@@ -156,7 +156,7 @@ theorem step_checkpointFailed (s : State) :
 
 theorem mem_showSaves {s : State} {told : Saves} {eff : Effect Plan} (h : eff ∈ showSaves s told) :
     s.ended = none ∧
-      ∃ c ∈ s.clients, c.attached = true ∧ eff = .send c.id (.saving told.failed told.late) := by
+      ∃ c ∈ s.clients, c.attached = true ∧ eff = .send c.id (.saving told.failed) := by
   unfold showSaves at h
   split at h
   · rename_i hc
@@ -166,18 +166,14 @@ theorem mem_showSaves {s : State} {told : Saves} {eff : Effect Plan} (h : eff �
   · simp at h
 
 theorem step_saves_effects (s : State) (ev : Event)
-    (save :
-      ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) :
-    (step s ev).2 = showSaves s (s.saves.hear ev) := by
-  rcases save with rfl | ⟨wallS, rfl⟩ | rfl <;> rfl
+    (save : ev = .checkpointFailed ∨ ∃ wallS, ev = .checkpointSaved wallS) :
+    (step s ev).2 = showSaves s (s.saves.hear ev) := by rcases save with rfl | ⟨wallS, rfl⟩ <;> rfl
 
 theorem step_saves_sends (s : State) (ev : Event)
-    (save : ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate)
-    (eff : Effect Plan) (h : eff ∈ (step s ev).2) :
+    (save : ev = .checkpointFailed ∨ ∃ wallS, ev = .checkpointSaved wallS) (eff : Effect Plan)
+    (h : eff ∈ (step s ev).2) :
     s.ended = none ∧
-      ∃ c ∈ s.clients,
-        c.attached = true ∧
-          eff = .send c.id (.saving (s.saves.hear ev).failed (s.saves.hear ev).late) := by
+      ∃ c ∈ s.clients, c.attached = true ∧ eff = .send c.id (.saving (s.saves.hear ev).failed) := by
   rw [step_saves_effects s ev save] at h
   exact mem_showSaves h
 
@@ -334,7 +330,6 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
   | observed o => exact unended
   | notified d => exact unended
   | checkpointSaved w => exact unended
-  | checkpointLate => exact unended
 
 theorem feedMsgs_bounded (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (h : Bounded acc.1) : Bounded (feedMsgs id msgs acc).1 :=
@@ -362,7 +357,6 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
   · split
     · exact ⟨hlb, hscan⟩
     · exact ⟨hlb, hscan⟩
-  · exact ⟨hlb, hscan⟩
   · exact ⟨hlb, hscan⟩
   · exact ⟨hlb, hscan⟩
   · exact ⟨hlb, hscan⟩
@@ -552,7 +546,6 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
   · exact h
   · exact h
   · exact h
-  · exact h
 
 theorem run_held (s : State) (evs : List Event) (h : Held s) : Held (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_held s ev hs) h
@@ -592,7 +585,6 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
   · exact h
   · exact h
   · exact h
-  · exact h
 
 open Terminal.Vt (Good) in
 theorem step_vt_good (s : State) (ev : Event) (h : Good s.vt) : Good (step s ev).1.vt :=
@@ -611,8 +603,8 @@ theorem unseen_ptyOut (s : State) (chunk : List UInt8) :
 theorem onMsg_screen (s : State) (c : Peer) (free : c.attached = false) :
     onMsg s c .screen =
       ({ s with
-          lookSeq := s.outSeq, asking := false, notice := none, finished := none,
-          unseenLines := false },
+          lookSeq := s.outSeq, asking := false, notice := none,
+          commands := { s.commands with finished := none }, unseenLines := false },
         outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done]) := by
   simp only [onMsg, free, Bool.false_eq_true, ↓reduceIte]
 
@@ -992,7 +984,7 @@ theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
   let s1 : State :=
     { s.setClient c' with
       attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
-      finished := none, unseenLines := false }
+      commands := { s.commands with finished := none }, unseenLines := false }
   have hfocused : (resizeOwned s1 c').1.focused = true := by
     have hf : s1.focused = true := focused_setClient (c := c') hc rfl rfl
     simp only [State.focused, (resizeOwned_frame s1 c').1]
@@ -1580,7 +1572,6 @@ theorem step_gated (s : State) (ev : Event) (g : Gated s) : Gated (step s ev).1 
   · exact g
   · exact g
   · exact g
-  · exact g
 
 theorem run_gated (s : State) (evs : List Event) (g : Gated s) : Gated (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_gated s ev hs) g
@@ -1779,7 +1770,7 @@ theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : 
                       attached := true, mode, seq := t.nextSeq, cols, rows,
                       joined := Output.passes t.scan } with
                   attachSeq := t.nextSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
-                  finished := none, unseenLines := false }
+                  commands := { t.commands with finished := none }, unseenLines := false }
                 { c with
                   attached := true, mode, seq := t.nextSeq, cols, rows,
                   joined := Output.passes t.scan }).1 := by
@@ -1789,7 +1780,7 @@ theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : 
   let t1 : State :=
     { t.setClient c' with
       attachSeq := t.nextSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
-      finished := none, unseenLines := false }
+      commands := { t.commands with finished := none }, unseenLines := false }
   have hro := resizeOwned_effects t1 c'
   unfold onMsg freshen
   dsimp only
@@ -1911,8 +1902,7 @@ theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
     simp only [step] at h
     split at h <;> simp at h
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved _ =>
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
     cases h
   | observed o => simp [step] at h
@@ -2347,7 +2337,6 @@ theorem step_vt_sources (s : State) (ev : Event) :
   | observed o => exact .inr kept
   | notified d => exact .inr kept
   | checkpointSaved w => exact .inr kept
-  | checkpointLate => exact .inr kept
 
 theorem onMsg_attach_record (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (hc : s.client? c.id = some c) (fresh : c.attached = false) :
@@ -2437,7 +2426,7 @@ theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     let s1 : State :=
       { s.setClient c' with
         attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
-        finished := none, unseenLines := false }
+        commands := { s.commands with finished := none }, unseenLines := false }
     revert h
     unfold onMsg
     dsimp only
@@ -2589,8 +2578,8 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     simp only [step] at resized
     split at resized <;> simp at resized
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved
+    _ =>
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ resized
     cases h
   | observed o => simp [step] at resized
@@ -2804,7 +2793,6 @@ theorem step_changed_dirty (s : State) (ev : Event)
   | observed o => simp [step] at h
   | notified d => simp [step] at h
   | checkpointSaved w => simp [step] at h
-  | checkpointLate => simp [step] at h
   | connected id =>
     simp only [step] at h ⊢
     split at h <;> (try split at h) <;> simp_all
@@ -2848,7 +2836,6 @@ theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
   | observed o => exact ⟨rfl, fun d => d⟩
   | notified d => exact ⟨rfl, fun d => d⟩
   | checkpointSaved w => exact ⟨rfl, fun d => d⟩
-  | checkpointLate => exact ⟨rfl, fun d => d⟩
   | connected i =>
     simp only [step]
     split <;> (try split) <;> exact ⟨rfl, fun d => d⟩
@@ -2901,7 +2888,6 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
   | observed o => exact .inl rfl
   | notified d => exact .inl rfl
   | checkpointSaved w => exact .inl rfl
-  | checkpointLate => exact .inl rfl
 
 theorem trace_lastCkptMs_le (s : State) (evs : List Event) :
     (trace step s evs).1.lastCkptMs ≤ max s.lastCkptMs (clock evs) := by
@@ -3112,7 +3098,6 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
   | notified d => exact .inl h
   | checkpointFailed => exact .inl h
   | checkpointSaved w => exact .inl h
-  | checkpointLate => exact .inl h
 
 theorem feedMsgs_asking (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (none : ∀ m ∈ msgs, ¬m.Looks) : (feedMsgs id msgs acc).1.asking = acc.1.asking := by
@@ -3163,7 +3148,6 @@ theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
   | notified d => exact absurd rfl kept
   | checkpointFailed => exact absurd rfl kept
   | checkpointSaved w => exact absurd rfl kept
-  | checkpointLate => exact absurd rfl kept
 
 theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
     (hn : ∀ text, s.notice = some text → text.length ≤ Terminal.Mediation.oscCap) :
@@ -3180,7 +3164,7 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
       exact hn
     | some c =>
       rw [step_malformed s id c hc]
-      exact fun text h => hn text ((closeClient_heard s id).2.1.symm.trans h)
+      exact fun text h => hn text ((closeClient_heard s id).2.symm.trans h)
   | ptyOut chunk =>
     intro text h
     simp only [step] at h
@@ -3194,7 +3178,7 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
       | none =>
         rw [hr, Option.none_or] at h
         exact hn text h
-  | closed id => exact fun text h => hn text ((closeClient_heard s id).2.1.symm.trans h)
+  | closed id => exact fun text h => hn text ((closeClient_heard s id).2.symm.trans h)
   | connected id =>
     dsimp only [step]
     split <;> (try split) <;> exact hn
@@ -3208,53 +3192,9 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
   | notified d => exact hn
   | checkpointFailed => exact hn
   | checkpointSaved w => exact hn
-  | checkpointLate => exact hn
-
-theorem feed_mark_runs (v : Terminal.Vt.Vt) :
-    (Terminal.Mediation.feed v .ground [0x1B, 0x5D, 0x31, 0x33, 0x33, 0x3B, 0x43, 0x07]).marks =
-      [.runs {}] :=
-  Terminal.Mediation.feed_osc_mark v [0x31, 0x33, 0x33, 0x3B, 0x43]
-    (by
-      unfold Terminal.Mediation.Plain; decide)
-    (by decide) [0x07] (.inl rfl)
-
-theorem hearMark_hear (c : Commands) (m : Terminal.Mediation.Mark) :
-    hearMark (c.running, c.finished) m = ((c.hear m).running, (c.hear m).finished) := by
-  cases m with
-  | finished status => cases h : c.running <;> simp [hearMark, Commands.hear, h]
-  | _ => rfl
-
-theorem foldl_hearMark (marks : List Terminal.Mediation.Mark) (c : Commands) :
-    marks.foldl hearMark (c.running, c.finished) =
-      ((marks.foldl Commands.hear c).running, (marks.foldl Commands.hear c).finished) := by
-  induction marks generalizing c with
-  | nil => rfl
-  | cons m ms ih => simp only [List.foldl_cons, hearMark_hear, ih]
-
-theorem step_ptyOut_commands (s : State) (chunk : List UInt8) :
-    (step s (.ptyOut chunk)).1.commands.running =
-        ((Terminal.Mediation.feed s.terminal s.scanner chunk).marks.foldl Commands.hear
-            s.commands).running ∧
-      (step s (.ptyOut chunk)).1.commands.finished =
-        if seenBy s.peers then none
-        else
-          ((Terminal.Mediation.feed s.terminal s.scanner chunk).marks.foldl Commands.hear
-              s.commands).finished := by
-  have h := foldl_hearMark (Terminal.Mediation.feed s.vt s.scan chunk).marks s.commands
-  simp only [State.commands] at h
-  constructor
-  · simp only [step, State.commands, State.terminal, State.scanner, h]
-  · simp only [step, State.commands, seenBy, State.peers, State.terminal, State.scanner, h]
-    rfl
-
-theorem resizeOwned_commands (s : State) (c : Peer) :
-    (resizeOwned s c).1.running = s.running ∧ (resizeOwned s c).1.finished = s.finished := by
-  unfold resizeOwned resize
-  repeat' split
-  all_goals exact ⟨rfl, rfl⟩
 
 theorem onMsg_commands_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
-    (onMsg s c m).1.running = s.running ∧ (onMsg s c m).1.finished = s.finished := by
+    (onMsg s c m).1.commands = s.commands := by
   cases m
   all_goals simp only [Msg.Looks, not_true_eq_false] at h
   all_goals
@@ -3263,188 +3203,6 @@ theorem onMsg_commands_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
-
-theorem onMsg_commands (s : State) (c : Peer) (m : Msg) :
-    (onMsg s c m).1.running = s.running ∧
-      ((onMsg s c m).1.finished = s.finished ∨ (onMsg s c m).1.finished = none) := by
-  cases m
-  all_goals
-    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
-      outputMsgs
-    dsimp only
-    repeat' split
-  all_goals simp_all [State.setClient]
-
-theorem feedMsgs_commands (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
-    (feedMsgs id msgs acc).1.running = acc.1.running ∧
-      ((feedMsgs id msgs acc).1.finished = acc.1.finished ∨
-        (feedMsgs id msgs acc).1.finished = none) :=
-  feedMsgs_induct id msgs acc (P := fun r =>
-    r.1.running = acc.1.running ∧ (r.1.finished = acc.1.finished ∨ r.1.finished = none))
-    (fun current c m _ _ _ _ hs => by
-      obtain ⟨hr, hf⟩ := onMsg_commands current.1 c m
-      refine ⟨hr.trans hs.1, ?_⟩
-      rcases hf with hf | hf
-      · rw [hf]
-        exact hs.2
-      · exact .inr hf)
-    ⟨rfl, .inl rfl⟩
-
-theorem feedMsgs_finished (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
-    (none : ∀ m ∈ msgs, ¬m.Looks) : (feedMsgs id msgs acc).1.finished = acc.1.finished :=
-  feedMsgs_induct id msgs acc (P := fun r => r.1.finished = acc.1.finished)
-    (fun current c m hm _ _ _ hs => (onMsg_commands_kept current.1 c m (none m hm)).2.trans hs) rfl
-
-theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOut chunk) :
-    (step s ev).1.commands.running = s.commands.running := by
-  simp only [State.commands]
-  cases ev with
-  | msg id m =>
-    rw [step_msg]
-    exact (feedMsgs_commands id _ _).1
-  | malformed id =>
-    cases hc : s.client? id with
-    | none => rw [step_malformed_none s id hc]
-    | some c =>
-      rw [step_malformed s id c hc]
-      exact (closeClient_heard s id).2.2.1
-  | ptyOut chunk => exact absurd rfl (h chunk)
-  | closed id => exact (closeClient_heard s id).2.2.1
-  | connected id =>
-    dsimp only [step]
-    split <;> (try split) <;> rfl
-  | childExited o => rfl
-  | stopped o => rfl
-  | signal n => rfl
-  | tick now =>
-    dsimp only [step]
-    split <;> rfl
-  | observed o => rfl
-  | notified d => rfl
-  | checkpointFailed => rfl
-  | checkpointSaved w => rfl
-  | checkpointLate => rfl
-
-theorem step_finished_changed (s : State) (ev : Event)
-    (changed : (step s ev).1.commands.finished ≠ s.commands.finished) :
-    (∃ chunk, ev = .ptyOut chunk) ∨
-      (step s ev).1.commands.finished = none ∧
-        ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks := by
-  simp only [State.commands] at changed ⊢
-  cases ev with
-  | ptyOut chunk => exact .inl ⟨chunk, rfl⟩
-  | msg id m =>
-    right
-    cases hc : s.client? id with
-    | none => exact absurd (by simp [step, hc]) changed
-    | some c =>
-      simp only [step, hc] at changed ⊢
-      refine ⟨?_, id, m, c, rfl, hc, ?_⟩
-      · rcases (onMsg_commands s c m).2 with hf | hf
-        · exact absurd hf changed
-        · exact hf
-      · apply Classical.byContradiction
-        intro hnone
-        exact changed (onMsg_commands_kept s c m hnone).2
-  | malformed id =>
-    refine absurd ?_ changed
-    cases hc : s.client? id with
-    | none => rw [step_malformed_none s id hc]
-    | some c =>
-      rw [step_malformed s id c hc]
-      exact (closeClient_heard s id).2.2.2
-  | closed id =>
-    refine absurd ?_ changed
-    exact (closeClient_heard s id).2.2.2
-  | connected id =>
-    refine absurd ?_ changed
-    dsimp only [step]
-    split <;> (try split) <;> rfl
-  | childExited o => exact absurd rfl changed
-  | stopped o => exact absurd rfl changed
-  | signal n => exact absurd rfl changed
-  | tick now =>
-    refine absurd ?_ changed
-    dsimp only [step]
-    split <;> rfl
-  | observed o => exact absurd rfl changed
-  | notified d => exact absurd rfl changed
-  | checkpointFailed => exact absurd rfl changed
-  | checkpointSaved w => exact absurd rfl changed
-  | checkpointLate => exact absurd rfl changed
-
-theorem foldl_hearMark_le (marks : List Terminal.Mediation.Mark)
-    (heard : Option Terminal.Mediation.Cmdline × Option Finished)
-    (hm : ∀ c, .runs c ∈ marks → c.bytes.length ≤ Terminal.Mediation.oscCap)
-    (hr : ∀ c, heard.1 = some c → c.bytes.length ≤ Terminal.Mediation.oscCap)
-    (hf : ∀ f, heard.2 = some f → f.cmdline.bytes.length ≤ Terminal.Mediation.oscCap) :
-    (∀ c, (marks.foldl hearMark heard).1 = some c → c.bytes.length ≤ Terminal.Mediation.oscCap) ∧
-      ∀ f,
-        (marks.foldl hearMark heard).2 = some f →
-          f.cmdline.bytes.length ≤ Terminal.Mediation.oscCap := by
-  induction marks generalizing heard with
-  | nil => exact ⟨hr, hf⟩
-  | cons m ms ih =>
-    simp only [List.foldl_cons]
-    apply ih _ (fun c hc => hm c (List.mem_cons_of_mem m hc))
-    · cases m with
-      | prompt => simp [hearMark]
-      | input => exact hr
-      | runs cmdline =>
-        intro c hc
-        simp only [hearMark, Option.some.injEq] at hc
-        subst hc
-        exact hm cmdline List.mem_cons_self
-      | finished status =>
-        intro c hc
-        cases h : heard.1 with
-        | none =>
-          simp only [hearMark, h] at hc;
-          exact
-            hr c
-              (by
-                rw [h]; exact hc)
-        | some d => simp [hearMark, h] at hc
-    · cases m with
-      | prompt => exact hf
-      | input => exact hf
-      | runs cmdline => simp [hearMark]
-      | finished status =>
-        intro f hfin
-        cases h : heard.1 with
-        | none =>
-          simp only [hearMark, h] at hfin; exact hf f hfin
-        | some d =>
-          simp only [hearMark, h, Option.some.injEq] at hfin
-          subst hfin
-          exact hr d h
-
-theorem step_cmdline_le (s : State) (ev : Event) (hs : s.scan.Bounded)
-    (hr : ∀ c, s.running = some c → c.bytes.length ≤ Terminal.Mediation.oscCap)
-    (hf : ∀ f, s.finished = some f → f.cmdline.bytes.length ≤ Terminal.Mediation.oscCap) :
-    (∀ c, (step s ev).1.running = some c → c.bytes.length ≤ Terminal.Mediation.oscCap) ∧
-      ∀ f,
-        (step s ev).1.finished = some f → f.cmdline.bytes.length ≤ Terminal.Mediation.oscCap := by
-  by_cases hout : ∃ chunk, ev = .ptyOut chunk
-  · obtain ⟨chunk, rfl⟩ := hout
-    have bounded :=
-      foldl_hearMark_le (Terminal.Mediation.feed s.vt s.scan chunk).marks (s.running, s.finished)
-        (fun c hc => Terminal.Mediation.feed_cmdline_le s.vt s.scan chunk hs c hc) hr hf
-    refine ⟨fun c hc => bounded.1 c hc, fun f hfin => ?_⟩
-    simp only [step] at hfin
-    split at hfin
-    · cases hfin
-    · exact bounded.2 f hfin
-  · have kept := step_running_kept s ev fun chunk he => hout ⟨chunk, he⟩
-    simp only [State.commands] at kept
-    refine ⟨fun c hc => hr c (kept ▸ hc), fun f hfin => ?_⟩
-    by_cases same : (step s ev).1.finished = s.finished
-    · exact hf f (same ▸ hfin)
-    · rcases step_finished_changed s ev (by simpa [State.commands] using same) with hev | ⟨hnone, -⟩
-      · exact absurd hev hout
-      · simp only [State.commands] at hnone
-        rw [hnone] at hfin
-        cases hfin
 
 theorem windowTitle_resize (v : Vt.Vt) (cols rows : Nat) :
     (v.resize cols rows).windowTitle = v.windowTitle := by
@@ -3471,23 +3229,13 @@ theorem onMsg_observed (s : State) (c : Peer) (m : Msg) :
     repeat' split
   all_goals simp_all [State.setClient]
 
-theorem onMsg_progress (s : State) (c : Peer) (m : Msg) :
-    (onMsg s c m).1.progress = s.progress := by
-  cases m
-  all_goals
-    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
-      outputMsgs
-    dsimp only
-    repeat' split
-  all_goals simp_all [State.setClient]
-
 theorem resizeOwned_owned (s : State) (c : Peer) : (resizeOwned s c).1.owned = s.owned := by
   unfold resizeOwned resize
   repeat' split
   all_goals
     first
     | rfl
-    | simp only [State.owned, State.commands, windowTitle_resize]
+    | simp only [State.owned, windowTitle_resize]
 
 theorem onMsg_notified (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.ready = s.ready ∧ (onMsg s c m).1.status = s.status := by
@@ -3502,9 +3250,8 @@ theorem onMsg_notified (s : State) (c : Peer) (m : Msg) :
 theorem onMsg_owned_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
     (onMsg s c m).1.owned = s.owned := by
   obtain ⟨ha, hn⟩ := onMsg_asking_kept s c m h
-  obtain ⟨hr, hf⟩ := onMsg_commands_kept s c m h
-  simp only [State.owned, State.commands, ha, hn, hr, hf, onMsg_title, onMsg_observed,
-    (onMsg_notified s c m).1, (onMsg_notified s c m).2, onMsg_progress]
+  simp only [State.owned, ha, hn, onMsg_commands_kept s c m h, onMsg_title, onMsg_observed,
+    (onMsg_notified s c m).1, (onMsg_notified s c m).2]
 
 theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.owned = s.owned ∨ ((onMsg s c m).1.owned = s.owned.look ∧ m.Looks) := by
@@ -3574,13 +3321,7 @@ theorem step_ptyOut_owned (s : State) (chunk : List UInt8) :
       s.owned.hear (Terminal.Mediation.feed s.terminal s.scanner chunk).vt.windowTitle
         (Terminal.Mediation.feed s.terminal s.scanner chunk).asks
         (Terminal.Mediation.feed s.terminal s.scanner chunk).notice
-        (Terminal.Mediation.feed s.terminal s.scanner chunk).progress
-        (Terminal.Mediation.feed s.terminal s.scanner chunk).marks (seenBy s.peers) := by
-  have h := foldl_hearMark (Terminal.Mediation.feed s.vt s.scan chunk).marks s.commands
-  simp only [State.commands] at h
-  simp only [step, State.owned, Owned.hear, State.commands, seenBy, State.peers, State.terminal,
-    State.scanner, h]
-  rfl
+        (Terminal.Mediation.feed s.terminal s.scanner chunk).marks (seenBy s.peers) := rfl
 
 theorem step_notified_owned (s : State) (d : List UInt8) :
     (step s (.notified d)).1.owned = s.owned.notify d := rfl
@@ -3616,7 +3357,6 @@ theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOu
     split <;> rfl
   | checkpointFailed => rfl
   | checkpointSaved w => rfl
-  | checkpointLate => rfl
 
 theorem rung_asks :
     (step (State.boot (Vt.Vt.init 80 24) [] []) (.ptyOut [0x07])).1.owned.asks = true := by

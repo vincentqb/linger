@@ -495,12 +495,10 @@ def eventBytes (C : Wire.Codec) : Session.Event → List UInt8
   | .observed observation => framed 9 (observationBytes observation)
   | .checkpointFailed => framed 10 []
   | .checkpointSaved wallS => framed 11 (Handoff.count wallS)
-  | .checkpointLate => framed 12 []
   | .notified datagram => framed 13 datagram
 
 @[expose]
-def droppedBytes (id bytes : Nat) : List UInt8 :=
-  framed 14 (Handoff.count id ++ Handoff.count bytes)
+def passedOver : List UInt8 := [12, 14]
 
 @[expose]
 def asked1 : List Session.Event :=
@@ -554,8 +552,9 @@ def TalkFrozen (T : Talk) (N : Notes) (C : Wire.Codec) : Prop :=
     (∀ (typed : Nat), (T.answer typed).data.toList = Handoff.count typed) ∧
     (∀ (events : List Session.Event), (N.note events).data.toList = events.flatMap (eventBytes C)) ∧
     N.events Frozen.note1.toByteArray = some asked1 ∧
-    ∀ (id bytes : Nat) (rest : List UInt8),
-      N.events (droppedBytes id bytes ++ rest).toByteArray = N.events rest.toByteArray
+    ∀ kind ∈ passedOver,
+      ∀ held rest : List UInt8,
+        N.events (framed kind held ++ rest).toByteArray = N.events rest.toByteArray
 
 @[expose, reducible]
 def TalkRefuses (T : Talk) (N : Notes) (W : Worker) : Prop :=

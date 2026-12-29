@@ -30,7 +30,7 @@ structure Received where
   missed : List (Nat × Nat × Nat) := []
   sizes : List (Nat × UInt32 × UInt32) := []
   answered : Nat := 0
-  saving : List (Nat × Bool × Bool) := []
+  saving : List (Nat × Bool) := []
 
 def receive (peer : UInt32) (r : Received) (most : Option Nat := none) : IO Received := do
   let mut r := r
@@ -64,8 +64,8 @@ def receive (peer : UInt32) (r : Received) (most : Option Nat := none) : IO Rece
           r := { r with missed := r.missed ++ [(r.bytes.size, entered, kept)] }
         | .sized cols rows =>
           r := { r with sizes := r.sizes ++ [(r.bytes.size, cols, rows)] }
-        | .saving failed late =>
-          r := { r with saving := r.saving ++ [(r.bytes.size, failed, late)] }
+        | .saving failed =>
+          r := { r with saving := r.saving ++ [(r.bytes.size, failed)] }
         | _ =>
           r := { r with bounded := false }
   return r
@@ -240,7 +240,7 @@ private def largeReplay (dir : String) (marks : Bool) : IO Unit := do
       expect
           (!got.eof && !got.decoder.errored && got.bounded &&
             got.sizes == [(0, UInt32.ofNat vt.colCount, UInt32.ofNat vt.rowCount)] &&
-            got.saving == [(repaint.size, false, false)])
+            got.saving == [(repaint.size, false)])
           s!"delivery/{label}/live-framing"
 
 private def exitTail (dir : String) : IO Unit :=
@@ -288,7 +288,7 @@ def pendingWrap (dir : String) : IO Unit := do
           let continued := vt.feed live.toList
           expect
               (got.bytes == expected && !got.eof && !got.decoder.errored && got.bounded &&
-                got.saving == [(repaint.size, false, false)] &&
+                got.saving == [(repaint.size, false)] &&
                 Render.screenText received == Render.screenText continued &&
                 Render.screenText continued == (text ++ "\nX\n").toUTF8.toList)
               s!"delivery/pending/{slot}-{glyph}"
@@ -317,7 +317,7 @@ def duplicateEffect (dir : String) : IO Unit := do
           (feedback.isEmpty && (rt.conn? fd).isSome && got.bytes == expected ++ expected &&
             !got.decoder.errored &&
             got.bounded &&
-            got.saving == [(expected.size, false, false)])
+            got.saving == [(expected.size, false)])
           "delivery/repeat/second-replay-follows"
 
 def prefixOrder (dir : String) : IO Unit := do
@@ -349,7 +349,7 @@ def titleChunks (dir : String) : IO Unit := do
       let (_, got) ← collect rt peer expected.size
       expect
           (kept && got.bytes == expected && !got.decoder.errored && got.bounded &&
-            got.saving == [(expected.size, false, false)])
+            got.saving == [(expected.size, false)])
           (if kept then "delivery/title/exact-sanitized-chunks"
           else "delivery/title: the title the terminal kept lacks '\\n' or a four-byte character")
 
@@ -430,7 +430,7 @@ private def stallRounds (rt : Rt Session.impl) (peer fd master : UInt32) (trigge
   expect (total > outbufCap) s!"delivery/stall/past-cap ({total} bytes)"
   expect (kept && serves rt fd got) "delivery/stall/still-attached"
   expect same "delivery/stall/current-screen"
-  expect (!got.missed.isEmpty && got.saving == [((Render.synced boot).length, false, false)])
+  expect (!got.missed.isEmpty && got.saving == [((Render.synced boot).length, false)])
       "delivery/stall/told-dropped"
 
 def stallFlood (dir : String) : IO Unit := do

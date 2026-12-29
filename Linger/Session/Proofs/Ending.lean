@@ -93,8 +93,7 @@ theorem step_quiet_no_record (s : State) (ev : Event) (quiet : (ev.ends true).is
     simp only [step]
     split <;> simp
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved _ =>
     intro h
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
     cases h
@@ -156,8 +155,8 @@ theorem step_record_iff_unended (s : State) (ev : Event) (r : Record) (unended :
     simp only [step]
     split <;> simp [Event.ends]
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved
+    _ =>
     simp only [Event.ends, reduceCtorEq, false_and, exists_false, iff_false]
     intro h
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
@@ -272,8 +271,7 @@ theorem step_final_screen (s : State) (ev : Event) (unended : s.ended = none) :
     simp only [reduceCtorEq, exists_false, iff_false, step]
     split <;> simp
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved _ =>
     simp only [reduceCtorEq, exists_false, iff_false]
     intro h
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
@@ -306,8 +304,7 @@ theorem step_quiet_no_final (s : State) (ev : Event) (quiet : (ev.ends true).isN
     simp only [step]
     split <;> simp
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved _ =>
     intro h
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
     cases h
@@ -461,8 +458,7 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     simp only [step]
     split <;> simp
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved _ =>
     intro h
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
     cases h
@@ -531,7 +527,6 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
   | notified d => simpa [Event.ends] using step_untold s (.notified d) unended rfl id m tells
   | checkpointSaved w =>
     simpa [Event.ends] using step_untold s (.checkpointSaved w) unended rfl id m tells
-  | checkpointLate => simpa [Event.ends] using step_untold s .checkpointLate unended rfl id m tells
 
 theorem step_ended_stays {s : State} {e : Ending × Bool} (he : s.ended = some e) (ev : Event) :
     (step s ev).1.ended = some (e.1, e.2 && !(step s ev).2.any Effect.drops) := by
@@ -563,8 +558,7 @@ theorem step_ended_stays {s : State} {e : Ending × Bool} (he : s.ended = some e
     simp only [step]
     split <;> simp [show (s.ticked now).ended = s.ended from rfl, he]
   | checkpointFailed
-  | checkpointSaved w
-  | checkpointLate => simp [step, showSaves, he]
+  | checkpointSaved w => simp [step, showSaves, he]
   | observed o => simp [step, he]
   | notified d => simp [step, he]
 
@@ -836,7 +830,6 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
   | observed o => exact fun _ => heard
   | notified d => exact fun _ => heard
   | checkpointSaved w => exact fun _ => heard
-  | checkpointLate => exact fun _ => heard
 
 theorem trace_heard (s : State) (post : List Event) (id : Nat)
     (heard : (s.client? id).any (fun c => c.attached || c.waiting) = true)
@@ -1435,11 +1428,7 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
     cases se
   | checkpointSaved wallS =>
     obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
-    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inr (.inl ⟨wallS, rfl⟩)) e mem
-    cases se
-  | checkpointLate =>
-    obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
-    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inr (.inr rfl)) e mem
+    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inr ⟨wallS, rfl⟩) e mem
     cases se
   | observed _
   | notified _ => simp [step] at stops
@@ -1498,10 +1487,7 @@ theorem step_hangsUp_only (s : State) (ev : Event)
     obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (.inl rfl) _ mem
     cases h
   | checkpointSaved wallS =>
-    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (.inr (.inl ⟨wallS, rfl⟩)) _ mem
-    cases h
-  | checkpointLate =>
-    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (.inr (.inr rfl)) _ mem
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (.inr ⟨wallS, rfl⟩) _ mem
     cases h
   | observed _
   | notified _ => simp [step] at mem
@@ -1541,7 +1527,7 @@ theorem step_saves_only (s : State) (ev : Event) :
         List.any_eq_false.mpr fun e mem => by simp [(quiet e mem).2]⟩
   have told :
     ∀ ev : Event,
-      (ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) →
+      (ev = .checkpointFailed ∨ ∃ wallS, ev = .checkpointSaved wallS) →
         (step s ev).2.any Effect.saves = false ∧ (step s ev).2.any Effect.drops = false :=
     fun ev save =>
     none_of _ <| List.all_eq_true.mpr fun e mem => by
@@ -1611,10 +1597,7 @@ theorem step_saves_only (s : State) (ev : Event) :
     rw [(told _ (.inl rfl)).1, (told _ (.inl rfl)).2]
     exact ⟨nofun, fun _ => nofun⟩
   | checkpointSaved wallS =>
-    rw [(told _ (.inr (.inl ⟨wallS, rfl⟩))).1, (told _ (.inr (.inl ⟨wallS, rfl⟩))).2]
-    exact ⟨nofun, fun _ => nofun⟩
-  | checkpointLate =>
-    rw [(told _ (.inr (.inr rfl))).1, (told _ (.inr (.inr rfl))).2]
+    rw [(told _ (.inr ⟨wallS, rfl⟩)).1, (told _ (.inr ⟨wallS, rfl⟩)).2]
     exact ⟨nofun, fun _ => nofun⟩
   | observed _
   | notified _ => simp [step]
@@ -1838,7 +1821,7 @@ theorem step_afterEnd (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     split
     · simp
     · rfl
-  | checkpointFailed | checkpointSaved _ | checkpointLate =>
+  | checkpointFailed | checkpointSaved _ =>
     rw [List.all_eq_true]
     intro eff h
     obtain ⟨unended, -⟩ := step_saves_sends s _ (by simp) eff h

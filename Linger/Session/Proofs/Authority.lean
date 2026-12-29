@@ -737,7 +737,7 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
                   attached := true, mode, seq := s.nextSeq, cols, rows,
                   joined := Output.passes s.scan } with
               attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
-              finished := none, unseenLines := false }
+              commands := { s.commands with finished := none }, unseenLines := false }
             { c with
               attached := true, mode, seq := s.nextSeq, cols, rows,
               joined := Output.passes s.scan }).1 ∧
@@ -749,7 +749,7 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
                     attached := true, mode, seq := s.nextSeq, cols, rows,
                     joined := Output.passes s.scan } with
                 attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
-                finished := none, unseenLines := false }
+                commands := { s.commands with finished := none }, unseenLines := false }
               { c with
                 attached := true, mode, seq := s.nextSeq, cols, rows,
                 joined := Output.passes s.scan }).2.filterMap
@@ -779,7 +779,7 @@ theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
               attached := true, mode, seq := s.nextSeq, cols, rows,
               joined := Output.passes s.scan } with
           attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
-          finished := none, unseenLines := false })
+          commands := { s.commands with finished := none }, unseenLines := false })
         (roster := s.clients) (p :=
         { c with
           attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan })
@@ -1158,7 +1158,6 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
   | checkpointFailed => rfl
   | notified datagram => rfl
   | checkpointSaved wallS => rfl
-  | checkpointLate => rfl
 
 theorem heir_none {s : State} {id : Nat} (hc : s.client? id = none) (size : Nat × Nat) :
     Size.heir s.clients id size = [] := by

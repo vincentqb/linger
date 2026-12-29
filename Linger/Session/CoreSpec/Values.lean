@@ -47,17 +47,24 @@ structure Finished where
 structure Commands where
   running : Option Terminal.Mediation.Cmdline := none
   finished : Option Finished := none
+  said : Option (Option Terminal.Mediation.Progress) := none
   deriving Repr, DecidableEq
 
 @[expose]
 def Commands.hear (c : Commands) : Terminal.Mediation.Mark → Commands
-  | .prompt => { c with running := none }
+  | .prompt =>
+    { c with
+      running := none, said := none }
   | .input => c
-  | .runs cmdline => { running := some cmdline, finished := none }
+  | .runs cmdline => { running := some cmdline, finished := none, said := none }
   | .finished status =>
     match c.running with
-    | some cmdline => { running := none, finished := some ⟨cmdline, status⟩ }
-    | none => c
+    | some cmdline => { running := none, finished := some ⟨cmdline, status⟩, said := none }
+    | none => { c with said := none }
+  | .declares progress => { c with said := some progress }
+
+@[expose]
+def Commands.works (c : Commands) : Bool := c.running.isSome && c.said != some none
 
 inductive Mode where
   | writable
@@ -286,7 +293,7 @@ inductive Msg where
   | upgrade (exe : List UInt8)
   | missed (entered kept : Nat)
   | sized (cols rows : UInt32)
-  | saving (failed late : Bool)
+  | saving (failed : Bool)
   | detached
   | offer (bytes : List UInt8)
   | unknown (tag : UInt8) (payload : List UInt8)

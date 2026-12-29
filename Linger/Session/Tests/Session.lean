@@ -849,6 +849,26 @@ example :
       true := by
   native_decide
 
+def osc133 (text : String) : List UInt8 :=
+  [0x1B, 0x5D, 0x31, 0x33, 0x33, 0x3B] ++ text.toUTF8.toList ++ [0x07]
+
+example :
+    (let (runs, _) := run [.ptyOut (osc133 "C")]
+     let (busy, _) := step runs (.ptyOut (osc9 "4;3"))
+      let (rests, _) := step busy (.ptyOut (osc9 "4;0"))
+      let (next, _) :=
+        run [.ptyOut (osc133 "D;0"), .ptyOut (osc133 "A"), .ptyOut (osc133 "C")] rests
+      let (waits, _) := step next (.ptyOut (osc133 "D"))
+      runs.seen.running && busy.seen.running && busy.seen.progress == some .indeterminate &&
+        !rests.seen.running &&
+        rests.seen.progress == none &&
+        (infoFields rests).contains ("running", "false") &&
+        next.seen.running &&
+        next.seen.progress == none &&
+        !waits.seen.running) =
+      true := by
+  native_decide
+
 example :
     (let (scrolled, _) := run [.ptyOut ((List.range 30).flatMap fun _ => "x\r\n".toUTF8.toList)]
      let (looked, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 80 24))] scrolled

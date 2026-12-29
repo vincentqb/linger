@@ -94,7 +94,7 @@ def State.meaning : State → String
   | .errored => "says an error stopped it"
   | .working => "says it is working"
   | .paused => "says it is paused"
-  | .idle => "runs and declares nothing"
+  | .idle => "runs and declares no work"
   | .exitedOk => "ended with status 0"
   | .exitedBad => "ended with a failure status or a signal"
   | .resumable => "not running, saved: attach resumes it"
@@ -151,8 +151,8 @@ inductive Row where
 @[expose]
 def sources : List String :=
   ["name", "attention", "status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd",
-    "source", "reach", "savefailed", "savelate", "description", "title", "status_text", "notice",
-    "lastcmd", "lastexit", "login", "fg", "fgpid", "fgdir", "idle", "clients"]
+    "source", "reach", "savefailed", "description", "title", "status_text", "notice", "lastcmd",
+    "lastexit", "login", "fg", "fgpid", "fgdir", "idle", "clients"]
 
 @[expose]
 def shown : List String := sources.filter fun key => !["pid", "fgpid", "login"].contains key
@@ -168,9 +168,9 @@ def Layout.spans (layout : Layout) : List Nat :=
 
 @[expose]
 def cellSources : List (List String) :=
-  [["attention", "status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd", "source",
-      "reach", "savefailed", "savelate", "description", "title", "status_text", "notice", "lastcmd",
-      "lastexit"],
+  [["status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd", "source", "reach",
+      "savefailed"],
+    ["attention", "description", "title", "status_text", "notice", "lastcmd", "lastexit"],
     ["fg", "login", "fgpid", "pid", "cmd", "description", "title", "status_text"],
     ["fgdir", "description", "title", "status_text"], ["status", "idle"], ["clients"]]
 
@@ -258,24 +258,26 @@ def reachText (info : List (String × String)) : String :=
   | _ => ""
 
 @[expose]
-def savesText (failed late : Bool) : String :=
-  if failed then "(save failed)" else if late then "(save late)" else ""
+def savesText (failed : Bool) : String := if failed then "(save failed)" else ""
 
 @[expose]
 def saveText (info : List (String × String)) : String :=
-  savesText (look info "savefailed" == "true") (look info "savelate" == "true")
+  savesText (look info "savefailed" == "true")
+
+@[expose]
+def noteCell (ofName : String → Status.State) (info : List (String × String)) : String :=
+  String.intercalate "  "
+    ([stateText ofName info, reachText info, saveText info].filter (!·.isEmpty))
 
 @[expose]
 def only (keys : List String) (info : List (String × String)) : List (String × String) :=
   keys.filterMap fun key => (info.lookup key).map ((key, ·))
 
 @[expose]
-def captionCell (ofName : String → Status.State) (ofAttentionName : String → Status.Attention)
-    (caption : String) (info : List (String × String)) : String :=
+def captionCell (ofAttentionName : String → Status.Attention) (caption : String)
+    (info : List (String × String)) : String :=
   String.intercalate "  "
-    ([stateText ofName info, reachText info, saveText info, caption, notice ofAttentionName info,
-          lastText info].filter
-      (!·.isEmpty))
+    ([caption, notice ofAttentionName info, lastText info].filter (!·.isEmpty))
 
 @[expose]
 def dirCell (caption : String) (info : List (String × String)) : String :=
@@ -292,7 +294,7 @@ def watchCell (info : List (String × String)) : String :=
   else s!"+{look info "clients"}"
 
 @[expose]
-def caps : List Nat := [48, 24, 32, 4, 5]
+def caps : List Nat := [32, 48, 24, 32, 4, 5]
 
 @[expose]
 def Layout.of (cells : List (String × String) → List String) (rows : List (List (String × String)))
@@ -410,8 +412,7 @@ inductive Field where
 
 @[expose]
 def flagKeys : List String :=
-  ["alt", "asks", "echo", "login", "ready", "renames", "running", "savefailed", "savelate",
-    "unseen"]
+  ["alt", "asks", "echo", "login", "ready", "renames", "running", "savefailed", "unseen"]
 
 @[expose]
 def countKeys : List String :=
@@ -623,8 +624,8 @@ def composed (session application summary : String) (capacity : Nat) : String :=
   name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix
 
 @[expose]
-def attention (summary : String) (failed late : Bool) : String :=
-  " ".intercalate ([Listing.savesText failed late, summary].filter (!·.isEmpty))
+def attention (summary : String) (failed : Bool) : String :=
+  " ".intercalate ([Listing.savesText failed, summary].filter (!·.isEmpty))
 
 end Linger.Display.Title
 
@@ -700,7 +701,7 @@ structure Listings : Type 1 where
   before : String → String → Bool
   hidden : List String → Nat × List (String × Nat)
   compose : String → String → String → Nat → String
-  attention : String → Bool → Bool → String
+  attention : String → Bool → String
   announce : Nat → List (String × Nat) → List (String × Option Nat) → String → List String
   notification : String → String → List UInt8
   held :

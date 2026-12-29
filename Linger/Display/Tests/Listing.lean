@@ -69,29 +69,39 @@ example :
   native_decide
 
 example :
-    String.ofList
-          (alone none
-            (atHome "/home/u" present ++ [("savefailed", "true"), ("savelate", "true")])) =
+    String.ofList (alone none (atHome "/home/u" present ++ [("savefailed", "true")])) =
         "  ⣀ work (save failed)  vim notes.md  ~/src  6m  +1" ∧
       String.ofList
           (alone none
-            (atHome "/home/u" present ++ [("savefailed", "false"), ("savelate", "true")])) =
-        "  ⣀ work (save late)  vim notes.md  ~/src  6m  +1" ∧
-      String.ofList
-          (alone none
-            (atHome "/home/u" present ++
-              [("savefailed", "false"), ("savelate", "false"), ("lastsave", "1798068073")])) =
+            (atHome "/home/u" present ++ [("savefailed", "false"), ("lastsave", "1798068073")])) =
         "  ⣀ work vim notes.md  ~/src  6m  +1" ∧
       String.ofList
           (alone none
             [("name", "w"), ("attention", "asked"), ("status", "working"),
               ("savefailed", "true")]) =
         "⚑ ⣷ w (save failed)" ∧
-      String.ofList (alone none [("name", "w"), ("state", "resumable"), ("savelate", "true")]) =
-        "  ? w (resumable)  (save late)" ∧
+      String.ofList (alone none [("name", "w"), ("state", "resumable"), ("savefailed", "true")]) =
+        "  ? w (resumable)  (save failed)" ∧
       String.ofList
           (alone none [("name", "w"), ("pid", "1"), ("reach", "older"), ("savefailed", "true")]) =
         "  ? w (older linger)  (save failed)" := by
+  native_decide
+
+def parser : List (String × String) :=
+  [("name", "a"), ("status", "idle"), ("description", "fixing the parser")]
+
+def reading : List (String × String) :=
+  [("name", "bee"), ("status", "working"), ("description", "reading")]
+
+def older : List (String × String) :=
+  [("name", "c"), ("status", "resumable"), ("state", "resumable")]
+
+example :
+    terminalListing .plain none [parser, reading] =
+        "  ⣀ a   fixing the parser\n  ⣷ bee reading\n".toUTF8.toList ∧
+      terminalListing .plain none [parser ++ [("savefailed", "true")], reading, older] =
+        ("  ⣀ a   (save failed)  fixing the parser\n" ++ "  ⣷ bee                reading\n" ++
+            "  ~ c   (resumable)\n").toUTF8.toList := by
   native_decide
 
 example :

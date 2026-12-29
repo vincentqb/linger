@@ -103,7 +103,6 @@ inductive Event where
   | observed (observation : Observation)
   | checkpointFailed
   | checkpointSaved (wallS : Nat)
-  | checkpointLate
   | notified (datagram : List UInt8)
   deriving Repr
 
@@ -167,18 +166,15 @@ structure Owned where
   observed : Option Observation
   ready : Bool
   status : Option (List UInt8)
-  progress : Option Terminal.Mediation.Progress
   deriving Repr, DecidableEq
 
 @[expose]
 def Owned.hear (o : Owned) (title : String) (asks : Bool) (notice : Option (List UInt8))
-    (progress : Option (Option Terminal.Mediation.Progress)) (marks : List Terminal.Mediation.Mark)
-    (seen : Bool) : Owned :=
+    (marks : List Terminal.Mediation.Mark) (seen : Bool) : Owned :=
   { o with
     title, asks := !seen && (o.asks || asks), notice := if seen then none else notice.or o.notice,
-    progress := progress.getD o.progress,
     commands :=
-      { running := (marks.foldl Commands.hear o.commands).running,
+      { marks.foldl Commands.hear o.commands with
         finished := if seen then none else (marks.foldl Commands.hear o.commands).finished } }
 
 @[expose]

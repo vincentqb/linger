@@ -90,8 +90,8 @@ def losesLast (N : Notes) : Notes := { N with events := fun b => (N.events b).ma
 
 @[expose]
 def swap : Session.Event → Session.Event
-  | .checkpointFailed => .checkpointLate
-  | .checkpointLate => .checkpointFailed
+  | .malformed id => .closed id
+  | .closed id => .malformed id
   | e => e
 
 @[expose]
@@ -111,6 +111,10 @@ def renumbersAsks (N : Notes) : Notes where
 
 @[expose]
 def guesses (N : Notes) : Notes := { N with events := fun b => some ((N.events b).getD []) }
+
+@[expose]
+def refusesPassed (N : Notes) : Notes :=
+  { N with events := fun b => if b.data.toList.head? = some 12 then none else N.events b }
 
 end Notes
 

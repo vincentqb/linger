@@ -462,7 +462,9 @@ theorem cells_sources (i : Nat) (info info' : List (String × String))
     unfold cells; rw [only_congr h]; rfl
   | 4, h =>
     unfold cells; rw [only_congr h]; rfl
-  | n + 5, _ => simp [cells]
+  | 5, h =>
+    unfold cells; rw [only_congr h]; rfl
+  | n + 6, _ => simp [cells]
 
 theorem lookup_only_not_mem {key : String} (info : List (String × String)) :
     ∀ {keys : List String}, key ∉ keys → (only keys info).lookup key = none
@@ -519,8 +521,10 @@ theorem cells_project (info : List (String × String)) : cells (project info) = 
   have s2 : ∀ key ∈ cellSources.getD 2 [], key ∈ sources := by decide
   have s3 : ∀ key ∈ cellSources.getD 3 [], key ∈ sources := by decide
   have s4 : ∀ key ∈ cellSources.getD 4 [], key ∈ sources := by decide
+  have s5 : ∀ key ∈ cellSources.getD 5 [], key ∈ sources := by decide
   unfold cells
-  rw [only_project s0, only_project s1, only_project s2, only_project s3, only_project s4]
+  rw [only_project s0, only_project s1, only_project s2, only_project s3, only_project s4,
+    only_project s5]
 
 theorem layoutOf_eq (rows : List (List (String × String))) (capped : Bool) :
     layoutOf rows capped = Layout.of cells rows capped := by

@@ -108,6 +108,12 @@ theorem rt_progress : RT wProgress rProgress := by
   intro p rest
   cases p <;> rfl
 
+theorem rt_said : RT wSaid rSaid := by
+  intro said rest
+  cases said with
+  | none => rfl
+  | some progress => cases progress <;> rfl
+
 theorem rt_cmdline : RT wCmdline rCmdline := by
   intro c rest
   simp only [wCmdline, rCmdline, List.append_assoc, rt_bytes, rt_bool, Option.bind_eq_bind,
@@ -152,7 +158,7 @@ theorem rRest_wRest (s : State) (rest : List UInt8) :
   unfold rRest wRest
   simp only [List.append_assoc, rt_scan, rt_list rt_client, rt_fields,
     rt_opt (rt_pair rt_ending rt_bool), rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline,
-    rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress, rt_opt rt_observation, rt_saves,
+    rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_said, rt_opt rt_observation, rt_saves,
     Option.bind_eq_bind, Option.bind_some]
 
 theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (rest : List UInt8) :

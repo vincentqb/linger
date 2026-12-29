@@ -1294,25 +1294,8 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     expect (removed && upgraded.isNone && image.all (· == next) && kept == daemon && clear)
         s!"once a new image's save lands, it tells the attached client, whose title says nothing of \
           saves ({upgraded}; title {(← title)})"
-    let fifoMade ← plantFifo tmp
-    let held ← askUpgrade socket next
-    let late ← titled "(save late)" s!"the title of {name} to say that its save is late"
-    expect (fifoMade && held.isNone && late)
-        s!"while the disk holds up the save of an upgrade's new image, an attached client's title \
-          says that the save is late ({held}; title {(← title)})"
-    let writes := (← e.withDaemon name fun daemon => awaitOpen daemon.pid).getD false
-    let read ← readFifo tmp "/dev/null"
-    let landed ←
-      if late then
-        untitled s!"the title of {name} to say nothing of saves once the late one landed"
-      else
-        pure false
-    expect (writes && read == some 0 && landed)
-        s!"once the late save lands, the attached client's title says nothing of saves \
-          (in its open={writes}, {read}; title {(← title)})"
   finally
     client.bye
-    freeFifo tmp
     discard <| (IO.FS.removeDir tmp).toBaseIO
     e.killAll #[name]
 

@@ -192,6 +192,15 @@ def rProgress : R Mediation.Progress := fun l =>
   | 4 :: rest => some (.paused, rest)
   | _ => none
 
+def wSaid : Option Mediation.Progress → List UInt8
+  | none => [0]
+  | some progress => wProgress progress
+
+def rSaid : R (Option Mediation.Progress) := fun l =>
+  match l with
+  | 0 :: rest => some (none, rest)
+  | _ => (rProgress l).map fun (progress, rest) => (some progress, rest)
+
 def rCmdline : R Mediation.Cmdline := fun l => do
   let (bytes, l) ← rBytes l
   let (whole, l) ← rBool l
@@ -288,13 +297,13 @@ def rTerminal : R Vt.Vt := fun l => do
   let vt ← c.vt.recall begun
   some (vt, l)
 
-def wSaves (v : Saves) : List UInt8 := wBool v.failed ++ wBool v.late ++ wOpt wNat v.landed
+def wSaves (v : Saves) : List UInt8 := wBool v.failed ++ wBool false ++ wOpt wNat v.landed
 
 def rSaves : R Saves := fun l => do
   let (failed, l) ← rBool l
-  let (late, l) ← rBool l
+  let (_, l) ← rBool l
   let (landed, l) ← rOpt rNat l
-  some ({ failed, late, landed }, l)
+  some ({ failed, landed }, l)
 
 def wRest (s : State) : List UInt8 :=
   wScan s.scan ++ wList wClient s.clients ++ wFields s.fields ++ wFields s.metaKv ++
@@ -306,15 +315,15 @@ def wRest (s : State) : List UInt8 :=
     wNat s.lookSeq ++
     wBool s.asking ++
     wOpt wBytes s.notice ++
-    wOpt wCmdline s.running ++
-    wOpt wFinished s.finished ++
+    wOpt wCmdline s.commands.running ++
+    wOpt wFinished s.commands.finished ++
     wNat s.tickOutSeq ++
     wOpt wNat s.lastOutMs ++
     wOpt wObservation s.observed ++
     wBool s.ready ++
     wOpt wBytes s.status ++
     wBool s.unseenLines ++
-    wOpt wProgress s.progress ++
+    wOpt wSaid s.commands.said ++
     wSaves s.told
 
 def wState (s : State) : List UInt8 := wTerminal s.vt ++ wRest s
@@ -340,13 +349,13 @@ def rRest (vt : Vt.Vt) : R State := fun l => do
   let (ready, l) ← rBool l
   let (status, l) ← rOpt rBytes l
   let (unseenLines, l) ← rBool l
-  let (progress, l) ← rOpt rProgress l
+  let (said, l) ← rOpt rSaid l
   let (told, l) ← rSaves l
   some
-    ({ vt, scan, clients, fields, metaKv, ended, dirty, lastCkptMs, attachSeq, outSeq, lookSeq,
-        asking, notice, running, finished, tickOutSeq, lastOutMs, observed, ready, status,
-        unseenLines, progress, told },
-      l)
+      ({ vt, scan, clients, fields, metaKv, ended, dirty, lastCkptMs, attachSeq, outSeq, lookSeq,
+         asking, notice, commands := { running, finished, said }, tickOutSeq, lastOutMs, observed,
+         ready, status, unseenLines, told },
+        l)
 
 def rState : R State := fun l => do
   let (vt, l) ← rTerminal l

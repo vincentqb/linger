@@ -154,8 +154,7 @@ theorem decodeMsg_roundtrip (m : Msg) (hm : m.WF) : decodeMsg m.tag m.payload = 
   cases m with
   | unknown t p => exact decodeMsg_unknown t p hm.2
   | missed entered kept => simp [decodeMsg, Msg.tag, Msg.payload, decodeMissed_natBytes]
-  | saving failed late =>
-    cases failed <;> cases late <;> simp [decodeMsg, Msg.tag, Msg.payload, readFlag, flagByte]
+  | saving failed => cases failed <;> simp [decodeMsg, Msg.tag, Msg.payload, readFlag, flagByte]
   | _ => simp [decodeMsg, Msg.tag, Msg.payload]
 
 theorem takeFrames_header (t b0 b1 b2 b3 : UInt8) (payload rest : List UInt8)

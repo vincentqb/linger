@@ -236,7 +236,7 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | err _
   | missed _ _
   | sized _ _
-  | saving _ _
+  | saving _
   | detached
   | offer _ =>
     simp only [onMsg]
@@ -318,8 +318,7 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
     · exact fits_nil
   | observed observation => exact fits_nil
   | checkpointFailed
-  | checkpointSaved _
-  | checkpointLate =>
+  | checkpointSaved _ =>
     intro e he
     obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (by simp) e he
     trivial

@@ -34,7 +34,7 @@ private def Msg.tag : Msg → UInt8
   | .upgrade _ => 20
   | .missed _ _ => 24
   | .sized _ _ => 25
-  | .saving _ _ => 26
+  | .saving _ => 26
   | .detached => 27
   | .offer _ => 28
   | .unknown t _ => t
@@ -78,7 +78,7 @@ private def Msg.payload : Msg → List UInt8
   | .ended o => outcomeBytes o
   | .saved signal => [signal]
   | .missed entered kept => natBytes entered ++ natBytes kept
-  | .saving failed late => [flagByte failed, flagByte late]
+  | .saving failed => [flagByte failed, 0]
   | .typed | .detachAll | .kill | .info | .history | .wait | .done | .screen | .detached => []
   | .unknown _ p => p
 
@@ -133,7 +133,7 @@ private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
                                   else
                                     if tag = 25 then .sized (readU32 p) (readU32 (p.drop 4))
                                     else
-                                      if tag = 26 then .saving (readFlag p) (readFlag (p.drop 1))
+                                      if tag = 26 then .saving (readFlag p)
                                       else
                                         if tag = 27 then .detached
                                         else if tag = 28 then .offer p else .unknown tag p

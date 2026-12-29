@@ -484,7 +484,7 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
         | _ => none
     | _ => []
   let unticked (record : List (String × String)) :=
-    record.filter fun field => !["idle", "lastout", "lastsave", "savelate"].contains field.1
+    record.filter fun field => !["idle", "lastout", "lastsave"].contains field.1
   let name (record : List (String × String)) := (record.lookup "name").getD ""
   let read := Linger.Selector.Picker.parseSnapshot printed
   let same :=
@@ -677,8 +677,7 @@ private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
   let unticked (record : Json) : String :=
     match record with
     | .obj members =>
-      Json.render
-        (.obj (members.filter fun m => !["idle", "lastout", "lastsave", "savelate"].contains m.1))
+      Json.render (.obj (members.filter fun m => !["idle", "lastout", "lastsave"].contains m.1))
     | other => Json.render other
   let exact :=
     rc == 0 && printed.endsWith "\n" && !served.isEmpty && lines.length == served.length &&

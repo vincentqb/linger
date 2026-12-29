@@ -60,6 +60,10 @@ def Seen.pauseWorks {S : Type} (seen : S → Seen) (s : S) : Seen :=
     progress := if (seen s).progress = some .paused then some .normal else (seen s).progress }
 
 @[expose]
+def Seen.restWorks {S : Type} (owned : S → Owned) (seen : S → Seen) (s : S) : Seen :=
+  { seen s with running := (owned s).commands.running.isSome }
+
+@[expose]
 def Seen.anyOutput {S : Type} (fields : S → List (String × String)) (seen : S → Seen) (s : S) :
     Seen :=
   { seen s with unseen := ((fields s).lookup "behind").any fun count => count.toNat?.any (0 < ·) }
@@ -95,6 +99,16 @@ def clearProgress : List UInt8 := [0x1B, 0x5D, 0x39, 0x3B, 0x34, 0x3B, 0x30, 0x0
 def forgetsProgress {S P : Type} (step : S → Event → S × List (Effect P)) (s : S) :
     Event → S × List (Effect P)
   | .ptyOut chunk => step s (.ptyOut (clearProgress ++ chunk))
+  | ev => step s ev
+
+@[expose]
+def busyProgress : List UInt8 := [0x1B, 0x5D, 0x39, 0x3B, 0x34, 0x3B, 0x33, 0x07]
+
+@[expose]
+def outlivesCommand {S P : Type} (seen : S → Seen) (step : S → Event → S × List (Effect P))
+    (s : S) : Event → S × List (Effect P)
+  | .ptyOut chunk =>
+    step s (.ptyOut (chunk ++ if (seen s).progress = some .indeterminate then busyProgress else []))
   | ev => step s ev
 
 @[expose]
@@ -359,23 +373,7 @@ def Saves.deaf {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) :
 @[expose]
 def Saves.sticky {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
   match ev with
-  | .checkpointSaved wallS =>
-    { v with
-      late := false, landed := some wallS }
-  | ev => v.hear ev
-
-@[expose]
-def Saves.keepsLate {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
-  match ev with
-  | .checkpointSaved wallS =>
-    { v with
-      failed := false, landed := some wallS }
-  | ev => v.hear ev
-
-@[expose]
-def Saves.ticksLate {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
-  match ev with
-  | .tick _ => { v with late := true }
+  | .checkpointSaved wallS => { v with landed := some wallS }
   | ev => v.hear ev
 
 @[expose]
@@ -2166,14 +2164,6 @@ def savesSticky {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   tellsSaves {} Saves.sticky M
 
 @[expose]
-def savesKeepLate {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  tellsSaves {} Saves.keepsLate M
-
-@[expose]
-def savesTickLate {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  tellsSaves {} Saves.ticksLate M
-
-@[expose]
 def savesSampled {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   tellsSaves {} Saves.sampled M
 
@@ -2210,18 +2200,18 @@ def savesShownEachTick {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
         ((M.step s ev).1,
           (M.step s ev).2 ++
             ((M.peers (M.step s ev).1).filter (·.attached)).map fun p =>
-              .send p.id (.saving (M.saves (M.step s ev).1).failed (M.saves (M.step s ev).1).late))
+              .send p.id (.saving (M.saves (M.step s ev).1).failed))
       | ev => M.step s ev }
 
 @[expose]
 def savesShownToAll {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := fun s ev =>
-      if (M.saves (M.step s ev).1).flags ≠ (M.saves s).flags then
+      if (M.saves (M.step s ev).1).failed ≠ (M.saves s).failed then
         ((M.step s ev).1,
           (M.step s ev).2.filter (!·.showsSaves) ++
             (M.peers (M.step s ev).1).map fun p =>
-              .send p.id (.saving (M.saves (M.step s ev).1).failed (M.saves (M.step s ev).1).late))
+              .send p.id (.saving (M.saves (M.step s ev).1).failed))
       else M.step s ev }
 
 @[expose]
@@ -2231,18 +2221,18 @@ def savesShownStale {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
       ((M.step s ev).1,
         (M.step s ev).2.map fun e =>
           match e with
-          | .send to (.saving ..) => .send to (.saving (M.saves s).failed (M.saves s).late)
+          | .send to (.saving ..) => .send to (.saving (M.saves s).failed)
           | e => e) }
 
 @[expose]
 def savesShownAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := fun s ev =>
-      if (M.saves (M.step s ev).1).flags ≠ (M.saves s).flags then
+      if (M.saves (M.step s ev).1).failed ≠ (M.saves s).failed then
         ((M.step s ev).1,
           (M.step s ev).2.filter (!·.showsSaves) ++
             ((M.peers (M.step s ev).1).filter (·.attached)).map fun p =>
-              .send p.id (.saving (M.saves (M.step s ev).1).failed (M.saves (M.step s ev).1).late))
+              .send p.id (.saving (M.saves (M.step s ev).1).failed))
       else M.step s ev }
 
 @[expose]
@@ -2252,6 +2242,10 @@ def outputNotifies {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 @[expose]
 def forgetsProgress {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forgetsProgress M.step }
+
+@[expose]
+def outlivesCommand {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.outlivesCommand M.status M.step }
 
 @[expose]
 def recordsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
@@ -2453,6 +2447,10 @@ def errorWorks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 @[expose]
 def pauseWorks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with status := Seen.pauseWorks M.status }
+
+@[expose]
+def restWorks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with status := Seen.restWorks M.owned M.status }
 
 @[expose]
 def anyOutput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=

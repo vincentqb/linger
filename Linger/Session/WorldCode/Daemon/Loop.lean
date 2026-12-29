@@ -53,13 +53,11 @@ def Offloop.collect (w : Offloop) (block : Bool := false) :
     return (w, some ended)
 
 structure SaveAsk where
-  mono : Nat
   wall : Nat
   saves : Bool
-  late : Bool := false
 
 def SaveAsk.now (saves : Bool) : IO SaveAsk := do
-  return { mono := ← monotonicMs, wall := (← realtimeS).toNat, saves }
+  return { wall := (← realtimeS).toNat, saves }
 
 structure Save where
   wall : Nat
@@ -266,16 +264,6 @@ def collectSave (rt : Rt M) (block : Bool := false) : IO (Rt M × List Event) :=
       return (rt, raised)
   | none =>
     return (rt, raised)
-
-private def Rt.saveLateAt (rt : Rt M) : Option Nat :=
-  (rt.saveAsks.1.filter fun ask => ask.saves && !ask.late && !rt.recorded).map
-    (·.mono + Linger.Session.process.lateMs)
-
-def lateSave (rt : Rt M) (now : Nat) : Rt M × List Event :=
-  if rt.saveLateAt.any (now ≥ ·) then
-    let told := rt.saveAsks.1.map ({ · with late := true })
-    ({ rt with saveAsks := (told, rt.saveAsks.2) }, [.checkpointLate])
-  else (rt, [])
 
 def finishSaves (rt : Rt M) : IO (Rt M) := do
   for ended in ← rt.saves.finish "the session's checkpoint" do
@@ -630,12 +618,11 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   let rt ← refreshRound rt now
   let (rt, lookAt) ← lookRound rt now
   let (rt, saved) ← collectSave rt
-  let (rt, late) := lateSave rt now
-  let held := rt.failed.map Event.closed ++ saved ++ late
+  let held := rt.failed.map Event.closed ++ saved
   let rt ← collectFinal (← collectRecord { rt with failed := [] })
   let replacing ← rt.replacing
   let waiting := rt.alone || replacing
-  let mut deadlines : List Nat := (M.wake rt.st).toList ++ rt.saveLateAt.toList ++ lookAt.toList
+  let mut deadlines : List Nat := (M.wake rt.st).toList ++ lookAt.toList
   if let some limit := limitMs then
     deadlines := (now + limit) :: deadlines
   if let some due := restartAt then

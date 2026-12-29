@@ -229,12 +229,9 @@ private theorem fields_from_owners_rejects_forgotten_parts :
         some Session.forgotError := by
     rw [Session.reach_snoc, Session.reach_boot, Session.forgotError]
     rfl
-  have heard := congrArg Owned.progress
+  have heard := congrArg (·.commands.said)
     ((((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] []) _
           Session.forgotError reached).2.2.2.2.2 (.ptyOut [])).2.1 [] rfl)
-  rw [show ∀ (o : Owned) title asks notice progress marks seen,
-      (o.hear title asks notice progress marks seen).progress = progress.getD o.progress from
-      fun _ _ _ _ _ _ _ => rfl] at heard
   exact Session.forgets_forgotError heard
 
 theorem fields_from_owners_rejects_forgotten :
@@ -369,6 +366,48 @@ private theorem fields_from_owners_rejects_pause_working_parts :
 theorem fields_from_owners_rejects_pause_working :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.pauseWorks Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_pause_working_parts
+
+private theorem fields_from_owners_rejects_rest_working_parts :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.restWorks State.owned State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  intro h
+  exact Session.restWorks_rests
+    ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] [])
+        [.ptyOut (Session.shellMark 0x43 ++ Session.report 0x30)] Session.rests rfl).2.1
+
+theorem fields_from_owners_rejects_rest_working :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.restWorks Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_rest_working_parts
+
+private theorem fields_from_owners_rejects_outlived_report_parts :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.outlivesCommand State.seen Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  intro h
+  have reached :
+      Session.reach State.boot Handoff.load (Session.outlivesCommand State.seen Session.step)
+          (.boot (Vt.Vt.init 2 1) [] [])
+          ([] ++ [.ptyOut (Session.shellMark 0x43 ++ Session.report 0x33)]) =
+        some Session.reported := by
+    rw [Session.reach_snoc, Session.reach_boot, Session.reported]
+    rfl
+  exact Session.outlivesCommand_reported
+    (congrArg (·.commands.said)
+      ((((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] []) _
+            Session.reported reached).2.2.2.2.2 (.ptyOut (Session.shellMark 0x44))).2.1 _ rfl))
+
+theorem fields_from_owners_rejects_outlived_report :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.outlivesCommand Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_outlived_report_parts
 
 private theorem fields_from_owners_rejects_any_output_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),

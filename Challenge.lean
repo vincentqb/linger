@@ -614,6 +614,32 @@ theorem fields_from_owners_rejects_pause_working :
   sorry
 
 @[kills fields_from_owners]
+theorem fields_from_owners_rejects_rest_working :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.restWorks Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_outlived_report :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.outlivesCommand Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
 theorem fields_from_owners_rejects_any_output :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
@@ -5893,6 +5919,11 @@ theorem talk_frozen_rejects_asks_renumbered :
         (Wire.Codec.renumbersAsks Session.wire) := by
   sorry
 
+@[kills talk_frozen]
+theorem talk_frozen_rejects_passed_refused :
+    ¬Hold.TalkFrozen Session.talk (Hold.Notes.refusesPassed Session.eventNotes) Session.wire := by
+  sorry
+
 theorem talk_refuses : Hold.TalkRefuses Session.talk Session.eventNotes Session.worker := by sorry
 
 @[kills talk_refuses]
@@ -7377,14 +7408,6 @@ theorem saves_told_rejects_sticky :
     ¬Session.SavesTold.of (Session.Machine.savesSticky Session.impl) := by sorry
 
 @[kills saves_told]
-theorem saves_told_rejects_kept_late :
-    ¬Session.SavesTold.of (Session.Machine.savesKeepLate Session.impl) := by sorry
-
-@[kills saves_told]
-theorem saves_told_rejects_ticked_late :
-    ¬Session.SavesTold.of (Session.Machine.savesTickLate Session.impl) := by sorry
-
-@[kills saves_told]
 theorem saves_told_rejects_sampled :
     ¬Session.SavesTold.of (Session.Machine.savesSampled Session.impl) := by sorry
 
@@ -8345,6 +8368,12 @@ theorem listing_exact_rejects_width_bare :
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json Selector.impl Target.impl
         Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_notes_in_caption :
+    ¬App.ListingExact (Display.Listings.notesInCaption Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]

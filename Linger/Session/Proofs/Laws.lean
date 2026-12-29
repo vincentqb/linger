@@ -1342,24 +1342,24 @@ theorem not_newestKept_forgetsNewest {N : Hold.Notes} {H : Hold.Holder}
     (exact : Hold.HolderExact N H) : ¬NewestKept N (Hold.Holder.forgetsNewest H) := by
   intro wrong
   have told :
-    (H.step (H.after "" false .empty [.read .checkpointLate]) (.said (.here ""))).2 =
-      [.tell (.start (Hold.Ledger.after N "" false .empty [.read .checkpointLate]).start),
-        .tell (.item (N.note [.checkpointLate]))] := by
-    rewrite [(exact.2.2 "" false .empty [.read .checkpointLate]).2.2.2]
+    (H.step (H.after "" false .empty [.read .checkpointFailed]) (.said (.here ""))).2 =
+      [.tell (.start (Hold.Ledger.after N "" false .empty [.read .checkpointFailed]).start),
+        .tell (.item (N.note [.checkpointFailed]))] := by
+    rewrite [(exact.2.2 "" false .empty [.read .checkpointFailed]).2.2.2]
     rfl
   have last :
     ((if
                 1 <
-                  (H.step (H.after "" false .empty [.read .checkpointLate])
+                  (H.step (H.after "" false .empty [.read .checkpointFailed])
                       (.said (.here ""))).2.length then
-              (H.step (H.after "" false .empty [.read .checkpointLate])
+              (H.step (H.after "" false .empty [.read .checkpointFailed])
                   (.said (.here ""))).2.dropLast
             else
-              (H.step (H.after "" false .empty [.read .checkpointLate])
+              (H.step (H.after "" false .empty [.read .checkpointFailed])
                   (.said (.here ""))).2).flatMap
           Hold.Effect.item).getLast? =
-      some (N.note [.checkpointLate]) :=
-    (wrong "" false .empty [] "").1 .checkpointLate
+      some (N.note [.checkpointFailed]) :=
+    (wrong "" false .empty [] "").1 .checkpointFailed
   rewrite [told] at last
   cases last
 
@@ -1415,12 +1415,12 @@ theorem not_newestKept_tellsNoRead (N : Hold.Notes) (H : Hold.Holder) :
     ¬NewestKept N (Hold.Holder.tellsNoRead H) := by
   intro wrong
   have told :
-    ((H.step (H.after "" false .empty [.said (.here "")]) (.read .checkpointLate)).2.filter fun
+    ((H.step (H.after "" false .empty [.said (.here "")]) (.read .checkpointFailed)).2.filter fun
             | .tell (.item _) => false
             | _ => true).flatMap
         Hold.Effect.item =
-      [N.note [.checkpointLate]] :=
-    (wrong "" false .empty [.said (.here "")] "").2.2 .checkpointLate rfl rfl
+      [N.note [.checkpointFailed]] :=
+    (wrong "" false .empty [.said (.here "")] "").2.2 .checkpointFailed rfl rfl
   rewrite [flatMap_filter_nil _ _ _
       (by
         intro eff keep
@@ -2398,7 +2398,7 @@ theorem not_noWorkerKeeps_awaitsUntilRead (H : Hold.Holder) :
     ¬NoWorkerKeeps (Hold.Holder.awaitsUntilRead H) := by
   intro wrong
   have awaited : (none : Option Hold.Wait).isSome = true :=
-    (wrong "" false .empty [] rfl).2.1 .checkpointLate
+    (wrong "" false .empty [] rfl).2.1 .checkpointFailed
   cases awaited
 
 theorem not_noWorkerKeeps_awaitsTaken {N : Hold.Notes} {H : Hold.Holder}
@@ -2411,10 +2411,10 @@ theorem not_noWorkerKeeps_awaitsTaken {N : Hold.Notes} {H : Hold.Holder}
     some
         ((H.awaits
               (H.after "" false .empty
-                [.said (.here ""), .read .checkpointLate, .said (.round { took := 1 })])).getD
+                [.said (.here ""), .read .checkpointFailed, .said (.round { took := 1 })])).getD
           { nth := 0, ms := Hold.stallMs }) =
       none :=
-    (wrong "" false .empty [.said (.here "")] rfl).2.2.2.2.2.1 [.checkpointLate] { took := 1 }
+    (wrong "" false .empty [.said (.here "")] rfl).2.2.2.2.2.1 [.checkpointFailed] { took := 1 }
       (Nat.le_refl 1) idle
   cases awaited
 
@@ -2457,7 +2457,7 @@ theorem not_noWorkerKeeps_waitsOnce {N : Hold.Notes} {H : Hold.Holder}
   have awaited :
     (H.awaits
             (H.after "" false .empty
-              [.said (.here ""), .read .checkpointLate, .read .checkpointLate])).map
+              [.said (.here ""), .read .checkpointFailed, .read .checkpointFailed])).map
         (fun w => { w with nth := 0 }) =
       some { nth := 0, ms := Hold.stallMs } := by
     rewrite [awaits_eq exact]
@@ -2465,14 +2465,14 @@ theorem not_noWorkerKeeps_waitsOnce {N : Hold.Notes} {H : Hold.Holder}
   have next :
     (H.awaits
             (H.after "" false .empty
-              [.said (.here ""), .read .checkpointLate, .read .checkpointLate,
+              [.said (.here ""), .read .checkpointFailed, .read .checkpointFailed,
                 .said (.round { took := 1 })])).map
         (fun w => { w with nth := 0 }) =
       some { nth := 0, ms := Hold.stallMs } := by
     rewrite [awaits_eq exact]
     rfl
   exact
-    ((wrong "" false .empty [.said (.here ""), .read .checkpointLate, .read .checkpointLate]
+    ((wrong "" false .empty [.said (.here ""), .read .checkpointFailed, .read .checkpointFailed]
               rfl).2.2.2.2.2.2.2.1
           _ awaited).2.2.2.2
       { took := 1 } _ (by decide) rfl next rfl

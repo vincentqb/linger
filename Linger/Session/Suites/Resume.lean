@@ -58,13 +58,12 @@ def savesTold : IO Unit := do
         if (← attempts.get) == 1 then
           throw (IO.userError "injected save failure") }
   let interval := Linger.Session.ckptIntervalMs
-  let wait := Linger.Session.process.lateMs
   let told := fun (rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl) (key : String) =>
     (Linger.Session.infoFields rt.st).lookup key
   let rt ← Linger.Session.Shell.Daemon.pump rt [.ptyOut [65], .tick interval]
   let (rt, failed) ← Linger.Session.Shell.Daemon.collectSave rt true
   let rt ← Linger.Session.Shell.Daemon.pump rt failed
-  let failedTold := (told rt "savefailed", told rt "savelate", told rt "lastsave")
+  let failedTold := (told rt "savefailed", told rt "lastsave")
   let rt ←
     Linger.Session.Shell.Daemon.pump rt
         [.tick (interval + 1),
@@ -75,7 +74,7 @@ def savesTold : IO Unit := do
         | [.checkpointFailed] => true
         | _ => false) &&
         (← attempts.get) == 1 &&
-        failedTold == (some "true", some "false", none) &&
+        failedTold == (some "true", none) &&
         keptTold == (some "true", none))
       s!"a failed save is told failed, with no save landed, through a tick and a reading of the \
         world ({failedTold}, {keptTold})"
@@ -88,39 +87,16 @@ def savesTold : IO Unit := do
         (return (← Os.Shell.realtimeS).toNat > asked.getD 0)
   let (rt, landed) ← Linger.Session.Shell.Daemon.collectSave rt true
   let rt ← Linger.Session.Shell.Daemon.pump rt landed
-  let landedTold := (told rt "savefailed", told rt "savelate", told rt "lastsave")
+  let landedTold := (told rt "savefailed", told rt "lastsave")
+  let _ ← Linger.Session.Shell.Daemon.finishSaves rt
   expect
       ((← attempts.get) == 2 && passed && asked.any (fun wall => before ≤ wall && wall ≤ after) &&
         (match landed, asked with
         | [.checkpointSaved wall], some ask => wall == ask
         | _, _ => false) &&
-        landedTold == (some "false", some "false", asked.map toString))
+        landedTold == (some "false", asked.map toString))
       s!"a save that lands clears the failure and is dated when it was asked ({landedTold}, \
         asked {asked} in [{before}, {after}])"
-  let rt ← Linger.Session.Shell.Daemon.pump rt [.ptyOut [66], .tick (3 * interval)]
-  let mono := (rt.saveAsks.1.map (·.mono)).getD 0
-  let (rt, early) := Linger.Session.Shell.Daemon.lateSave rt (mono + wait - 1)
-  let (rt, late) := Linger.Session.Shell.Daemon.lateSave rt (mono + wait)
-  let (rt, again) := Linger.Session.Shell.Daemon.lateSave rt (mono + 2 * wait)
-  let rt ← Linger.Session.Shell.Daemon.pump rt late
-  let lateTold := (told rt "savelate", told rt "savefailed")
-  let (rt, landedLate) ← Linger.Session.Shell.Daemon.collectSave rt true
-  let rt ← Linger.Session.Shell.Daemon.pump rt landedLate
-  let afterTold := told rt "savelate"
-  let _ ← Linger.Session.Shell.Daemon.finishSaves rt
-  expect
-      ((← attempts.get) == 3 && mono != 0 && early.isEmpty &&
-        (match late with
-        | [.checkpointLate] => true
-        | _ => false) &&
-        again.isEmpty &&
-        lateTold == (some "true", some "false") &&
-        (match landedLate with
-        | [.checkpointSaved _] => true
-        | _ => false) &&
-        afterTold == some "false")
-      s!"a save that runs past its deadline is told late at it, once, until it lands \
-        ({early.length}, {late.length}, {again.length}, {lateTold}, {afterTold})"
 
 def scaleBudgetKb : Nat := 1600000
 

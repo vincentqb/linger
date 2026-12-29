@@ -427,6 +427,15 @@ def Listings.blankCells (L : Listings) : Listings :=
       (L.cells info).map fun cell => String.ofList (List.replicate (drawnColumns cell.toList) ' ') }
 
 @[expose]
+def Listings.notesInCaption (L : Listings) : Listings :=
+  { L with
+    cells := fun info =>
+      match L.cells info with
+      | note :: caption :: rest =>
+        "" :: String.intercalate "  " ([note, caption].filter (!·.isEmpty)) :: rest
+      | cells => cells }
+
+@[expose]
 def Listing.dropKeys (keys : List String) (info : List (String × String)) :
     List (String × String) := info.filter fun field => !keys.contains field.1
 
@@ -578,13 +587,13 @@ def Listings.bidiTitle (L : Listings) : Listings :=
 
 @[expose]
 def Listings.savesUntitled (L : Listings) : Listings :=
-  { L with attention := fun summary _ _ => summary }
+  { L with attention := fun summary _ => summary }
 
 @[expose]
 def Listings.savesFlagged (L : Listings) : Listings :=
   { L with
-    attention := fun summary failed late =>
-      if failed || late then (if summary.isEmpty then "⚑" else summary ++ " ⚑") else summary }
+    attention := fun summary failed =>
+      if failed then (if summary.isEmpty then "⚑" else summary ++ " ⚑") else summary }
 
 @[expose]
 def Listings.everySample (L : Listings) : Listings := { L with announce := Alert.everySample }
