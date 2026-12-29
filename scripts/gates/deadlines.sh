@@ -16,7 +16,11 @@
 # one that failed, or a holder's next worker once
 # two in a row failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next try
 # at a writer's thread that could not start (`Process.restartAfter`), its look for the end of a
-# program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look
+# program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), the knock at a
+# session's keyboard of whoever waits for its worker, knockMs (a second after the worker last said
+# something, then doubling up to 64 s, `knocksOf`), which has the holder ask its worker for a round
+# and decides nothing of the worker, which the holder alone ends, once it got nowhere for the hang
+# bound, and a talk's look
 # again at its deadline and at its end's close as it reads or writes a host's `serve`, sliceMs (200
 # ms); a notice, which says that something is late and decides nothing: a save's and a held name's,
 # lateMs (5 s), and what a command waits for, a session's daemon or a killed session's end, tellMs
@@ -37,7 +41,7 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
-dl_cadences='sampleMs askAgainMs waitAgainMs acceptRetryMs napMs napCapMs reapWaitMs sliceMs'
+dl_cadences='sampleMs askAgainMs waitAgainMs acceptRetryMs napMs napCapMs reapWaitMs knockMs sliceMs'
 dl_notices='lateMs tellMs'
 dl_keys='escapeMs'
 dl_cleanups='endGraceMs'

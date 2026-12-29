@@ -85,10 +85,33 @@ def openLine (id : String) : IO (Except Os.Connect.Failure UInt32) := do
 def queued (failure : Os.Connect.Failure) : Bool :=
   Linger.Session.process.again (Linger.Session.process.unreached failure)
 
+/-- **Knock at a session's keyboard**: open a line there as `opening` does, one try, and close it at
+once, with nothing typed. The session's holder, which takes it, asks a worker that owes it nothing
+for a round and ends one that hangs (`Hold.nudge`). A knock neither fails nor waits: a keyboard that
+is full, one that is not there and a path that cannot be built are nothing. -/
+def knock (opening : IO (Except Os.Connect.Failure UInt32)) : IO Unit := do
+  if let .ok (.ok fd)← opening.toBaseIO then
+    discard <| (close fd).toBaseIO
+
+/-- The knocks of whoever begins at the time `now` to hear nothing of a session's worker: how many
+came since, none, and when the first is due, as the process's `knocks` says. -/
+def unknocked (now : Nat) : Nat × Nat := (0, now + Linger.Session.process.knocks 0)
+
+/-- Knock with `opening` (`knock`) once the knock that `knocks` holds is due at the time `now`, the
+next then due as the process's `knocks` says of how many came before it. -/
+def knockDue (knocks : IO.Ref (Nat × Nat)) (now : Nat)
+    (opening : IO (Except Os.Connect.Failure UInt32)) : IO Unit := do
+  let (knocked, due) ← knocks.get
+  if due ≤ now then
+    knocks.set (knocked + 1, now + Linger.Session.process.knocks (knocked + 1))
+    knock opening
+
 /-- **How a command waits for its session's daemon.** A wait has no time of its own, since a loaded
 host slows a daemon's answer and never changes it (`Start.asksAgain`): it lasts until the daemon
-answers or goes. It tells whoever waits, once, that the daemon says nothing, and it ends before the
-daemon says anything only when its caller bounds it or whoever asked has left. -/
+answers or goes. It tells whoever waits, once, that the daemon says nothing, it knocks at the
+session's keyboard while the daemon does (`knock`), so that a worker that hangs keeps it no longer
+than its holder waits for one, and it ends before the daemon says anything only when its caller
+bounds it or whoever asked has left. -/
 structure Waiting where
   /-- When it tells that the daemon says nothing, on the monotonic clock: none once it told, and for
   a wait that tells nothing. -/
@@ -103,26 +126,40 @@ structure Waiting where
   /-- A descriptor that can be read once whoever asked has left, which ends the wait and which
   nothing reads: `serve`'s of a watch that closed. -/
   left : Option UInt32 := none
+  /-- The ID of the session whose daemon it waits for, at whose keyboard it knocks: none for a wait
+  that knocks nowhere, as one for no session of this host. -/
+  id : Option String := none
+  /-- How many times it knocked since the daemon last said something, and when it knocks next, on
+  the monotonic clock (`unknocked`, `knockDue`). -/
+  knocks : IO.Ref (Nat × Nat)
 
-/-- A wait that tells nothing, until `stopAt` when that is given and else for as long as it takes.
--/
-def Waiting.quietly (stopAt : Option Nat) : IO Waiting := do
-  return { due := ← IO.mkRef none, stopAt }
+/-- A wait that tells nothing, until `stopAt` when that is given and else for as long as it takes,
+which knocks at the keyboard of the session with ID `id` when one is given. -/
+def Waiting.quietly (stopAt : Option Nat) (id : Option String := none) : IO Waiting := do
+  return { due := ← IO.mkRef none, stopAt, id, knocks := ← IO.mkRef (unknocked (← monotonicMs)) }
 
 /-- Count from now how long the daemon says nothing, as when a wait begins and each time the daemon
-said something: a wait that has not told what it tells tells it `quiet` from now. -/
+said something: a wait that has not told what it tells tells it `quiet` from now, and it knocks as
+one that begins now. -/
 def Waiting.renew (w : Waiting) : IO Unit := do
   let now ← monotonicMs
   w.due.modify (·.map fun _ => now + w.quiet)
+  w.knocks.set (unknocked now)
 
-/-- Tell what `w` tells when it is due, and then how long, in milliseconds, until `w` is due to tell
-or to end: none for a wait that the daemon alone ends. -/
+/-- Tell what `w` tells when it is due, knock when that is due and `w` has not ended (`knockDue`),
+and then how long, in milliseconds, until `w` is due to tell, to knock or to end: none for a wait
+that the daemon alone ends. -/
 private def Waiting.next (w : Waiting) : IO (Option Nat) := do
   let now ← monotonicMs
   if (← w.due.get).any (· ≤ now) then
     w.due.set none
     w.tell
-  return ((← w.due.get).toList ++ w.stopAt.toList).min?.map (· - now)
+  let mut knocksAt := none
+  if let some id := w.id then
+    if w.stopAt.all (now < ·) then
+      knockDue w.knocks now (openLine id)
+    knocksAt := some (← w.knocks.get).2
+  return ((← w.due.get).toList ++ w.stopAt.toList ++ knocksAt.toList).min?.map (· - now)
 
 /-- Wait until `event` is ready on the connection `fd`, or its peer closed it: whether it is, looked
 at once more as the wait ends, `false` when `w` ended first. -/
@@ -1090,6 +1127,8 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
     let line ← IO.mkRef ({ over := if reaches.line.isSome then none else some 0 } : Line)
     -- whether the client heard that its line takes no more
     let unkeyed ← IO.mkRef false
+    -- how many times it knocked since it last connected or its line closed, and when it knocks next
+    let knocks ← IO.mkRef (unknocked 0)
     -- how much it reads of its terminal next, and whether it ever held it back
     let room ← IO.mkRef 0
     let heldBack ← IO.mkRef false
@@ -1122,6 +1161,7 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
               say (.keyed count)
           if (← line.get).over.isSome && !(← unkeyed.get) then
             unkeyed.set true
+            knocks.set (unknocked (← monotonicMs))
             say .unkeyed
           let count ← Screen.push screen output
           if count != 0 then
@@ -1130,7 +1170,9 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
         discard push
         let why ←
           run mode cols rows
-              { connect := reaches.view
+              { connect := do
+                  knocks.set (unknocked (← monotonicMs))
+                  reaches.view
                 awaits := fun wants => do
                   if let some s := sampler then
                     Shows.sample shows s since
@@ -1171,6 +1213,11 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
                     if leaves then
                       say .left
                   takes found[1]! say
+                  -- a client whose line its holder closed, as at the program's end, and that has
+                  -- yet to hear how the session ended, knocks, and types on no line again
+                  if let some opening := reaches.line then
+                    if ← unkeyed.get then
+                      knockDue knocks (← monotonicMs) opening
                 type := fun bytes => do
                   line.modify fun l =>
                       if l.over.isSome then l else { l with keys := owing l.keys bytes.toByteArray }

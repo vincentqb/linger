@@ -41,10 +41,11 @@ start while it cannot, and wait for that thread, within what the log holds, when
 keyboard and the lines it reads alone, so that what is typed wakes it (`Holding.round`).
 
 No worker keeps the session either. While the holder awaits its worker, as its machine says
-(`Session.holder.awaits`), it counts how long the wait has stood, of the time it ran itself, a round
-`heldMs` at most, so that a host that froze and a holder that was stopped end no worker, and only
-while a worker's process runs, so that a start that takes long is the start's to bound. The count
-begins anew whenever the machine names another wait. Once it reaches what the wait lasts, and the
+(`Session.holder.awaits`), it counts how long the wait has stood, as its machine counts
+(`Session.holder.counts`): of the time it ran itself, a round `heldMs` at most, so that a host that
+froze and a holder that was stopped end no worker, and only while a worker's process runs, so that a
+start that takes long is the start's to bound. The count begins anew whenever the machine names
+another wait. Once it reaches what the wait lasts, and the
 round has heard what the worker's channel held, the machine hears that the worker is silent
 (`Hold.Event.silent`), and the holder ends that worker as one that said what is no word
 (`Hold.Effect.bury`), and starts the next. -/
@@ -255,14 +256,9 @@ structure Holding where
   told : Option Nat := none
   /-- When the log last told why a worker could not start. -/
   toldStart : Option Nat := none
-  /-- The wait for its worker that the holder counts (`Session.holder.awaits`), as its machine named
-  it when a round last began, none while it awaited nothing. -/
-  awaited : Option Hold.Wait := none
-  /-- How long that wait has stood, in milliseconds: what the holder itself ran since the wait began
-  while a worker's process ran, a round `heldMs` at most (`Holding.count`). -/
-  waited : Nat := 0
-  /-- When the holder last counted, on the monotonic clock. -/
-  countedAt : Nat := 0
+  /-- What the holder has counted of its wait for its worker, which `Session.holder.counts` alone
+  moves (`Holding.count`). -/
+  silence : Hold.Silence := {}
   /-- Whether the machine said to end the worker the holder awaited (`Hold.Effect.bury`), which the
   round that told it of the wait's end does once the machine has stepped (`Holding.silenced`). -/
   buries : Bool := false
@@ -434,43 +430,37 @@ private def Holding.bury (h : Holding) (why : String) : IO Holding := do
 over, after the session's name (`Holding.bury`). -/
 def silentLine (ms : Nat) : String := s!"got nowhere for {ms} ms"
 
-/-- Count the round that begins at `now` towards the holder's wait for its worker
-(`Session.holder.awaits`): the count begins anew when the machine names another wait than the one
-counted, and else grows, while a worker's process runs, by what the holder itself ran since it last
-counted, `heldMs` at most, however long the clock says that was. So a host that froze and a holder
-that was stopped end no worker, and the time before a worker's start counts against none. -/
-private def Holding.count (h : Holding) (now : Nat) : Holding :=
-  let wait := Session.holder.awaits h.kept
-  let ran := min (now - h.countedAt) Linger.Session.Hold.heldMs
-  { h with
-    awaited := wait, countedAt := now,
-    waited :=
-      if wait.isNone || wait != h.awaited then 0
-      else if h.chan.isSome then h.waited + ran else h.waited }
+/-- Count at `now` what the holder's wait for its worker has stood (`Session.holder.counts`, of the
+wait its machine names, `Session.holder.awaits`), and whether that worker is silent: a round counts
+as it begins, before it starts a worker, so that the time before a worker's start counts against
+none. -/
+private def Holding.count (h : Holding) (now : Nat) : Holding × Bool :=
+  let (silence, silent) :=
+    Session.holder.counts h.silence now h.chan.isSome (Session.holder.awaits h.kept)
+  ({ h with silence }, silent)
 
 /-- When the wait the holder counts is over, as far as a round that begins at `now` can tell, none
 while it awaits nothing or no worker's process runs: `heldMs` from now at most, since a round
 counts no more than that (`Holding.count`). -/
 private def Holding.silentAt (h : Holding) (now : Nat) : Option Nat :=
   if h.chan.isNone then none
-  else h.awaited.map fun wait => now + min (wait.ms - h.waited) Linger.Session.Hold.heldMs
+  else h.silence.wait.map fun wait => now + min (wait.ms - h.silence.ms) Linger.Session.Hold.heldMs
 
-/-- End the worker the holder's wait for which is over (`Holding.count`), once the round has heard
-what its channel held, so that a word that came while the holder did not run counts: while the
-machine still names the wait the holder counted, and that count has reached what the wait lasts, the
-machine hears that the worker is silent (`Hold.Event.silent`), and the worker it then says to end
+/-- End the worker the holder's wait for which is over, once the round that began at `now` has heard
+what its channel held, so that a word that came while the holder did not run counts: the holder
+counts again (`Holding.count`), which begins anew for a wait the machine names since, and of a
+worker that is silent the machine hears so (`Hold.Event.silent`), and the worker it then says to end
 (`Hold.Effect.bury`) ends as one that said what is no word does: its channel closes, it is killed,
-and the machine hears its end (`Holding.bury`), after which the holder counts the wait for the
-next. -/
-private def Holding.silenced (h : Holding) : IO Holding := do
-  let some wait := h.awaited | return h
-  unless h.chan.isSome && wait.ms ≤ h.waited && Session.holder.awaits h.kept == some wait do
+and the machine hears its end (`Holding.bury`). -/
+private def Holding.silenced (h : Holding) (now : Nat) : IO Holding := do
+  let (h, silent) := h.count now
+  let some wait := h.silence.wait | return h
+  unless silent do
     return h
   let mut h ← h.hear .silent
   if h.buries then
     h ← { h with buries := false }.bury (silentLine wait.ms)
-  return { h with
-      awaited := Session.holder.awaits h.kept, waited := 0 }
+  return h
 
 /-- Write to the worker what its channel takes at once, and keep the rest. -/
 private def Holding.flush (h : Holding) : IO Holding := do
@@ -636,7 +626,7 @@ def Holding.round (h : Holding) : IO Holding := do
   let h :=
     { h with
       rests := none, rested := rests.isSome }
-  let mut h := h.count now
+  let mut h := (h.count now).1
   if let some (exe, at?) := h.due then
     if at? ≤ now then
       h ← h.launch exe
@@ -704,7 +694,7 @@ def Holding.round (h : Holding) : IO Holding := do
   -- holder judges only once it heard them
   if revs[0]! &&& some' != 0 then
     h ← h.listen
-  h ← h.silenced
+  h ← h.silenced now
   -- the program, whose terminal a round that asked nothing of it says nothing of
   if fds[1]! != closedFd then
     h := { h with hung := revs[1]! &&& POLLHUP != 0 }

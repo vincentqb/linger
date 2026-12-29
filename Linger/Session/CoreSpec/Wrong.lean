@@ -2284,6 +2284,25 @@ headline that each wait is the one linger states rejects it. -/
 @[expose]
 def repliesForAnHour (P : Process) : Process := { P with replyMs := 3600000 }
 
+/-- A wrong process: whoever waits for a session's worker first knocks after an hour, so that a
+worker that hangs with nothing to take keeps a command as long. The headline that each wait is the
+one linger states rejects it. -/
+@[expose]
+def knocksInAnHour (P : Process) : Process := { P with knocks := fun _ => 3600000 }
+
+/-- A wrong process: whoever waits for a session's worker knocks once, and again only after an hour,
+so that a worker that hangs after that keeps it as long. The headline that each wait is the one
+linger states rejects it. -/
+@[expose]
+def knocksOnce (P : Process) : Process :=
+  { P with knocks := fun knocked => if knocked = 0 then P.knocks 0 else 3600000 }
+
+/-- A wrong process: whoever waits for a session's worker knocks each second, so that a command that
+waits for hours wakes the session's holder and its worker as often. The headline that each wait is
+the one linger states rejects it. -/
+@[expose]
+def knocksEachSecond (P : Process) : Process := { P with knocks := fun _ => 1000 }
+
 /-- A wrong process: a daemon waits an hour for each part of the environment a command hands it,
 so that a daemon whose command stopped as it handed it gives up an hour later. The headline that
 each wait is the one linger states rejects it. -/

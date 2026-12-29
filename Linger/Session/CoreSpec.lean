@@ -2102,6 +2102,25 @@ waits for its answer as long as that takes (`Start.asksAgain`). `patient` holds 
 @[expose]
 def replyMs : Nat := Os.hangMs
 
+/-- How long whoever waits for a session's worker hears nothing before it first knocks
+(`knocksOf`): a second. -/
+@[expose]
+def knockMs : Nat := 1000
+
+/-- How many times in a row whoever waits for a session's worker lets twice as long pass before it
+knocks again: six, so that a wait of hours knocks about once a minute. -/
+@[expose]
+def knockDoublings : Nat := 6
+
+/-- How long, in milliseconds, whoever waits for a session's worker hears nothing before it knocks,
+of how many times it knocked since it last heard something. A knock is a line on the session's
+keyboard, opened and closed. The session's holder, which takes it, asks a worker that owes it
+nothing for a round (`Hold.nudge`) and ends one that hangs (`Laws.NoWorkerKeeps`), so that a worker
+that hangs keeps no command, though nobody but the command misses it. `patient` holds a process's
+`knocks` to it. -/
+@[expose]
+def knocksOf (knocked : Nat) : Nat := knockMs * 2 ^ min knocked knockDoublings
+
 /-- How long a daemon waits for each part of the environment the command that begins it hands it:
 the hang bound, past which it takes the command as stopped, as one SIGSTOP stopped is, and starts
 nothing. `patient` holds a process's `handedWaitMs` to it. -/
@@ -2363,8 +2382,9 @@ decides whether its program runs and what the command that asked answers, and wh
 keeps the records of a request whose program did not run; the program, environment, reset, metadata
 and record fields a start gives and the status of a program that could not start and of a start one
 of whose first writes failed; how a command hands its environment to the daemon it begins and how
-much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
-upgrade's exec keeps, whether an upgrade proceeds, what a
+much of it the daemon reads, and how, and how long it waits for each part; how long whoever waits
+for a session's worker hears nothing before it knocks; the descriptors an upgrade's exec keeps,
+whether an upgrade proceeds, what a
 binary's probe prints and how a daemon reads the formats one reads, and how much of a probe's answer
 it reads and holds; what a session's daemon listens on, and which of its files' times it refreshes,
 and when; what
@@ -2521,6 +2541,9 @@ structure Process where
   /-- How long, in milliseconds, a look at a name that others wait for, as one taken holding its
   locks, waits for the daemon that listens there to answer, before it tells nothing of it. -/
   replyMs : Nat
+  /-- How long, in milliseconds, whoever waits for a session's worker hears nothing before it knocks
+  at the session's keyboard, of how many times it knocked since it last heard something. -/
+  knocks : Nat → Nat
   /-- Whether a command asks its session's daemon again, of what one look at it heard
   (`Start.asksAgain`). -/
   again : Start.Look → Bool

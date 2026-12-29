@@ -139,9 +139,12 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     (`OffDisk`, `Process.restartAfter`), at a deadline of its poll.
 #   Session/WorldCode/Client: a wait for a session's daemon (`Waiting`), for what it sends or for
 #     room for what is written to it, with no timeout but for when it is due to tell that it
-#     waits, when its caller's deadline ends it, and what tells it that whoever asked has left
-#     (`Waiting.ready`), and askAgainMs (20 ms) before a daemon that told nothing is asked again,
-#     its connection lost or its queue of connections full, as a stopped daemon's fills
+#     waits, when it is due to knock at its session's keyboard, knockMs (1 s) after the daemon
+#     last said something and then twice as long after each knock as after the one before, up to
+#     64 s (`Process.knocks`, `knockDue`), as an attached client whose line the holder closed does
+#     at its looks, when its caller's deadline ends it, and what tells it that whoever asked has
+#     left (`Waiting.ready`), and askAgainMs (20 ms) before a daemon that told nothing is asked
+#     again, its connection lost or its queue of connections full, as a stopped daemon's fills
 #     (`Waiting.again`); a send's wait for its session's holder, for room on its line of the
 #     keyboard, for what the holder says as it closes the line and, while the keyboard's queue of
 #     connections is full, for another try, as for a daemon, and a `send -`'s for standard input and

@@ -1831,80 +1831,84 @@ a round that rests, until it naps for as long as it ever does (`Failures.napCapM
 while nothing is typed; then a client opens a line, and the holder's nap is over at once, and the
 round after it takes the line; and the client types, which ends the next nap as soon, and the round
 after it reads what was typed, which the holder keeps for the program, whose terminal took none of
-it. -/
-def failedNap (dir : String) : IO Unit := do
-  let child ← startKept "sleep" #["300"] true
-  let termPath := s!"{dir}/failed-nap.term"
-  let keysPath := s!"{dir}/failed-nap.keys"
-  let term ← unixListen termPath
-  let waiter ← connectedOr "the failed nap's waiter" (← unixConnect termPath)
-  let keys ← unixListen keysPath
-  let cap := Linger.Session.Failures.napCapMs
-  let typed := "typed".toUTF8
-  let line ← IO.mkRef (none : Option UInt32)
-  try
-    setNonblock keys
-    let mut h : Holding :=
-      { id := "failed-nap", own := "/bin/false", kept := Session.holder.begin "" true .empty,
-        ptyFd := term, program := child.pid, handed := #[], keysFd := some keys }
-    -- how long the round after each round that failed took, while nothing was typed
-    let mut naps : List Nat := []
-    let mut failed := true
-    -- whether the last of them, and each of the two after it that is timed, rested
-    let mut rested := false
-    let deadline := (← monotonicMs) + hangMs
-    while !h.rounds.streak.any (·.napped == cap) && (← monotonicMs) < deadline do
+it. A host under load may take as long over a round as a nap lasts, which says nothing of the nap:
+the check is then played again (`inTime`). -/
+def failedNap (dir : String) : IO Unit :=
+  inTime fun play tell => do
+    let child ← startKept "sleep" #["300"] true
+    let termPath := s!"{dir}/failed-nap-{play}.term"
+    let keysPath := s!"{dir}/failed-nap-{play}.keys"
+    let term ← unixListen termPath
+    let waiter ← connectedOr "the failed nap's waiter" (← unixConnect termPath)
+    let keys ← unixListen keysPath
+    let cap := Linger.Session.Failures.napCapMs
+    let typed := "typed".toUTF8
+    let line ← IO.mkRef (none : Option UInt32)
+    try
+      setNonblock keys
+      let mut h : Holding :=
+        { id := "failed-nap", own := "/bin/false", kept := Session.holder.begin "" true .empty,
+          ptyFd := term, program := child.pid, handed := #[], keysFd := some keys }
+      -- how long the round after each round that failed took, while nothing was typed
+      let mut naps : List Nat := []
+      let mut failed := true
+      -- whether the last of them, and each of the two after it that is timed, rested
+      let mut rested := false
+      let deadline := (← monotonicMs) + hangMs
+      while !h.rounds.streak.any (·.napped == cap) && (← monotonicMs) < deadline do
+        h ← h.round
+        failed := failed && h.rounds.failure.isSome
+        h ← h.after
+        let began ← monotonicMs
+        h ← h.round
+        naps := naps ++ [(← monotonicMs) - began]
+        rested := h.rested
+        h ← h.after
+      let capped := h.rounds.streak.any (·.napped == cap)
+      -- a client opens a line once a round failed, and types once the next did
       h ← h.round
       failed := failed && h.rounds.failure.isSome
       h ← h.after
+      let opened ← connectedOr "the failed nap's client" (← unixConnect keysPath)
+      line.set (some opened)
       let began ← monotonicMs
       h ← h.round
-      naps := naps ++ [(← monotonicMs) - began]
-      rested := h.rested
+      let openedMs := (← monotonicMs) - began
+      rested := rested && h.rested
       h ← h.after
-    let capped := h.rounds.streak.any (·.napped == cap)
-    -- a client opens a line once a round failed, and types once the next did
-    h ← h.round
-    failed := failed && h.rounds.failure.isSome
-    h ← h.after
-    let opened ← connectedOr "the failed nap's client" (← unixConnect keysPath)
-    line.set (some opened)
-    let began ← monotonicMs
-    h ← h.round
-    let openedMs := (← monotonicMs) - began
-    rested := rested && h.rested
-    h ← h.after
-    h ← h.round
-    failed := failed && h.rounds.failure.isSome
-    let took := h.lines.length
-    h ← h.after
-    writeAll opened typed
-    let began ← monotonicMs
-    h ← h.round
-    let typedMs := (← monotonicMs) - began
-    rested := rested && h.rested
-    h ← h.after
-    h ← h.round
-    failed := failed && h.rounds.failure.isSome
-    for fd in h.lines do
-      close fd
-    IO.println
-        s!"delivery/failed-nap: naps of {naps} ms while nothing was typed, of {openedMs} ms once a \
-          line opened and of {typedMs} ms once it was typed on"
-    expect (capped && failed && rested && naps.getLast?.any (cap ≤ ·)) "delivery/failed-nap/naps"
-    expect (capped && rested && openedMs < cap / 2 && took == 1)
-        "delivery/failed-nap/a-line-ends-it"
-    expect (capped && rested && typedMs < cap / 2 && Session.queue.owed h.input == typed.size)
-        "delivery/failed-nap/typing-ends-it"
-  finally
-    if let some fd← line.get then
-      close fd
-    close keys
-    close waiter
-    close term
-    IO.FS.removeFile termPath
-    IO.FS.removeFile keysPath
-    retireKept child
+      h ← h.round
+      failed := failed && h.rounds.failure.isSome
+      let took := h.lines.length
+      h ← h.after
+      writeAll opened typed
+      let began ← monotonicMs
+      h ← h.round
+      let typedMs := (← monotonicMs) - began
+      rested := rested && h.rested
+      h ← h.after
+      h ← h.round
+      failed := failed && h.rounds.failure.isSome
+      for fd in h.lines do
+        close fd
+      IO.println
+          s!"delivery/failed-nap: naps of {naps} ms while nothing was typed, of {openedMs} ms once a \
+            line opened and of {typedMs} ms once it was typed on"
+      let napped := capped && failed && rested && naps.getLast?.any (cap ≤ ·)
+      let opens := capped && rested && took == 1
+      let types := capped && rested && Session.queue.owed h.input == typed.size
+      tell (openedMs < cap / 2 && typedMs < cap / 2) (napped && opens && types) fun _ => do
+          expect napped "delivery/failed-nap/naps"
+          expect (opens && openedMs < cap / 2) "delivery/failed-nap/a-line-ends-it"
+          expect (types && typedMs < cap / 2) "delivery/failed-nap/typing-ends-it"
+    finally
+      if let some fd← line.get then
+        close fd
+      close keys
+      close waiter
+      close term
+      IO.FS.removeFile termPath
+      IO.FS.removeFile keysPath
+      retireKept child
 
 /-- A worker of `stalledWorkers`, run with the words `args`, that gets nowhere: it says nothing to
 its holder, unless the file at `goes` was there as it started, when it says that it is here and
@@ -1971,20 +1975,20 @@ def stalledWorkers (dir : String) : IO Unit := do
         let now ← monotonicMs
         if h.due.all (·.2 ≤ now) then
           writes
-        h ← { h with countedAt := 0 }.round
+        h ← { h with silence := { h.silence with seen := 0 } }.round
       let some chan := h.chan
         | throw (IO.userError "delivery/stalled-workers: the holder's next worker did not start")
       last.set (some (h.worker, chan))
       pids := pids ++ [h.worker]
-      fresh := fresh && h.waited == 0
+      fresh := fresh && h.silence.ms == 0
       waits := waits ++ [((Session.holder.awaits h.kept).map (·.ms)).getD 0]
       let mut lasted := 0
       while h.chan.isSome && (← monotonicMs) < deadline do
         writes
-        h ← { h with countedAt := 0 }.round
+        h ← { h with silence := { h.silence with seen := 0 } }.round
         lasted := lasted + 1
         if nth == 0 && lasted == 1 then
-          step := some (h.waited, h.chan.isSome)
+          step := some (h.silence.ms, h.chan.isSome)
       if h.chan.isSome then
         throw (IO.userError "delivery/stalled-workers: a worker that got nowhere was not ended")
       last.set none
@@ -2021,6 +2025,70 @@ def stalledWorkers (dir : String) : IO Unit := do
       discard <| waitFor hangMs (return (← reapNohang pid) != .running)
     for fd in [term, program] do
       close fd
+    retireKept child
+
+/-- A holder judges its worker silent only once it heard what the worker's channel held
+(`Holding.round`). Its rounds are driven by hand here, and the check plays its worker at the other
+end of its channel: the program writes a byte, which the holder tells the worker; the check then sets
+what the holder counted of its wait for the worker's round to all that the wait lasts, as the clock
+of a holder that did not run would have it, with the worker's round in the channel already, and the
+round that follows hears it and ends no worker. With the next byte told and counted so, and no word
+in the channel, the round ends the worker, as one that got nowhere. -/
+def heardFirst (_ : String) : IO Unit := do
+  let child ← startKept "sleep" #["300"] true
+  let stand ← startKept "sleep" #["300"] true
+  let (term, program) ← socketPair
+  let (ours, theirs) ← socketPair
+  let say (word : Session.Hold.Said) : IO Unit := do
+    for chunk in Session.talk.say word do
+      writeAll theirs chunk
+  try
+    for fd in [term, program, ours, theirs] do
+      setNonblock fd
+    let mut h : Holding :=
+      { id := "heard-first", own := "/bin/false", kept := Session.holder.begin "" true .empty,
+        ptyFd := term, program := child.pid, handed := #[], chan := some ours, worker := stand.pid }
+    say (.here "worker")
+    let mut part := ByteArray.empty
+    -- whether the worker was not ended with its round in the channel, and was with none there
+    let mut verdicts : List Bool := []
+    for answers in [true, false] do
+      -- a holder that ended the worker it heard has no channel to tell the next byte on
+      if h.chan.isNone then
+        break
+      discard <| write program (ByteArray.mk #[46]) 0
+      let mut told := false
+      let deadline := (← monotonicMs) + hangMs
+      while !told && (← monotonicMs) < deadline do
+        h ← h.round
+        if let some bytes← read theirs 65536 then
+          let some (more, rest) := Session.talk.told (part ++ bytes)
+            | throw (IO.userError "delivery/heard-first: the holder told what is no word")
+          part := rest
+          told := more.any (· matches .item _)
+      let some wait := Session.holder.awaits h.kept
+        | throw (IO.userError "delivery/heard-first: the holder awaits no round for what it told")
+      if answers then
+        say (.round { took := 1 })
+      h ← { h with silence := { wait := some wait, ms := wait.ms, seen := 0 } }.round
+      verdicts := verdicts ++ [h.chan.isSome && h.gone.isEmpty]
+    let silent :=
+      match verdicts with
+      | [_, false] => "was ended"
+      | [_, true] => "stayed"
+      | _ => "was not tried"
+    IO.println
+        s!"delivery/heard-first: of a wait counted to its end, the worker whose round was in the \
+          channel {if verdicts.head? == some true then "stayed" else "was ended"}, and the one that \
+          said nothing {silent}"
+    -- the worker it ended is gone, reaped by that round or yet to be
+    let ended ← waitFor hangMs (return (← peekNohang stand.pid) != .running)
+    expect (verdicts.head? == some true) "delivery/heard-first/heard"
+    expect (verdicts == [true, false] && ended) "delivery/heard-first/silent"
+  finally
+    for fd in [term, program, theirs] do
+      close fd
+    retireKept stand
     retireKept child
 
 /-- A holder leaves its program's output unread while its worker is behind, for no longer at once
@@ -2236,8 +2304,8 @@ def run (only : Option String := none) : IO UInt32 := do
             ("ending-bound", endingBound), ("terminal-close", terminalClose),
             ("closed-once", closedOnce), ("failed-round", failedRound),
             ("failed-workers", failedWorkers), ("failed-nap", failedNap),
-            ("stalled-workers", stalledWorkers), ("behind", fun _ => behindWorker),
-            ("signal-after", signalAfter)] :
+            ("stalled-workers", stalledWorkers), ("heard-first", heardFirst),
+            ("behind", fun _ => behindWorker), ("signal-after", signalAfter)] :
           List (String × (String → IO Unit))).map
       fun (name, check) => (name, fun e => check e.dir)
   let checks :=

@@ -336,6 +336,10 @@ def gaps (item : ByteArray) : Bool := item.data[0]? == some 4
 /-- The item that stands in place of output a session lost. -/
 def gapItem : ByteArray := note [.ptyOut gapLine]
 
+/-- How much of what a holder keeps for a worker that is late the item of this note takes
+(`Ledger.weighs`): its bytes, and `leastItem` at least. -/
+def weight (item : ByteArray) : Nat := max leastItem item.size
+
 /-- What a holder has yet to tell of what it read, the oldest first: the item that says output was
 lost, once it shed some; then those it passed over as it shed, none of which a session can lose;
 then the rest, a queue, the first of `front` the oldest of it and the first of `back` the newest, so
@@ -349,7 +353,7 @@ structure Untold where
   front : List ByteArray := []
   /-- The newest of the rest, the last first. -/
   back : List ByteArray := []
-  /-- How many bytes the rest is. -/
+  /-- How much the rest weighs (`weight`). -/
   ahead : Nat := 0
 
 /-- All of it, the oldest first. -/
@@ -363,10 +367,10 @@ def Untold.isEmpty (u : Untold) : Bool :=
 /-- It, once `item` came too. -/
 def Untold.push (u : Untold) (item : ByteArray) : Untold :=
   { u with
-    back := item :: u.back, ahead := u.ahead + item.size }
+    back := item :: u.back, ahead := u.ahead + weight item }
 
 /-- What a holder keeps of `items`, the oldest of the rest of what it has yet to tell, as it sheds
-(`Ledger.sheds`), and how many bytes then wait, of `held`: while the rest comes to `lateAhead` or
+(`Ledger.sheds`), and how many bytes then wait, of `held`: while the rest weighs `lateAhead` or
 more, it drops the oldest of it when a session can lose that, the item that says so in place of the
 first output it drops, and passes over any other. -/
 def Untold.shedOf (u : Untold) (held : Nat) : List ByteArray → Untold × Nat
@@ -376,12 +380,12 @@ def Untold.shedOf (u : Untold) (held : Nat) : List ByteArray → Untold × Nat
       if lost item then
         shedOf
           { u with
-            gapped := u.gapped || gaps item, ahead := u.ahead - item.size }
+            gapped := u.gapped || gaps item, ahead := u.ahead - weight item }
           (held - item.size + if gaps item && !u.gapped then gapItem.size else 0) rest
       else
         shedOf
           { u with
-            stuck := u.stuck.push item, ahead := u.ahead - item.size }
+            stuck := u.stuck.push item, ahead := u.ahead - weight item }
           held rest
     else ({ u with front := item :: rest }, held)
 
@@ -395,10 +399,12 @@ def Untold.shed (u : Untold) (held : Nat) : Untold × Nat :=
   else first
 
 /-- What a holder has yet to tell once no worker hears it: `told`, which the one that heard it was
-told, and then what it had yet to tell that one, `held` bytes in all. -/
-def Untold.after (told : List ByteArray) (u : Untold) (held : Nat) : Untold :=
-  { front := told ++ (if u.gapped then [gapItem] else []) ++ u.stuck.toList ++ u.front,
-    back := u.back, ahead := held }
+told, and then what it had yet to tell that one, all of it the rest, which weighs what each of those
+does more. -/
+def Untold.after (told : List ByteArray) (u : Untold) : Untold :=
+  let first := told ++ (if u.gapped then [gapItem] else []) ++ u.stuck.toList
+  { front := first ++ u.front, back := u.back,
+    ahead := first.foldl (fun n item => n + weight item) u.ahead }
 
 /-! ## The holder -/
 
@@ -524,25 +530,29 @@ worker took all it was told, and once its workers are late no more. -/
 def State.flushes (s : State) (r : Round) : Bool :=
   s.talking && (decide (s.told.size ≤ r.took) || !s.stays r)
 
-/-- What the holder keeps once a round of its worker's is done. -/
+/-- What the holder keeps once a round of its worker's is done. It takes the notes out before it
+notes the round, and notes it last, when nothing else holds them, so that a round costs its own note
+and not every note before it. -/
 def State.round (s : State) (r : Round) : State :=
   let told := s.told.drop r.took
-  let notes := if r.note.isEmpty then s.notes else s.notes.push r.note
   let advances := r.took != 0 || s.idle
-  { s with
-    told := if s.flushes r then s.untold.toList.foldl .push told else told,
-    untold := if s.flushes r then {} else s.untold, held := s.left r, notes, own := true,
-    discarded := s.discarded || r.discards, queue := queued false r.input.size s.queue,
-    served := true, alone := false, deaths := if advances then 0 else s.deaths, late := s.stays r,
-    exe := s.here.getD s.exe, asked := s.asked && !advances,
-    stalls := if s.talking && advances then 0 else s.stalls,
-    waits := if s.talking && advances then s.waits + 1 else s.waits }
+  let notes := s.notes
+  let s :=
+    { s with
+      told := if s.flushes r then s.untold.toList.foldl .push told else told,
+      untold := if s.flushes r then {} else s.untold, held := s.left r, notes := #[], own := true,
+      discarded := s.discarded || r.discards, queue := queued false r.input.size s.queue,
+      served := true, alone := false, deaths := if advances then 0 else s.deaths, late := s.stays r,
+      exe := s.here.getD s.exe, asked := s.asked && !advances,
+      stalls := if s.talking && advances then 0 else s.stalls,
+      waits := if s.talking && advances then s.waits + 1 else s.waits }
+  { s with notes := if r.note.isEmpty then notes else notes.push r.note }
 
 /-- What the holder keeps once no worker hears it: all that waits is yet to tell, and its wait for
 one begins anew. -/
 def State.unheard (s : State) : State :=
   { s with
-    told := .none, untold := .after s.told.toList s.untold s.held, talking := false, asked := false,
+    told := .none, untold := .after s.told.toList s.untold, talking := false, asked := false,
     waits := s.waits + 1 }
 
 /-- What the holder keeps once its worker ended, `soon` after its start or not. -/
@@ -570,10 +580,12 @@ def step (s : State) : Event → State × List Effect
       .tell (.start s.start) :: s.items.map fun item => .tell (.item item))
   | .said .alone => ({ s with alone := true }, [])
   | .said (.round r) =>
-    (s.round r,
+    -- what it does reads what it keeps before the round changes that, which nothing then shares
+    let does :=
       (if s.flushes r then s.untold.toList.map fun item => .tell (.item item) else []) ++
         r.asks.map .ask ++
-        if r.input.isEmpty then [] else [.give r.input])
+        if r.input.isEmpty then [] else [.give r.input]
+    (s.round r, does)
   | .said (.base after packed) =>
     ({ s with
         base := packed, notes := s.notes.extract (s.notes.size - after) s.notes.size },
@@ -675,6 +687,7 @@ def holder : Hold.Holder where
   patience := Hold.heldMs
   hears := Hold.State.hears
   awaits := Hold.State.wait
+  counts := fun s now runs wait => (s.next now runs wait, runs && (s.next now runs wait).over)
 
 /-- **linger's worker**, as it takes a session up and what its holder tells it. -/
 @[expose]

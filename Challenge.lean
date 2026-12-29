@@ -5618,6 +5618,24 @@ theorem patient_rejects_hour_reply :
   sorry
 
 @[kills patient]
+theorem patient_rejects_hour_knock :
+    ¬App.Patient (Process.knocksInAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_one_knock :
+    ¬App.Patient (Process.knocksOnce Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_knocking_each_second :
+    ¬App.Patient (Process.knocksEachSecond Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
 theorem patient_rejects_hour_lock :
     ¬App.Patient Session.process (Names.Directory.locksForAnHour Session.names) App.client
         Import.impl Display.listing := by
@@ -5949,6 +5967,24 @@ theorem holder_exact_rejects_losing_untold :
     ¬Hold.HolderExact Session.eventNotes
         (Hold.Holder.losesUntold Session.eventNotes Session.holder) := by
   sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_counting_bytes :
+    ¬Hold.HolderExact Session.eventNotes
+        (Hold.Holder.countsBytes Session.eventNotes Session.holder) := by
+  sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_counting_on :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsOn Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_counting_frozen :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsFrozen Session.holder) := by sorry
+
+@[kills holder_exact]
+theorem holder_exact_rejects_counting_starts :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsStarts Session.holder) := by sorry
 
 @[kills holder_exact]
 theorem holder_exact_rejects_forgetting_discard :

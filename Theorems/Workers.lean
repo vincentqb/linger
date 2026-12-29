@@ -188,6 +188,23 @@ theorem holder_exact_rejects_losing_untold :
         (Hold.Holder.losesUntold Session.eventNotes Session.holder) :=
   Hold.holder_exact_rejects_losing_untold_holds
 
+theorem holder_exact_rejects_counting_bytes :
+    ¬Hold.HolderExact Session.eventNotes
+        (Hold.Holder.countsBytes Session.eventNotes Session.holder) :=
+  Hold.holder_exact_rejects_counting_bytes_holds
+
+theorem holder_exact_rejects_counting_on :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsOn Session.holder) :=
+  Hold.holder_exact_rejects_counting_on_holds
+
+theorem holder_exact_rejects_counting_frozen :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsFrozen Session.holder) :=
+  Hold.holder_exact_rejects_counting_frozen_holds
+
+theorem holder_exact_rejects_counting_starts :
+    ¬Hold.HolderExact Session.eventNotes (Hold.Holder.countsStarts Session.holder) :=
+  Hold.holder_exact_rejects_counting_starts_holds
+
 theorem holder_exact_rejects_forgetting_discard :
     ¬Hold.HolderExact Session.eventNotes (Hold.Holder.forgetsDiscard Session.holder) :=
   Hold.holder_exact_rejects_forgetting_discard_holds

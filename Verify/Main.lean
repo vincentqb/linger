@@ -128,6 +128,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Upgrade.keepStart kept next args
   | "--brief-worker" :: exe :: args =>
     Linger.Session.Suites.Crash.briefWorker exe args
+  | "--mute-worker" :: muted :: exe :: args =>
+    Linger.Session.Suites.Crash.muteWorker muted exe args
   | ["--take-owed", bytes] =>
     Linger.Session.Suites.Crash.takeOwed bytes
   | "--losing-session" :: base :: turns =>

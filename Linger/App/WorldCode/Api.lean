@@ -261,15 +261,18 @@ at the command line what it waits for: a second, so that a command whose daemon 
 tells nothing. It decides nothing: the command waits on. -/
 def tellMs : Nat := 1000
 
-/-- **How a command waits for the daemon of the session `name`** (`Client.Waiting`): as long as the
-daemon says nothing, telling once, after `tellMs` of that, that it waits, and whether it had `asked`
-the daemon by then for what it is to do, as linger's client says it (`Client.Policy.waitingSays`);
-until `stopAt`, for a wait its caller bounds, and until whoever asked has left (`Env.left`). -/
-private def Env.waits (env : Env) (name : String) (asked : Bool := false)
+/-- **How a command waits for the daemon of the session `name`**, whose ID is `id`
+(`Client.Waiting`): as long as the daemon says nothing, telling once, after `tellMs` of that, that
+it waits, and whether it had `asked` the daemon by then for what it is to do, as linger's client
+says it (`Client.Policy.waitingSays`), and knocking at the session's keyboard meanwhile
+(`Client.knock`); until `stopAt`, for a wait its caller bounds, and until whoever asked has left
+(`Env.left`). -/
+private def Env.waits (env : Env) (id name : String) (asked : Bool := false)
     (stopAt : Option Nat := none) : IO Client.Waiting := do
-  return { due := ← IO.mkRef (some ((← monotonicMs) + tellMs)), quiet := tellMs,
+  let now ← monotonicMs
+  return { due := ← IO.mkRef (some (now + tellMs)), quiet := tellMs,
            tell := env.tell { text := Linger.App.client.waitingSays name asked }, stopAt,
-           left := env.left }
+           left := env.left, id := some id, knocks := ← IO.mkRef (Client.unknocked now) }
 
 /-- Whether a daemon listens for the session `s` here, as one connect tells (`Client.reach`): one
 that takes the connection, which is closed at once, or one whose queue of connections is full, as a
@@ -1017,7 +1020,7 @@ word (`Names.dropOwn`), once it put back what that daemon left of a session that
 private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found := do
   -- of a daemon that answers; whether a saved session holds the name, or none does, only the
   -- daemon that holds it says
-  if let some heard← heardOf s.id (← env.waits s.name) then
+  if let some heard← heardOf s.id (← env.waits s.id s.name) then
     if let .held plan := Linger.Session.process.result heard false none then
       unless plan == .ending do
         return ← startRefused env s
@@ -1079,7 +1082,7 @@ private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wa
   match Linger.Session.process.answer (waited matches .took _) said, waited with
   | .started, .told (some .started) =>
     do
-      if let .answered fd info← meet s.id (← env.waits s.name) then
+      if let .answered fd info← meet s.id (← env.waits s.id s.name) then
         close fd
         sayMoved env s info
       return .done
@@ -1200,7 +1203,7 @@ ID of one that ended first or without a word (`Names.dropOwn`), once it put back
 left of a session that never ran (`putBackUnsaved`). -/
 private def cmdResume (env : Env) (s : Names.Ref) : IO Found := do
   adoptPane env s.name []
-  match ← heardOf s.id (← env.waits s.name) with
+  match ← heardOf s.id (← env.waits s.id s.name) with
   | some .live =>
     return .done
   | _ =>
@@ -1620,7 +1623,7 @@ nothing once the watch closed, as `left` tells (`Env.left`). -/
 private def watchConnect (env : Env) (s : Names.Ref) (left : UInt32) :
     IO (Option (UInt32 × List (String × String))) := do
   let env := { env with left := some left }
-  match ← reachOn env s (.attach .readOnly []) (← env.waits s.name) with
+  match ← reachOn env s (.attach .readOnly []) (← env.waits s.id s.name) with
   | .spoken fd fields =>
     return some (fd, fields)
   | .refused fields =>
@@ -1879,7 +1882,7 @@ private def attachAtOnce (env : Env) (s : Names.Ref) (waiting : Client.Waiting)
   let there :=
     { env with
       say := raw env.say, tell := raw env.tell, left := some theirs }
-  let waiting := { ← there.waits s.name with due := waiting.due }
+  let waiting := { ← there.waits s.id s.name with due := waiting.due }
   let started ←
     (Os.Shell.dedicated "the attach's wait for its session's daemon" do
           reached.set (some (← (reach there waiting).toBaseIO))
@@ -1926,7 +1929,7 @@ one that ended and from one that this linger does not reach, and tries once more
 `send` heard, when that opens none, or no session has the name. -/
 private def lineOn (env : Env) (s : Names.Ref) (act : Act) :
     IO (Except Linger.App.Send.Heard UInt32) := do
-  let waiting ← env.waits s.name
+  let waiting ← env.waits s.id s.name
   let mut reached := false
   repeat
     match ← Client.openLine s.id with
@@ -1967,7 +1970,7 @@ private def typeAt (env : Env) (s : Names.Ref) (act : Act) (text : Option ByteAr
     return ((text.map (·.size)).getD 0, heard)
   | .ok line =>
     try
-      match ← Client.typeOn line text (← env.waits s.name (asked := true)) with
+      match ← Client.typeOn line text (← env.waits s.id s.name (asked := true)) with
       | (total, some count) =>
         return (total, .typed count)
       | (total, none) =>
@@ -2102,7 +2105,7 @@ it began, if any, where that daemon reports and the request's wait lock while th
 it (`connectUpsert`). -/
 private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String)
     (began : IO.Ref (Option (UInt32 × String × Option UInt32))) : IO Found := do
-  let waiting ← env.waits s.name
+  let waiting ← env.waits s.id s.name
   -- once a daemon spoke to the attach that waits for the one it began, it says where a resumed
   -- session runs, and its wait ends
   let spoke (env : Env) (info : List (String × String)) : IO Unit := do
@@ -2586,7 +2589,7 @@ detach, which asked twice does what it does asked once, `sink` then emptied by `
 loss is its answer, so that a request its daemon always loses ends. -/
 private def askLive (env : Env) (s : Names.Ref) (m : Msg) (sink : ByteArray → IO Unit := unshown)
     (again : IO Unit := pure ()) (ended : Bool := false) : IO (Option Client.Drained) := do
-  let waiting ← env.waits s.name
+  let waiting ← env.waits s.id s.name
   let mut lost := false
   repeat
     match ← meet s.id waiting with
@@ -2600,7 +2603,7 @@ private def askLive (env : Env) (s : Names.Ref) (m : Msg) (sink : ByteArray → 
           if endedIn fields && !ended then
             pure none
           else
-            some <$> Client.oneShotOn fd m sink (← env.waits s.name (asked := true))
+            some <$> Client.oneShotOn fd m sink (← env.waits s.id s.name (asked := true))
         finally
           close fd
       if answer matches some (.lost _) && !lost then
@@ -2913,7 +2916,7 @@ it holds is looked at again once a second, never past the deadline, until its en
 how the session ended; and so is one whose daemon let this wait go, since enough others look at its
 session, which holds the name long enough after it ends to answer it. -/
 private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref) : IO Found := do
-  let waiting ← env.waits s.name (stopAt := deadline)
+  let waiting ← env.waits s.id s.name (stopAt := deadline)
   let began ← IO.mkRef (none : Option (String × String))
   let mut heldSince : Option Nat := none
   repeat
@@ -3053,10 +3056,10 @@ as that takes, doing `held` once it has waited `tellMs` for the first, and telli
 that it asked the daemon (`Env.waits`): `none` when no daemon answers. A daemon whose answer is none
 this linger reads refuses it, saying why, as the conversation of `m` would. -/
 private def askEnd (env : Env) (s : Names.Ref) (m : Msg) (held : IO Unit) : IO (Option Taken) := do
-  match ← meet s.id { (← env.waits s.name) with tell := held } with
+  match ← meet s.id { (← env.waits s.id s.name) with tell := held } with
   | .answered fd info =>
     try
-      let ended ← Client.oneShotOn fd m unshown (← env.waits s.name (asked := true))
+      let ended ← Client.oneShotOn fd m unshown (← env.waits s.id s.name (asked := true))
       return some (tookOf (startOf info) ended)
     finally
       close fd
@@ -3089,7 +3092,7 @@ private def look (id : String) (asked : Option (String × String)) (due : Option
     return .held
   | .ok fd =>
     try
-      let waiting ← Client.Waiting.quietly due
+      let waiting ← Client.Waiting.quietly due (some id)
       match ← askInfo fd waiting with
       | .error _ =>
         return .held
@@ -3206,7 +3209,7 @@ this linger does not reach, as one an older linger or a newer one started; `none
 no daemon, as a saved one, and for one whose daemon speaks this linger's wire level. A daemon whose
 answer is none this linger reads throws. -/
 private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option String) := do
-  match ← reachOn env s (.rename new) (← env.waits s.name) with
+  match ← reachOn env s (.rename new) (← env.waits s.id s.name) with
   | .spoken fd _ =>
     close fd
     return none
@@ -3281,7 +3284,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
     let oldHeld ←
       match oldId with
       | some id =>
-        held id (← env.waits old)
+        held id (← env.waits id old)
       | none =>
         pure false
     let newHeld ←
@@ -3290,7 +3293,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
         if oldId == some id then
           pure true
         else
-          held id (← env.waits new)
+          held id (← env.waits id new)
       | none =>
         pure false
     let older ←
@@ -3330,7 +3333,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
               | some free =>
                 Paths.withSessionLockBy free ((← monotonicMs) + Linger.App.client.heldNameMs) do
                     let bound := (← monotonicMs) + Linger.Session.process.replyMs
-                    if ← held free (← Client.Waiting.quietly (some bound)) then
+                    if ← held free (← Client.Waiting.quietly (some bound) (some free)) then
                       return false
                     -- the name's next session is this one, so the session it replaced goes: its
                     -- end record first, so that no sweep re-links it, then its entry, and then,

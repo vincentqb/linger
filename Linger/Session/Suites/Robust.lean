@@ -979,14 +979,16 @@ once gave up on a daemon that says nothing. -/
 private def pastSilenceMs : Nat := Linger.Session.process.replyMs + 1000
 
 /-- **Every command that asks a session's daemon for something waits for it** (`answers_true`):
-while the daemon is stopped, as SIGSTOP stops one, a capture, a resize, a detach, a rename, a start
-and a resume each say once that nothing answers for the session yet, and wait, past the ten seconds
-after which they once gave up; and once the daemon runs again each does its work: the capture shows
-the screen, the session takes its size and its new name, the start answers that the session is
-running, and the resume leaves it as it is, neither having begun a daemon meanwhile. Stopped again,
-it has an attach say so and wait, which shows the session once the daemon runs again; and stopped
-once more, a kill and a wait say so and wait too, the kill having asked it for nothing, and once it
-runs again the kill ends the session and the wait answers how it ended. -/
+while the daemon is stopped, its worker and its holder, as a host that stalls all of it stops it, a
+capture, a resize, a detach, a rename, a start and a resume each say once that nothing answers for
+the session yet, and wait, past the ten seconds after which they once gave up; and once the daemon
+runs again each does its work: the capture shows the screen, the session takes its size and its new
+name, the start answers that the session is running, and the resume leaves it as it is, neither
+having begun a daemon meanwhile. A holder that ran would end a worker that says nothing to those
+who knock for that long (`Shell.Client.knock`), so the worker alone is stopped after that, and for
+less long: stopped again, it has an attach say so and wait, which shows the session once it runs
+again; and stopped once more, a kill and a wait say so and wait too, the kill having asked it for
+nothing, and once it runs again the kill ends the session and the wait answers how it ended. -/
 private def frozenChecks (e : Env) : IO Unit := do
   let name := "frozen"
   let renamed := "thawed"
@@ -994,12 +996,18 @@ private def frozenChecks (e : Env) : IO Unit := do
   e.typeIn name #["echo ready-$((1+1))"]
   let ready ← e.awaitCapture name "ready-2"
   let pid ← e.info name "pid"
-  let some daemon ←
-    e.daemon name | throw (IO.userError s!"no daemon answered for {name}: nothing to stop")
-  let stop : IO Bool := do
-    return (← daemon.signal Os.Shell.sigstop) &&
-        (← await s!"the daemon of {name} to stop" (stopped daemon.pid))
-  let run : IO Unit := discard <| daemon.signal Os.Shell.sigcont
+  let some served ←
+    e.served name | throw (IO.userError s!"no daemon answered for {name}: nothing to stop")
+  -- the worker, and then the holder
+  let whole := served.worker.toList ++ [served.holder]
+  let worker := whole.take 1
+  let stop (pins : List Os.Shell.Pin) : IO Bool :=
+    pins.allM fun pin => do
+      return (← pin.signal Os.Shell.sigstop) &&
+          (← await s!"the process {pin.pid} of the daemon of {name} to stop" (stopped pin.pid))
+  let run (pins : List Os.Shell.Pin) : IO Unit := do
+    for pin in pins do
+      discard <| pin.signal Os.Shell.sigcont
   let failing (ran : List (HeldUp × UInt32)) : List String :=
     ran.filterMap fun (did, code) =>
       if did.waited && did.code == some code then none
@@ -1007,7 +1015,7 @@ private def frozenChecks (e : Env) : IO Unit := do
   -- the requests under way for a daemon of the commands' own, whose wait locks are there
   let begun ← IO.mkRef ([] : List String)
   try
-    let held ← stop
+    let held ← stop whole
     let commands : List (Array String × UInt32) :=
       [(#["capture", name], done), (#["resize", name, "90", "25"], done), (#["detach", name], done),
         (#["rename", name, renamed], done),
@@ -1019,7 +1027,7 @@ private def frozenChecks (e : Env) : IO Unit := do
               if file.fileName.endsWith ".wait" then
                 begun.modify (file.fileName :: ·)
           finally
-            run
+            run whole
     let judged := ran.zip (commands.map (·.2))
     let out (verb : String) : HeldUp :=
       (ran.find? (·.args.startsWith verb)).getD
@@ -1036,7 +1044,7 @@ private def frozenChecks (e : Env) : IO Unit := do
           past {pastSilenceMs / 1000} s, beginning no daemon, and does its work once the daemon \
           runs again (failed {failing judged}, began {← begun.get}, sized {sized}, same \
           program={same})"
-    let attachHeld ← stop
+    let attachHeld ← stop worker
     let client ← e.spawn #["attach", renamed]
     let (told, shown) ←
       try
@@ -1044,24 +1052,24 @@ private def frozenChecks (e : Env) : IO Unit := do
         let told ←
           client.awaitText seen (hasText · (waitsLine renamed).trimAscii.toString) (what :=
               s!"the attach of {renamed} to say that it waits")
-        run
+        run worker
         let shown ←
           client.awaitText seen (hasText · "ready-2") (what :=
               s!"the attach of {renamed} to show its screen")
         pure (told, shown)
       finally
-        run
+        run worker
         client.bye
     expect (attachHeld && told && shown)
         s!"an attach to a stopped daemon says that it waits, and shows the session once the daemon \
           runs again (held={attachHeld}, told={told}, shown={shown})"
-    let heldAgain ← stop
+    let heldAgain ← stop worker
     let held := (Linger.App.client.killSays renamed .held).getD ""
     let ended ←
       e.heldUp
           [{ args := #["kill", renamed], says := Linger.App.cli.render { text := held } },
             { args := #["wait", renamed], says := waitsLine renamed }]
-          0 run
+          0 (run worker)
     let judged := ended.zip [done, 129]
     -- the daemon lets the name go, which is all `kill` waits for, before it removes its socket
     let left ← IO.mkRef ([] : List String)
@@ -1078,8 +1086,8 @@ private def frozenChecks (e : Env) : IO Unit := do
           runs again the kill ends the session and the wait answers how it ended \
           (failed {failing judged}, left {left})"
   finally
-    run
-    daemon.close
+    run whole
+    served.close
     e.killAll #[name, renamed]
 
 /-- A wait says nothing while its session runs on (`answers_true`): its daemon answered it, and the
@@ -1103,43 +1111,75 @@ private def quietWait (e : Env) : IO Unit := do
 /-- A rename asks the daemon of the name it takes once more as it holds the names lock, which every
 other rename waits for, and gives up on one that says nothing then after the hang bound (`held`),
 changing nothing: a fake daemon on the name's socket answers the first ask that its session ended,
-and the next, which comes under the lock, never. -/
-private def lateRename (e : Env) : IO Unit := do
-  let name := "late-rename"
-  let taken := "late-taken"
-  let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
-  let pid ← e.info name "pid"
-  let listener ← Os.Shell.unixListen s!"{e.dir}/{taken}.sock"
-  Os.Shell.setNonblock listener
-  let asks ← IO.mkRef (#[] : Array UInt32)
-  let daemon ←
-    IO.asTask (prio := .dedicated) do
-        let some first ← acceptWithin listener hangMs | return
-        asks.modify (·.push first)
-        discard <| Os.Shell.poll #[first] #[Os.Shell.POLLIN] hangMs.toInt32
-        Linger.Session.Shell.Client.sendMsg first (.infoReply "pid\t1\nexit\t7\n".toUTF8.toList)
-        Linger.Session.Shell.Client.sendMsg first .done
-        let some second ← acceptWithin listener hangMs | return
-        asks.modify (·.push second)
-  try
-    let began ← Os.Shell.monotonicMs
-    let (code, _, said) ← e.cli #["rename", name, taken]
-    let took := (← Os.Shell.monotonicMs) - began
-    IO.ofExcept (← IO.wait daemon)
-    let asked := (← asks.get).size
-    expect
-        (startRc == 0 && pid.isSome && asked == 2 && took ≥ Linger.Session.process.replyMs &&
+and the next, which comes under the lock, never. A stand-in for the keyboard of that name's session
+takes each line that knocks there meanwhile (`Shell.Client.knock`): the ask that is answered at once
+knocks never, and the one that waits `replyMs` three times, as long after it began as the process
+says (`Session.process.knocks`), a second, three and seven, and not as it gives up. A play in which
+a busy host left the first ask unanswered for as long as a wait is before its first knock is played
+again (`inTime`). -/
+private def lateRename (e : Env) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"late-rename{play}"
+    let taken := s!"late-taken{play}"
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let pid ← e.info name "pid"
+    let listener ← Os.Shell.unixListen s!"{e.dir}/{taken}.sock"
+    Os.Shell.setNonblock listener
+    let keyboard ← Os.Shell.unixListen s!"{e.dir}/{taken}.keys"
+    Os.Shell.setNonblock keyboard
+    let asks ← IO.mkRef (#[] : Array UInt32)
+    -- when the ask that is never answered came
+    let waited ← IO.mkRef (none : Option Nat)
+    let daemon ←
+      IO.asTask (prio := .dedicated) do
+          let some first ← acceptWithin listener hangMs | return
+          asks.modify (·.push first)
+          discard <| Os.Shell.poll #[first] #[Os.Shell.POLLIN] hangMs.toInt32
+          Linger.Session.Shell.Client.sendMsg first (.infoReply "pid\t1\nexit\t7\n".toUTF8.toList)
+          Linger.Session.Shell.Client.sendMsg first .done
+          let some second ← acceptWithin listener hangMs | return
+          waited.set (some (← Os.Shell.monotonicMs))
+          asks.modify (·.push second)
+    try
+      let began ← Os.Shell.monotonicMs
+      let (code, _, said) ← e.cli #["rename", name, taken]
+      let took := (← Os.Shell.monotonicMs) - began
+      IO.ofExcept (← IO.wait daemon)
+      let asked := (← asks.get).size
+      -- a knock is a line that came and went, which its listener still gives whoever takes it
+      let mut knocked := 0
+      repeat
+        let line ← Os.Shell.accept keyboard
+        if line < 0 then
+          break
+        Os.Shell.close line.toUInt64.toUInt32
+        knocked := knocked + 1
+      -- the first ask was answered before the second came, which no knock of it is due before
+      let first := ((← waited.get).map (· - began)).getD 0
+      let soon := first < Linger.Session.process.knocks 0
+      let unchanged :=
+        startRc == 0 && pid.isSome && asked == 2 && took ≥ Linger.Session.process.replyMs &&
           code == Linger.Os.Answer.code .notDone &&
           has said s!"session '{taken}' exists" &&
-          (← e.info name "pid") == pid)
-        s!"a rename gives up on a daemon that says nothing as it holds the names lock, and changes \
-          nothing (asked {asked} times, {code} {said.trimAscii.toString.quote} in {took} ms)"
-  finally
-    for fd in ← asks.get do
-      Os.Shell.close fd
-    Os.Shell.close listener
-    discard <| (IO.FS.removeFile s!"{e.dir}/{taken}.sock").toBaseIO
-  e.killAll #[name]
+          (← e.info name "pid") == pid
+      tell (soon || knocked == 3) (unchanged && (knocked == 3 || knocked == 4)) fun _ => do
+          expect unchanged
+              s!"a rename gives up on a daemon that says nothing as it holds the names lock, and \
+                changes nothing (asked {asked} times, {code} {said.trimAscii.toString.quote} in \
+                {took} ms)"
+          expect (knocked == 3)
+              s!"a command knocks at the keyboard of a session whose daemon answers it at once \
+                never, and three times as it waits {Linger.Session.process.replyMs / 1000} s for \
+                one that says nothing ({knocked} lines came, the second ask {first} ms after the \
+                command began)"
+    finally
+      for fd in ← asks.get do
+        Os.Shell.close fd
+      Os.Shell.close listener
+      Os.Shell.close keyboard
+      for socket in [".sock", ".keys"] do
+        discard <| (IO.FS.removeFile s!"{e.dir}/{taken}{socket}").toBaseIO
+    e.killAll #[name]
 
 /-- A busy daemon, one stopped, lists under its name, marked unknown, keeps its socket, and answers
 once it runs again: the only session of its directory. -/
@@ -2360,12 +2400,22 @@ private def lostKill (e : Env) : IO Unit := do
       daemon.close
   e.killAll #[name]
 
+/-- The holder of a session of `e` whose worker is `worker`, that worker's parent, pinned
+(`Os.Shell.pin`) once judged one of this suite's own (`Env.owns`), which the caller closes: for a
+session whose program has ended, by which `Env.holder` finds none. -/
+private def holderOf (e : Env) (worker : Os.Shell.Pin) : IO (Option Os.Shell.Pin) := do
+  let some { parent, .. } ← procOf worker.pid | return none
+  unless 1 < parent && parent ≤ 0x7FFFFFFF && (← worker.alive) do
+    return none
+  Os.Shell.pin parent.toUInt32 (e.owns parent.toUInt32)
+
 /-- A kill of a session whose daemon holds the name for its end record (`last_write_decides`), and
-is stopped there, as a host that stalls all of it stops it, waits for that daemon's answer, however
-long it takes (`askEnd`), and says so. The daemon stays stopped for twice as long as a command
-awaits an answer (`Client.replySilenceMs`); once it runs again, its write going on into a reader
-that opens the FIFO in its place, and lets the name go, the kill answers 0 within `replyMs`, and
-leaves no checkpoint or final screen. -/
+is stopped there, its holder with its worker, as a host that stalls all of it stops it, waits for
+that daemon's answer, however long it takes (`askEnd`), and says so. The daemon stays stopped for
+twice as long as a command awaits an answer (`Client.replySilenceMs`), for which a holder that ran
+would end a worker that says nothing to the kill's knocks (`Shell.Client.knock`); once it runs
+again, its write going on into a reader that opens the FIFO in its place, and lets the name go, the
+kill answers 0 within `replyMs`, and leaves no checkpoint or final screen. -/
 private def stalledKill (e : Env) : IO Unit := do
   let name := "stalled-kill"
   let fifo := s!"{e.dir}/{name}.end.tmp"
@@ -2381,13 +2431,18 @@ private def stalledKill (e : Env) : IO Unit := do
             (return has (← e.log name) "holds its name until its last writes are over")
       let reader ← IO.mkRef (none : Option (IO.Process.Child ⟨.null, .null, .null⟩))
       let resumed ← IO.mkRef 0
+      let holder ← IO.mkRef (none : Option Os.Shell.Pin)
       let silence := Linger.Session.process.replyMs
       let hold ←
         whileHeld
             (do
-              unless ← daemon.signal Os.Shell.sigstop do
+              -- its holder with it, which it is found by, since the program has ended
+              holder.set (← holderOf e daemon)
+              let some holder ← holder.get | return false
+              unless (← daemon.signal Os.Shell.sigstop) && (← holder.signal Os.Shell.sigstop) do
                 return false
-              await s!"the daemon of {name} to stop" (stopped daemon.pid))
+              await s!"the daemon of {name} to stop"
+                  (return (← stopped daemon.pid) && (← stopped holder.pid)))
             (do
               -- the stopped write goes on into this reader once the daemon runs again
               let child ←
@@ -2399,7 +2454,20 @@ private def stalledKill (e : Env) : IO Unit := do
               reader.set (some child)
               let sent ← daemon.signal Os.Shell.sigcont
               resumed.set (← Os.Shell.monotonicMs)
-              return sent &&
+              let whole ←
+                match ← holder.get with
+                | some holder =>
+                  try
+                    pure
+                        ((← holder.signal Os.Shell.sigcont) &&
+                          (←
+                            await s!"the holder of {name} to run again"
+                                (return !(← stopped holder.pid))))
+                  finally
+                    holder.close
+                | none =>
+                  pure false
+              return sent && whole &&
                   (← await s!"the daemon of {name} to run again" (return !(← stopped daemon.pid))))
             (2 * silence + Linger.Session.Disk.lateMs)
             (do
@@ -2903,7 +2971,9 @@ context among them, says once that it waits, and waits, past the ten seconds aft
 gave up, and does its work once the daemon runs again and its queue drains (`Process.again`).
 Stopped once more, its queue drained, the daemon queues the connections it does not answer, and
 another such start's daemon refuses so too, its connect to the socket accepted as it drops the ID,
-and the daemon answers with its program once it runs again. A nonblocking connect to a full queue
+and the daemon answers with its program once it runs again. The daemon is stopped whole each time,
+its holder with its worker: a holder that ran would end a worker that says nothing for so long to
+those who knock (`Shell.Client.knock`). A nonblocking connect to a full queue
 fails at once, which Linux tells apart (`Os.Connect.Failure.busy`) and macOS refuses as it refuses a
 socket nothing listens on, so the checks, the last of which follows the first three, are skipped
 there. -/
@@ -2937,13 +3007,19 @@ private def fullQueue (e : Env) : IO Unit := do
     await "a capture of full to show full-2" do
         return has (← e.cliEnv home #["capture", "full"]).2.1 "full-2"
   let program ← e.info "full" "pid" home
-  let some held ←
-    e.daemon "full" home | throw (IO.userError "no daemon answered for 'full' — nothing to SIGSTOP")
+  let some served ←
+    e.served "full" home | throw (IO.userError "no daemon answered for 'full' — nothing to SIGSTOP")
+  -- the worker, whose queue fills, and then the holder
+  let held := served.worker.getD served.holder
+  let whole := served.worker.toList ++ [served.holder]
+  let run : IO Unit := do
+    for pin in whole do
+      discard <| pin.signal Os.Shell.sigcont
   let fillers ← IO.mkRef (#[] : Array UInt32)
   try
-    unless ← held.signal Os.Shell.sigstop do
+    unless ← whole.allM (·.signal Os.Shell.sigstop) do
       throw (IO.userError "the daemon of 'full' had ended before it could be stopped")
-    unless ← await "the daemon of 'full' to stop" (stopped held.pid) do
+    unless ← await "the daemon of 'full' to stop" (whole.allM (stopped ·.pid)) do
       throw (IO.userError "the daemon of 'full' did not stop")
     let mut failure : Option Os.Connect.Failure := none
     for _ in List.range 1024 do
@@ -2979,7 +3055,7 @@ private def fullQueue (e : Env) : IO Unit := do
           for fd in ← fillers.get do
             Os.Shell.close fd
           fillers.set #[]
-          discard <| held.signal Os.Shell.sigcont
+          run
     let failed :=
       (ran.zip (asks.map (·.2))).filterMap fun (did, code) =>
         if did.waited && did.code == some code then none
@@ -2997,9 +3073,9 @@ private def fullQueue (e : Env) : IO Unit := do
     -- connect to the socket accepted (`Paths.unheardAt`)
     let stoppedAgain ←
       if after == program then
-        let sent ← held.signal Os.Shell.sigstop
+        let sent ← whole.allM (·.signal Os.Shell.sigstop)
         if sent then
-          await "the daemon of 'full' to stop again" (stopped held.pid)
+          await "the daemon of 'full' to stop again" (whole.allM (stopped ·.pid))
         else
           pure false
       else
@@ -3009,7 +3085,7 @@ private def fullQueue (e : Env) : IO Unit := do
         try
           (·.1) <$> claimed e "full" other
         finally
-          discard <| held.signal Os.Shell.sigcont
+          run
       else
         pure none
     let last ←
@@ -3023,12 +3099,12 @@ private def fullQueue (e : Env) : IO Unit := do
   finally
     for fd in ← fillers.get do
       Os.Shell.close fd
-    discard <| held.signal Os.Shell.sigcont
+    run
     discard <| e.cliEnv other #["kill", "--", "full"]
     discard <| e.cliEnv home #["kill", "--", "full"]
     unless ← waitFor hangMs (return !(← held.alive) || (← hasEnded held.pid)) do
       discard <| signalEnds held Os.Shell.sigkill "the daemon of 'full', killed, to be gone"
-    held.close
+    served.close
 
 /-- A holder of a session's lock that listens on the session's socket with its queue of
 connections full, as a stopped daemon's fills, counts as a daemon at once (`Paths.holderAt`): a

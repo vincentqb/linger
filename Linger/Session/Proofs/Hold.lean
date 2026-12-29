@@ -1189,22 +1189,25 @@ theorem gaps_item (e : Session.Event) :
   rw [gaps, item_first]
   cases e <;> rfl
 
-/-- What a holder that sheds drops of these items, with `more` bytes after them (`Ledger.sheds`). -/
+/-- What a holder that sheds drops of these items, with what weighs `more` after them
+(`Ledger.sheds`). -/
 def dropped (more : Nat) : List ByteArray → List ByteArray
   | [] => []
   | item :: rest =>
-    if lateAhead ≤ ((item :: rest).map (·.size)).sum + more then
+    if lateAhead ≤ ((item :: rest).map weight).sum + more then
       if lost item then item :: dropped more rest else dropped more rest
     else []
 
-/-- What a holder that sheds keeps of these items, with `more` bytes after them
+/-- What a holder that sheds keeps of these items, with what weighs `more` after them
 (`Ledger.spares`). -/
 def spared (more : Nat) : List ByteArray → List ByteArray
   | [] => []
   | item :: rest =>
-    if lateAhead ≤ ((item :: rest).map (·.size)).sum + more then
+    if lateAhead ≤ ((item :: rest).map weight).sum + more then
       if lost item then spared more rest else item :: spared more rest
     else item :: rest
+
+theorem weighs_item : Ledger.weighs eventNotes = fun e => weight (note [e]) := rfl
 
 theorem sheds_items (events : List Session.Event) :
     (Ledger.sheds eventNotes events).map (fun e => note [e]) =
@@ -1213,10 +1216,10 @@ theorem sheds_items (events : List Session.Event) :
   | nil => rfl
   | cons e rest
     ih =>
-    simp only [Ledger.sheds, dropped, eventNotes, List.map_cons, List.map_map, Function.comp_def,
+    simp only [Ledger.sheds, dropped, weighs_item, List.map_cons, List.map_map, Function.comp_def,
       Nat.add_zero, lost_item]
     split
-    · cases losable e <;> simp [← ih, eventNotes]
+    · cases losable e <;> simp [← ih]
     · rfl
 
 theorem spares_items (events : List Session.Event) :
@@ -1226,10 +1229,10 @@ theorem spares_items (events : List Session.Event) :
   | nil => rfl
   | cons e rest
     ih =>
-    simp only [Ledger.spares, spared, eventNotes, List.map_cons, List.map_map, Function.comp_def,
+    simp only [Ledger.spares, spared, weighs_item, List.map_cons, List.map_map, Function.comp_def,
       Nat.add_zero, lost_item]
     split
-    · cases losable e <;> simp [← ih, eventNotes]
+    · cases losable e <;> simp [← ih]
     · rfl
 
 theorem gap_shown (events : List Session.Event) :
@@ -1244,7 +1247,7 @@ theorem gap_shown (events : List Session.Event) :
     · rfl
 
 theorem dropped_under {more : Nat} {items : List ByteArray}
-    (under : (items.map (·.size)).sum + more < lateAhead) :
+    (under : (items.map weight).sum + more < lateAhead) :
     dropped more items = [] ∧ spared more items = items := by
   cases items with
   | nil => exact ⟨rfl, rfl⟩
@@ -1263,16 +1266,16 @@ theorem dropped_kept {more : Nat} {items : List ByteArray}
 
 theorem dropped_append (more : Nat) (first rest : List ByteArray) :
     dropped more (first ++ rest) =
-        dropped ((rest.map (·.size)).sum + more) first ++ dropped more rest ∧
+        dropped ((rest.map weight).sum + more) first ++ dropped more rest ∧
       spared more (first ++ rest) =
-        spared ((rest.map (·.size)).sum + more) first ++ spared more rest := by
+        spared ((rest.map weight).sum + more) first ++ spared more rest := by
   induction first with
   | nil => exact ⟨rfl, rfl⟩
   | cons item first
     ih =>
     have sums :
-      ((item :: (first ++ rest)).map (·.size)).sum + more =
-        ((item :: first).map (·.size)).sum + ((rest.map (·.size)).sum + more) := by
+      ((item :: (first ++ rest)).map weight).sum + more =
+        ((item :: first).map weight).sum + ((rest.map weight).sum + more) := by
       simp only [List.map_cons, List.map_append, List.sum_cons, List.sum_append]
       omega
     simp only [List.cons_append, dropped, spared, sums]
@@ -1294,21 +1297,21 @@ theorem Untold.toList_push (u : Untold) (item : ByteArray) :
     (u.push item).toList = u.toList ++ [item] := by
   cases gapped : u.gapped <;> simp [Untold.push, Untold.toList, gapped]
 
-theorem Untold.toList_after (told : List ByteArray) (u : Untold) (held : Nat) :
-    (Untold.after told u held).toList = told ++ u.toList := by simp [Untold.after, Untold.toList]
+theorem Untold.toList_after (told : List ByteArray) (u : Untold) :
+    (Untold.after told u).toList = told ++ u.toList := by simp [Untold.after, Untold.toList]
 
 theorem Untold.isEmpty_eq (u : Untold) : u.isEmpty = u.toList.isEmpty := by
   rw [Bool.eq_iff_iff]
   cases gapped : u.gapped <;> simp [Untold.isEmpty, Untold.toList, gapped, and_assoc]
 
 /-- What shedding leaves (`Untold.shedOf`), of what a holder had yet to tell, of `items`, the oldest
-of the rest of that, and of the `more` bytes that follow them. -/
+of the rest of that, and of what follows them, which weighs `more`. -/
 structure Shed (u : Untold) (held : Nat) (items : List ByteArray) (more : Nat)
     (out : Untold × Nat) : Prop where
   gapped : out.1.gapped = (u.gapped || (dropped more items).any gaps)
   kept : out.1.stuck.toList ++ out.1.front = u.stuck.toList ++ spared more items
   back : out.1.back = u.back
-  ahead : out.1.ahead = (out.1.front.map (·.size)).sum + more
+  ahead : out.1.ahead = (out.1.front.map weight).sum + more
   under : out.1.front ≠ [] → out.1.ahead < lateAhead
   stuck :
     (∀ item ∈ u.stuck.toList, lost item = false) → ∀ item ∈ out.1.stuck.toList, lost item = false
@@ -1323,7 +1326,7 @@ structure Shed (u : Untold) (held : Nat) (items : List ByteArray) (more : Nat)
             (out.1.front.map (·.size)).sum
 
 theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (more : Nat)
-    (ahead : u.ahead = (items.map (·.size)).sum + more) :
+    (ahead : u.ahead = (items.map weight).sum + more) :
     Shed u held items more (u.shedOf held items) := by
   induction items generalizing u held with
   | nil =>
@@ -1337,15 +1340,15 @@ theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (m
         held := fun rest total => total }
   | cons item items
     ih =>
-    have sum : u.ahead = item.size + (items.map (·.size)).sum + more := by
+    have sum : u.ahead = weight item + (items.map weight).sum + more := by
       simpa only [List.map_cons, List.sum_cons] using ahead
     by_cases over : lateAhead ≤ u.ahead
-    · have over' : lateAhead ≤ item.size + (items.map (·.size)).sum + more := sum ▸ over
+    · have over' : lateAhead ≤ weight item + (items.map weight).sum + more := sum ▸ over
       by_cases lose : lost item = true
       · have next :=
           ih
             { u with
-              gapped := u.gapped || gaps item, ahead := u.ahead - item.size }
+              gapped := u.gapped || gaps item, ahead := u.ahead - weight item }
             (held - item.size + if gaps item && !u.gapped then gapItem.size else 0)
             (by
               simp only; omega)
@@ -1353,7 +1356,7 @@ theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (m
           u.shedOf held (item :: items) =
             Untold.shedOf
               { u with
-                gapped := u.gapped || gaps item, ahead := u.ahead - item.size }
+                gapped := u.gapped || gaps item, ahead := u.ahead - weight item }
               (held - item.size + if gaps item && !u.gapped then gapItem.size else 0) items := by
           simp only [Untold.shedOf, over, lose, ↓reduceIte]
         rw [unfolded]
@@ -1380,7 +1383,7 @@ theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (m
       · have next :=
           ih
             { u with
-              stuck := u.stuck.push item, ahead := u.ahead - item.size }
+              stuck := u.stuck.push item, ahead := u.ahead - weight item }
             held
             (by
               simp only; omega)
@@ -1388,7 +1391,7 @@ theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (m
           u.shedOf held (item :: items) =
             Untold.shedOf
               { u with
-                stuck := u.stuck.push item, ahead := u.ahead - item.size }
+                stuck := u.stuck.push item, ahead := u.ahead - weight item }
               held items := by
           simp only [Untold.shedOf, over, lose, ↓reduceIte, Bool.false_eq_true]
         rw [unfolded]
@@ -1415,7 +1418,7 @@ theorem Untold.shedOf_shed (u : Untold) (held : Nat) (items : List ByteArray) (m
                   simp only [Array.toList_push, List.map_append, List.sum_append, List.map_cons,
                     List.map_nil, List.sum_cons, List.sum_nil]
                   omega) }
-    · have under : ¬lateAhead ≤ item.size + (items.map (·.size)).sum + more := sum ▸ over
+    · have under : ¬lateAhead ≤ weight item + (items.map weight).sum + more := sum ▸ over
       have unfolded :
         u.shedOf held (item :: items) = ({ u with front := item :: items }, held) := by
         simp only [Untold.shedOf, over, ↓reduceIte]
@@ -1437,17 +1440,17 @@ structure Sheds (u : Untold) (held : Nat) (out : Untold × Nat) : Prop where
       (if u.gapped || (dropped 0 (u.front ++ u.back.reverse)).any gaps then [gapItem] else []) ++
         u.stuck.toList ++
         spared 0 (u.front ++ u.back.reverse)
-  ahead : out.1.ahead = ((out.1.front ++ out.1.back.reverse).map (·.size)).sum
+  ahead : out.1.ahead = ((out.1.front ++ out.1.back.reverse).map weight).sum
   stuck : ∀ item ∈ out.1.stuck.toList, lost item = false
   held :
     ∀ rest : Nat,
       held = rest + (u.toList.map (·.size)).sum → out.2 = rest + (out.1.toList.map (·.size)).sum
 
 theorem Untold.shed_sheds (u : Untold) (held : Nat)
-    (ahead : u.ahead = ((u.front ++ u.back.reverse).map (·.size)).sum)
+    (ahead : u.ahead = ((u.front ++ u.back.reverse).map weight).sum)
     (stuck : ∀ item ∈ u.stuck.toList, lost item = false) : Sheds u held (u.shed held) := by
   have first :=
-    u.shedOf_shed held u.front ((u.back.reverse.map (·.size)).sum)
+    u.shedOf_shed held u.front ((u.back.reverse.map weight).sum)
       (by simpa only [List.map_append, List.sum_append] using ahead)
   have ⟨drops, spares⟩ := dropped_append 0 u.front u.back.reverse
   simp only [Nat.add_zero] at drops spares
@@ -1463,8 +1466,7 @@ theorem Untold.shed_sheds (u : Untold) (held : Nat)
         (by simp only [ahead1, first.back, Nat.add_zero])
     generalize Untold.shedOf { one.1 with back := [] } one.2 one.1.back.reverse = two at second ⊢
     have kept1 :
-      one.1.stuck.toList =
-        u.stuck.toList ++ spared ((u.back.reverse.map (·.size)).sum) u.front := by
+      one.1.stuck.toList = u.stuck.toList ++ spared ((u.back.reverse.map weight).sum) u.front := by
       simpa only [none, List.append_nil] using first.kept
     have back2 : two.1.back = [] := second.back
     exact
@@ -1492,7 +1494,7 @@ theorem Untold.shed_sheds (u : Untold) (held : Nat)
             List.map_nil, List.sum_nil, gap_size]
           omega }
   · simp only [again, Bool.false_eq_true, ↓reduceIte]
-    have under : (u.back.reverse.map (·.size)).sum + 0 < lateAhead := by
+    have under : (u.back.reverse.map weight).sum + 0 < lateAhead := by
       have ahead1 := first.ahead
       by_cases none : one.1.front = []
       · simp only [none, List.isEmpty_nil, Bool.true_and, decide_eq_true_eq] at again
@@ -1540,7 +1542,7 @@ theorem Sheds.keeps {u : Untold} {held : Nat} {out : Untold × Nat} (h : Sheds u
   rw [List.map_append, gap_shown, sheds_items, spares_items, ← list, h.list]
   have ⟨drops, spares⟩ := dropped_append 0 u.stuck.toList (u.front ++ u.back.reverse)
   have ⟨nothing, whole⟩ :=
-    dropped_kept (more := ((u.front ++ u.back.reverse).map (·.size)).sum + 0) stuck
+    dropped_kept (more := ((u.front ++ u.back.reverse).map weight).sum + 0) stuck
   rw [nothing, List.nil_append] at drops
   rw [whole] at spares
   cases gapped : u.gapped
@@ -1566,7 +1568,7 @@ structure Keeps (s : State) (l : Ledger) : Prop where
   notes : s.notes.toList = l.noted.drop (l.noted.length - l.since)
   told : s.told.toList = (l.waiting.take l.told).map fun e => note [e]
   untold : s.untold.toList = l.untold.map fun e => note [e]
-  ahead : s.untold.ahead = ((s.untold.front ++ s.untold.back.reverse).map (·.size)).sum
+  ahead : s.untold.ahead = ((s.untold.front ++ s.untold.back.reverse).map weight).sum
   stuck : ∀ item ∈ s.untold.stuck.toList, lost item = false
   within : l.told ≤ l.waiting.length
   fresh : l.talking = true → l.late = false → l.told = l.waiting.length
@@ -1647,6 +1649,12 @@ theorem sizes_folded (l : List ByteArray) (n : Nat) :
   | nil => simp
   | cons a l ih => simp [ih, Nat.add_assoc]
 
+theorem weights_folded (l : List ByteArray) (n : Nat) :
+    l.foldl (fun n item => n + weight item) n = n + (l.map weight).sum := by
+  induction l generalizing n with
+  | nil => simp
+  | cons a l ih => simp [ih, Nat.add_assoc]
+
 theorem sizes_noted (events : List Session.Event) :
     ((events.map fun e => note [e]).map (·.size)).sum =
       (events.map fun e => (eventNotes.note [e]).size).sum := by
@@ -1698,7 +1706,7 @@ theorem Keeps.read {s : State} {l : Ledger} (h : Keeps s l) (e : Session.Event) 
           rw [List.drop_left' taken, Untold.toList_push, kept]
           simp only [List.map_append, List.map_cons, List.map_nil]
         ahead := by
-          show (s.untold.shed s.held).1.ahead + (note [e]).size = _
+          show (s.untold.shed s.held).1.ahead + weight (note [e]) = _
           rw [shed.ahead]
           simp only [Untold.push, List.map_append, List.sum_append, List.reverse_cons,
             List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
@@ -1776,7 +1784,7 @@ theorem Keeps.read {s : State} {l : Ledger} (h : Keeps s l) (e : Session.Event) 
               List.map_append]
             rfl
           ahead := by
-            show s.untold.ahead + (note [e]).size = _
+            show s.untold.ahead + weight (note [e]) = _
             rw [h.ahead]
             simp only [Untold.push, List.map_append, List.sum_append, List.reverse_cons,
               List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
@@ -1928,11 +1936,6 @@ theorem Keeps.round {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
       simp [Ledger.flushes, talks, leaves]
     simp only [Ledger.hear, flush, ↓reduceIte]
 
-theorem Keeps.weighs {s : State} {l : Ledger} (h : Keeps s l) :
-    s.held = (s.items.map (·.size)).sum := by
-  rw [h.held, h.items, sizes_noted]
-  rfl
-
 theorem Keeps.unheard {s : State} {l : Ledger} (h : Keeps s l) :
     Keeps s.unheard
       { l with
@@ -1940,18 +1943,21 @@ theorem Keeps.unheard {s : State} {l : Ledger} (h : Keeps s l) :
   { h with
     told := rfl
     untold := by
-      show (Untold.after s.told.toList s.untold s.held).toList = (l.waiting.drop 0).map _
+      show (Untold.after s.told.toList s.untold).toList = (l.waiting.drop 0).map _
       rw [Untold.toList_after, ← State.items, h.items]
       rfl
     ahead := by
       show
-        s.held =
+        (s.told.toList ++ (if s.untold.gapped then [gapItem] else []) ++
+                s.untold.stuck.toList).foldl
+            (fun n item => n + weight item) s.untold.ahead =
           ((s.told.toList ++ (if s.untold.gapped then [gapItem] else []) ++ s.untold.stuck.toList ++
                   s.untold.front ++
                   s.untold.back.reverse).map
-              (·.size)).sum
-      rw [h.weighs]
-      simp only [State.items, Untold.toList, List.append_assoc]
+              weight).sum
+      rw [weights_folded, h.ahead]
+      simp only [List.map_append, List.sum_append]
+      omega
     stuck := fun _ mem => absurd mem (by simp [State.unheard, Untold.after])
     within := Nat.zero_le _
     fresh := fun (talking : false = true) _ => absurd talking (by simp)
@@ -2112,7 +2118,7 @@ theorem step_does {s : State} {l : Ledger} (kept : Keeps s l) (e : Event) :
       kept.over]
 
 theorem holder_exact_holds : HolderExact eventNotes holder :=
-  ⟨rfl, fun exe own base heard =>
+  ⟨rfl, fun _ _ _ _ => rfl, fun exe own base heard =>
     have kept := keeps_after exe own base heard
     ⟨kept.hears, kept.reads, kept.wait, step_does kept⟩⟩
 
@@ -2464,23 +2470,23 @@ theorem HolderExact.does {H : Holder} (h : HolderExact eventNotes H) (heard : Li
     (e : Event) :
     (H.step (H.after "" false .empty heard) e).2 =
       (Ledger.after eventNotes "" false .empty heard).does eventNotes e :=
-  (h.2 "" false .empty heard).2.2.2 e
+  (h.2.2 "" false .empty heard).2.2.2 e
 
 /-- The lines a holder held to its ledger reads after `heard`. -/
 theorem HolderExact.hears {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
     H.hears (H.after "" false .empty heard) =
-      (Ledger.after eventNotes "" false .empty heard).hears := (h.2 "" false .empty heard).1
+      (Ledger.after eventNotes "" false .empty heard).hears := (h.2.2 "" false .empty heard).1
 
 /-- Whether a holder held to its ledger reads the program's output after `heard`. -/
 theorem HolderExact.reads {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
     H.reads (H.after "" false .empty heard) =
       (Ledger.after eventNotes "" false .empty heard).reads eventNotes :=
-  (h.2 "" false .empty heard).2.1
+  (h.2.2 "" false .empty heard).2.1
 
 /-- The wait of a holder held to its ledger for its worker after `heard`. -/
 theorem HolderExact.awaits {H : Holder} (h : HolderExact eventNotes H) (heard : List Event) :
     H.awaits (H.after "" false .empty heard) =
-      (Ledger.after eventNotes "" false .empty heard).wait := (h.2 "" false .empty heard).2.2.1
+      (Ledger.after eventNotes "" false .empty heard).wait := (h.2.2 "" false .empty heard).2.2.1
 
 theorem holder_exact_rejects_repeating_holds : ¬HolderExact eventNotes (Holder.repeats holder) :=
   fun h => absurd (h.does [] (.died false)) (by decide +kernel)
@@ -2601,13 +2607,14 @@ theorem lost_told {chunk : List UInt8} (large : lateAhead < (note [.ptyOut chunk
         eventNotes (.said (.here "")) := by
   have ahead : readAhead ≤ lateAhead := by decide
   have full : readAhead ≤ (note [.ptyOut chunk]).size := by omega
-  have most : lateAhead ≤ (note [.ptyOut chunk]).size := by omega
+  have most : lateAhead ≤ max leastItem (note [.ptyOut chunk]).size := by omega
   have waiting :
     (Ledger.after eventNotes "" false .empty
           [.read (.ptyOut chunk), .late, .read (.ptyOut [])]).waiting =
       [.ptyOut gapLine, .ptyOut []] := by
     simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.keeps, Ledger.untold, Ledger.sheds,
-      Ledger.spares, Ledger.full, Ledger.held, losable, gapOf, eventNotes, full, most]
+      Ledger.spares, Ledger.weighs, Ledger.full, Ledger.held, losable, gapOf, eventNotes, full,
+      most]
   simp only [Ledger.does, Ledger.tells, waiting]
   simp [eventNotes]
 
@@ -2619,6 +2626,128 @@ theorem holder_exact_rejects_losing_untold_holds :
   have among := lost_told large
   rw [← told] at among
   exact absurd (List.mem_filter.mp among).2 (by simp [eventNotes])
+
+/-- An item of output is its tag, its length and its bytes. -/
+theorem output_bytes (chunk : List UInt8) :
+    (note [.ptyOut chunk]).size = 1 + (wNat chunk.length).length + chunk.length := by
+  rw [← bytes_length (note [.ptyOut chunk]), note_bytes]
+  simp only [List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    frame_bytes, List.length_cons, List.length_append, bytes_length, eventParts, toByteArray_size]
+  omega
+
+/-- Two outputs whose items are one item are one output. -/
+theorem output_noted {a b : List UInt8} (same : note [.ptyOut a] = note [.ptyOut b]) : a = b := by
+  have read (chunk : List UInt8) : eventsOf (note [.ptyOut chunk]) = some [.ptyOut chunk] :=
+    eventsOf_note _ fun id m mem => by simp at mem
+  have one := read a
+  rw [same, read b] at one
+  simpa using one.symm
+
+/-- Output may weigh as much with one item more as a holder keeps for a worker that is late, be
+fewer bytes than that with two, and is not the line that stands in place of output lost. -/
+theorem heavy_output :
+    ∃ chunk : List UInt8,
+      lateAhead ≤ (note [.ptyOut chunk]).size + leastItem ∧
+        (note [.ptyOut chunk]).size + 2 * (note [.ptyOut []]).size < lateAhead ∧
+        chunk ≠ gapLine := by
+  refine ⟨List.replicate (lateAhead - leastItem) 0, ?_, ?_, fun same => ?_⟩
+  · have large := output_size (List.replicate (lateAhead - leastItem) 0)
+    rw [List.length_replicate] at large
+    have : leastItem ≤ lateAhead := by decide
+    omega
+  · have size := output_bytes (List.replicate (lateAhead - leastItem) 0)
+    have short := wNat_length_le (lateAhead - leastItem) 4 (by omega) (by decide)
+    have small := output_bytes []
+    have one := wNat_length_le 0 1 (by omega) (by decide)
+    rw [List.length_replicate] at size
+    rw [List.length_nil] at small
+    have : lateAhead - leastItem + 9 < lateAhead := by decide
+    omega
+  · have can : (0x18 : UInt8) ∈ List.replicate (lateAhead - leastItem) (0 : UInt8) := by
+      rw [same]
+      exact List.mem_cons_self
+    exact absurd (List.eq_of_mem_replicate can) (by decide)
+
+/-- What a holder tells a worker that comes once its workers were late and it read two items after
+output that weighs as much with one item more as it keeps for such a worker: the line that stands in
+place of that output, though all it read is fewer bytes. -/
+theorem heavy_told {chunk : List UInt8}
+    (heavy : lateAhead ≤ (note [.ptyOut chunk]).size + leastItem)
+    (few : (note [.ptyOut chunk]).size + 2 * (note [.ptyOut []]).size < lateAhead) :
+    Effect.tell (.item (note [.ptyOut gapLine])) ∈
+      (Ledger.after eventNotes "" false .empty
+            [.read (.ptyOut chunk), .late, .read (.ptyOut []), .read (.ptyOut [])]).does
+        eventNotes (.said (.here "")) := by
+  have ahead : readAhead + leastItem ≤ lateAhead := by decide
+  have tiny : ¬lateAhead ≤ leastItem := by decide
+  have full : readAhead ≤ (note [.ptyOut chunk]).size := by omega
+  have small : max leastItem (note [.ptyOut []]).size = leastItem := by
+    have size := output_bytes []
+    have one := wNat_length_le 0 1 (by omega) (by decide)
+    rw [List.length_nil] at size
+    have : 2 ≤ leastItem := by decide
+    omega
+  have under : ¬lateAhead ≤ max leastItem (note [.ptyOut chunk]).size := by omega
+  have over : lateAhead ≤ max leastItem (note [.ptyOut chunk]).size + leastItem := by omega
+  have waiting :
+    (Ledger.after eventNotes "" false .empty
+          [.read (.ptyOut chunk), .late, .read (.ptyOut []), .read (.ptyOut [])]).waiting =
+      [.ptyOut gapLine, .ptyOut [], .ptyOut []] := by
+    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.keeps, Ledger.untold, Ledger.sheds,
+      Ledger.spares, Ledger.weighs, Ledger.full, Ledger.held, losable, gapOf, eventNotes, full,
+      small, under, over, tiny]
+  simp only [Ledger.does, Ledger.tells, waiting]
+  simp [eventNotes]
+
+theorem holder_exact_rejects_counting_bytes_holds :
+    ¬HolderExact eventNotes (Holder.countsBytes eventNotes holder) := by
+  intro h
+  obtain ⟨chunk, heavy, few, other⟩ := heavy_output
+  have told :=
+    h.does [.read (.ptyOut chunk), .late, .read (.ptyOut []), .read (.ptyOut [])] (.said (.here ""))
+  have among := heavy_told heavy few
+  rw [← told] at among
+  have kept :
+    ((Holder.countsBytes eventNotes holder).after "" false .empty
+          [.read (.ptyOut chunk), .late, .read (.ptyOut []), .read (.ptyOut [])]).1 =
+      [note [.ptyOut chunk], note [.ptyOut []], note [.ptyOut []]] :=
+    rfl
+  generalize
+    (Holder.countsBytes eventNotes holder).after "" false .empty
+      [.read (.ptyOut chunk), .late, .read (.ptyOut []), .read (.ptyOut [])] =
+    st at among kept
+  change
+    Effect.tell (.item (note [.ptyOut gapLine])) ∈
+      (if (st.1.map (·.size)).sum < lateAhead then
+        (Effect.tell (.start st.2.start) :: st.2.items.map fun item => .tell (.item item)).take 1 ++
+          st.1.map fun item => .tell (.item item)
+      else
+        Effect.tell (.start st.2.start) :: st.2.items.map fun item => .tell (.item item)) at among
+  have under :
+    ([note [.ptyOut chunk], note [.ptyOut []], note [.ptyOut []]].map (·.size)).sum <
+      lateAhead := by
+    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+    omega
+  rw [kept] at among
+  simp only [under, ↓reduceIte] at among
+  simp only [List.take_succ_cons, List.take_zero, List.map_cons, List.map_nil, List.cons_append,
+    List.nil_append, List.mem_cons, List.not_mem_nil, or_false, reduceCtorEq, false_or,
+    Effect.tell.injEq, Told.item.injEq] at among
+  rcases among with same | same | same
+  · exact other (output_noted same).symm
+  · exact absurd (output_noted same) (by simp [gapLine])
+  · exact absurd (output_noted same) (by simp [gapLine])
+
+theorem holder_exact_rejects_counting_on_holds : ¬HolderExact eventNotes (Holder.countsOn holder) :=
+  fun h => absurd (h.2.1 { wait := some ⟨0, 1000⟩, ms := 500 } 0 true (some ⟨1, 1000⟩)) (by decide)
+
+theorem holder_exact_rejects_counting_frozen_holds :
+    ¬HolderExact eventNotes (Holder.countsFrozen holder) := fun h =>
+  absurd (h.2.1 { wait := some ⟨0, 10000⟩ } 5000 true (some ⟨0, 10000⟩)) (by decide)
+
+theorem holder_exact_rejects_counting_starts_holds :
+    ¬HolderExact eventNotes (Holder.countsStarts holder) := fun h =>
+  absurd (h.2.1 { wait := some ⟨0, 10000⟩ } 500 false (some ⟨0, 10000⟩)) (by decide)
 
 theorem holder_exact_rejects_forgetting_discard_holds :
     ¬HolderExact eventNotes (Holder.forgetsDiscard holder) := fun h =>

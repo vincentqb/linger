@@ -1611,34 +1611,37 @@ linger states, no wait waits for a daemon, and no time ends a command's wait for
 (`patient`), given the session's process (`P`), which tells how long a starting daemon waits for its
 name's locks, a daemon for its probe of the binary an upgrade names and for each part of the
 environment the command that begins it hands it, how long a look that others wait for, as one taken
-holding a name's locks, waits for a daemon's answer, whether a command asks its session's daemon
-again, of what a look at it heard, and how long a daemon waits for a connection it closes to take
-what it is owed, the names directory (`N`), which tells how long a rename waits for the names lock
-another rename holds and what a process does about a session's lock it tried, from who holds it,
-linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks, `start`
-and `resume` for their daemon's report, an attach for the socket or the report of a daemon it
-spawned, each of these three how much longer for a daemon that took its request, a command that
-hands its daemon over for the daemon's answer, and a command for a name another process holds, as an
-offline reader holds it, linger's import (`I`), which tells how long `ls --resurrect` waits for each
-live daemon and how long each command an import runs may take, and listings (`L`), which tell what
-an attached client's sample counts: each of those waits is the one linger states,
-`Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
-`Session.drainTimeoutMs`, `Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
-`Patience.socketWaitCapMs`, `Patience.takenWaitMs`, `Patience.upgradeWaitMs`, `Patience.heldNameMs`,
-`Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that linger takes a silent peer as
-hung when it says it does, and each of those waits is at least the hang bound, `Os.hangMs`, past
-which a silent peer is taken as hung, since a loaded host slows an answer and never changes it; a
-command that asks its session's daemon for anything asks again exactly while its looks tell nothing
-of the daemon, a connection lost before the answer, a full queue of connections or silence, whatever
-the time (`Session.Start.asksAgain`), so that no clock makes a command's answer about a session, a
-daemon that is only slow gives the answer it would have given at once, and a command takes no live
-daemon for none; a process that finds a session's lock held tries it again only while a process that
-lets it go holds it, as an offline reader does once it has read, until the deadline of the read that
-waits, and gives up at once on a lock a daemon holds, in whichever runtime directory, since a daemon
-holds its name for its life and no wait would end (`Claim.moveOf`); and a sample, whose window is
-shorter, is a provisional view: a live row whose daemon gave no answer within it, whose status is
-unknown, counts what the sample before counted for its name, so that a late daemon changes no count
-and is told no second time. -/
+holding a name's locks, waits for a daemon's answer, how long whoever waits for a session's worker
+hears nothing before it knocks, whether a command asks its session's daemon again, of what a look at
+it heard, and how long a daemon waits for a connection it closes to take what it is owed, the names
+directory (`N`), which tells how long a rename waits for the names lock another rename holds and
+what a process does about a session's lock it tried, from who holds it, linger's client (`K`), which
+tells how long `ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's
+report, an attach for the socket or the report of a daemon it spawned, each of these three how much
+longer for a daemon that took its request, a command that hands its daemon over for the daemon's
+answer, and a command for a name another process holds, as an offline reader holds it, linger's
+import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how long each
+command an import runs may take, and listings (`L`), which tell what an attached client's sample
+counts: each of those waits is the one linger states, `Session.claimWaitMs`, `Session.probeMs`,
+`Session.handedWaitMs`, `Session.replyMs`, `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`,
+`Patience.summaryMs`, `Patience.startWaitMs`, `Patience.socketWaitCapMs`, `Patience.takenWaitMs`,
+`Patience.upgradeWaitMs`, `Patience.heldNameMs`, `Import.Resurrect.exportMs` and
+`Import.Resurrect.commandMs`, so that linger takes a silent peer as hung when it says it does, and
+each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
+hung, since a loaded host slows an answer and never changes it; a command that asks its session's
+daemon for anything asks again exactly while its looks tell nothing of the daemon, a connection lost
+before the answer, a full queue of connections or silence, whatever the time
+(`Session.Start.asksAgain`), and while it hears nothing it has the session's holder see whether its
+worker lives, after a second, and again each time after twice as long, 64 seconds at most
+(`Session.knocksOf`), so that one that hangs makes way for one that answers; so no clock makes a
+command's answer about a session, a daemon that is only slow gives the answer it would have given at
+once, and a command takes no live daemon for none; a process that finds a session's lock held tries
+it again only while a process that lets it go holds it, as an offline reader does once it has read,
+until the deadline of the read that waits, and gives up at once on a lock a daemon holds, in
+whichever runtime directory, since a daemon holds its name for its life and no wait would end
+(`Claim.moveOf`); and a sample, whose window is shorter, is a provisional view: a live row whose
+daemon gave no answer within it, whose status is unknown, counts what the sample before counted for
+its name, so that a late daemon changes no count and is told no second time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=
@@ -1646,6 +1649,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     P.probeMs = Session.probeMs ∧
     P.handedWaitMs = Session.handedWaitMs ∧
     P.replyMs = Session.replyMs ∧
+    (∀ knocked, P.knocks knocked = Session.knocksOf knocked) ∧
     N.lockWaitMs = Session.Names.lockWaitMs ∧
     K.summaryMs = Patience.summaryMs ∧
     K.startWaitMs = Patience.startWaitMs ∧

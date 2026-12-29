@@ -171,7 +171,7 @@ def lookFor (id : String) (stopAt : Nat) : IO Linger.Session.Start.Look := do
     return Linger.Session.process.unreached failure
   | .ok fd =>
     try
-      match ← askInfo fd (← Client.Waiting.quietly (some stopAt)) with
+      match ← askInfo fd (← Client.Waiting.quietly (some stopAt) (some id)) with
       | .ok fields =>
         return .answered fields
       | .error (look, _) =>

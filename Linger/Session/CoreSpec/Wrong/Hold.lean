@@ -243,6 +243,7 @@ def typesThroughWorkers (H : Holder) : Holder where
   patience := H.patience
   hears s := if s.1 then H.hears s.2 else []
   awaits s := H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: a line that something is typed on keeps its turn, so that one on which much is
 typed keeps every other one waiting. The headline that a holder does what its ledger says rejects
@@ -259,6 +260,7 @@ def keepsTurns (H : Holder) : Holder where
   patience := H.patience
   hears s := s.1.filter (H.hears s.2).contains
   awaits s := H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: it reads all that is typed, however much of it the program has yet to read, so
 that what is typed for a program that reads nothing fills its memory. The headline that a holder
@@ -275,6 +277,7 @@ def hearsAlways (H : Holder) : Holder where
   patience := H.patience
   hears s := s.1
   awaits s := H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: it answers no line, so that a client that has typed all it had waits for good to
 hear that the program was given it. The headline that a holder does what its ledger says rejects it.
@@ -407,6 +410,30 @@ def losesUntold (N : Notes) (H : Holder) : Holder :=
           | .tell (.item item) => item != N.note [.ptyOut gapLine]
           | _ => true) }
 
+/-- A wrong holder: it counts what it keeps for a late worker by its bytes alone, so that a program
+that writes a byte at a time while none takes it leaves the next one more than a million items, each
+a round of its own, before it answers anyone. The headline that a holder does what its ledger says
+rejects it. -/
+@[expose]
+def countsBytes (N : Notes) (H : Holder) : Holder where
+  State := List ByteArray × H.State
+  begin exe own base := ([], H.begin exe own base)
+  step s e :=
+    match e with
+    | .read item => ((s.1 ++ [N.note [item]], (H.step s.2 e).1), (H.step s.2 e).2)
+    | .said (.round _) => (([], (H.step s.2 e).1), (H.step s.2 e).2)
+    | .said (.here _) =>
+      ((s.1, (H.step s.2 e).1),
+        if (s.1.map (·.size)).sum < lateAhead then
+          (H.step s.2 e).2.take 1 ++ s.1.map fun item => .tell (.item item)
+        else (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
+  awaits s := H.awaits s.2
+  counts := H.counts
+
 /-- What an effect of a holder's tells with a start's word of what was discarded left out. -/
 @[expose]
 def undiscarded : Effect → Effect
@@ -517,6 +544,7 @@ def lateForGood (H : Holder) : Holder where
   patience := H.patience
   hears s := H.hears s.2
   awaits s := H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: it tells a worker that comes all that waits but the last thing it read, so that
 after a stall a session shows what its program wrote first and not what it wrote last. The headlines
@@ -662,6 +690,7 @@ def awaitsTyped (H : Holder) : Holder where
   patience := H.patience
   hears s := H.hears s.2
   awaits s := if s.1 then some ((H.awaits s.2).getD { nth := 0, ms := stallMs }) else H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: it awaits its worker no more once it read something of the program, so that a
 worker that hangs while the program writes is never ended. The headlines that a holder does what
@@ -678,6 +707,7 @@ def awaitsUntilRead (H : Holder) : Holder where
   patience := H.patience
   hears s := H.hears s.2
   awaits s := if s.1 then none else H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: it awaits its worker on once it read something of the program, whatever the
 worker took of it, so that it ends a worker that took all there was. The headlines that a holder
@@ -695,6 +725,7 @@ def awaitsTaken (H : Holder) : Holder where
   patience := H.patience
   hears s := H.hears s.2
   awaits s := if s.1 then some ((H.awaits s.2).getD { nth := 0, ms := stallMs }) else H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: it awaits its worker on once a client came, whatever round the worker said
 since, so that it ends a worker that answered it. The headlines that a holder does what its ledger
@@ -712,6 +743,7 @@ def awaitsAnswered (H : Holder) : Holder where
   patience := H.patience
   hears s := H.hears s.2
   awaits s := if s.1 then some ((H.awaits s.2).getD { nth := 0, ms := stallMs }) else H.awaits s.2
+  counts := H.counts
 
 /-- A wrong holder: each word of its worker's begins its wait anew, so that a worker that says words
 and takes nothing is never ended. The headlines that a holder does what its ledger says and that no
@@ -728,6 +760,33 @@ def waitsAnewForWords (H : Holder) : Holder where
   patience := H.patience
   hears s := H.hears s.2
   awaits s := (H.awaits s.2).map fun w => { w with nth := w.nth + s.1 }
+  counts := H.counts
+
+/-- A wrong holder: it counts a wait on from what it had counted of the one before, so that it ends
+a worker that takes item after item of a program that writes for longer than a wait lasts. The
+headline that a holder does what its ledger says rejects it. -/
+@[expose]
+def countsOn (H : Holder) : Holder :=
+  { H with counts := fun s now runs wait => H.counts { s with wait } now runs wait }
+
+/-- A wrong holder: it counts all the time the clock says passed, so that a host that froze, or a
+signal that stopped the holder, ends a worker that had no time to do anything. The headline that a
+holder does what its ledger says rejects it. -/
+@[expose]
+def countsFrozen (H : Holder) : Holder :=
+  { H with
+    counts := fun s now runs wait =>
+      if runs && wait.isSome && wait == s.wait then
+        ({ wait, ms := s.ms + (now - s.seen), seen := now },
+          wait.any (·.ms ≤ s.ms + (now - s.seen)))
+      else H.counts s now runs wait }
+
+/-- A wrong holder: it counts the time in which no worker's process runs, so that a host slow to
+start one has it ended as it comes. The headline that a holder does what its ledger says rejects
+it. -/
+@[expose]
+def countsStarts (H : Holder) : Holder :=
+  { H with counts := fun s now _ wait => H.counts s now true wait }
 
 /-- A wrong holder: its wait never begins anew, so that it ends a worker that takes item after item
 of a program that writes for longer than a wait lasts. The headlines that a holder does what its

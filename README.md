@@ -184,13 +184,16 @@ at a time, so output or a notification at which three workers in a row ended is 
 over, as the log says. A worker that falls behind a program slows it, as any terminal does, but for
 a second at once at most: the holder reads 64 KiB ahead of its worker, leaves what the program then
 writes in its terminal, and after that second reads on, though the worker is stopped or starved,
-until one catches up. It keeps for them the 4 MiB the program wrote last, and the session shows the
+until one catches up. It keeps for them the 4 MiB the program wrote last, or its last 16,384 pieces
+where it writes a few bytes at a time, and the session shows the
 line `[linger skipped some output here]` in place of the older output it did not keep, or of output
 passed over. A worker that hangs keeps no session either: the holder waits ten seconds of its own
 running for a worker to say that it is there, to take what the program wrote, or to answer once
-someone comes to the keyboard, as an attach or a send does, and then ends it as one that crashed. It
+someone comes to the keyboard, as an attach or a send does, and as every command does that has
+waited a second for a worker, and then ends it as one that crashed. It
 waits twice as long for each worker after one it ended so, up to 160 seconds, and ten again once one
-gets somewhere. For
+gets somewhere. A session that an earlier linger began keeps the holder it began with, which waits
+for a worker that hangs for good. For
 the next worker the holder keeps in memory, and in no file, the session as its worker last packed it
 and what the program wrote and was sent since, a megabyte or little more while its worker keeps up,
 and, of what is typed, what the program has yet to read. A holder never changes while its

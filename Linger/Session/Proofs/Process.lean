@@ -219,6 +219,10 @@ theorem process_probeMs : process.probeMs = probeMs := rfl
 @[simp]
 theorem process_replyMs : process.replyMs = replyMs := rfl
 
+/-- Whoever waits for a worker of linger's session process knocks as `knocksOf` says. -/
+@[simp]
+theorem process_knocks : process.knocks = knocksOf := rfl
+
 /-- linger's session process asks a daemon again as `Start.asksAgain` says. -/
 @[simp]
 theorem process_again : process.again = Start.asksAgain := rfl

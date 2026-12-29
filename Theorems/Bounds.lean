@@ -456,10 +456,10 @@ theorem handed_fits_rejects_hands_nothing :
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
   refine
-      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => ?_, fun _ _ => ?_,
-          fun _ _ _ => ?_⟩ <;>
+      ⟨?_, ?_, ?_, ?_, fun _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => ?_,
+          fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
     simp only [process_claimWaitMs, process_probeMs, process_handedWaitMs, process_replyMs,
-      names_lockWaitMs, App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
+      process_knocks, names_lockWaitMs, App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
       App.client_takenWaitMs, App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
       Import.impl_commandMs, process_drainTimeoutMs, process_again, names_onLock, Claim.move_eq_moveOf, listing_held]
   all_goals first | decide | rfl
@@ -496,77 +496,77 @@ theorem patient_rejects_brief_lock :
     ¬App.Patient Session.process (Names.Directory.locksBriefly Session.names) App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_summary :
     ¬App.Patient Session.process Session.names (App.Client.summarizesBriefly App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_start :
     ¬App.Patient Session.process Session.names (App.Client.startsBriefly App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_socket :
     ¬App.Patient Session.process Session.names (App.Client.listensBriefly App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_upgrade :
     ¬App.Patient Session.process Session.names (App.Client.upgradesBriefly App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_look :
     ¬App.Patient Session.process Session.names (App.Client.looksBriefly App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_export :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.exportsBriefly Import.impl) Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_command :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.commandsBriefly Import.impl) Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_drain :
     ¬App.Patient (Process.drainsBriefly Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_loses_answers :
     ¬App.Patient (Process.losesAnswers Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
   exact absurd (again .lost) (by simp [Process.losesAnswers, Start.asksAgain, Start.heardOf])
 
 theorem patient_rejects_waits_out_owner :
     ¬App.Patient Session.process (Names.Directory.waitsOutOwner Session.names) App.client
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
   exact absurd (moves (some .daemon) false) (by
     simp only [Names.Directory.waitsOutOwner, names_onLock, Option.map_some, Claim.move_eq_moveOf]
     decide)
@@ -575,7 +575,7 @@ theorem patient_rejects_unheld :
     ¬App.Patient Session.process Session.names App.client Import.impl
         (Display.Listings.unheld Display.listing) := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 
@@ -607,74 +607,95 @@ theorem patient_rejects_hour_reply :
   obtain ⟨-, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
+theorem patient_rejects_hour_knock :
+    ¬App.Patient (Process.knocksInAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  obtain ⟨-, -, -, -, knocks, -⟩ := h
+  exact absurd (knocks 0) (by decide)
+
+theorem patient_rejects_one_knock :
+    ¬App.Patient (Process.knocksOnce Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  obtain ⟨-, -, -, -, knocks, -⟩ := h
+  exact absurd (knocks 1) (by decide)
+
+theorem patient_rejects_knocking_each_second :
+    ¬App.Patient (Process.knocksEachSecond Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  obtain ⟨-, -, -, -, knocks, -⟩ := h
+  exact absurd (knocks 1) (by decide)
+
 theorem patient_rejects_hour_lock :
     ¬App.Patient Session.process (Names.Directory.locksForAnHour Session.names) App.client
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_summary :
     ¬App.Patient Session.process Session.names (App.Client.summarizesForAnHour App.client)
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_start :
     ¬App.Patient Session.process Session.names (App.Client.startsForAnHour App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_socket :
     ¬App.Patient Session.process Session.names (App.Client.listensForAnHour App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_taken :
     ¬App.Patient Session.process Session.names (App.Client.waitsOnTakerForAnHour App.client)
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_upgrade :
     ¬App.Patient Session.process Session.names (App.Client.upgradesForAnHour App.client)
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_export :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.exportsForAnHour Import.impl) Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_command :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.commandsForAnHour Import.impl) Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_hour_drain :
     ¬App.Patient (Process.drainsForAnHour Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem patient_rejects_gives_up_on_silence :
     ¬App.Patient (Process.givesUpOnSilence Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
   exact absurd (again .silent) (by
     simp [Process.givesUpOnSilence, Start.asksAgain, Start.heardOf])
 
@@ -682,14 +703,14 @@ theorem patient_rejects_asks_forever :
     ¬App.Patient (Process.asksForever Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
   exact absurd (again .absent) (by decide)
 
 theorem patient_rejects_gives_up_on_queues :
     ¬App.Patient (Process.givesUpOnQueues Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
   exact absurd (again .busy) (by
     simp [Process.givesUpOnQueues, Start.asksAgain, Start.heardOf])
 
@@ -741,7 +762,7 @@ theorem patient_rejects_hour_look :
     ¬App.Patient Session.process Session.names (App.Client.looksForAnHour App.client) Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
 theorem kill_waits_for_program :

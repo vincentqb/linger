@@ -104,7 +104,7 @@ private theorem trace_did {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Holde
   | cons e post ih =>
     have rest := ih (pre ++ [e])
     rw [holder_snoc, after_snoc] at rest
-    simp only [trace, did, rest, (exact.2 exe own base pre).2.2.2]
+    simp only [trace, did, rest, (exact.2.2 exe own base pre).2.2.2]
 
 /-- What such a holder does over all it hears, from its beginning. -/
 private theorem begin_did {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
@@ -116,7 +116,7 @@ private theorem begin_did {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Holde
 private theorem begin_does {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (exe : String) (own : Bool) (base : ByteArray) (e : Hold.Event) :
     (H.step (H.begin exe own base) e).2 = (Hold.Ledger.begin exe own base).does N e :=
-  (exact.2 exe own base []).2.2.2 e
+  (exact.2.2 exe own base []).2.2.2 e
 
 /-- What a ledger does about its worker once one ended: it starts another, but of a session that is
 over. -/
@@ -447,7 +447,7 @@ private theorem gaveOn_typedOn {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.
     cases e with
     | typed l
       input =>
-      rewrite [gaveOn_typed, typedOn_typed, rest, (exact.2 exe own base pre).2.2.2, does_given]
+      rewrite [gaveOn_typed, typedOn_typed, rest, (exact.2.2 exe own base pre).2.2.2, does_given]
       rfl
     | _ => exact rest
 
@@ -1178,7 +1178,7 @@ theorem not_viewsTrue_forgetsNotes {N : Hold.Notes} {H : Hold.Holder} {W : Hold.
     (H.step (H.step (H.begin "" true base) (roundOf N events)).1 (.said (.here ""))).2 =
       [.tell (.start (Hold.Ledger.after N "" true base [roundOf N events]).start)] := by
     show (H.step (H.after "" true base [roundOf N events]) (.said (.here ""))).2 = _
-    rewrite [(exact.2 "" true base [roundOf N events]).2.2.2]
+    rewrite [(exact.2.2 "" true base [roundOf N events]).2.2.2]
     rfl
   have told :
     (Hold.Holder.forgetsNotes H).starts ((Hold.Holder.forgetsNotes H).begin "" true base)
@@ -1416,7 +1416,7 @@ private theorem owes_waiting {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Ho
     H.owes (H.after exe own base heard) here =
       (Hold.Ledger.after N exe own base heard).waiting.map fun e => N.note [e] := by
   show (H.step (H.after exe own base heard) (.said (.here here))).2.flatMap Hold.Effect.item = _
-  rewrite [(exact.2 exe own base heard).2.2.2]
+  rewrite [(exact.2.2 exe own base heard).2.2.2]
   exact does_here N _ here
 
 /-- The notes of the items that what a ledger does tells as its worker says a round: those of all
@@ -1500,7 +1500,7 @@ theorem newestKept_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Hol
           true
       rewrite [sound.talking, staffed, decide_eq_true (Nat.le_trans sound.within taken)]
       rfl
-    rewrite [(exact.2 exe own base heard).2.2.2, does_round, flushes, owes_waiting exact,
+    rewrite [(exact.2.2 exe own base heard).2.2.2, does_round, flushes, owes_waiting exact,
       after_snoc]
     show
       _ =
@@ -1509,7 +1509,7 @@ theorem newestKept_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.Hol
           fun e => N.note [e]
     rewrite [all]
     rfl
-  · rewrite [(exact.2 exe own base heard).2.2.2, does_read, sound.talking, staffed,
+  · rewrite [(exact.2.2 exe own base heard).2.2.2, does_read, sound.talking, staffed,
       sound.late early]
     rfl
 
@@ -1523,7 +1523,7 @@ theorem not_newestKept_forgetsNewest {N : Hold.Notes} {H : Hold.Holder}
     (H.step (H.after "" false .empty [.read .checkpointLate]) (.said (.here ""))).2 =
       [.tell (.start (Hold.Ledger.after N "" false .empty [.read .checkpointLate]).start),
         .tell (.item (N.note [.checkpointLate]))] := by
-    rewrite [(exact.2 "" false .empty [.read .checkpointLate]).2.2.2]
+    rewrite [(exact.2.2 "" false .empty [.read .checkpointLate]).2.2.2]
     rfl
   have last :
     ((if
@@ -1786,14 +1786,15 @@ theorem nothingWaitsBelow_of_exact {P : Type} {W : Wire.Codec} {see : P → List
     exact stays_holding _ over spent held
   · rewrite [client_wants goes, ledger_snoc]
     exact stays_late W see edge blank mode _
-  · rewrite [(exact.2 exe own base heard).2.2.2]
+  · rewrite [(exact.2.2 exe own base heard).2.2.2]
     exact does_typed N _ line input
-  · rewrite [(exact.2 exe own base (heard ++ [e])).1, (exact.2 exe own base heard).1, after_snoc]
+  · rewrite [(exact.2.2 exe own base (heard ++ [e])).1, (exact.2.2 exe own base heard).1,
+      after_snoc]
     exact hears_hear N _ e other
-  · rewrite [(exact.2 exe own base (heard ++ [Hold.Event.late])).2.1, after_snoc]
+  · rewrite [(exact.2.2 exe own base (heard ++ [Hold.Event.late])).2.1, after_snoc]
     exact reads_late N _
-  · rewrite [(exact.2 exe own base heard).2.1] at reads
-    rewrite [(exact.2 exe own base (heard ++ [e])).2.1, after_snoc]
+  · rewrite [(exact.2.2 exe own base heard).2.1] at reads
+    rewrite [(exact.2.2 exe own base (heard ++ [e])).2.1, after_snoc]
     exact reads_hear N _ e other reads
 
 /-- `nothing_waits_below` rejects a client that types nothing while its connection holds what it
@@ -1977,7 +1978,7 @@ theorem not_nothingWaitsBelow_waitsForGood {P : Type} (W : Wire.Codec) (see : P 
   intro wrong
   have reads : H.reads (H.after "" false .empty [.read e]) = true :=
     (wrong.2.2.2 "" false .empty [.read e]).2.2.1
-  rewrite [(exact.2 "" false .empty [.read e]).2.1] at reads
+  rewrite [(exact.2.2 "" false .empty [.read e]).2.1] at reads
   have held : (Hold.Ledger.after N "" false .empty [.read e]).reads N = false := by
     simp [Hold.Ledger.after, Hold.Ledger.begin, Hold.Ledger.hear, Hold.Ledger.reads,
       Hold.Ledger.keeps, Hold.Ledger.untold, Hold.Ledger.full, Hold.Ledger.held, large]
@@ -2480,10 +2481,10 @@ theorem noWorkerKeeps_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.
   have over := sound.over running
   have waits (heard : List Hold.Event) :
     H.awaits (H.after exe own base heard) = (Hold.Ledger.after N exe own base heard).wait :=
-    (exact.2 exe own base heard).2.2.1
+    (exact.2.2 exe own base heard).2.2.1
   have does (e : Hold.Event) :
     (H.step (H.after exe own base heard) e).2 = (Hold.Ledger.after N exe own base heard).does N e :=
-    (exact.2 exe own base heard).2.2.2 e
+    (exact.2.2 exe own base heard).2.2.2 e
   refine
     ⟨fun alone => ?_, fun e => ?_, fun line => ⟨?_, ?_⟩, fun e needs idle => ?_,
       fun e other awaited => ?_, fun reads r all idle => ?_, fun line r idle => ?_, fun w awaited =>
@@ -2528,7 +2529,7 @@ theorem noWorkerKeeps_of_exact {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.
 private theorem awaits_eq {N : Hold.Notes} {H : Hold.Holder} (exact : Hold.HolderExact N H)
     (heard : List Hold.Event) :
     H.awaits (H.after "" false .empty heard) = (Hold.Ledger.after N "" false .empty heard).wait :=
-  (exact.2 "" false .empty heard).2.2.1
+  (exact.2.2 "" false .empty heard).2.2.1
 
 /-- A ledger awaits its first worker as it begins: its first wait, of the least time. -/
 private theorem wait_begin (N : Hold.Notes) :
@@ -2657,7 +2658,7 @@ theorem not_noWorkerKeeps_buriesIdle {N : Hold.Notes} {H : Hold.Holder}
   have asked :
     Hold.Effect.tell Hold.nudge ∈
       (H.step (H.after "" false .empty [.said (.here "")]) (.opened 0)).2 := by
-    rewrite [(exact.2 "" false .empty [.said (.here "")]).2.2.2]
+    rewrite [(exact.2.2 "" false .empty [.said (.here "")]).2.2.2]
     exact (nudged N _ 0 rfl).mpr (wait_here N)
   have idle :
     some

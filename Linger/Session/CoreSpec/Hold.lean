@@ -173,11 +173,18 @@ it no longer. -/
 @[expose]
 def heldMs : Nat := 1000
 
-/-- How many bytes a holder keeps, of what it has yet to tell, for a worker that is late: once it
-keeps as much, it sheds the oldest of that as it reads more, and the session shows where (`gapOf`).
-4 MiB. -/
+/-- How many bytes a holder keeps, of what it has yet to tell, for a worker that is late: once what
+it keeps weighs as much (`Ledger.weighs`), it sheds the oldest of that as it reads more, and the
+session shows where (`gapOf`). 4 MiB. -/
 @[expose]
 def lateAhead : Nat := 4194304
+
+/-- How many bytes of `lateAhead` an item takes at least, however short: a worker takes each item
+that waited as it began in a round of its own (`NoItemSticks`), so that what a program wrote a byte
+at a time while none took it keeps the next one from its clients no longer than what it wrote at
+once. 256, so that `lateAhead` is 16,384 items at most. -/
+@[expose]
+def leastItem : Nat := 256
 
 /-- What a session shows in place of output it lost: CAN, which ends whatever sequence the output
 before it began, and a line of its own that says so. -/
@@ -221,8 +228,8 @@ ended for getting nowhere, so that a host too busy for any worker to get somewhe
 def stallDoublings : Nat := 4
 
 /-- How a holder asks a worker with nothing to take for a round: a word that tells it nothing new,
-that the program read no more of what rounds gave it, which a worker answers as any other, with a
-round. The talk has no word of its own for it, and so needs none that an earlier worker lacks. -/
+that the program read no more of what rounds gave it, and which a worker answers with a round. The
+talk has no word of its own for it, since a worker takes up no talk with a word it does not know. -/
 @[expose]
 def nudge : Told := .took 0
 
@@ -233,6 +240,33 @@ structure Wait where
   /-- How long it lasts, in milliseconds. -/
   ms : Nat
   deriving DecidableEq
+
+/-- What a holder has counted of its wait for its worker. -/
+structure Silence where
+  /-- The wait it counts, none while it awaits nothing. -/
+  wait : Option Wait := none
+  /-- How long it has counted, in milliseconds. -/
+  ms : Nat := 0
+  /-- When it last counted, in milliseconds of the monotonic clock. -/
+  seen : Nat := 0
+  deriving DecidableEq
+
+/-- What a holder has counted of its wait once it counts at `now`, a worker's process running or not
+(`runs`), with this wait to count: nothing yet of one it has not counted before, and else, while a
+process runs, what passed since it last counted, `heldMs` at most, however long the clock says that
+was. So a host that froze and a holder that was stopped end no worker, and the time before a
+worker's start counts against none. -/
+@[expose]
+def Silence.next (s : Silence) (now : Nat) (runs : Bool) (wait : Option Wait) : Silence :=
+  { wait, seen := now,
+    ms :=
+      if wait.isNone || wait != s.wait then 0
+      else if runs then s.ms + min (now - s.seen) heldMs else s.ms }
+
+/-- Whether a holder that counted this of its wait takes its worker for silent (`Event.silent`):
+once it counted all that the wait lasts. -/
+@[expose]
+def Silence.over (s : Silence) : Bool := s.wait.any (·.ms ≤ s.ms)
 
 /-! ## The holder -/
 
@@ -301,6 +335,9 @@ structure Holder where
   /-- Its wait for its worker now, at whose end it hears that this one is silent; none while it
   awaits nothing of it. -/
   awaits : State → Option Wait
+  /-- What it has counted of its wait once it counts at a time, of what it had counted, of whether a
+  worker's process runs and of its wait then; and whether it takes that worker for silent. -/
+  counts : Silence → Nat → Bool → Option Wait → Silence × Bool
 
 /-! ## A worker's start -/
 
@@ -407,13 +444,17 @@ does. -/
 @[expose]
 def untold (l : Ledger) : List Session.Event := l.waiting.drop l.told
 
+/-- How much of `lateAhead` an item takes: its note's bytes, and `leastItem` at least. -/
+@[expose]
+def weighs (N : Notes) (e : Session.Event) : Nat := max leastItem (N.note [e]).size
+
 /-- What a holder sheds of these, the oldest first: each that the session can lose, while what is
-left of them comes to `lateAhead` or more. -/
+left of them weighs `lateAhead` or more. -/
 @[expose]
 def sheds (N : Notes) : List Session.Event → List Session.Event
   | [] => []
   | e :: rest =>
-    if lateAhead ≤ ((e :: rest).map fun e => (N.note [e]).size).sum then
+    if lateAhead ≤ ((e :: rest).map (weighs N)).sum then
       if losable e then e :: sheds N rest else sheds N rest
     else []
 
@@ -422,7 +463,7 @@ def sheds (N : Notes) : List Session.Event → List Session.Event
 def spares (N : Notes) : List Session.Event → List Session.Event
   | [] => []
   | e :: rest =>
-    if lateAhead ≤ ((e :: rest).map fun e => (N.note [e]).size).sum then
+    if lateAhead ≤ ((e :: rest).map (weighs N)).sum then
       if losable e then spares N rest else e :: spares N rest
     else e :: rest
 
@@ -887,14 +928,17 @@ typed on every open line, each in its turn, unless the program has yet to read `
 typed before, and then leaves it on its line and drops none of it; and it reads what the program
 writes unless it has read as far ahead of its worker as it does, and for `heldMs` at once at most
 does it not. While its workers are late it tells a worker what it read only once that one took all
-it was told, and of what it has yet to tell it keeps the newest, `lateAhead`, and sheds the oldest,
-in whose place the session shows that output is missing. It awaits its worker while none hears it,
-while an item waits that no round took, and once it asked one for a round, as a client came; each
-wait is the one its ledger says (`Ledger.wait`), and a worker that got nowhere through it the holder
-ends. -/
+it was told, and of what it has yet to tell it keeps the newest, `lateAhead` by weight, and sheds
+the oldest, in whose place the session shows that output is missing. It awaits its worker while none
+hears it, while an item waits that no round took, and once it asked one for a round, as a client
+came; each wait is the one its ledger says (`Ledger.wait`), of which it counts what it ran through
+itself while a worker's process did (`Silence.next`), and a worker that got nowhere through it the
+holder ends. -/
 @[expose, reducible]
 def HolderExact (N : Notes) (H : Holder) : Prop :=
   H.patience = heldMs ∧
+    (∀ (s : Silence) (now : Nat) (runs : Bool) (wait : Option Wait),
+      H.counts s now runs wait = (s.next now runs wait, runs && (s.next now runs wait).over)) ∧
     ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
       H.hears (H.after exe own base heard) = (Ledger.after N exe own base heard).hears ∧
         H.reads (H.after exe own base heard) = (Ledger.after N exe own base heard).reads N ∧
