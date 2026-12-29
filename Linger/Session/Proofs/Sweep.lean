@@ -89,54 +89,42 @@ theorem contains_eq_of_mem {α : Type} [BEq α] [LawfulBEq α] {l l' : List α}
   exact same a
 
 /-- What a sweep finds of a session's name record is a question of which files are there. -/
-theorem carriedIn_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb)
-    (contents : Contents) : carriedIn fa contents = carriedIn fb contents := by
+theorem carriedIn_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (contents : Contents) :
+    carriedIn fa contents = carriedIn fb contents := by
   funext id
   simp only [carriedIn, contains_eq_of_mem same]
 
 /-- Whether a sweep keeps every file of an orphan is a question of which files are there. -/
-theorem keptWhole_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb)
-    (contents : Contents) : keptWhole fa contents = keptWhole fb contents := by
+theorem keptWhole_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (contents : Contents) :
+    keptWhole fa contents = keptWhole fb contents := by
   funext id
   simp only [keptWhole, carriedIn_congr same, there, dismissedOnly, contains_eq_of_mem same]
 
 /-- The order of re-links is a question of which files are there. -/
-theorem relinkOrder_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb)
-    (contents : Contents) : relinkOrder fa contents = relinkOrder fb contents := by
+theorem relinkOrder_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (contents : Contents) :
+    relinkOrder fa contents = relinkOrder fb contents := by
   funext ids
   simp only [relinkOrder, carriedIn_congr same]
 
 /-- An ID of the files is the ID of one of them. -/
-theorem mem_idsIn {files : List Migrate.File} {x : String} :
-    x ∈ idsIn files ↔ ∃ f ∈ files, Migrate.File.id f = some x := by simp [idsIn, List.mem_filterMap]
+theorem mem_idsIn {files : List File} {x : String} :
+    x ∈ idsIn files ↔ ∃ f ∈ files, File.id f = some x := by simp [idsIn, List.mem_filterMap]
 
 /-- The IDs of the files hold each ID once. -/
-theorem idsIn_nodup (files : List Migrate.File) : (idsIn files).Nodup := nodup_eraseDups _
+theorem idsIn_nodup (files : List File) : (idsIn files).Nodup := nodup_eraseDups _
 
 /-- Files with the same members have the same IDs. -/
-theorem idsIn_same {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (x : String) :
+theorem idsIn_same {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (x : String) :
     x ∈ idsIn fa ↔ x ∈ idsIn fb := by simp only [mem_idsIn, same]
 
 /-- Files with the same members have as many IDs. -/
-theorem idsIn_length {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) :
+theorem idsIn_length {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) :
     (idsIn fa).length = (idsIn fb).length :=
   ((List.perm_ext_iff_of_nodup (idsIn_nodup fa) (idsIn_nodup fb)).mpr (idsIn_same same)).length_eq
 
 /-- Files with the same members hold each ID alike. -/
-theorem idsIn_contains {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (x : String) :
+theorem idsIn_contains {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (x : String) :
     (idsIn fa).contains x = (idsIn fb).contains x := contains_eq_of_mem (idsIn_same same) x
-
-/-- A migration reads the IDs of the files only as how many they are and which. -/
-theorem migrateFrom_congr {ids ids' : List String} (hl : ids.length = ids'.length)
-    (hc : ∀ x, ids.contains x = ids'.contains x) :
-    ∀ (done t : Table), migrateFrom ids done t = migrateFrom ids' done t := by
-  have hu : ∀ t name, inUse ids t name = inUse ids' t name := by
-    intro t name
-    simp only [inUse, hc]
-  intro done t
-  induction t generalizing done with
-  | nil => rfl
-  | cons e rest ih => simp only [migrateFrom, hl, hu, ih]
 
 /-- Whether a name is taken reads the IDs of the files only as which they are. -/
 theorem taken_congr {ids ids' : List String} (hc : ∀ x, ids.contains x = ids'.contains x)
@@ -154,13 +142,13 @@ theorem relinkFrom_congr {ids ids' : List String} (hl : ids.length = ids'.length
   | cons id rest ih => simp only [relinkFrom, hl, taken_congr hc, ih]
 
 /-- A filter of the IDs of files with the same members, sorted, is one list. -/
-theorem sortIds_filter_idsIn {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb)
-    (p : String → Bool) : sortIds ((idsIn fa).filter p) = sortIds ((idsIn fb).filter p) :=
+theorem sortIds_filter_idsIn {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (p : String → Bool) :
+    sortIds ((idsIn fa).filter p) = sortIds ((idsIn fb).filter p) :=
   sortIds_ext ((idsIn_nodup fa).filter p) ((idsIn_nodup fb).filter p) fun x => by
     simp only [List.mem_filter, idsIn_same same]
 
 /-- **The sessions a sweep re-links follow no listing's order.** -/
-theorem relinkable_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
+theorem relinkable_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (replaced : List String) (contents : Contents) :
     relinkable t replaced fa contents = relinkable t replaced fb contents := by
   simp only [relinkable, relinkOrder, carriedIn_congr same, keptWhole_congr same,
@@ -168,28 +156,26 @@ theorem relinkable_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔
   rw [sortIds_filter_idsIn same, sortIds_filter_idsIn same, sortIds_filter_idsIn same]
 
 /-- **The entries a sweep's re-links place follow no listing's order.** -/
-theorem relinked_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
+theorem relinked_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (replaced : List String) (contents : Contents) :
     relinked t replaced fa contents = relinked t replaced fb contents := by
   unfold relinked
-  rw [relinkable_congr same, carriedIn_congr same, migrate, migrate,
-    migrateFrom_congr (idsIn_length same) (idsIn_contains same),
+  rw [relinkable_congr same, carriedIn_congr same,
     relinkFrom_congr (idsIn_length same) (idsIn_contains same)]
 
 /-- **The name records a sweep writes follow no listing's order.** -/
-theorem restored_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
+theorem restored_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (replaced : List String) (contents : Contents) :
     restored t replaced fa contents = restored t replaced fb contents := by
   unfold restored
-  rw [relinked_congr same, carriedIn_congr same, migrate, migrate,
-    migrateFrom_congr (idsIn_length same) (idsIn_contains same),
+  rw [relinked_congr same, carriedIn_congr same,
     sortIds_ext (idsIn_nodup fa) (idsIn_nodup fb) (idsIn_same same)]
 
 /-- **The IDs whose files a sweep removes follow no listing's order.** -/
-theorem swept_ids_congr {fa fb : List Migrate.File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
+theorem swept_ids_congr {fa fb : List File} (same : ∀ f, f ∈ fa ↔ f ∈ fb) (t : Table)
     (held replaced : List String) (contents : Contents) :
-    sortIds ((swept t held replaced fa contents).filterMap Migrate.File.id).eraseDups =
-      sortIds ((swept t held replaced fb contents).filterMap Migrate.File.id).eraseDups := by
+    sortIds ((swept t held replaced fa contents).filterMap File.id).eraseDups =
+      sortIds ((swept t held replaced fb contents).filterMap File.id).eraseDups := by
   unfold swept
   rw [carriedIn_congr same, keptWhole_congr same]
   refine sortIds_ext (nodup_eraseDups _) (nodup_eraseDups _) fun x => ?_
@@ -223,91 +209,6 @@ theorem bidi_of_ascii {c : Char} (h : c.toNat < 128) : Target.Name.bidiControl c
   simp only [Target.Name.bidiControl, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq,
     Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not]
   omega
-
-/-- A character a key holds is ASCII. -/
-theorem okChar_ascii {c : Char} (h : Target.Name.okChar c = true) : c.toNat < 128 := by
-  have bound : ∀ d : Char, d.toNat < 128 → c ≤ d → c.toNat < 128 := fun d hd hle => by
-    have : c.val.toNat ≤ d.val.toNat := UInt32.le_iff_toNat_le.1 hle
-    simp only [Char.toNat] at hd ⊢
-    omega
-  simp only [Target.Name.okChar, Char.isAlphanum, Char.isAlpha, Char.isUpper, Char.isLower,
-    Char.isDigit, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  rcases h with (((((⟨_, hi⟩ | ⟨_, hi⟩) | ⟨_, hi⟩) | rfl) | rfl) | rfl) | rfl
-  · exact bound 'Z' (by decide) hi
-  · exact bound 'z' (by decide) hi
-  · exact bound '9' (by decide) hi
-  all_goals decide
-
-/-- A character a name may hold is no bidirectional control. -/
-theorem bidi_of_textChar {c : Char} (h : Target.Name.textChar c = true) :
-    Target.Name.bidiControl c = false := by
-  simp only [Target.Name.textChar, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1.2
-
-/-- A decimal digit is ASCII. -/
-theorem digit_ascii {c : Char} (h : c.isDigit = true) : c.toNat < 128 := by
-  simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
-  have : c.val.toNat ≤ ('9' : Char).val.toNat := UInt32.le_iff_toNat_le.1 h.2
-  simp only [Char.toNat]
-  have nine : ('9' : Char).val.toNat = 57 := rfl
-  omega
-
-/-- A number's decimal digits hold no bidirectional control. -/
-theorem digits_plain (k : Nat) : ∀ c ∈ (toString k).toList, Target.Name.bidiControl c = false := by
-  intro c hc
-  have : (toString k).toList = Nat.toDigits 10 k := Nat.toList_repr
-  rw [this] at hc
-  exact bidi_of_ascii (digit_ascii (Nat.isDigit_of_mem_toDigits (by decide) (by decide) hc))
-
-/-- A name as a title shows it holds no bidirectional control. -/
-theorem shown_plain (s : String) :
-    ∀ c ∈ (Target.Name.shown s).toList, Target.Name.bidiControl c = false := by
-  intro c hc
-  simp only [Target.Name.shown, String.toList_ofList, List.mem_map] at hc
-  obtain ⟨d, -, rfl⟩ := hc
-  by_cases h : (Target.Name.textChar d || d == '@') = true
-  · rw [ite_eq_left h]
-    rcases Bool.or_eq_true_iff.mp h with t | a
-    · exact bidi_of_textChar t
-    · rw [beq_iff_eq.mp a]
-      decide
-  · rw [ite_eq_right h]
-    decide
-
-/-- Whether a name holds a bidirectional control is whether one of its characters is one. -/
-theorem holdsBidi_false {s : String} (h : ∀ c ∈ s.toList, Target.Name.bidiControl c = false) :
-    holdsBidi s = false := by
-  unfold holdsBidi
-  exact List.any_eq_false.mpr fun c hc => by simp [h c hc]
-
-/-- **No name a re-link may take holds a bidirectional control.** -/
-theorem relinkCandidate_plain (base : String) (k : Nat) :
-    holdsBidi (relinkCandidate base k) = false := by
-  apply holdsBidi_false
-  unfold relinkCandidate
-  split
-  · rename_i key
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at key
-    intro c hc
-    simp only [String.toList_append, String.toList_ofList, List.mem_append] at hc
-    rcases hc with (hc | hc) | hc
-    · exact bidi_of_ascii (okChar_ascii (key.1.2.2.1 c (List.mem_of_mem_take hc)))
-    · simp only [String.reduceToList, List.mem_singleton] at hc
-      rw [hc]
-      decide
-    · exact digits_plain k c hc
-  · unfold candidate
-    split
-    · exact shown_plain base
-    · intro c hc
-      simp only [String.toList_append, String.toList_ofList, List.mem_append] at hc
-      rcases hc with (hc | hc) | hc
-      · unfold Terminal.Vt.Ref.glyphsWithin at hc
-        exact shown_plain base c (List.mem_of_mem_take hc)
-      · simp only [String.reduceToList, List.mem_singleton] at hc
-        rw [hc]
-        decide
-      · exact digits_plain k c hc
 
 /-- An ID that may key a session's files and is no key is a fresh ID. -/
 theorem fresh_of_validKey {id : String} (h : validKey id = true) (nokey : ¬Target.Name.Valid id) :
@@ -378,16 +279,16 @@ theorem ascii_size {cs : List Char} (h : ∀ c ∈ cs, c.toNat < 128) :
       simp only [le, ite_true]
     omega
 
-/-- **The name a re-link gives an orphan none of whose candidates is free is a key or clean
-text**: the orphan's ID, a key, or its fresh ID's start, which is clean text. -/
-theorem relinkLast_named {id : String} (h : validKey id = true) :
-    Target.Name.Valid (relinkLast id) ∨ Target.Name.Usable (relinkLast id) := by
+/-- **The name a re-link gives an orphan none of whose candidates is free is one a command takes**:
+the orphan's ID, a key, or its fresh ID's start, which is clean text. -/
+theorem relinkLast_accepted {id : String} (h : validKey id = true) :
+    Target.Name.Accepted (relinkLast id) := by
   unfold relinkLast
   by_cases key : Target.Name.Valid id
   · rw [ite_eq_left (decide_eq_true key)]
-    exact Or.inl key
+    exact Or.inr key
   · simp only [key, decide_false, Bool.false_eq_true, ↓reduceIte]
-    right
+    left
     obtain ⟨digits, spelled, -, hex⟩ := fresh_of_validKey h key
     have chars :
       ∀ c ∈ id.toList.take Target.Name.maxBytes, 0x20 ≤ c.toNat ∧ c.toNat < 0x7F ∧ c ≠ '@' := by
@@ -413,15 +314,6 @@ theorem relinkLast_named {id : String} (h : validKey id = true) :
       exact textChar_of_range lo hi na
     · rw [String.toList_ofList, start]
       simp
-
-/-- The name a re-link gives an orphan none of whose candidates is free holds no bidirectional
-control. -/
-theorem relinkLast_plain {id : String} (h : validKey id = true) :
-    holdsBidi (relinkLast id) = false := by
-  apply holdsBidi_false
-  rcases relinkLast_named h with key | clean
-  · exact fun c hc => bidi_of_ascii (okChar_ascii (key.2.2.1 c hc))
-  · exact fun c hc => bidi_of_textChar (clean.2.2.1 c hc)
 
 /-- **The name a re-link gives an orphan none of whose candidates is free is no other session's
 key**: the orphan's own ID, or a fresh ID's start, which is no key. -/
@@ -496,20 +388,6 @@ theorem relinkFrom_new (ids : List String) (carried : String → Carried) (t : T
           obtain ⟨i, -, rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hf)
           exact found id done (i + 1) hid hd hc
 
-/-- A migration of a table no name of which holds a bidirectional control leaves it as it is. -/
-theorem migrateFrom_plain (ids : List String) :
-    ∀ (done t : Table), (∀ e ∈ t, holdsBidi e.1 = false) → migrateFrom ids done t = done ++ t := by
-  intro done t
-  induction t generalizing done with
-  | nil =>
-    intro _
-    simp [migrateFrom]
-  | cons e rest ih =>
-    intro h
-    simp only [migrateFrom, h e List.mem_cons_self, Bool.false_eq_true, ↓reduceIte]
-    rw [ih _ fun x hx => h x (List.mem_cons_of_mem _ hx)]
-    simp
-
 /-! ## What a sweep's writes leave -/
 
 /-- An ID placed in IDs is among them, with the others. -/
@@ -533,8 +411,8 @@ theorem mem_sortIds {l : List String} {x : String} : x ∈ sortIds l ↔ x ∈ l
   (perm_sortIds l).mem_iff
 
 /-- The order of re-links holds exactly the IDs it orders. -/
-theorem mem_relinkOrder {files : List Migrate.File} {contents : Contents} {ids : List String}
-    {x : String} : x ∈ relinkOrder files contents ids ↔ x ∈ ids := by
+theorem mem_relinkOrder {files : List File} {contents : Contents} {ids : List String} {x : String} :
+    x ∈ relinkOrder files contents ids ↔ x ∈ ids := by
   simp only [relinkOrder, List.mem_append, mem_sortIds, List.mem_filter]
   constructor
   · rintro ((⟨h, -⟩ | ⟨h, -⟩) | ⟨h, -⟩) <;> exact h
@@ -543,7 +421,7 @@ theorem mem_relinkOrder {files : List Migrate.File} {contents : Contents} {ids :
 
 /-- **The sessions a sweep re-links** are the orphans among the files' IDs whose records it may
 act on and keeps whole. -/
-theorem mem_relinkable {t : Table} {replaced : List String} {files : List Migrate.File}
+theorem mem_relinkable {t : Table} {replaced : List String} {files : List File}
     {contents : Contents} {x : String} :
     x ∈ relinkable t replaced files contents ↔
       x ∈ idsIn files ∧
@@ -583,9 +461,8 @@ theorem leastName_mem {names : List String} {n : String} (h : leastName names = 
       simp [Option.filter, hb]
 
 /-- The ID a file is of is a key. -/
-theorem fileId_validKey {f : Migrate.File} {x : String} (h : Migrate.File.id f = some x) :
-    validKey x = true := by
-  unfold Migrate.File.id at h
+theorem fileId_validKey {f : File} {x : String} (h : File.id f = some x) : validKey x = true := by
+  unfold File.id at h
   dsimp only at h
   have := (foldl_pick _ (fun best a => ?_) _ none x h).resolve_left (by simp)
   · exact (List.mem_filter.mp this).2
@@ -596,47 +473,25 @@ theorem fileId_validKey {f : Migrate.File} {x : String} (h : Migrate.File.id f =
 /-- **The name record of a key is of its session**: `<id>.name` at the top of the state directory
 is of the ID `id`. -/
 theorem fileId_name {x : String} (h : validKey x = true) :
-    Migrate.File.id { dir := "", name := x ++ ".name" } = some x := by
+    File.id { dir := "", name := x ++ ".name" } = some x := by
   have r : (x ++ ".name").toList.reverse = 'e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse := by
     rw [String.toList_append, List.reverse_append]
     rfl
   have owners :
-    Migrate.ownersRev ('e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse) =
+    ownersRev ('e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse) =
       ['e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse] :=
     rfl
   have found :
     [".ckpt", ".end", ".final", ".name"].filterMap
-        (fun s => Migrate.dropRev s ('e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse)) =
+        (fun s => dropRev s ('e' :: 'm' :: 'a' :: 'n' :: '.' :: x.toList.reverse)) =
       [x.toList.reverse] :=
     rfl
   have top : ("" : String).isEmpty = true := rfl
-  unfold Migrate.File.id
+  unfold File.id
   simp only [r, owners, top, ↓reduceIte, List.flatMap_cons, List.flatMap_nil, List.append_nil,
     found, List.map_cons, List.map_nil, List.reverse_reverse, String.ofList_toList,
     List.filter_cons, h, List.filter_nil, List.foldl_cons, List.foldl_nil]
   rfl
-
-/-- A name an older linger took that holds no bidirectional control is clean text. -/
-theorem usable_of_kept {n : String} (kept : Target.Name.Kept n) (plain : holdsBidi n = false) :
-    Target.Name.Usable n := by
-  obtain ⟨nonblank, size, chars, head⟩ := kept
-  refine ⟨nonblank, size, fun c hc => ?_, head⟩
-  have hb : Target.Name.bidiControl c = false := by
-    unfold holdsBidi at plain
-    simpa using List.any_eq_false.mp plain c hc
-  simpa [hb] using chars c hc
-
-/-- A name a command takes that holds no bidirectional control is clean text or a key. -/
-theorem usable_or_valid {n : String} (accepted : Target.Name.Accepted n)
-    (plain : holdsBidi n = false) : Target.Name.Usable n ∨ Target.Name.Valid n :=
-  accepted.elim (fun kept => .inl (usable_of_kept kept plain)) .inr
-
-/-- Clean text and keys are names a command takes. -/
-theorem accepted_of_named {n : String} (named : Target.Name.Usable n ∨ Target.Name.Valid n) :
-    Target.Name.Accepted n := by
-  rcases named with ⟨nonblank, size, chars, head⟩ | valid
-  · exact .inl ⟨nonblank, size, fun c hc => by simp [chars c hc], head⟩
-  · exact .inr valid
 
 /-- The name an entry's file holds is one a command takes. -/
 theorem entryName_accepted {file name : String} (h : entryName file = some name) :
@@ -793,13 +648,13 @@ theorem wholeOf_placed {eN : String → Option String} {iO : List UInt8 → Opti
 /-- **A written file is listed**: the listings of the state directory, once a file was written at
 its top, find the files they found and that one. -/
 theorem filesOf_wrote (name : String) :
-    ∀ (L : Listing) (fs : List Migrate.File),
+    ∀ (L : Listing) (fs : List File),
       filesOf L = .ok fs →
         ∃ fs',
           filesOf (Listing.wrote name L) = .ok fs' ∧
             ∀ f, f ∈ fs' ↔ f ∈ fs ∨ f = { dir := "", name := name }
   | [], fs, h => by
-    have h' : (Except.ok [] : Except String (List Migrate.File)) = .ok fs := h
+    have h' : (Except.ok [] : Except String (List File)) = .ok fs := h
     cases h'
     exact ⟨[{ dir := "", name := name }], rfl, fun f => by simp⟩
   | (dir, found) :: rest, fs, h => by
@@ -809,10 +664,7 @@ theorem filesOf_wrote (name : String) :
       | missing =>
         have h' : filesOf rest = .ok fs := h
         refine ⟨{ dir := "", name := name } :: fs, ?_, fun f => ?_⟩
-        · show
-            (filesOf rest).map
-                (fun files => [({ dir := "", name := name } : Migrate.File)] ++ files) =
-              _
+        · show (filesOf rest).map (fun files => [({ dir := "", name := name } : File)] ++ files) = _
           rw [h']
           rfl
         · simp [or_comm]
@@ -820,8 +672,7 @@ theorem filesOf_wrote (name : String) :
         names =>
         have h' :
           (filesOf rest).map
-              (fun files =>
-                names.map (fun n => ({ dir := "", name := n } : Migrate.File)) ++ files) =
+              (fun files => names.map (fun n => ({ dir := "", name := n } : File)) ++ files) =
             .ok fs :=
           h
         cases hr : filesOf rest with
@@ -830,13 +681,13 @@ theorem filesOf_wrote (name : String) :
           cases h'
         | ok fr =>
           rw [hr] at h'
-          have hfs : names.map (fun n => ({ dir := "", name := n } : Migrate.File)) ++ fr = fs := by
+          have hfs : names.map (fun n => ({ dir := "", name := n } : File)) ++ fr = fs := by
             cases h'
             rfl
           subst hfs
           refine
             ⟨(if names.contains name then names else names ++ [name]).map
-                  (fun n => ({ dir := "", name := n } : Migrate.File)) ++
+                  (fun n => ({ dir := "", name := n } : File)) ++
                 fr,
               ?_, fun f => ?_⟩
           · show (filesOf rest).map _ = _
@@ -876,8 +727,7 @@ theorem filesOf_wrote (name : String) :
         names =>
         have h' :
           (filesOf rest).map
-              (fun files =>
-                names.map (fun n => ({ dir := dir, name := n } : Migrate.File)) ++ files) =
+              (fun files => names.map (fun n => ({ dir := dir, name := n } : File)) ++ files) =
             .ok fs :=
           h
         cases hr : filesOf rest with
@@ -886,15 +736,12 @@ theorem filesOf_wrote (name : String) :
           cases h'
         | ok fr =>
           rw [hr] at h'
-          have hfs :
-            names.map (fun n => ({ dir := dir, name := n } : Migrate.File)) ++ fr = fs := by
+          have hfs : names.map (fun n => ({ dir := dir, name := n } : File)) ++ fr = fs := by
             cases h'
             rfl
           subst hfs
           obtain ⟨fr', h1, h2⟩ := filesOf_wrote name rest fr hr
-          refine
-            ⟨names.map (fun n => ({ dir := dir, name := n } : Migrate.File)) ++ fr', ?_, fun f =>
-              ?_⟩
+          refine ⟨names.map (fun n => ({ dir := dir, name := n } : File)) ++ fr', ?_, fun f => ?_⟩
           · show
               filesOf
                   (if dir == "" then _
@@ -910,13 +757,12 @@ theorem filesOf_wrote (name : String) :
 /-- **A removed ID's files are not listed**: the listings of the state directory, once every file
 of an ID went, find the files they found but those of the ID. -/
 theorem filesOf_removed (id : String) :
-    ∀ (L : Listing) (fs : List Migrate.File),
+    ∀ (L : Listing) (fs : List File),
       filesOf L = .ok fs →
         ∃ fs',
-          filesOf (Listing.removed id L) = .ok fs' ∧
-            ∀ f, f ∈ fs' ↔ f ∈ fs ∧ Migrate.File.id f ≠ some id
+          filesOf (Listing.removed id L) = .ok fs' ∧ ∀ f, f ∈ fs' ↔ f ∈ fs ∧ File.id f ≠ some id
   | [], fs, h => by
-    have h' : (Except.ok [] : Except String (List Migrate.File)) = .ok fs := h
+    have h' : (Except.ok [] : Except String (List File)) = .ok fs := h
     cases h'
     exact ⟨[], rfl, fun f => by simp⟩
   | (dir, found) :: rest, fs, h => by
@@ -928,8 +774,7 @@ theorem filesOf_removed (id : String) :
       names =>
       have h' :
         (filesOf rest).map
-            (fun files =>
-              names.map (fun n => ({ dir := dir, name := n } : Migrate.File)) ++ files) =
+            (fun files => names.map (fun n => ({ dir := dir, name := n } : File)) ++ files) =
           .ok fs :=
         h
       cases hr : filesOf rest with
@@ -938,14 +783,14 @@ theorem filesOf_removed (id : String) :
         cases h'
       | ok fr =>
         rw [hr] at h'
-        have hfs : names.map (fun n => ({ dir := dir, name := n } : Migrate.File)) ++ fr = fs := by
+        have hfs : names.map (fun n => ({ dir := dir, name := n } : File)) ++ fr = fs := by
           cases h'
           rfl
         subst hfs
         obtain ⟨fr', h1, h2⟩ := filesOf_removed id rest fr hr
         refine
-          ⟨(names.filter fun n => Migrate.File.id { dir := dir, name := n } != some id).map
-                (fun n => ({ dir := dir, name := n } : Migrate.File)) ++
+          ⟨(names.filter fun n => File.id { dir := dir, name := n } != some id).map
+                (fun n => ({ dir := dir, name := n } : File)) ++
               fr',
             ?_, fun f => ?_⟩
         · show (filesOf (Listing.removed id rest)).map _ = _
@@ -964,7 +809,7 @@ theorem filesOf_removed (id : String) :
 /-- **Written records are listed**: the listings of the state directory, once the name record of
 each of `l` was written, find the files they found and those records. -/
 theorem filesOf_wroteAll :
-    ∀ (l : List (String × String)) (L : Listing) (fs : List Migrate.File),
+    ∀ (l : List (String × String)) (L : Listing) (fs : List File),
       filesOf L = .ok fs →
         ∃ fs',
           filesOf (l.foldl (fun L r => Listing.wrote (r.1 ++ ".name") L) L) = .ok fs' ∧
@@ -989,11 +834,11 @@ theorem filesOf_wroteAll :
 /-- **Removed IDs' files are not listed**: the listings of the state directory, once every file of
 each ID of `l` went, find the files they found but those. -/
 theorem filesOf_removedAll :
-    ∀ (l : List String) (L : Listing) (fs : List Migrate.File),
+    ∀ (l : List String) (L : Listing) (fs : List File),
       filesOf L = .ok fs →
         ∃ fs',
           filesOf (l.foldl (fun L id => Listing.removed id L) L) = .ok fs' ∧
-            ∀ f, f ∈ fs' ↔ f ∈ fs ∧ ∀ id ∈ l, Migrate.File.id f ≠ some id
+            ∀ f, f ∈ fs' ↔ f ∈ fs ∧ ∀ id ∈ l, File.id f ≠ some id
   | [], L, fs, h => ⟨fs, h, fun f => by simp⟩
   | i :: rest, L, fs, h => by
     obtain ⟨fs₁, h₁, m₁⟩ := filesOf_removed i L fs h
@@ -1024,7 +869,7 @@ theorem after_records (N : Directory) :
           contents :=
             l.foldl
               (fun C r =>
-                (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                (({ dir := "", name := r.1 ++ ".name" } : File),
                     Os.Found.found (N.recordBytes r.2)) ::
                   C)
               reads.contents }
@@ -1045,10 +890,9 @@ theorem after_removes (N : Directory) :
 
 /-- Two IDs' name records are one file only where the IDs are one. -/
 theorem nameFile_inj {a b : String}
-    (h :
-      ({ dir := "", name := a ++ ".name" } : Migrate.File) = { dir := "", name := b ++ ".name" }) :
+    (h : ({ dir := "", name := a ++ ".name" } : File) = { dir := "", name := b ++ ".name" }) :
     a = b := by
-  simp only [Migrate.File.mk.injEq, true_and] at h
+  simp only [File.mk.injEq, true_and] at h
   exact (String.append_left_inj ".name").mp h
 
 /-- The read of a name record no write of the sweep's wrote finds what it found. -/
@@ -1057,9 +901,7 @@ theorem lookup_records_other {rb : String → List UInt8} {x : String} :
       (∀ r ∈ l, r.1 ≠ x) →
         (l.foldl
                 (fun C r =>
-                  (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
-                      Os.Found.found (rb r.2)) ::
-                    C)
+                  (({ dir := "", name := r.1 ++ ".name" } : File), Os.Found.found (rb r.2)) :: C)
                 C).lookup
             { dir := "", name := x ++ ".name" } =
           C.lookup { dir := "", name := x ++ ".name" }
@@ -1068,8 +910,7 @@ theorem lookup_records_other {rb : String → List UInt8} {x : String} :
     rw [List.foldl_cons,
       lookup_records_other rest _ fun r' hr' => h r' (List.mem_cons_of_mem _ hr')]
     have ne :
-      (({ dir := "", name := x ++ ".name" } : Migrate.File) ==
-          { dir := "", name := r.1 ++ ".name" }) =
+      (({ dir := "", name := x ++ ".name" } : File) == { dir := "", name := r.1 ++ ".name" }) =
         false := by
       rw [beq_eq_false_iff_ne]
       intro e
@@ -1084,9 +925,7 @@ theorem lookup_records_found {rb : String → List UInt8} {x n : String} :
         ((∃ r ∈ l, r.1 = x) ∨ C.lookup { dir := "", name := x ++ ".name" } = some (.found (rb n))) →
         (l.foldl
                 (fun C r =>
-                  (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
-                      Os.Found.found (rb r.2)) ::
-                    C)
+                  (({ dir := "", name := r.1 ++ ".name" } : File), Os.Found.found (rb r.2)) :: C)
                 C).lookup
             { dir := "", name := x ++ ".name" } =
           some (.found (rb n))
@@ -1101,8 +940,7 @@ theorem lookup_records_found {rb : String → List UInt8} {x n : String} :
     · right
       rw [List.lookup_cons, hx, beq_self_eq_true, same r List.mem_cons_self hx]
     · have ne :
-        (({ dir := "", name := x ++ ".name" } : Migrate.File) ==
-            { dir := "", name := r.1 ++ ".name" }) =
+        (({ dir := "", name := x ++ ".name" } : File) == { dir := "", name := r.1 ++ ".name" }) =
           false := by
         rw [beq_eq_false_iff_ne]
         intro e
@@ -1121,12 +959,12 @@ theorem sortIds_nil : sortIds [] = [] := rfl
 /-- **What a sweep writes of whole reads**: the entries its re-links place, the records it
 writes and the removals of the IDs it sweeps, of the names table and the files the reads found. -/
 theorem writesOf_ok {read : Read} {listing : Listing} {contents : Contents} {t : Table}
-    {files : List Migrate.File} (whole : wholeOf entryName idOf read = .ok t)
+    {files : List File} (whole : wholeOf entryName idOf read = .ok t)
     (listed : filesOf listing = .ok files) :
     writesOf names { read, listing, contents } =
       (relinked t [] files contents).map (fun e => Write.relink e.1 e.2) ++
         (restored t [] files contents).map (fun r => Write.record r.1 r.2) ++
-        (sortIds ((swept t [] [] files contents).filterMap Migrate.File.id).eraseDups).map
+        (sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups).map
           Write.remove := by
   simp only [writesOf, names_relinks, names_records, names_sweep, relinksOf, recordsOf, sweepOf,
     whole, listed, Except.toOption, Option.bind_some, Option.map_some, Option.getD_some]
@@ -1139,11 +977,11 @@ theorem writesOf_unread {read : Read} {listing : Listing} {contents : Contents}
     simp [writesOf, names_relinks, names_records, names_sweep, relinksOf, recordsOf, sweepOf, h,
       sortIds_nil]
 
-/-- Each entry a sweep's re-links place leads to a session it re-links, by a name a command takes
-that holds no bidirectional control. -/
-theorem relinked_named {t : Table} {files : List Migrate.File} {contents : Contents} :
+/-- Each entry a sweep's re-links place leads to a session it re-links, by a name a command
+takes. -/
+theorem relinked_named {t : Table} {files : List File} {contents : Contents} :
     ∀ e ∈ relinked t [] files contents,
-      e.2 ∈ relinkable t [] files contents ∧ Target.Name.Accepted e.1 ∧ holdsBidi e.1 = false := by
+      e.2 ∈ relinkable t [] files contents ∧ Target.Name.Accepted e.1 := by
   intro e he
   have hid : e.2 ∈ relinkable t [] files contents := by
     have : e.2 ∈ (relinked t [] files contents).map (·.2) := List.mem_map_of_mem he
@@ -1153,20 +991,17 @@ theorem relinked_named {t : Table} {files : List Migrate.File} {contents : Conte
     obtain ⟨f, -, hf⟩ := mem_idsIn.mp (mem_relinkable.mp h).1
     exact fileId_validKey hf
   rcases
-    relinkFrom_new (idsIn files) (carriedIn files contents) (migrate (idsIn files) t)
-      (relinkable t [] files contents)
-      (fun name _ => Target.Name.Accepted name ∧ holdsBidi name = false)
-      (fun _ _ _ _ _ h =>
-        ⟨of_decide_eq_true ((Bool.and_eq_true _ _).mp h).1, relinkCandidate_plain _ _⟩)
-      (fun id h =>
-        ⟨accepted_of_named (relinkLast_named (key id h)).symm, relinkLast_plain (key id h)⟩)
-      [] _ (fun y hy => by cases hy) (fun _ h => h) e he with
+    relinkFrom_new (idsIn files) (carriedIn files contents) t (relinkable t [] files contents)
+      (fun name _ => Target.Name.Accepted name)
+      (fun _ _ _ _ _ h => of_decide_eq_true ((Bool.and_eq_true _ _).mp h).1)
+      (fun id h => relinkLast_accepted (key id h)) [] _ (fun y hy => by cases hy) (fun _ h => h) e
+      he with
     h | h
   · cases h
   · exact h
 
 /-- Each session a sweep re-links has an entry its re-links place. -/
-theorem relinked_of {t : Table} {files : List Migrate.File} {contents : Contents} {x : String}
+theorem relinked_of {t : Table} {files : List File} {contents : Contents} {x : String}
     (h : x ∈ relinkable t [] files contents) : ∃ e ∈ relinked t [] files contents, e.2 = x := by
   have : x ∈ (relinked t [] files contents).map (·.2) := by
     rw [relinked, relinkFrom_snd, List.map_nil, List.nil_append]
@@ -1176,10 +1011,9 @@ theorem relinked_of {t : Table} {files : List Migrate.File} {contents : Contents
 /-- **No re-link takes a key that leads to its own session**: of a key whose session's files are
 there, that no entry leads to and whose record lets it lead there, no entry a sweep's re-links
 place has that key as its name. -/
-theorem relinked_ne {t : Table} {files : List Migrate.File} {contents : Contents} {x : String}
+theorem relinked_ne {t : Table} {files : List File} {contents : Contents} {x : String}
     (valid : Target.Name.Valid x) (hx : x ∈ idsIn files)
-    (kept : keeps (carriedIn files contents x) x = true)
-    (unled : (migrate (idsIn files) t).any (·.2 == x) = false)
+    (kept : keeps (carriedIn files contents x) x = true) (unled : t.any (·.2 == x) = false)
     (unlinked : x ∉ relinkable t [] files contents) :
     ∀ e ∈ relinked t [] files contents, e.1 ≠ x := by
   intro e he
@@ -1188,18 +1022,16 @@ theorem relinked_ne {t : Table} {files : List Migrate.File} {contents : Contents
     exact fileId_validKey hf
   have hc : (idsIn files).contains x = true := List.contains_iff_mem.mpr hx
   rcases
-    relinkFrom_new (idsIn files) (carriedIn files contents) (migrate (idsIn files) t)
-      (relinkable t [] files contents) (fun name _ => name ≠ x)
+    relinkFrom_new (idsIn files) (carriedIn files contents) t (relinkable t [] files contents)
+      (fun name _ => name ≠ x)
       (fun _ d _ _ hd h e' => by
         rw [e'] at h
-        have unled' : (migrate (idsIn files) t ++ d).any (·.2 == x) = false := by
+        have unled' : (t ++ d).any (·.2 == x) = false := by
           rw [List.any_append, unled, Bool.false_or]
           refine List.any_eq_false.mpr fun y hy hyx => unlinked ?_
           have := hd y hy
           rwa [beq_iff_eq.mp hyx] at this
-        have tk :
-          taken (idsIn files) (carriedIn files contents) (migrate (idsIn files) t ++ d) x =
-            true := by
+        have tk : taken (idsIn files) (carriedIn files contents) (t ++ d) x = true := by
           unfold taken
           rw [unled', kept, hc]
           simp [valid]
@@ -1217,9 +1049,9 @@ theorem relinked_ne {t : Table} {files : List Migrate.File} {contents : Contents
 
 /-- A session none of whose files a sweep removes has a name that leads to it, or the sweep keeps
 its files whole. -/
-theorem kept_of_unswept {t : Table} {files : List Migrate.File} {contents : Contents} {x : String}
+theorem kept_of_unswept {t : Table} {files : List File} {contents : Contents} {x : String}
     (hx : x ∈ idsIn files)
-    (unswept : x ∉ sortIds ((swept t [] [] files contents).filterMap Migrate.File.id).eraseDups) :
+    (unswept : x ∉ sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups) :
     linked t (carriedIn files contents) x = true ∨ keptWhole files contents x = true := by
   obtain ⟨f, hf, hid⟩ := mem_idsIn.mp hx
   cases hl : linked t (carriedIn files contents) x
@@ -1235,12 +1067,11 @@ theorem kept_of_unswept {t : Table} {files : List Migrate.File} {contents : Cont
 
 /-- **The name records a sweep writes**: of each ID of the files, the least name that leads to it,
 where its record carries another, none or holds none and tells what this linger may act on. -/
-theorem restored_mem {t : Table} {files : List Migrate.File} {contents : Contents}
-    {r : String × String} :
+theorem restored_mem {t : Table} {files : List File} {contents : Contents} {r : String × String} :
     r ∈ restored t [] files contents ↔
       r.1 ∈ idsIn files ∧
         leastName
-            ((migrate (idsIn files) t ++ relinked t [] files contents).filterMap fun e =>
+            ((t ++ relinked t [] files contents).filterMap fun e =>
               if e.2 == r.1 then some e.1 else none) =
           some r.2 ∧
         carriedIn files contents r.1 ≠ .name r.2 ∧
@@ -1263,21 +1094,19 @@ theorem restored_mem {t : Table} {files : List Migrate.File} {contents : Content
 
 /-- **A record a sweep wrote carries its name**: once a sweep wrote the name record of a session
 it removes no file of, each time with one name, a read of it finds that name. -/
-theorem carried_written {files files' : List Migrate.File} {contents : Contents}
+theorem carried_written {files files' : List File} {contents : Contents}
     {RC : List (String × String)} {RM : List String} {x n : String}
     (mem' :
       ∀ f,
         f ∈ files' ↔
           (f ∈ files ∨ ∃ r ∈ RC, f = { dir := "", name := r.1 ++ ".name" }) ∧
-            ∀ i ∈ RM, Migrate.File.id f ≠ some i)
+            ∀ i ∈ RM, File.id f ≠ some i)
     (key : validKey x = true) (unswept : x ∉ RM) (hr : (x, n) ∈ RC)
-    (same : ∀ r ∈ RC, r.1 = x → r.2 = n) (named : Target.Name.Usable n ∨ Target.Name.Valid n) :
+    (same : ∀ r ∈ RC, r.1 = x → r.2 = n) (named : Target.Name.Accepted n) :
     carriedIn files'
         (RC.foldl
           (fun C r =>
-            (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
-                Os.Found.found (recordBytes r.2)) ::
-              C)
+            (({ dir := "", name := r.1 ++ ".name" } : File), Os.Found.found (recordBytes r.2)) :: C)
           contents)
         x =
       .name n := by
@@ -1294,20 +1123,18 @@ theorem carried_written {files files' : List Migrate.File} {contents : Contents}
 
 /-- **A record no write of a sweep's touched reads as it did**: of a session none of whose files
 the sweep removes and whose record it does not write. -/
-theorem carried_kept {files files' : List Migrate.File} {contents : Contents}
-    {RC : List (String × String)} {RM : List String} {x : String}
+theorem carried_kept {files files' : List File} {contents : Contents} {RC : List (String × String)}
+    {RM : List String} {x : String}
     (mem' :
       ∀ f,
         f ∈ files' ↔
           (f ∈ files ∨ ∃ r ∈ RC, f = { dir := "", name := r.1 ++ ".name" }) ∧
-            ∀ i ∈ RM, Migrate.File.id f ≠ some i)
+            ∀ i ∈ RM, File.id f ≠ some i)
     (key : validKey x = true) (unswept : x ∉ RM) (unwritten : ∀ r ∈ RC, r.1 ≠ x) :
     carriedIn files'
         (RC.foldl
           (fun C r =>
-            (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
-                Os.Found.found (recordBytes r.2)) ::
-              C)
+            (({ dir := "", name := r.1 ++ ".name" } : File), Os.Found.found (recordBytes r.2)) :: C)
           contents)
         x =
       carriedIn files contents x := by
@@ -1328,16 +1155,15 @@ theorem carried_kept {files files' : List Migrate.File} {contents : Contents}
   rw [there, lookup_records_other RC contents unwritten]
 
 /-- A sweep that re-links no session places no entry. -/
-theorem relinked_nil {t : Table} {replaced : List String} {files : List Migrate.File}
-    {contents : Contents} (h : relinkable t replaced files contents = []) :
-    relinked t replaced files contents = [] := by
+theorem relinked_nil {t : Table} {replaced : List String} {files : List File} {contents : Contents}
+    (h : relinkable t replaced files contents = []) : relinked t replaced files contents = [] := by
   unfold relinked
   rw [h]
   rfl
 
 /-- A sweep re-links no session where a name leads to each, as its records carry it, or its
 record tells nothing this linger may act on. -/
-theorem relinkable_nil {t : Table} {files : List Migrate.File} {contents : Contents}
+theorem relinkable_nil {t : Table} {files : List File} {contents : Contents}
     (h :
       ∀ x ∈ idsIn files,
         linked t (carriedIn files contents) x = true ∨
@@ -1352,7 +1178,7 @@ theorem relinkable_nil {t : Table} {files : List Migrate.File} {contents : Conte
 
 /-- A sweep removes no file where a name leads to each session, as its records carry it, or its
 record tells nothing this linger may act on. -/
-theorem swept_nil {t : Table} {files : List Migrate.File} {contents : Contents}
+theorem swept_nil {t : Table} {files : List File} {contents : Contents}
     (h :
       ∀ x ∈ idsIn files,
         linked t (carriedIn files contents) x = true ∨
@@ -1360,7 +1186,7 @@ theorem swept_nil {t : Table} {files : List Migrate.File} {contents : Contents}
     swept t [] [] files contents = [] := by
   unfold swept
   refine List.filter_eq_nil_iff.mpr fun f hf hp => ?_
-  cases hid : Migrate.File.id f with
+  cases hid : File.id f with
   | none => simp [hid] at hp
   | some x =>
     rw [hid] at hp
@@ -1370,8 +1196,8 @@ theorem swept_nil {t : Table} {files : List Migrate.File} {contents : Contents}
 
 /-- A sweep writes no record where, of each session, no entry leads to it, or its record carries
 the least name that does, or tells nothing this linger may act on. -/
-theorem restored_nil {t : Table} {files : List Migrate.File} {contents : Contents}
-    (empty : relinked t [] files contents = []) (plain' : migrate (idsIn files) t = t)
+theorem restored_nil {t : Table} {files : List File} {contents : Contents}
+    (empty : relinked t [] files contents = [])
     (each :
       ∀ x ∈ idsIn files,
         (leastName (t.filterMap fun e => if e.2 == x then some e.1 else none)).bind
@@ -1384,16 +1210,13 @@ theorem restored_nil {t : Table} {files : List Migrate.File} {contents : Content
           none) :
     restored t [] files contents = [] := by
   unfold restored
-  rw [empty, List.append_nil, plain']
+  rw [empty, List.append_nil]
   exact List.filterMap_eq_nil_iff.mpr fun x hx => each x (mem_sortIds.mp hx)
 
-/-- **A sweep after a sweep writes nothing**: over the reads a sweep's writes left, of a names
-table that holds no name with a bidirectional control, as a load leaves it, a sweep re-links no
-session, writes no record and removes no file: each orphan it re-linked has an entry, each record
-it wrote carries the name that leads to its session, and every file it removed is gone. -/
-theorem writesOf_after (reads : Reads)
-    (plain :
-      ∀ t, wholeOf names.entryName names.idOf reads.read = .ok t → ∀ e ∈ t, holdsBidi e.1 = false) :
+/-- **A sweep after a sweep writes nothing**: over the reads a sweep's writes left, a sweep re-links
+no session, writes no record and removes no file: each orphan it re-linked has an entry, each
+record it wrote carries the name that leads to its session, and every file it removed is gone. -/
+theorem writesOf_after (reads : Reads) :
     writesOf names (Reads.after names reads (writesOf names reads)) = [] := by
   obtain ⟨read, listing, contents⟩ := reads
   cases hw : wholeOf entryName idOf read with
@@ -1417,30 +1240,17 @@ theorem writesOf_after (reads : Reads)
               rw [hl]; rfl))
       rw [nil]
       exact nil
-    | ok files =>
-      have plainT : ∀ e ∈ t, holdsBidi e.1 = false := plain t hw
-      have hmig :
-        ∀ (ids : List String) (T : Table), (∀ e ∈ T, holdsBidi e.1 = false) → migrate ids T = T :=
-        fun ids T h => by
-        unfold migrate
-        rw [migrateFrom_plain ids [] T h, List.nil_append]
+    | ok
+      files =>
       have keyOf : ∀ x ∈ idsIn files, validKey x = true := fun x hx => by
         obtain ⟨f, -, hf⟩ := mem_idsIn.mp hx
         exact fileId_validKey hf
       have RLnamed := relinked_named (t := t) (files := files) (contents := contents)
-      have plainRL : ∀ e ∈ t ++ (relinked t [] files contents), holdsBidi e.1 = false := by
+      have namedRL : ∀ e ∈ t ++ (relinked t [] files contents), Target.Name.Accepted e.1 := by
         intro e he
-        rcases List.mem_append.mp he with he | he
-        · exact plainT e he
-        · exact (RLnamed e he).2.2
-      have namedRL :
-        ∀ e ∈ t ++ (relinked t [] files contents),
-          Target.Name.Usable e.1 ∨ Target.Name.Valid e.1 := by
-        intro e he
-        refine usable_or_valid ?_ (plainRL e he)
         rcases List.mem_append.mp he with he | he
         · exact wholeOf_names hw e he
-        · exact (RLnamed e he).2.1
+        · exact (RLnamed e he).2
       have hR :
         wholeOf entryName idOf
             ((relinked t [] files contents).foldl
@@ -1448,34 +1258,34 @@ theorem writesOf_after (reads : Reads)
           .ok (t ++ (relinked t [] files contents)) := by
         refine
           wholeOf_placed _ _ _ hw fun e he =>
-            ⟨entryName_entryFile_accepted _ (RLnamed e he).2.1, idOf_entryBytes _ ?_⟩
+            ⟨entryName_entryFile _ (RLnamed e he).2, idOf_entryBytes _ ?_⟩
         have k := keyOf _ (mem_relinkable.mp (RLnamed e he).1).1
         by_cases v : Target.Name.Valid e.2
         · exact .inr v
         · exact .inl (fresh_of_validKey k v)
       obtain ⟨fs₁, h₁, m₁⟩ := filesOf_wroteAll (restored t [] files contents) listing files hl
       obtain ⟨files', h₂, m₂⟩ :=
-        filesOf_removedAll
-          (sortIds ((swept t [] [] files contents).filterMap Migrate.File.id).eraseDups) _ fs₁ h₁
+        filesOf_removedAll (sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups) _
+          fs₁ h₁
       have mem' :
         ∀ f,
           f ∈ files' ↔
             (f ∈ files ∨
                 ∃ r ∈ (restored t [] files contents), f = { dir := "", name := r.1 ++ ".name" }) ∧
-              ∀ i ∈ (sortIds ((swept t [] [] files contents).filterMap Migrate.File.id).eraseDups),
-                Migrate.File.id f ≠ some i :=
+              ∀ i ∈ (sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups),
+                File.id f ≠ some i :=
         fun f => by rw [m₂, m₁]
       have hafter :
         Reads.after names ⟨read, listing, contents⟩ (writesOf names ⟨read, listing, contents⟩) =
           ⟨(relinked t [] files contents).foldl
               (fun r e => Read.placed (entryFile e.1) (entryBytes e.2) r) read,
-            (sortIds ((swept t [] [] files contents).filterMap Migrate.File.id).eraseDups).foldl
+            (sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups).foldl
               (fun L id => Listing.removed id L)
               ((restored t [] files contents).foldl (fun L r => Listing.wrote (r.1 ++ ".name") L)
                 listing),
             ((restored t [] files contents).foldl
               (fun C r =>
-                (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                (({ dir := "", name := r.1 ++ ".name" } : File),
                     Os.Found.found (recordBytes r.2)) ::
                   C)
               contents)⟩ := by
@@ -1486,7 +1296,7 @@ theorem writesOf_after (reads : Reads)
       have ids' :
         ∀ x ∈ idsIn files',
           x ∈ idsIn files ∧
-            x ∉ (sortIds ((swept t [] [] files contents).filterMap Migrate.File.id).eraseDups) := by
+            x ∉ (sortIds ((swept t [] [] files contents).filterMap File.id).eraseDups) := by
         intro x hx
         obtain ⟨f, hf, hid⟩ := mem_idsIn.mp hx
         obtain ⟨hf | ⟨r, hr, rfl⟩, hrm⟩ := (mem' f).mp hf
@@ -1501,7 +1311,7 @@ theorem writesOf_after (reads : Reads)
                 (carriedIn files'
                   ((restored t [] files contents).foldl
                     (fun C r =>
-                      (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                      (({ dir := "", name := r.1 ++ ".name" } : File),
                           Os.Found.found (recordBytes r.2)) ::
                         C)
                     contents))
@@ -1510,7 +1320,7 @@ theorem writesOf_after (reads : Reads)
             (carriedIn files'
                   ((restored t [] files contents).foldl
                     (fun C r =>
-                      (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                      (({ dir := "", name := r.1 ++ ".name" } : File),
                           Os.Found.found (recordBytes r.2)) ::
                         C)
                     contents)
@@ -1548,10 +1358,7 @@ theorem writesOf_after (reads : Reads)
               have := (mem_relinkable.mp h).2.1
               simp [orphan, hlink] at this
             have ne1 : ∀ e ∈ (relinked t [] files contents), e.1 ≠ x :=
-              relinked_ne hB.1.1 hx hB.1.2
-                (by
-                  rw [hmig _ t plainT]; exact hA)
-                notS
+              relinked_ne hB.1.1 hx hB.1.2 hA notS
             have ne2 : ∀ e ∈ (relinked t [] files contents), e.2 ≠ x := fun e he h =>
               notS
                 (by
@@ -1559,7 +1366,6 @@ theorem writesOf_after (reads : Reads)
             have unwritten : ∀ r ∈ (restored t [] files contents), r.1 ≠ x := by
               intro r hr h
               have hn := (restored_mem.mp hr).2.1
-              rw [hmig _ t plainT] at hn
               obtain ⟨e, he, he'⟩ := List.mem_filterMap.mp (leastName_mem hn)
               have e2 : e.2 = r.1 := by
                 split at he'
@@ -1584,7 +1390,7 @@ theorem writesOf_after (reads : Reads)
         relinked (t ++ (relinked t [] files contents)) [] files'
             ((restored t [] files contents).foldl
               (fun C r =>
-                (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                (({ dir := "", name := r.1 ++ ".name" } : File),
                     Os.Found.found (recordBytes r.2)) ::
                   C)
               contents) =
@@ -1594,7 +1400,7 @@ theorem writesOf_after (reads : Reads)
         swept (t ++ (relinked t [] files contents)) [] [] files'
             ((restored t [] files contents).foldl
               (fun C r =>
-                (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                (({ dir := "", name := r.1 ++ ".name" } : File),
                     Os.Found.found (recordBytes r.2)) ::
                   C)
               contents) =
@@ -1604,12 +1410,12 @@ theorem writesOf_after (reads : Reads)
         restored (t ++ (relinked t [] files contents)) [] files'
             ((restored t [] files contents).foldl
               (fun C r =>
-                (({ dir := "", name := r.1 ++ ".name" } : Migrate.File),
+                (({ dir := "", name := r.1 ++ ".name" } : File),
                     Os.Found.found (recordBytes r.2)) ::
                   C)
               contents) =
           [] := by
-        refine restored_nil h1 (hmig _ _ plainRL) fun x hx => ?_
+        refine restored_nil h1 fun x hx => ?_
         obtain ⟨hx', hrm⟩ := ids' x hx
         have key := keyOf x hx'
         cases hn :
@@ -1622,15 +1428,13 @@ theorem writesOf_after (reads : Reads)
           by_cases hw' :
             carriedIn files contents x ≠ .name n ∧ (carriedIn files contents x).unreadable = false
           · have hr : (x, n) ∈ (restored t [] files contents) :=
-              restored_mem.mpr
-                ⟨hx', by
-                  rw [hmig _ t plainT]; exact hn, hw'.1, hw'.2⟩
+              restored_mem.mpr ⟨hx', hn, hw'.1, hw'.2⟩
             have same : ∀ r ∈ (restored t [] files contents), r.1 = x → r.2 = n := by
               intro r hr' h
               have := (restored_mem.mp hr').2.1
-              rw [hmig _ t plainT, h, hn] at this
+              rw [h, hn] at this
               exact (Option.some.inj this).symm
-            have named : Target.Name.Usable n ∨ Target.Name.Valid n := by
+            have named : Target.Name.Accepted n := by
               obtain ⟨e, he, he'⟩ := List.mem_filterMap.mp (leastName_mem hn)
               split at he'
               · cases he'
@@ -1641,7 +1445,7 @@ theorem writesOf_after (reads : Reads)
           · have unwritten : ∀ r ∈ (restored t [] files contents), r.1 ≠ x := by
               intro r hr' h
               obtain ⟨-, hn', hne, hu⟩ := restored_mem.mp hr'
-              rw [hmig _ t plainT, h, hn] at hn'
+              rw [h, hn] at hn'
               have hn'' := (Option.some.inj hn').symm
               rw [← h] at hw'
               rw [hn''] at hne
@@ -1691,9 +1495,9 @@ theorem mapM_ok_of_mem {α β ε : Type} (g : α → Except ε β) :
 /-- **A whole listing lists its files**: each name the listing of a directory found is one of the
 files the listings of the state directory found whole. -/
 theorem mem_filesOf {dir n : String} {ns : List String} :
-    ∀ (L : Listing) (fs : List Migrate.File),
+    ∀ (L : Listing) (fs : List File),
       filesOf L = .ok fs →
-        (dir, Os.Found.found ns) ∈ L → n ∈ ns → ({ dir := dir, name := n } : Migrate.File) ∈ fs
+        (dir, Os.Found.found ns) ∈ L → n ∈ ns → ({ dir := dir, name := n } : File) ∈ fs
   | [], _, _, hm, _ => by cases hm
   | (d, found) :: rest, fs, h, hm, hn => by
     cases found with
@@ -1705,7 +1509,7 @@ theorem mem_filesOf {dir n : String} {ns : List String} :
       names =>
       have h' :
         (filesOf rest).map
-            (fun files => names.map (fun n => ({ dir := d, name := n } : Migrate.File)) ++ files) =
+            (fun files => names.map (fun n => ({ dir := d, name := n } : File)) ++ files) =
           .ok fs :=
         h
       cases hr : filesOf rest with
@@ -1714,7 +1518,7 @@ theorem mem_filesOf {dir n : String} {ns : List String} :
         cases h'
       | ok fr =>
         rw [hr] at h'
-        have hfs : names.map (fun n => ({ dir := d, name := n } : Migrate.File)) ++ fr = fs := by
+        have hfs : names.map (fun n => ({ dir := d, name := n } : File)) ++ fr = fs := by
           cases h'
           rfl
         subst hfs
@@ -1727,8 +1531,7 @@ theorem mem_filesOf {dir n : String} {ns : List String} :
 /-- **No listing of whole files failed**: the listings of the state directory found their files
 whole only where none of them failed. -/
 theorem filesOf_unfailed {dir why : String} :
-    ∀ (L : Listing) (fs : List Migrate.File),
-      filesOf L = .ok fs → (dir, Os.Found.failed why) ∈ L → False
+    ∀ (L : Listing) (fs : List File), filesOf L = .ok fs → (dir, Os.Found.failed why) ∈ L → False
   | [], _, _, hm => by cases hm
   | (d, found) :: rest, fs, h, hm => by
     cases found with
@@ -1740,7 +1543,7 @@ theorem filesOf_unfailed {dir why : String} :
       names =>
       have h' :
         (filesOf rest).map
-            (fun files => names.map (fun n => ({ dir := d, name := n } : Migrate.File)) ++ files) =
+            (fun files => names.map (fun n => ({ dir := d, name := n } : File)) ++ files) =
           .ok fs :=
         h
       cases hr : filesOf rest with
@@ -1758,8 +1561,8 @@ constrains, the files the listings of the state directory found whole hold each 
 throughout them. -/
 theorem listed_top {listed : List String → Os.Found (List String)} (whole : Os.Dir.Whole listed)
     {held : List (String × List String)} {top : List String} (htop : ("", top) ∈ held)
-    {fs : List Migrate.File} (h : filesOf (listingOf listed held) = .ok fs) {n : String}
-    (hn : n ∈ top) : ({ dir := "", name := n } : Migrate.File) ∈ fs := by
+    {fs : List File} (h : filesOf (listingOf listed held) = .ok fs) {n : String} (hn : n ∈ top) :
+    ({ dir := "", name := n } : File) ∈ fs := by
   have hm : ("", listed top) ∈ listingOf listed held :=
     List.mem_map_of_mem (f := fun d => (d.1, listed d.2)) htop
   cases hl : listed top with
@@ -1816,10 +1619,10 @@ theorem listed_entry {listed : List String → Os.Found (List String)} (whole : 
 
 /-- **A sweep keeps whole a session whose record the top holds**, its checkpoint, or its end record
 where no read found it to be a dismissal; and the session is there. -/
-theorem kept_of_record {files : List Migrate.File} {contents : Contents} {i : String}
+theorem kept_of_record {files : List File} {contents : Contents} {i : String}
     (h :
-      ({ dir := "", name := i ++ ".ckpt" } : Migrate.File) ∈ files ∨
-        ({ dir := "", name := i ++ ".end" } : Migrate.File) ∈ files ∧
+      ({ dir := "", name := i ++ ".ckpt" } : File) ∈ files ∨
+        ({ dir := "", name := i ++ ".end" } : File) ∈ files ∧
           ∀ b,
             contents.lookup { dir := "", name := i ++ ".end" } = some (.found b) →
               Record.decode b ≠ some .dismissed) :
@@ -1848,7 +1651,7 @@ theorem kept_of_record {files : List Migrate.File} {contents : Contents} {i : St
   simp
 
 /-- A session there for no live process is there for any. -/
-theorem there_of_unheld {held : List String} {files : List Migrate.File} {i : String}
+theorem there_of_unheld {held : List String} {files : List File} {i : String}
     (h : there [] files i = true) : there held files i = true := by
   unfold there at h ⊢
   rw [List.contains_nil, Bool.false_or] at h
@@ -1862,10 +1665,10 @@ theorem linked_of_mem {t : Table} {carried : String → Carried} {name i : Strin
   rw [hany, Bool.true_or]
 
 /-- **A sweep removes no file of a session a name leads to, or that it keeps whole.** -/
-theorem swept_ne {t : Table} {held : List String} {files : List Migrate.File} {contents : Contents}
+theorem swept_ne {t : Table} {held : List String} {files : List File} {contents : Contents}
     {i : String}
     (h : linked t (carriedIn files contents) i = true ∨ keptWhole files contents i = true) :
-    ∀ f ∈ swept t held [] files contents, Migrate.File.id f ≠ some i := by
+    ∀ f ∈ swept t held [] files contents, File.id f ≠ some i := by
   intro f hf hid
   have hp := (List.mem_filter.mp hf).2
   rw [hid, Option.any_some] at hp
@@ -1875,9 +1678,8 @@ theorem swept_ne {t : Table} {held : List String} {files : List Migrate.File} {c
   · cases hL : linked t (carriedIn files contents) i <;> simp [hL, h] at hp
 
 /-- **A prune removes only entries whose session is not there.** -/
-theorem pruned_gone {t : Table} {held : List String} {files : List Migrate.File}
-    {e : String × String} (h : e ∈ t.removeAll (pruned t held files)) :
-    there held files e.2 = false := by
+theorem pruned_gone {t : Table} {held : List String} {files : List File} {e : String × String}
+    (h : e ∈ t.removeAll (pruned t held files)) : there held files e.2 = false := by
   obtain ⟨he, hn⟩ := List.mem_filter.mp h
   cases ht : there held files e.2
   · rfl
@@ -1887,7 +1689,7 @@ theorem pruned_gone {t : Table} {held : List String} {files : List Migrate.File}
 
 /-- Each file a sweep removes is one `swept` says of whole reads. -/
 theorem mem_sweepOf {read : Read} {held replaced : List String} {listing : Listing}
-    {contents : Contents} {f : Migrate.File} (h : f ∈ sweepOf read held replaced listing contents) :
+    {contents : Contents} {f : File} (h : f ∈ sweepOf read held replaced listing contents) :
     ∃ t files,
       wholeOf entryName idOf read = .ok t ∧
         filesOf listing = .ok files ∧ f ∈ swept t held replaced files contents := by
@@ -1982,14 +1784,14 @@ the session either still has the name that led to it, or has no record a sweep s
 
 /-- **What a sweep found of the name record of a session, of fewer files, lets a name lead to it
 where what it found of all did.** -/
-theorem linked_of_sub {t : Table} {left files : List Migrate.File} {contents : Contents}
-    {x : String} (sub : left ⊆ files) (h : linked t (carriedIn files contents) x = true) :
+theorem linked_of_sub {t : Table} {left files : List File} {contents : Contents} {x : String}
+    (sub : left ⊆ files) (h : linked t (carriedIn files contents) x = true) :
     linked t (carriedIn left contents) x = true := by
   have hk :
     keeps (carriedIn files contents x) x = true → keeps (carriedIn left contents x) x = true := by
     intro hk
-    by_cases hc : left.contains ({ dir := "", name := x ++ ".name" } : Migrate.File) = true
-    · have hc' : files.contains ({ dir := "", name := x ++ ".name" } : Migrate.File) = true :=
+    by_cases hc : left.contains ({ dir := "", name := x ++ ".name" } : File) = true
+    · have hc' : files.contains ({ dir := "", name := x ++ ".name" } : File) = true :=
         List.contains_iff_mem.mpr (sub (List.contains_iff_mem.mp hc))
       have e1 : carriedIn left contents x = carriedIn files contents x := by
         unfold carriedIn
@@ -2009,7 +1811,7 @@ theorem linked_of_sub {t : Table} {left files : List Migrate.File} {contents : C
 
 /-- The steps of a rename that replaces a session leave only files that were there. -/
 theorem runAll_files_sub (old new i gone : String) :
-    ∀ (steps : List Rename.Step) (state : Table × List Migrate.File),
+    ∀ (steps : List Rename.Step) (state : Table × List File),
       ∀ f ∈ (Rename.runAll old new i gone steps state).2, f ∈ state.2
   | [], _, _, hf => hf
   | s :: rest, state, f, hf => by
@@ -2022,7 +1824,7 @@ theorem runAll_files_sub (old new i gone : String) :
 
 /-- Once a rename that replaces a session removed its end record, none is left. -/
 theorem runAll_forgot (old new i gone : String) (rest : List Rename.Step)
-    (state : Table × List Migrate.File) :
+    (state : Table × List File) :
     ∀ f ∈ (Rename.runAll old new i gone (.forget :: rest) state).2,
       f ≠ { dir := "", name := gone ++ ".end" } := by
   intro f hf
@@ -2052,9 +1854,9 @@ theorem replaced_gone_names : ReplacedGone names := by
       have hsteps :
         names.replaces.take (k + 1) = .forget :: [Rename.Step.unname, .place, .sweep].take k := rfl
       rw [hsteps] at hleft
-      have hend : ({ dir := "", name := gone ++ ".end" } : Migrate.File) ∉ left := fun h =>
+      have hend : ({ dir := "", name := gone ++ ".end" } : File) ∉ left := fun h =>
         runAll_forgot old new i gone _ (t, files) _ (hleft h) rfl
-      have hck : ({ dir := "", name := gone ++ ".ckpt" } : Migrate.File) ∉ left := fun h =>
+      have hck : ({ dir := "", name := gone ++ ".ckpt" } : File) ∉ left := fun h =>
         hckpt (runAll_files_sub old new i gone _ (t, files) _ (hleft h))
       have hthere : there [] left gone = false := by simp [there, hck, hend]
       unfold keptWhole at hkept

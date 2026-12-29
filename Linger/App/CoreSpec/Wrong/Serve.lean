@@ -3184,39 +3184,33 @@ answered it first (`Remote.takesLater`). -/
 def RemoteClient.takesLater (R : RemoteClient) : RemoteClient :=
   { R with heard := fun messages => R.heard (Remote.takesLater messages) }
 
-/-- A wrong part: the messages with each one whose error holds data that is no text left out, as a
-reader that takes an error's data for the text of why, as `serve` writes it since build 245, sees
-them. -/
+/-- A wrong part: the messages with each welcome's build as `Remote.floor`, as a client that never
+looks at a host's build sees them. -/
 @[expose]
-def Remote.textData (messages : List Value) : List Value :=
+def Remote.anyBuild (messages : List Value) : List Value :=
+  messages.map
+    (Remote.withMember "result"
+      (Remote.withMember "serverInfo"
+        (Remote.withMember "build" fun _ => .integer Remote.floor)))
+
+/-- A wrong remote client: one that speaks with a host of any build (`Remote.anyBuild`). -/
+@[expose]
+def RemoteClient.anyBuild (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (Remote.anyBuild messages) }
+
+/-- A wrong part: the messages without each welcome of the build `Remote.floor`, as a client whose
+oldest host is one build later sees them. -/
+@[expose]
+def Remote.dropsFloor (messages : List Value) : List Value :=
   messages.filter fun message =>
-    match (member? "error" message).bind (member? "data") with
-    | some (.string _) | none => true
-    | some _ => false
+    ((member? "result" message).bind (member? "serverInfo")).bind (member? "build") !=
+      some (.integer Remote.floor)
 
-/-- A wrong remote client: one that reads no error whose data is no text (`Remote.textData`). -/
+/-- A wrong remote client: one that speaks with no host of the build `Remote.floor`
+(`Remote.dropsFloor`). -/
 @[expose]
-def RemoteClient.textData (R : RemoteClient) : RemoteClient :=
-  { R with heard := fun messages => R.heard (Remote.textData messages) }
-
-/-- A wrong part: the messages with each welcome that lists no `session/table` among its methods
-left out, as a client that requires today's methods of every host sees them. -/
-@[expose]
-def Remote.dropsOldWelcome (messages : List Value) : List Value :=
-  messages.filter fun message =>
-    match ((member? "result" message).bind (member? "capabilities")).bind (member? "methods") with
-    | some (.array methods) =>
-      methods.any fun method =>
-        match method with
-        | .string "session/table" => true
-        | _ => false
-    | _ => true
-
-/-- A wrong remote client: one that takes no welcome of a host whose `serve` lists no
-`session/table` (`Remote.dropsOldWelcome`). -/
-@[expose]
-def RemoteClient.dropsOldWelcome (R : RemoteClient) : RemoteClient :=
-  { R with heard := fun messages => R.heard (Remote.dropsOldWelcome messages) }
+def RemoteClient.dropsFloor (R : RemoteClient) : RemoteClient :=
+  { R with heard := fun messages => R.heard (Remote.dropsFloor messages) }
 
 /-- A wrong remote client: one whose call of a `detach` asks the host to `kill` the session it
 names. -/
@@ -3225,42 +3219,6 @@ def RemoteClient.crossed (R : RemoteClient) : RemoteClient :=
   { R with
     call := fun request name input =>
       R.call (if request.op = .detach then .kill name else request) name input }
-
-/-- A wrong remote client: one that opens a writable attach or table on a host of any build. -/
-@[expose]
-def RemoteClient.lenient (R : RemoteClient) : RemoteClient := { R with refusing := fun _ _ => none }
-
-/-- A wrong remote client: one that refuses a read-only attach or table as a writable one. -/
-@[expose]
-def RemoteClient.modeless (R : RemoteClient) : RemoteClient :=
-  { R with refusing := fun _ messages => R.refusing false messages }
-
-/-- A wrong remote client: one that takes a send's answer as its host gave it, of a host of any
-build, as linger did before it read whether a host's `send` tells what its daemon dropped. -/
-@[expose]
-def RemoteClient.trusting (R : RemoteClient) : RemoteClient :=
-  { R with sendUncounted := fun _ _ _ => none }
-
-/-- A wrong remote client: one that takes the answer of every request, on a host whose `send`
-answers `done` whatever its session's daemon dropped, as no confirmation, as of a send. -/
-@[expose]
-def RemoteClient.doubting (R : RemoteClient) : RemoteClient :=
-  { R with
-    sendUncounted := fun _ messages answer =>
-      R.sendUncounted (.send "" (.text "")) messages answer }
-
-/-- A wrong remote client: one that takes a host's answers of a control's keys as the host gave
-them, of a host of any build, as linger did before it read whether a host's `serve` tells what its
-daemon dropped. -/
-@[expose]
-def RemoteClient.keysTrusting (R : RemoteClient) : RemoteClient :=
-  { R with keysUncounted := fun _ _ => none }
-
-/-- A wrong remote client: one that takes a host's answers of a control's size as no confirmation,
-as of its keys, though a daemon never drops a size. -/
-@[expose]
-def RemoteClient.sizeDoubting (R : RemoteClient) : RemoteClient :=
-  { R with keysUncounted := fun _ messages => R.keysUncounted true messages }
 
 /-- A wrong part: a relay that writes an update's `data` as the text it is, a byte a character,
 its base64 undecoded, and ends the attach on `closed`. -/
@@ -3310,7 +3268,8 @@ gives (`Os.Answer.standard`), as a program's, so that a host that found no sessi
 program that exited 127. -/
 @[expose]
 def RemoteClient.byStatus (R : RemoteClient) : RemoteClient :=
-  { R with found := fun answer _ => .status (Os.Answer.standard answer) }
+  { R with
+    found := fun answer _ => .ended (.program (.exited (Os.Answer.standard answer).toUInt8)) }
 
 /-- A wrong remote client: one that says each line a host said as it came, neither the host's name
 nor the line made clean text, so that a host's escape reaches the terminal. -/
@@ -3434,13 +3393,12 @@ first line, so that a writable attach's terminal size never follows its `session
 @[expose]
 def RemoteClient.sizeless (R : RemoteClient) : RemoteClient :=
   { R with
-    up := fun id name command fenced next message =>
-      (R.up id name command fenced next message).take 1 }
+    up := fun id name command message => (R.up id name command message).take 1 }
 
 /-- A wrong remote client: one that writes a host nothing of the size of a remote table's
 terminal. -/
 @[expose]
-def RemoteClient.deaf (R : RemoteClient) : RemoteClient := { R with noted := fun _ _ _ _ => [] }
+def RemoteClient.deaf (R : RemoteClient) : RemoteClient := { R with noted := fun _ _ => [] }
 
 /-- A wrong remote client: one that writes its host nothing a person types there, and no size of
 `serve`'s attach or table. -/
@@ -4287,31 +4245,20 @@ that notices it, as linger did, so that a lost link holds a remote `wait` for th
 connection takes to fail. -/
 @[expose]
 def RemoteClient.waitsDead (R : RemoteClient) : RemoteClient :=
-  { R with deadMs := fun _ _ => none }
+  { R with deadMs := fun _ => none }
 
 /-- A wrong remote client: one that takes a host's link as lost once the host wrote nothing for as
 long as it waits between its notices, so that a notice that a loaded host or its transport holds
 back cuts a live `wait`. -/
 @[expose]
 def RemoteClient.impatient (R : RemoteClient) : RemoteClient :=
-  { R with
-    deadMs := fun messages method =>
-      (R.deadMs messages method).map fun _ => Patience.noticeMs }
-
-/-- A wrong remote client: one that takes any host that wrote nothing for a while for lost, though
-the `serve` of a build before `Remote.noticeBuild` writes no notice, and so cuts every `wait` on
-such a host that its session outlasts. -/
-@[expose]
-def RemoteClient.unfenced (R : RemoteClient) : RemoteClient :=
-  { R with
-    deadMs := fun _ method =>
-      if method ∈ Remote.noticed then some Patience.remoteWaitMs else none }
+  { R with deadMs := fun method => (R.deadMs method).map fun _ => Patience.noticeMs }
 
 /-- A wrong remote client: one that takes a host that wrote nothing for a while for lost whatever
 it awaits, and so cuts an attach or a table that a person leaves quiet, as it does a `wait`. -/
 @[expose]
 def RemoteClient.unscoped (R : RemoteClient) : RemoteClient :=
-  { R with deadMs := fun messages _ => R.deadMs messages "session/wait" }
+  { R with deadMs := fun _ => R.deadMs "session/wait" }
 
 /-- A wrong remote client: one that says of a host whose link it found dead only that it wrote
 nothing, dropping what its transport wrote on standard error, which says why. -/

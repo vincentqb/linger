@@ -58,21 +58,23 @@ that a name with a space or a letter beyond ASCII is refused: `names_one_to_one`
 def keysOnly (T : Targets) : Targets := { T with accept := Name.keyed }
 
 /-- Targets that give a new session any name a command takes (`accept`), as linger's `start` did,
-so that a key an older linger could keep, `-x`, which starts with `-`, names a new session:
-`cli_orthogonal` rejects them. -/
+so that `-x`, a key that starts with `-`, names a new session: `cli_orthogonal` rejects them. -/
 @[expose]
 def freshAccepts (T : Targets) : Targets := { T with fresh := T.accept }
 
-/-- Targets that give a new session a name as linger did before it refused bidirectional
-controls, clean text that may hold one (`Name.Kept`), so that `a`, U+202E RIGHT-TO-LEFT OVERRIDE
-and `b` names a new session whose name a terminal shows reversed after the override:
-`cli_orthogonal` rejects them. -/
+/-- Targets that give a new session a name that is clean text but for the bidirectional controls it
+holds, as linger did before it refused those, so that `a`, U+202E RIGHT-TO-LEFT OVERRIDE and `b`
+names a new session whose name a terminal shows reversed after the override: `cli_orthogonal`
+rejects them. -/
 @[expose]
 def bidiFresh (T : Targets) : Targets :=
-  { T with fresh := fun s => if Name.Kept s then some s else none }
+  { T with
+    fresh := fun s =>
+      if Name.Usable (String.ofList (s.toList.filter fun c => !Name.bidiControl c)) then some s
+      else none }
 
 /-- Targets whose reader of a command's words takes no `--`, so that it refuses a name that follows
-one, as a key an older linger kept that starts with `-` must: `names_one_to_one` rejects them. -/
+one, as a key that starts with `-` must: `names_one_to_one` rejects them. -/
 @[expose]
 def noSeparator (T : Targets) : Targets :=
   { T with

@@ -2038,15 +2038,15 @@ private def unloadedSaid (name path : String) (read : Os.Found ByteArray) : Stri
 /-- A checkpoint whose bytes do not decode is never taken for no checkpoint: `resume`, `start` and
 `attach` refuse it, start nothing, leave the file as it is and say why, on the one line
 `Client.Policy.unloaded` gives, which never tells the person to discard it: that it is damaged and
-does not decode, or, of one whose header names a format past this linger's, that a newer linger
-wrote it, which reads it; and `kill` still discards it. The damage is what a crash or a failing
-disk leaves at a saved session's path: an empty file, the session's own checkpoint cut short, and
-a body that runs off its end behind a valid tag. That last one is deterministic: written with
-`Checkpoint.magic`, it passes the version gate, 80 and 24 read back as the geometry, and the
-grid's length is an `rNat` over a run of 0xFF, all continuation bytes, which runs off the end. A
-checkpoint no read can read, a link to itself (`ELOOP`), is never taken for no checkpoint either:
-the three commands refuse it, answering `failed`, saying that it could not be read, in the
-system's words, and leave the link as it is (`unreadableChecks`). -/
+does not decode, or, of one whose header names another format than this linger's, that a newer
+linger or an older one wrote it, which reads it; and `kill` still discards it. The damage is what a
+crash or a failing disk leaves at a saved session's path: an empty file, the session's own
+checkpoint cut short, and a body that runs off its end behind a valid tag. That last one is
+deterministic: written with `Checkpoint.magic`, it passes the version gate, 80 and 24 read back as
+the geometry, and the grid's length is an `rNat` over a run of 0xFF, all continuation bytes, which
+runs off the end. A checkpoint no read can read, a link to itself (`ELOOP`), is never taken for no
+checkpoint either: the three commands refuse it, answering `failed`, saying that it could not be
+read, in the system's words, and leave the link as it is (`unreadableChecks`). -/
 private def damagedChecks (e : Env) : IO Unit := do
   let name := "damaged"
   let path := s!"{e.dir}/{name}.ckpt"
@@ -2063,14 +2063,14 @@ private def damagedChecks (e : Env) : IO Unit := do
     throw (IO.userError s!"no saved session '{name}' to damage")
   let real ← IO.FS.readBinFile path
   let corrupt := Linger.Session.Checkpoint.magic ++ [80, 24] ++ List.replicate 198 (0xFF : UInt8)
-  let newer :=
-    Linger.Session.Checkpoint.header (Linger.Session.Checkpoint.version + 1) ++
-      real.data.toList.drop 5
+  let foreign (version : Nat) : ByteArray :=
+    ByteArray.mk (Linger.Session.Checkpoint.header version ++ real.data.toList.drop 5).toArray
   for (what, bytes) in
     [("an empty checkpoint", ByteArray.empty),
       ("a checkpoint cut short", real.extract 0 (real.size / 2)),
       ("a checkpoint whose body runs off its end", ByteArray.mk corrupt.toArray),
-      ("a checkpoint a newer linger wrote", ByteArray.mk newer.toArray)] do
+      ("a checkpoint a newer linger wrote", foreign (Linger.Session.Checkpoint.version + 1)),
+      ("a checkpoint an older linger wrote", foreign (Linger.Session.Checkpoint.version - 1))] do
     -- what a command that started nothing leaves: the file as it was, and no daemon answering;
     -- the crashed daemon's socket stays, as a crash leaves it
     let untouched : IO Bool := do
@@ -2545,12 +2545,12 @@ private def mainChecks (e : Env) : IO Unit := do
   let cols : UInt32 := 80
   let rows : UInt32 := 24
   let marker := "survives-the-reboot-42"
-  -- a session an older linger saved with a description, resumed working in this suite's
+  -- a session saved with the description an import gave it, resumed working in this suite's
   -- directory, with a marker left on screen
-  let legacy : Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
+  let imported : Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
     { vt := Terminal.Vt.Vt.init cols.toNat rows.toNat, cwd := e.dir,
       fields := [("description", "kept across")] }
-  IO.FS.writeBinFile s!"{e.dir}/boot.ckpt" (Linger.Session.Checkpoint.saveBytes legacy)
+  IO.FS.writeBinFile s!"{e.dir}/boot.ckpt" (Linger.Session.Checkpoint.saveBytes imported)
   let boot ← e.spawn #["attach", "boot"] cols rows
   let _ ← e.awaitClients "boot" 1
   boot.type s!"cd '{e.dir}' && echo survives-the-reboot-$((40+2))\r"
@@ -2891,7 +2891,7 @@ private def keptChecks (e : Env) : IO Unit := do
   let record := fun (r : Linger.Session.Record) =>
     ByteArray.mk (Linger.Session.Record.encode r).toArray
   let dismissed := some (Linger.Session.Record.encode .dismissed)
-  -- a save whose checkpoint is gone, as a kill of an older linger left it
+  -- a save whose checkpoint is gone, as a kill cut short left it
   IO.FS.writeBinFile s!"{a.dir}/gone.end" (record (.saved 15))
   let (goneRc, _, goneErr) ← a.cli #["wait", "gone"]
   expect
@@ -2956,6 +2956,53 @@ private def keptChecks (e : Env) : IO Unit := do
         endedGone)
       s!"a kill of how a program ended, when that is all its name keeps, is done and leaves \
         `dismissed` (rc={endedWaitRc}, {endedRc}: {endedErr.trimAscii}; {endedSaid})"
+
+/-- What an older linger left of a session, in a format this one does not read, is told for what
+it is and stays as it was, byte for byte: of a final screen of format 12, whose header is enough to
+say so, `capture` says that an older linger wrote it, in that format, and shows nothing
+(`Client.Policy.unloaded`), while `wait` answers how the program ended, as its end record says; and
+an end record in a format linger does not read, older or newer, here one of an exit under that
+format's header, is of an unknown outcome, which `wait` answers 125 for and `ls NAME` lists
+(`Kept.of`). Of a checkpoint, `damagedChecks` says it. It runs in a directory of its own, beside the
+rest (`together`). -/
+private def floorChecks (e : Env) : IO Unit := do
+  let a ← e.apart "floor"
+  let stays (path : String) (bytes : ByteArray) : IO Bool := do
+    return (← (IO.FS.readBinFile path).toBaseIO).toOption.map (·.toList) == some bytes.toList
+  let path := s!"{a.dir}/older.final"
+  let screen := ByteArray.mk (Linger.Session.Checkpoint.header 12).toArray
+  let ended := ByteArray.mk (Linger.Session.Record.encode (.ended (.exited 3))).toArray
+  IO.FS.writeBinFile path screen
+  IO.FS.writeBinFile s!"{a.dir}/older.end" ended
+  let said :=
+    Linger.App.cli.render
+      { text := Linger.App.client.unloaded .finalScreen "older" path (.found screen) }
+  let (rc, shown, err) ← a.cli #["capture", "older"]
+  let (waitRc, _, _) ← a.cli #["wait", "older"]
+  expect
+      (rc == Linger.Os.Answer.code .notDone && shown.isEmpty && err == said &&
+        has err "was written by an older linger, in format 12" &&
+        waitRc == 3 &&
+        (← stays path screen))
+      s!"capture refuses a final screen an older linger wrote, says so and keeps it, and wait \
+        answers how its program ended (rc={rc}, {waitRc}: {err.trimAscii})"
+  for version in [2, 5] do
+    let name := s!"record-{version}"
+    let path := s!"{a.dir}/{name}.end"
+    let header := Linger.Session.Record.header version
+    let exit := Linger.Session.Record.encode (.ended (.exited 7))
+    let record := ByteArray.mk (header ++ exit.drop header.length).toArray
+    IO.FS.writeBinFile path record
+    let (waitRc, _, err) ← a.cli #["wait", name]
+    let (namedRc, named, _) ← a.cli #["ls", "--porcelain", name]
+    expect
+        (waitRc == Linger.Os.Answer.code .failed &&
+          has err s!"session '{name}' ended (outcome unknown)" &&
+          namedRc == 0 &&
+          (records named).lookup "outcome" == some "unknown" &&
+          (← stays path record))
+        s!"an end record of format {version}, which linger does not read, is of an unknown \
+          outcome, and stays as it is (rc={waitRc}, {namedRc}: {err.trimAscii}; {named.trimAscii})"
 
 /-- A start waits for no save, and its session's first save follows it (`one_owner`,
 `saves_told`): `start` answers that its program runs, and the daemon's loop then saves the
@@ -3089,9 +3136,10 @@ the attach whose daemon hangs past its commit point, which wait out their comman
 the starts and the attach whose daemon ends before its commit point or after it without a word, the
 attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose daemon
 ends before they look again, or while they look, or that fail, the silent session's save, what a
-name keeps while no daemon answers for it, the sessions a signal saves while their programs take
-their time to end, the resume whose daemon can start no process and the sessions in which someone
-types the line a resume offers, or nobody does, run beside the rest (`together`). -/
+name keeps while no daemon answers for it, what an older linger left in a format this one does not
+read, the sessions a signal saves while their programs take their time to end, the resume whose
+daemon can start no process and the sessions in which someone types the line a resume offers, or
+nobody does, run beside the rest (`together`). -/
 def run : IO UInt32 :=
   Env.suite "resume" fun e => do
     let saving ← e.apart "saving"
@@ -3102,7 +3150,7 @@ def run : IO UInt32 :=
           untoldAttachChecks e, lateFirstAttachChecks e, killedStartChecks e, endedFirstChecks e,
           unsaidChecks e, unsaidAttachChecks e, killedResumeChecks e, killedLateChecks e,
           attachEndedChecks e, attachOvertakenChecks e, attachReadChecks e, attachGaveUpChecks e,
-          attachThrewChecks e, silentChecks e, keptChecks e, processlessChecks e,
+          attachThrewChecks e, silentChecks e, keptChecks e, floorChecks e, processlessChecks e,
           savingSignalChecks saving, stubbornSignalChecks stubborn, typistChecks typists,
           mainChecks e]
 

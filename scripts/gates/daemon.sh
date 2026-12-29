@@ -55,8 +55,8 @@ effects_code="${effects_code%%def runEffect *}"
 group_signals="$(code_grep '(^|[^[:alnum:]_.])(kill|signalGroup) [(]?[[:alpha:]][[:alnum:]_]*[.][[:alpha:]]' \
     'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' ':!Linger/*/WorldCode/Checks.lean' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
-[ "$group_signals" = 'Linger/Session/WorldCode/Daemon/Hold.lean: discard <| signalGroup program.pid ask.signal
-Linger/Session/WorldCode/Daemon/Hold.lean: discard <| signalGroup program.pid sigcont
+[ "$group_signals" = 'Linger/Session/WorldCode/Daemon/Hold.lean: discard <| signalGroup h.program ask.signal
+Linger/Session/WorldCode/Daemon/Hold.lean: discard <| signalGroup h.program sigcont
 Linger/Session/WorldCode/Daemon/Writers.lean: discard <| (signalGroup child.pid 9).toBaseIO' ] \
   || fail "a program module signals a process group other than its session's program as the session asks, and a late probe:
 $group_signals"
@@ -80,15 +80,13 @@ flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP closedF
   && [ -z "$(code_grep '(^|[^[:alnum:]_])Os[.]Shell([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean' \
         'Linger/Session/WorldCode/Daemon/Hold.lean' \
       | sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//' | grep -Fvx -e "$loop_opens" -e "$hold_opens" \
-        -e "match ← (Os.Shell.dedicated \"the session's packing\" pack).toBaseIO with" \
-      | sed -E -e 's/$/ /' -e 's/Os[.]Shell[.]Pidfd([^.[:alnum:]_])/Pidfd\1/g' \
-      | grep -E '(^|[^[:alnum:]_])Os[.]Shell([^[:alnum:]_]|$)')" ] \
+        -e "match ← (Os.Shell.dedicated \"the session's packing\" pack).toBaseIO with")" ] \
   || fail "a daemon's loop calls the os package other than through its list of the calls that wait on no file system"
-loop_waits="$(code_grep 'IO[.]FS|IO[.]Process|asTask|dedicated|Task[.]spawn|(^|[^[:alnum:]_])e?print(ln)?([[:space:](!]|$)|(^|[^[:alnum:]_])dbg|getStderr|getStdout|getStdin|(^|[^[:alnum:]_.])(Names|Paths|Resume|Inventory|Checkpoint|Record|Takeover|Migrate)[.]|removeFile|writeFile|setTimes|readFile|readBinFile|createFile|hardLink|createDir|(^|[^[:alnum:]_])(isDir|pathExists|readDir|metadata|walkDir|appPath|appDir|currentDir)([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])(open|export)[[:space:]]+(IO|System)([^[:alnum:]_]|$)' \
+loop_waits="$(code_grep 'IO[.]FS|IO[.]Process|asTask|dedicated|Task[.]spawn|(^|[^[:alnum:]_])e?print(ln)?([[:space:](!]|$)|(^|[^[:alnum:]_])dbg|getStderr|getStdout|getStdin|(^|[^[:alnum:]_.])(Names|Paths|Resume|Inventory|Checkpoint|Record)[.]|removeFile|writeFile|setTimes|readFile|readBinFile|createFile|hardLink|createDir|(^|[^[:alnum:]_])(isDir|pathExists|readDir|metadata|walkDir|appPath|appDir|currentDir)([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])(open|export)[[:space:]]+(IO|System)([^[:alnum:]_]|$)' \
     'Linger/Session/WorldCode/Daemon/Loop.lean' 'Linger/Session/WorldCode/Daemon/Hold.lean' \
   | sed -E 's/^[^:]+[/]([A-Za-z]+)[.]lean:[0-9]+:[[:space:]]*/\1: /')"
 [ "$loop_waits" = "Loop: match ← (Os.Shell.dedicated \"the session's packing\" pack).toBaseIO with" ] \
-  && flat_has "$hold_code" 'let [(]pid, starting[)] ← spawnKeeping [(]exe[.]getD h[.]own[)] words[.]toArray [(]h[.]handed [+][+] conns [+][+] #[[]theirs[]][)] return [(]ours, pid, starting[)]' \
+  && flat_has "$hold_code" 'let [(]pid, starting[)] ← spawnKeeping [(]exe[.]getD h[.]own[)] words[.]toArray [(]h[.]handed [+][+] #[[]theirs[]][)] return [(]ours, pid, starting[)]' \
   && flat_has "$hold_code" 'let some starting := h[.]starting [|] return [(]h, none[)] let why ← [(]spawnReport starting[)][.]toBaseIO close starting return [(][{] h with starting := none [}], why[.]toOption[.]join[)]' \
   && [ "$(code_count '(^|[^[:alnum:]_.])(spawnKeeping|spawnReport) ' 'Linger/Session/WorldCode/Daemon/Hold.lean')" -eq 3 ] \
   && flat_has "$loop_code" 'let pack : IO [(]Option ByteArray[)] := IO[.]lazyPure fun _ => M[.]pack rt[.]st rt[.]world' \
@@ -175,7 +173,7 @@ packages/os/Os/WorldCode.lean: IO.Process.spawn' ] \
   && flat_has "$os_code" 'holdingStdio <[|] IO[.]Process[.]spawn [{] cmd := "/bin/sh", args := #[[]"-c", detachScript, "sh", log, mask,' \
   && flat_has "$os_code" 'throw [(]← noThread s!"Tool[.]run for [{]exe[}]"[)] let child ← IO[.]Process[.]spawn [{] cmd := exe, args, cwd := some [(]System[.]FilePath[.]mk "/"[)], env,' \
   || fail "a program starts through Lean's runtime other than in Tool.run, spawnDetached or the chooser's attach, which no daemon runs: $runtime_starts"
-# Nor does a declaration that makes or adopts a signal pipe, in a check or a suite as in the
+# Nor does a declaration that makes a signal pipe, in a check or a suite as in the
 # program, start one through the runtime, itself or by a declaration of the harness that does.
 # Each declaration is read alone, from the line in column 0 that begins it to the next, without
 # its doc comment, its backticked spans or its comments, as `G_STARTS` and `G_MAKES` say; with
@@ -206,7 +204,7 @@ END { flush(); exit (hits > 0 ? 0 : 1) }'
 runtime_re='(^|[^[:alnum:]_])Process[.](spawn|output|run)([^[:alnum:]_]|$)'
 harness_starts="$(G_NAMES=1 G_STARTS="$runtime_re" awk "$PIPE_AWK" Verify/Harness.lean | sort -u \
   | sed 's/[.]/[.]/g' | paste -s -d '|' -)"
-pipe_re='(^|[^[:alnum:]_])(signalPipe|adoptSignalPipe)([^[:alnum:]_]|$)'
+pipe_re='(^|[^[:alnum:]_])signalPipe([^[:alnum:]_]|$)'
 lean_files="$(git ls-files -- '*.lean')"
 # shellcheck disable=SC2086  # one tracked path per word
 pipe_makers="$(G_MAKES="$pipe_re" G_STARTS='.' awk "$PIPE_AWK" $lean_files /dev/null || true)"
@@ -219,4 +217,4 @@ printf '%s\n' "$pipe_makers" | grep -q '^Linger/Session/WorldCode/Daemon[.]lean:
   || fail "the gate no longer finds the daemon's making of its signal pipe"
 [ -z "$pipe_bad" ] || {
   printf '%s\n' "$pipe_bad" >&2
-  fail "a declaration that makes or adopts a signal pipe starts a program through Lean's runtime, whose reaps and SIGCHLD handler take the pipe's"; }
+  fail "a declaration that makes a signal pipe starts a program through Lean's runtime, whose reaps and SIGCHLD handler take the pipe's"; }

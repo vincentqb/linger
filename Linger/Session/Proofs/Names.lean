@@ -15,11 +15,10 @@ public section
 /-! # Names lead to IDs one to one
 
 In a table linger keeps (`Names.Wf`), `resolve` and `nameOf` are inverse, so no two names lead
-to one ID (`resolve_iff_nameOf`, `resolve_injective`); with no entries, the old layout, every valid
-name leads to itself (`resolve_nil`). A rename moves the name and keeps the ID (`rename_moves`), a
-start's fresh ID joins the table without touching another name (`claim_fresh`), a fresh ID never
-shows as a name (`nameOf_shown`), and of two placements onto one name the second fails
-(`call_second_fails`). -/
+to one ID (`resolve_iff_nameOf`, `resolve_injective`); with no entries, every valid name leads to
+itself (`resolve_nil`). A rename moves the name and keeps the ID (`rename_moves`), a start's fresh
+ID joins the table without touching another name (`claim_fresh`), a fresh ID never shows as a name
+(`nameOf_shown`), and of two placements onto one name the second fails (`call_second_fails`). -/
 
 namespace Linger.Session.Names
 
@@ -141,8 +140,8 @@ theorem decodeWord_encodeWord (word : String) : decodeWord (encodeWord word) = s
   rfl
 
 /-- **A name's entry holds the name**, for every name a command takes: the entry file `entryFile`
-gives a name that is clean text or a key an older linger kept reads back as it. -/
-theorem entryName_entryFile_accepted (name : String) (accepted : Linger.Target.Name.Accepted name) :
+gives a name that is clean text or a key reads back as it. -/
+theorem entryName_entryFile (name : String) (accepted : Linger.Target.Name.Accepted name) :
     entryName (entryFile name) = some name := by
   unfold entryFile
   cases hk : (Linger.Target.Name.check name).isSome
@@ -158,11 +157,6 @@ theorem entryName_entryFile_accepted (name : String) (accepted : Linger.Target.N
   · simp only [↓reduceIte]
     unfold entryName
     simp [hk]
-
-/-- **A name's entry holds the name**: the entry file `entryFile` gives a name clean text as an
-older linger took it, which may hold bidirectional controls, reads back as it. -/
-theorem entryName_entryFile (name : String) (kept : Linger.Target.Name.Kept name) :
-    entryName (entryFile name) = some name := entryName_entryFile_accepted name (.inl kept)
 
 /-! ## An entry's bytes -/
 
@@ -199,8 +193,7 @@ theorem idOf_entryBytes (id : String) (h : Fresh id ∨ Linger.Target.Name.Valid
 /-- **A name record holds the name it carries**: the bytes `recordBytes` gives every name a new
 session can have and every key begin with the header of the format this version writes and read
 back as that name (`NameRecord.decode`). -/
-theorem decode_recordBytes (name : String)
-    (named : Linger.Target.Name.Usable name ∨ Linger.Target.Name.Valid name) :
+theorem decode_recordBytes (name : String) (named : Linger.Target.Name.Accepted name) :
     NameRecord.decode (recordBytes name) = some name ∧
       NameRecord.headed NameRecord.version (recordBytes name) = true := by
   have headed : NameRecord.headed 1 (NameRecord.header 1 ++ name.toUTF8.data.toList) = true := by
@@ -214,7 +207,7 @@ theorem decode_recordBytes (name : String)
   rw [show String.fromUTF8? (ByteArray.mk name.toUTF8.data) = some name from fromUTF8?_toUTF8 name]
   simpa using named
 
-/-- With no entries, as in the old layout, every valid name leads to itself. -/
+/-- With no entries, every valid name leads to itself. -/
 theorem resolve_nil (a : String) : resolve [] a = Linger.Target.Name.check a := by
   unfold resolve
   simp only [List.lookup_nil, List.any_nil, Bool.not_false, Bool.and_true]
@@ -628,15 +621,6 @@ theorem names_lockWaitMs : names.lockWaitMs = Names.lockWaitMs := rfl
 @[simp]
 theorem names_onLock : names.onLock = Claim.move := rfl
 
-/-- linger's names directory migrates the table a command loads as `Names.migrate` does. -/
-@[simp]
-theorem names_migrate : names.migrate = Names.migrate := rfl
-
-/-- linger's names directory plans a migration of an older linger's state as `Migrate.plan`
-does. -/
-@[simp]
-theorem names_relocate : names.relocate = Migrate.plan := rfl
-
 /-- linger's names directory sweeps the files of the state directory as `Names.swept` says of a
 names table and a listing its reads found whole, and removes nothing otherwise. -/
 @[simp]
@@ -698,11 +682,6 @@ theorem names_nextWrite : names.nextWrite = Names.writeNext := rfl
 @[simp]
 theorem names_told : names.told = Names.toldIn := rfl
 
-/-- linger's names directory takes the IDs of the files of the state directory as `Names.idsIn`
-does. -/
-@[simp]
-theorem names_sessionIds : names.sessionIds = Names.idsIn := rfl
-
 /-- linger's names directory replaces a session in a rename in the steps `Names.replaceSteps`
 gives. -/
 @[simp]
@@ -715,7 +694,7 @@ theorem names_recordCall : names.recordCall = Names.recordCall := rfl
 
 end Linger.Session
 
-/-! ## The names directories older lingers left
+/-! ## The frozen names directories
 
 Each reference is a closed term, so the kernel evaluates how linger's names directory reads it
 (`references_read`), and how each wrong directory misreads one. -/
@@ -726,28 +705,28 @@ namespace Linger.Session.Names
 theorem reference_mem (i : Nat) (h : i < references.length) : references[i] ∈ references :=
   List.getElem_mem h
 
-/-- **Each names directory an older linger left reads as the table its sessions had.** -/
+/-- **Each frozen names directory reads as the table its sessions had.** -/
 theorem references_read : ∀ r ∈ references, readOf names r.files = r.table := by decide +kernel
 
-/-- **A directory that takes a file whose name begins with `-` for no entry** reads build 243's
-entry of `-s243`, a key its `serve` took, as none. -/
+/-- **A directory that takes a file whose name begins with `-` for no entry** reads build 439's
+entry of `-s439`, a key its `serve` took, as none. -/
 theorem dashless_misreads
     (h : ∀ r ∈ references, readOf (Directory.dashless names) r.files = r.table) : False :=
-  absurd (h _ (reference_mem 3 (by decide))) (by decide +kernel)
+  absurd (h _ (reference_mem 1 (by decide))) (by decide +kernel)
 
-/-- **A directory that keeps every entry in a file that begins with `=`** reads build 189's
+/-- **A directory that keeps every entry in a file that begins with `=`** reads build 439's
 entries, each in the file of a key, as none. -/
 theorem prefixed_misreads
     (h : ∀ r ∈ references, readOf (Directory.prefixed names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
 
-/-- **A directory whose entries lead to fresh IDs alone** reads build 189's entry of `q189`, which
-leads to the key `p189`, as none. -/
+/-- **A directory whose entries lead to fresh IDs alone** reads build 439's entry of `q439`, which
+leads to the key `p439`, as none. -/
 theorem freshOnly_misreads
     (h : ∀ r ∈ references, readOf (Directory.freshOnly names) r.files = r.table) : False :=
   absurd (h _ (reference_mem 0 (by decide))) (by decide +kernel)
 
-/-- **A directory whose entries' bytes end in a newline** reads build 189's entries, whose bytes
+/-- **A directory whose entries' bytes end in a newline** reads build 439's entries, whose bytes
 end in none, as none. -/
 theorem newlined_misreads
     (h : ∀ r ∈ references, readOf (Directory.newlined names) r.files = r.table) : False :=

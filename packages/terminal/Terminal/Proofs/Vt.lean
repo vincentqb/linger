@@ -2260,16 +2260,4 @@ theorem controls_observed :
       ((Vt.init 2 1).feed [0x1B]).atBoundary = false :=
   ⟨by decide +kernel, by decide +kernel, rfl, rfl, rfl, by decide +kernel⟩
 
-/-- Whether the parser holds no partial sequence and no partial character, so that `quiesce` changes
-nothing (`quiesce_of_quiet`): a checkpoint then keeps all of the terminal. -/
-def Vt.quiet (v : Vt) : Bool := v.pstate == .ground && v.u8need == 0 && v.u8acc == 0
-
-/-- A quiet parser is what `quiesce` leaves: forgetting the partial parser state of a terminal
-whose parser holds none changes nothing. -/
-theorem quiesce_of_quiet {v : Vt} (h : v.quiet = true) : v.quiesce = v := by
-  simp only [Vt.quiet, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨hp, hn⟩, ha⟩ := h
-  cases v
-  simp_all [Vt.quiesce]
-
 end Terminal.Vt

@@ -37,28 +37,24 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     started nothing, that daemon's end, every 10 ms for at most takenWaitMs (30 s)
 #     (`awaitDaemonEnd`); a daemon that reported that its request started nothing, its command's
 #     wait lock, every 10 ms for at most as long as that command waits, startWaitMs or
-#     socketWaitCapMs and then takenWaitMs more (`reportTaken`); what a daemon that takes an
-#     older one's session over tells, every 10 ms for at most upgradeWaitMs (55 s) while it lives
-#     (`awaitMarks`), and its end once it is killed past that, as `Pidfd.endsBy` waits, for at
-#     most the hang bound (`Os.hangMs`, 10 s); remote listings, every 5 ms for at most
-#     remoteQueryTimeoutMs (3 s); every command that asks a session's daemon for something, its
-#     wait for that daemon, with no deadline, as Session/WorldCode/Client waits, below, telling
-#     once, after tellMs (1 s) in which the daemon says nothing, that it waits (`Env.waits`), but
-#     a daemon's answer to its handover, for at most upgradeWaitMs (55 s), and a look at a name
-#     its caller holds a lock of, `resume`'s and a rename's, for at most replyMs (10 s); an
-#     attach, and `serve-table`'s, looks at a name whose daemon closed the attach before it let it
-#     in, or that another process holds with no daemon answering, every 20 ms for at most
-#     heldNameMs (45 s) from the first such look, and
-#     `capture` at a held name, as
-#     often and as long from the look that first found it held, each only while no daemon
-#     holds the name (`heldWaits`); the final screen of a session a table did not see end, every
-#     10 ms while its ending daemon holds the name, for at most heldNameMs (45 s)
-#     (`finalScreen`), and how a session that an attach lost ended, every askAgainMs (20 ms), as
-#     long, until whoever asked has left (`endedMeanwhile`); `wait`
-#     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
-#     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
-#     holds, or whose daemon let the wait go (`Peer.excess`), every waitAgainMs (1 s), never past
-#     its deadline, while that daemon holds it, which it does until its session ends; and `kill`
+#     socketWaitCapMs and then takenWaitMs more (`reportTaken`); remote listings, every 5 ms for
+#     at most remoteQueryTimeoutMs (3 s); every command that asks a session's daemon for
+#     something, its wait for that daemon, with no deadline, as Session/WorldCode/Client waits,
+#     below, telling once, after tellMs (1 s) in which the daemon says nothing, that it waits
+#     (`Env.waits`), but a daemon's answer to its handover, for at most upgradeWaitMs (30 s), and
+#     a look at a name its caller holds a lock of, `resume`'s and a rename's, for at most replyMs
+#     (10 s); an attach, and `serve-table`'s, looks at a name whose daemon closed the attach
+#     before it let it in, or that another process holds with no daemon answering, every 20 ms for
+#     at most heldNameMs (30 s) from the first such look, and `capture` at a held name, as often
+#     and as long from the look that first found it held, each only while no daemon holds the name
+#     (`heldWaits`); the final screen of a session a table did not see end, every 10 ms while its
+#     ending daemon holds the name, for at most heldNameMs (30 s) (`finalScreen`), and how a
+#     session that an attach lost ended, every askAgainMs (20 ms), as long, until whoever asked
+#     has left (`endedMeanwhile`); `wait` looks at a held name every 20 ms for at most heldNameMs
+#     (30 s) from the look that first found it so, as `Wait.decide` says, and at a name a daemon
+#     of another runtime directory holds, or whose daemon let the wait go (`Peer.excess`), every
+#     waitAgainMs (1 s), never past its deadline, while that daemon holds it, which it does until
+#     its session ends; and `kill`
 #     waits for its daemon's answer and then for the end of the
 #     program it asked to end, as `Kill.decide` says, with no deadline, since a program saves its
 #     work then, saying what it waits for once each has lasted tellMs (1 s): it wakes for what
@@ -123,9 +119,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     process that stopped itself in its terminal's
 #     background before it sets the terminal (`stopSelf`), every 10 ms with no deadline (`pause`)
 #     until it has been continued, which SIGCONT tells, or SIGTTOU no longer stops it: it looks
-#     only until the stop takes it and once it is continued; a pidfd's look whether its process
-#     ended (`Pidfd.ended`), which does not wait, and its wait for that end (`Pidfd.endsBy`),
-#     every 10 ms until the deadline its caller gives; Os/WorldCode/Command: a stopped
+#     only until the stop takes it and once it is continued; Os/WorldCode/Command: a stopped
 #     command's output, every 5 ms for its grace period; a command's or a talk's end (`waitOf`,
 #     `Job.wait`, `Talk.wait`), once its input closed or it was killed, as a wait for a child's end
 #     waits, with no deadline (`pause`), looking again after a pause that doubles from 1 ms to
@@ -222,16 +216,12 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     is due to be asked again, askAgainMs after (`queryInfos`), for at most listingMs (2 s) all of
 #     them together, a summary's summaryMs (10 s), an export's exportMs (10 s) and an attached title's
 #     sample titleSampleMs (1 s), and past it reads of what waits, as one conversation's.
-#   Session/WorldCode/Takeover: an older daemon's stop, every 10 ms for at most the hang bound
-#     (`Os.hangMs`, 10 s), and its end once it is killed, as `Pidfd.endsBy` waits, as long.
-#   Session/WorldCode/Migrate: the names lock of the place where an older linger kept its
-#     sessions, which a rename of that linger holds, every 10 ms for at most lockWaitMs (10 s).
 #   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most
 #     lockWaitMs (10 s).
 #   Session/WorldCode/Paths: a daemon's daemon lock, which a probe holds only for its one
 #     attempt, every 10 ms for at most the hang bound (`Os.hangMs`, 10 s); the locks of a name
 #     another process holds while no daemon holds it, as an offline reader holds them while it
-#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (45 s)
+#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (30 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|(←|<[|]) poll [^[:space:]]|^[[:space:]]+poll (#|fds )|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
@@ -244,7 +234,6 @@ Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap (deadline + takenWaitMs) 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
-Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: if ← nap deadline 10 then
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
@@ -290,11 +279,9 @@ Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline step do
 Linger/Session/WorldCode/Daemon/Writers.lean: discard <| poll #[← bell] #[POLLIN] (Int32.ofNat (deadline - now))
 Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 0x7FFFFFFF left))
-Linger/Session/WorldCode/Migrate.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
-Linger/Session/WorldCode/Paths.lean: acquire path (Os.Shell.nap deadline 10) listed
+Linger/Session/WorldCode/Paths.lean: acquire path (Os.Shell.nap deadline 10) false
 Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10
-Linger/Session/WorldCode/Takeover.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: let ready ← poll #[3] #[POLLIN] (Int32.ofNat (min 0x7FFFFFFF (deadline - now)))
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do
@@ -304,8 +291,6 @@ packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toU
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: unless ← nap reaped 5 do
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
-packages/os/Os/WorldCode.lean: return (← poll #[p.fd] #[POLLIN] 0).any (· &&& POLLIN != 0)
-packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: pause 10
 packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do

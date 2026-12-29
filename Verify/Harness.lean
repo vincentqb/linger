@@ -1007,11 +1007,10 @@ def placesOf (cwd : String) (entries : List (List UInt8)) : IO (Except String (S
 
 /-- The directories that hold the developer's sessions, or may: where a linger run with the
 environment this process was started with keeps its sockets and its state (`startedEnviron`,
-`placesOf`), and each directory a linger of this build or an older one keeps them in or below for
-this user: the one that environment's LINGER_DIR names, `linger` below its absolute XDG_RUNTIME_DIR
-and XDG_STATE_HOME, `.local/state/linger` below its absolute HOME and below the account's home, and
-`linger-$UID` below `/tmp` (`Paths.Place.ofSockets`), where an older linger kept the state of a run
-without a home too. -/
+`placesOf`), and each directory a linger keeps them in or below for this user: the one that
+environment's LINGER_DIR names, `linger` below its absolute XDG_RUNTIME_DIR and XDG_STATE_HOME,
+`.local/state/linger` below its absolute HOME and below the account's home, and `linger-$UID` below
+`/tmp` (`Paths.Place.ofSockets`). -/
 def ownPlaces : IO (List String) := do
   let cwd := (← IO.currentDir).toString
   let entries := (← startedEnviron).toList.map (·.data.toList)
@@ -2276,8 +2275,7 @@ def Env.holder (e : Env) (name : String) (extra : Array (String × Option String
 that begin a worker (`Session.talk`), found among the children Linux names in `/proc` of each thread
 of a process, where one that ends meanwhile may hide another, or else among the processes `ps`
 lists, every one of the host (`procOf`); `none` while it has none, as between a worker's end and the
-next one's start, and of a daemon of a linger that serves its session itself, as those before step
-607 do. -/
+next one's start. -/
 def workerOf (holder : UInt32) : IO (Option UInt32) := do
   let works (child : UInt32) : IO Bool := do
     return ((← (cmdlineOf child).toBaseIO).toOption.getD []).contains "__work"
@@ -2304,7 +2302,7 @@ suite's own (`Env.owns`). -/
 structure Served where
   /-- The one that keeps the session's program (`Env.holder`). -/
   holder : Pin
-  /-- The one that serves the session (`workerOf`), `none` where the holder does. -/
+  /-- The one that serves the session (`workerOf`), `none` while the holder has none. -/
   worker : Option Pin
 
 /-- The pids of the daemon's processes, the holder's first. -/

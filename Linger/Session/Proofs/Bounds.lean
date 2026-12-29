@@ -249,7 +249,6 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     simp only [onMsg]
     exact fits_single (err_fits _ _ (by decide))
   | output _
-  | exited _
   | ended _
   | saved _
   | infoReply _

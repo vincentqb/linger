@@ -484,31 +484,14 @@ end Linger.Session.Stop
 
 namespace Linger.Session.Wire
 
-/-- The protocol level a daemon speaks, which `info` reports as `protocol`, so a client can
-refuse a request an older daemon cannot serve before sending it. Level 1 refuses a message it
-does not know; level 2 also says how a program ended (`Msg.ended`); level 3 attaches with the
-mode the client asks for (`Msg.attach`, tag 18) and reads the attach of levels 1 and 2, tag 3,
-which carried only a size, as a message it does not know, so across a mismatch either side
-refuses the other's attach; level 4 also says when a signal stopped the daemon, which saved the
-session (`Msg.saved`, tag 19), where an older client would hear only that its connection was
-lost; levels 5 and 6 also said how many typed bytes the daemon dropped (tag 22) and carried key
-events (tag 23), as long as what a person types went over this wire; level 7
-never cuts a client that falls behind: it drops the output it has not written, repaints the
-session's terminal as it then stands, and tells the client first how many rows entered the
-history meanwhile and how many of them the repaint holds (`Msg.missed`, tag 24), and it refuses a
-capture from an attached connection, whose output frames are then the session's alone; level 8
-also tells a client, right before each repaint, the size of the terminal it shows (`Msg.sized`,
-tag 25), and restarts each client with no size of its own as that size changes, so that such a
-client, as a watch is, follows the session's terminal at its size; level 9 also tells each attached
-client whether the session's last save failed and whether the one that runs is late, as it attaches
-and as either changes (`Msg.saving`, tag 26), so that its title tells them, which an older client
-reads as a message it does not know; level 10 also tells an attached client that a command detached
-it (`Msg.detached`, tag 27), where an older one hears only that its connection closed, as it does
-when its worker ends, after which a client comes back; level 11 also offers a client the line of the
-command that ran before a resume (`Msg.offer`, tag 28), which an older client reads as a message it
-does not know, and every session of it has a keyboard, on which all that is typed goes. A daemon
-that reports no level predates the field and drops an unknown message silently. An attach refuses a
-daemon of any earlier level, as one that reports none. -/
+/-- The level of the protocol a daemon speaks, which `info` reports as `wire`, so that a client can
+refuse a request a daemon of another level cannot serve before it sends it. Level 10 is that of the
+oldest linger whose daemons this one speaks to, build 619. Level 11 also offers a client the line of
+the command that ran before a resume (`Msg.offer`, tag 28), which a client of level 10 reads as a
+message it does not know, and says how a program ended once (`Msg.ended`), where level 10 then says
+its status, under tag 9, which this one does not know; and every session of it has a keyboard, on
+which all that is typed goes. A daemon refuses a message it does not know, and an attach a daemon of
+any other level, as one that reports none. -/
 @[expose]
 def protocol : Nat := 11
 
@@ -552,9 +535,6 @@ inductive Msg where
   | infoReply (bytes : List UInt8)
   /-- client → daemon: send scrollback and the screen as output frames, then `done`. -/
   | history
-  /-- daemon → client: the session ended, with the status a shell would report for its
-  program (`Outcome.status`). -/
-  | exited (status : UInt32)
   /-- client → daemon: hold this connection open until the child exits. -/
   | wait
   /-- daemon → client: end of a request/reply exchange. -/
@@ -565,11 +545,10 @@ inductive Msg where
   output frames, then `done`. `linger capture` — and it marks the session
   seen (a capture is a look). -/
   | screen
-  /-- daemon → client: how the session's program ended, sent just before `exited`, which
-  carries the same ending as the status a shell would report. -/
+  /-- daemon → client: the session ended, and how its program did. -/
   | ended (outcome : Outcome)
   /-- daemon → client: this signal stopped the daemon, which saved the session before its
-  program ended; no status follows, since the program has none to report. -/
+  program ended. -/
   | saved (signal : UInt8)
   /-- client → daemon: replace your image with the program at this path, which carries the
   session over without ending it, as a command does when it hands the daemon over to its own
@@ -603,11 +582,8 @@ inductive Msg where
 
 /-- A message the encoder may send: its bytes fit one frame's payload, the counts of a `missed`
 message take at most a payload in decimal digits, and an `unknown` message carries what this version
-reads as no other: a tag it leaves unassigned, 3, the attach of levels 1 and 2, 11 to 13, the label
-requests of versions before the session record had fields of its own, 21, the description request of
-versions before a session's name said what it is, 22 and 23, what versions that typed on this wire
-said of it, or one above 28; or bytes typed on it, as those versions sent them, under the tag of
-`typed`, 0, which carries none. -/
+reads as no other: a tag it leaves unassigned, 3, 9, 11 to 13, 21 to 23 or one above 28, or bytes
+under the tag of `typed`, 0, which carries none. -/
 @[expose]
 def Msg.Fits : Msg → Prop
   | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes | .offer bytes =>
@@ -618,6 +594,7 @@ def Msg.Fits : Msg → Prop
     payload.length ≤ maxPayload ∧
       (tag = 0 ∧ payload ≠ [] ∨
         tag = 3 ∨
+        tag = 9 ∨
         (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ (21 ≤ tag.toNat ∧ tag.toNat ≤ 23) ∨ 29 ≤ tag.toNat)
   | _ => True
 
@@ -677,18 +654,18 @@ decoder holds of it (`held`). -/
 def after (n : Nat) (bytes : List UInt8) : List UInt8 :=
   ((frames bytes).1.drop n).flatten ++ (frames bytes).2
 
-/-- Whether a message from its daemon ends an attach: how the session's program ended, the status
-of that ending, that a signal stopped the daemon, which saved the session, or a refusal. -/
+/-- Whether a message from its daemon ends an attach: how the session's program ended, that a signal
+stopped the daemon, which saved the session, or a refusal. -/
 @[expose]
 def Msg.ends : Msg → Bool
-  | .ended _ | .exited _ | .saved _ | .err _ => true
+  | .ended _ | .saved _ | .err _ => true
   | _ => false
 
 /-- Whether a message tells how a session ended, as `Ending.told` tells it: how its program ended,
-the status of that ending, or that a signal stopped the daemon, which saved the session. -/
+or that a signal stopped the daemon, which saved the session. -/
 @[expose]
 def Msg.Tells : Msg → Prop
-  | .ended _ | .exited _ | .saved _ => True
+  | .ended _ | .saved _ => True
   | _ => False
 
 /-- **The bytes an attach client writes to its terminal** of the messages one read of its
@@ -701,10 +678,9 @@ def shown : List Msg → List UInt8
   | m :: rest => if m.ends then [] else shown rest
 
 /-- **A codec**: how linger frames each message a client and its daemon exchange (`encode`) and
-reads messages back from the bytes a connection brings, with a decoder (`D`) that starts as one
-that read nothing (`start`), reads one chunk after another (`feed`) and may fail (`failed`), which
-protocol levels an attach admits (`admits`), and how the fields of a daemon's `info` answer read
-under this version's names (`named`). -/
+reads messages back from the bytes a connection brings, with a decoder (`D`) that starts as one that
+read nothing (`start`), reads one chunk after another (`feed`) and may fail (`failed`), and which
+protocol levels an attach admits (`admits`). -/
 structure Codec where
   /-- The bytes of one message's frame. -/
   encode : Msg → List UInt8
@@ -721,8 +697,6 @@ structure Codec where
   /-- Whether an attach goes to a daemon whose `info` answer reports the protocol level `level`,
   `none` for an answer that reports no level. -/
   admits : Option Nat → Bool
-  /-- A daemon's `info` answer, its fields read under this version's names. -/
-  named : List (String × String) → List (String × String)
 
 /-- Total: a payload that is no ending this version knows reads as `unknown`, so a newer
 daemon's ending is never misreported as an exit code or a signal. -/
@@ -741,13 +715,11 @@ def frame (tag : UInt8) (payload : List UInt8) : List UInt8 :=
         UInt8.ofNat (payload.length / 65536), UInt8.ofNat (payload.length / 16777216)] ++
     payload
 
-/-- **The frames of what a linger sends an older daemon**, as every linger that has them frames
-them: a request for the session's record (`info`, tag 6) and one to end it (`kill`, tag 5), each
-with no payload, as every linger since the first that spoke the wire, the daemons a takeover reaches
-among them; a request to replace the daemon's image with the program at a path (`upgrade`, tag 20),
-whose payload is the path, as every linger since the first that handed a session over, at format 1;
-and that a client's person typed last (`typed`, tag 0, with no payload), as every linger since the
-first whose sessions have a keyboard; `none` for every other message. -/
+/-- **The frames of what a linger sends a daemon whatever its level**, as every linger since build
+619 frames them: a request for the session's record (`info`, tag 6) and one to end it (`kill`, tag
+5), each with no payload; a request to replace the daemon's image with the program at a path
+(`upgrade`, tag 20), whose payload is the path; and that a client's person typed last (`typed`, tag
+0), with no payload; `none` for every other message. -/
 @[expose]
 def frozen : Msg → Option (List UInt8)
   | .info => some (frame 6 [])
@@ -797,15 +769,11 @@ def decode : List UInt8 → Option Record
   | [0x4C, 0x4E, 0x47, 0x45, 1, 3] => some .dismissed
   | _ => none
 
-/-- The newest format of the end records this version writes, a running session's whose ask has a
-start. -/
+/-- The formats of the end records this version writes, and those it reads: format 1, of an ending,
+of a kill, and of a running session of which it tells nothing; format 3, of a running session, with
+what its daemon saw; and format 4, of one whose ask has a start. -/
 @[expose]
-def version : Nat := 4
-
-/-- The formats of the end records this version reads: every format from the first to the newest
-it writes. -/
-@[expose]
-def formats : List Nat := List.range' 1 version
+def formats : List Nat := [1, 3, 4]
 
 /-- The first bytes of an end record of format `v`: `"LNGE"`, then the format's number, one
 byte. -/
@@ -822,58 +790,43 @@ def seenOf : Record → Option Seen
   | .running seen => seen
   | _ => none
 
-/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, the
+/-- **An end record an earlier build wrote**, frozen: the format its header names, its bytes, the
 record they decode as, and what a summary reads from them of what the session's daemon saw. -/
 structure Reference where
   /-- The format its header names. -/
   format : Nat
   /-- Its bytes, as a linger of that format wrote them. -/
   bytes : List UInt8
-  /-- The record they decode as (`decode`), `none` for bytes this version decodes as no record,
-  which every reader reads as a file whose session's ending it did not see. -/
-  record : Option Record
+  /-- The record they decode as (`decode`). -/
+  record : Record
   /-- What a summary reads from them of what the session's daemon saw, which it would otherwise
   ask the daemon: `none` for a record that publishes nothing, so that the summary asks. -/
   seen : Option Seen
 
-/-- **An end record of each format**, from the first to the newest this version writes, as a
-daemon of a linger that writes it wrote it, or its encoder, compiled from its sources: the record
+/-- **An end record of each format**, as a daemon of a linger that writes it wrote it: the record
 each decodes as, and what a summary reads from each of what the session's daemon saw. Of format 1,
 the record of a program SIGHUP ended, as the daemon of linger build 161 wrote it at a kill, which
-publishes nothing; of formats 2, 3 and 4, the records of running sessions, whose ending a reader
-does not learn, as the daemons of linger builds 198, 241 and 439 wrote them: format 2's decodes as
-no record and publishes nothing, so that a summary asks the daemon, as every reader since format 3
-has; format 3's publishes that its daemon saw nothing; and format 4's an ask, the bell the session
-rang, with the start its daemon gave it; and of format 3 again, the record of a running session
-whose program declared progress under way, as the encoder of linger build 215, compiled from its
-sources, wrote it of what its own machine saw: that build wrote 1 for a program working, as every
-later build writes it for a command running, so it publishes a command running and no progress, as
-a reader of every later build reads it. -/
+publishes nothing; of formats 3 and 4, the records of running sessions, whose ending a reader does
+not learn, as the daemons of linger builds 241 and 439 wrote them: format 3's publishes that its
+daemon saw nothing, and format 4's an ask, the bell the session rang, with the start its daemon gave
+it. -/
 @[expose]
 def references : List Reference :=
-  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1],
-     record := some (.ended (.signaled 1)), seen := none },
-    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], record := none, seen := none },
+  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1], record := .ended (.signaled 1),
+     seen := none },
     { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0],
       record :=
-        some
-          (.running (some { progress := none, running := false, unseen := false, asks := false })),
+        .running (some { progress := none, running := false, unseen := false, asks := false }),
       seen := some { progress := none, running := false, unseen := false, asks := false } },
     { format := 4, bytes := [0x4C, 0x4E, 0x47, 0x45, 4, 0, 4, 144, 154, 189, 242],
       record :=
-        some
-          (.running
-            (some
-              { progress := none, running := false, unseen := false, asks := true,
-                askedAt := some 2426060274 })),
+        .running
+          (some
+            { progress := none, running := false, unseen := false, asks := true,
+              askedAt := some 2426060274 }),
       seen :=
         some
           { progress := none, running := false, unseen := false, asks := true,
-            askedAt := some 2426060274 } },
-    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 1],
-      record :=
-        some
-          (.running (some { progress := none, running := true, unseen := false, asks := false })),
-      seen := some { progress := none, running := true, unseen := false, asks := false } }]
+            askedAt := some 2426060274 } }]
 
 end Linger.Session.Record

@@ -52,9 +52,6 @@
 #ifndef SYS_pidfd_send_signal
 #define SYS_pidfd_send_signal 424
 #endif
-#ifndef SYS_pidfd_getfd
-#define SYS_pidfd_getfd 438 /* Linux 5.6; the same number on x86-64 and arm64 */
-#endif
 #if defined(__linux__) && !defined(SYS_close_range)
 #define SYS_close_range 436 /* Linux 5.9; the same number on x86-64 and arm64 */
 #endif
@@ -1169,34 +1166,26 @@ LEAN_EXPORT lean_obj_res linger_accept(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(int64_t)c));
 }
 
-/* linger_peer_cred : UInt32 -> IO (UInt32 × UInt32)
- * The process at the other end of the Unix stream connection fd and its effective user, as the
- * kernel recorded them when that end listened or connected, so for a connection to a listener
- * the process that called listen(2) and its user then: SO_PEERCRED on Linux, LOCAL_PEERPID and
- * getpeereid(3) on macOS (untested here: no macOS host runs the suites). Fails with errno when
- * the kernel cannot tell, as for a descriptor that is no such connection. Lean core reads no
- * socket option. */
-LEAN_EXPORT lean_obj_res linger_peer_cred(uint32_t fd) {
+/* linger_peer_pid : UInt32 -> IO UInt32
+ * The process at the other end of the Unix stream connection fd, as the kernel recorded it when
+ * that end listened or connected, so for a connection to a listener the process that called
+ * listen(2): SO_PEERCRED on Linux, LOCAL_PEERPID on macOS (untested here: no macOS host runs the
+ * suites). Fails with errno when the kernel cannot tell, as for a descriptor that is no such
+ * connection. Lean core reads no socket option. */
+LEAN_EXPORT lean_obj_res linger_peer_pid(uint32_t fd) {
 #ifdef __APPLE__
     pid_t pid = 0;
     socklen_t len = sizeof pid;
     if (getsockopt((int)fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) < 0)
         return io_err("getsockopt(LOCAL_PEERPID)");
-    uid_t uid;
-    gid_t gid;
-    if (getpeereid((int)fd, &uid, &gid) < 0) return io_err("getpeereid");
 #else
     struct ucred cred;
     socklen_t len = sizeof cred;
     if (getsockopt((int)fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0)
         return io_err("getsockopt(SO_PEERCRED)");
     pid_t pid = cred.pid;
-    uid_t uid = cred.uid;
 #endif
-    lean_object *pair = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(pair, 0, lean_box_uint32((uint32_t)pid));
-    lean_ctor_set(pair, 1, lean_box_uint32((uint32_t)uid));
-    return lean_io_result_mk_ok(pair);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)pid));
 }
 
 /* linger_flock : @& String -> UInt32 -> IO Int64
@@ -1454,13 +1443,14 @@ LEAN_EXPORT lean_obj_res linger_rename_new(b_lean_obj_arg src, b_lean_obj_arg ds
     return io_err("rename(no replace)");
 }
 
-/* linger_set_times : @& String -> Bool -> UInt64 -> IO Bool
+/* linger_set_times : @& String -> Bool -> Int64 -> IO Bool
  * Set the access and modification times of the entry at `path`, a link itself and not what it
- * names (AT_SYMLINK_NOFOLLOW), to `seconds` since the epoch, or to now with `now`; its status
- * change time becomes now. true once set, false when the path names nothing (ENOENT). */
+ * names (AT_SYMLINK_NOFOLLOW), to `seconds` since the epoch, an Int64's bits, before it where
+ * negative, or to now with `now`; its status change time becomes now. true once set, false when
+ * the path names nothing (ENOENT). */
 LEAN_EXPORT lean_obj_res linger_set_times(b_lean_obj_arg path, uint8_t now, uint64_t seconds) {
     struct timespec times[2];
-    times[0].tv_sec = (time_t)seconds;
+    times[0].tv_sec = (time_t)(int64_t)seconds;
     times[0].tv_nsec = 0;
     times[1] = times[0];
     if (utimensat(AT_FDCWD, lean_string_cstr(path), now ? NULL : times, AT_SYMLINK_NOFOLLOW) == 0)
@@ -1561,9 +1551,7 @@ static void on_signal(int sig) {
  * SIGCHLD ignored, which has the kernel reap its children unread, and only then are they
  * unblocked (unblock_piped), as linger_exec_image blocked them, so that a process left without
  * handlers is stopped by the four stop signals as any process is, one that came while they were
- * blocked included, and reads how each child ended, and `err` is returned. A failure to adopt a
- * pipe does not come here: it leaves them as they are, blocked, for the pipe its caller makes
- * next, whose handlers then hear a signal that came meanwhile. */
+ * blocked included, and reads how each child ended, and `err` is returned. */
 static lean_obj_res signal_pipe_failed(lean_obj_res err) {
     struct sigaction dfl;
     memset(&dfl, 0, sizeof dfl);
@@ -1575,78 +1563,36 @@ static lean_obj_res signal_pipe_failed(lean_obj_res err) {
     return err;
 }
 
-/* What an adopted pipe holds that the previous image's handlers wrote and nobody read, which a
- * build that wrote one byte per signal may have left any number of, of each kind: it is read out
- * and put back, the first byte of each kind alone, in the order they came, each with its kind's
- * flag set, as this image's handler would have left it, so that the pipe holds at most one byte of
- * each kind and the next signal of a kind it holds writes none until a read takes it. It runs
- * before this image installs its handlers, so none writes meanwhile. A byte no handler writes is
- * dropped. */
-static void adopt_held(int read_end, int write_end) {
-    unsigned char kept[piped_count];
-    size_t held = 0;
-    unsigned char buf[256];
-    for (;;) {
-        ssize_t n = read(read_end, buf, sizeof buf);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        for (ssize_t i = 0; i < n; i++) {
-            size_t k = byte_kind(buf[i]);
-            if (k < piped_count && atomic_exchange(&piped_pending[k], 1) == 0)
-                kept[held++] = buf[i];
-        }
-    }
-    if (held > 0 && write(write_end, kept, held) != (ssize_t)held)
-        for (size_t i = 0; i < held; i++) atomic_store(&piped_pending[byte_kind(kept[i])], 0);
-}
-
-/* linger_signal_pipe : UInt32 -> UInt32 -> IO UInt64
+/* linger_signal_pipe : IO UInt64
  * A pipe this process's handlers for SIGCHLD and for SIGHUP, SIGINT, SIGQUIT and SIGTERM write
  * a byte to for each kind of signal that came since the last read (on_signal): 0 when a child
  * ends, else the signal's number. Returns write<<32 | read.
- * With `adopt_read` and `adopt_write` both 0xFFFFFFFF it makes the pipe, both ends nonblocking
- * and close on exec, so a program the daemon starts inherits neither, and a handler ends at exec;
- * otherwise it adopts the pipe whose ends those are, as an image linger_exec_image started
- * inherits it, with the bytes the previous image's handlers wrote and nobody read, at most one of
- * each kind once it has adopted them (adopt_held), and makes both ends nonblocking. poll() cannot
- * wait for a process or a signal and Lean core has no pipe, so a daemon that sleeps until
- * something happens needs this to hear its program end and the system stop it. Call it once,
- * before starting the program: it installs the process's handlers for these five signals, then
- * unblocks them (unblock_piped), as linger_exec_image blocked them, so one that came meanwhile is
- * delivered: on Linux before this returns, on macOS with the next signal the process takes. A
- * handler runs on whichever thread the kernel hands its signal to, the process's first thread,
- * which runs no Lean code, among them: the flags keep the pipe to one byte of each kind whichever
- * thread writes it, and a read loses none to a handler that runs during it (linger_signal_read).
- * SA_NOCLDSTOP: a stop is no end; SA_RESTART: read and write resume after a signal (poll still
- * returns EINTR, which linger_poll reports as no event, and the next poll sees the byte). When a
- * handler cannot be installed, the ones already installed are put back as they were, a pipe it
- * made is closed, and it fails. When it fails to make a pipe, it gives the five signals their
+ * Both ends are nonblocking and close on exec, so a program the daemon starts inherits neither,
+ * and a handler ends at exec. poll() cannot wait for a process or a signal and Lean core has no
+ * pipe, so a daemon that sleeps until something happens needs this to hear its program end and
+ * the system stop it. Call it once, before starting the program: it installs the process's
+ * handlers for these five signals, then unblocks them (unblock_piped), as linger_exec_image
+ * blocked them, so one that came meanwhile is delivered: on Linux before this returns, on macOS
+ * with the next signal the process takes. A handler runs on whichever thread the kernel hands its
+ * signal to, the process's first thread, which runs no Lean code, among them: the flags keep the
+ * pipe to one byte of each kind whichever thread writes it, and a read loses none to a handler
+ * that runs during it (linger_signal_read). SA_NOCLDSTOP: a stop is no end; SA_RESTART: read and
+ * write resume after a signal (poll still returns EINTR, which linger_poll reports as no event,
+ * and the next poll sees the byte). When a handler cannot be installed, the ones already installed
+ * are put back as they were and the pipe is closed. When it fails, it gives the five signals their
  * default actions, whatever the process inherited or set, and unblocks them all the same
  * (signal_pipe_failed), so each stop signal stops the process and each child's end waits for a
- * reap; when it fails to adopt one, it leaves them as they were, blocked after an exec, so a
- * signal that comes before the caller's own pipe waits for that pipe's handlers. */
-LEAN_EXPORT lean_obj_res linger_signal_pipe(uint32_t adopt_read, uint32_t adopt_write) {
+ * reap. */
+LEAN_EXPORT lean_obj_res linger_signal_pipe(void) {
     int fds[2];
-    int made = adopt_read == 0xFFFFFFFFu && adopt_write == 0xFFFFFFFFu;
-    if (made) {
-        if (pipe(fds) < 0) return signal_pipe_failed(io_err("pipe"));
-        for (int i = 0; i < 2; i++) {
-            if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 || set_nonblock(fds[i]) < 0) {
-                int e = errno;
-                close(fds[0]);
-                close(fds[1]);
-                return signal_pipe_failed(io_err_code("fcntl", e));
-            }
+    if (pipe(fds) < 0) return signal_pipe_failed(io_err("pipe"));
+    for (int i = 0; i < 2; i++) {
+        if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 || set_nonblock(fds[i]) < 0) {
+            int e = errno;
+            close(fds[0]);
+            close(fds[1]);
+            return signal_pipe_failed(io_err_code("fcntl", e));
         }
-        /* a pipe of its own holds nothing yet, whatever a pipe it failed to adopt left set */
-        for (size_t k = 0; k < piped_count; k++) atomic_store(&piped_pending[k], 0);
-    } else {
-        fds[0] = (int)adopt_read;
-        fds[1] = (int)adopt_write;
-        if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(fds[1], F_SETFD, FD_CLOEXEC) < 0 ||
-            set_nonblock(fds[0]) < 0 || set_nonblock(fds[1]) < 0)
-            return io_err("fcntl(adopted signal pipe)");
-        adopt_held(fds[0], fds[1]);
     }
     signal_write = fds[1];
     enum { count = sizeof piped_signals / sizeof piped_signals[0] };
@@ -1664,12 +1610,9 @@ LEAN_EXPORT lean_obj_res linger_signal_pipe(uint32_t adopt_read, uint32_t adopt_
              * descriptor number the process reuses */
             while (i-- > 0) sigaction(piped_signals[i], &before[i], NULL);
             signal_write = -1;
-            if (made) {
-                close(fds[0]);
-                close(fds[1]);
-            }
-            lean_obj_res err = io_err_code("sigaction", e);
-            return made ? signal_pipe_failed(err) : err;
+            close(fds[0]);
+            close(fds[1]);
+            return signal_pipe_failed(io_err_code("sigaction", e));
         }
     }
     unblock_piped();
@@ -1724,9 +1667,8 @@ LEAN_EXPORT lean_obj_res linger_close_on_exec(uint32_t fd, uint8_t closes) {
  * with, every thread of it, so one that comes before the new image installs its handlers waits
  * for them, pending, which the exec keeps, instead of taking its default action
  * (linger_signal_pipe unblocks them); until the exec ends them, the image's other threads take
- * them as before, and their handlers write to the pipe the new image adopts. Returns only when
- * the exec fails: it then puts the mask back as it was and fails with execve's errno, so the
- * image carries on as it was. */
+ * them as before, and their handlers write to its pipe. Returns only when the exec fails: it then
+ * puts the mask back as it was and fails with execve's errno, so the image carries on as it was. */
 LEAN_EXPORT lean_obj_res linger_exec_image(b_lean_obj_arg prog, b_lean_obj_arg args) {
     char **argv = exec_argv(prog, args);
     if (!argv) return io_msg("exec: out of memory");
@@ -1744,23 +1686,17 @@ LEAN_EXPORT lean_obj_res linger_exec_image(b_lean_obj_arg prog, b_lean_obj_arg a
 /* -------------------------------------------------------------------- */
 /* process handles                                                       */
 
-/* A descriptor (Except.ok), or why there is none (Except.error): its kind, 0 for a process that
- * has ended (ESRCH, and ENOENT for its /proc entry), 1 for a call this system lacks (ENOSYS), 2
- * for one this process may not make (EPERM, EACCES), 3 for a descriptor the process does not hold
- * (EBADF), 4 for any other, and the OS's words for it, so that the Lean side reads no errno
- * number, which differs by platform. */
+/* A descriptor (Except.ok), or why there is none (Except.error): its kind, 1 for a call this
+ * system lacks (ENOSYS) and 0 for any other, and the OS's words for it, so that the Lean side
+ * reads no errno number, which differs by platform. */
 static lean_obj_res fd_or_why(long fd, int code) {
     if (fd >= 0) {
         lean_object *ok = lean_alloc_ctor(1, 1, 0);
         lean_ctor_set(ok, 0, lean_box_uint32((uint32_t)fd));
         return lean_io_result_mk_ok(ok);
     }
-    uint8_t why = (code == ESRCH || code == ENOENT) ? 0
-        : code == ENOSYS ? 1
-        : (code == EPERM || code == EACCES) ? 2
-        : code == EBADF ? 3 : 4;
     lean_object *pair = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(pair, 0, lean_box(why));
+    lean_ctor_set(pair, 0, lean_box(code == ENOSYS));
     lean_ctor_set(pair, 1, lean_mk_string(strerror(code)));
     lean_object *err = lean_alloc_ctor(0, 1, 0);
     lean_ctor_set(err, 0, pair);
@@ -1770,8 +1706,8 @@ static lean_obj_res fd_or_why(long fd, int code) {
 /* linger_pidfd_open : UInt32 -> IO (Except (UInt8 × String) UInt32)
  * A pidfd of the process pid, pidfd_open(2): a descriptor, which closes on exec, that refers to
  * that process alone for as long as it is open, so that a signal through it reaches that process
- * or, once it has ended, none, whatever process holds the pid then, and that polls readable once
- * the process has ended. Linux before 5.3 and macOS have none (ENOSYS). */
+ * or, once it has ended, none, whatever process holds the pid then. Linux before 5.3 and macOS
+ * have none (ENOSYS). */
 LEAN_EXPORT lean_obj_res linger_pidfd_open(uint32_t pid) {
 #ifdef __APPLE__
     (void)pid;
@@ -1796,24 +1732,6 @@ LEAN_EXPORT lean_obj_res linger_pidfd_signal(uint32_t pidfd, uint32_t sig) {
         return lean_io_result_mk_ok(lean_box(1));
     if (errno == ESRCH) return lean_io_result_mk_ok(lean_box(0));
     return io_err("pidfd_send_signal");
-#endif
-}
-
-/* linger_pidfd_getfd : UInt32 -> UInt32 -> IO (Except (UInt8 × String) UInt32)
- * A descriptor in this process, which closes on exec, of the open file that the descriptor fd of
- * the process the pidfd refers to holds, pidfd_getfd(2): the same open file description, so that
- * its offset, its status flags and a flock(2) lock it holds are shared, and the file stays open
- * while either descriptor holds it. The kernel gives one only of a process this one may ptrace:
- * of this user's, and, where Yama's ptrace_scope is 1 or more, of its descendants alone (EPERM);
- * Linux before 5.6 and macOS have none (ENOSYS). */
-LEAN_EXPORT lean_obj_res linger_pidfd_getfd(uint32_t pidfd, uint32_t fd) {
-#ifdef __APPLE__
-    (void)pidfd;
-    (void)fd;
-    return fd_or_why(-1, ENOSYS);
-#else
-    long got = syscall(SYS_pidfd_getfd, (int)pidfd, (int)fd, 0);
-    return fd_or_why(got, got < 0 ? errno : 0);
 #endif
 }
 

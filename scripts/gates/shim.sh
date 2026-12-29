@@ -59,13 +59,9 @@
 # `stty` runs by `/bin/sh`, which ignores SIGTTOU for it, once linger has set the terminal as it
 # found it, at once, with its own disposition and mask of the signal (`Boundary.termSet`), since
 # Lean's spawn starts a program with every signal at its default action.
-# 38: the takeover of a session whose daemon's build hands nothing over, on Linux: the peer's
-# user with its process (SO_PEERCRED's uid, getpeereid), in place of the process alone, so that a
-# command acts on a daemon of its own user only; a pidfd (pidfd_open), and a signal through it
-# (pidfd_send_signal), which reach the process the daemon was and never one that took its id
-# after it (`Pidfd.Pins`); and a descriptor of the stopped daemon's, its terminal's master and its
-# listener, by pidfd_getfd (`Getfd.Shares`). Lean core has no pidfd and no descriptor of another
-# process.
+# 38: a pidfd (pidfd_open), and a signal through it (pidfd_send_signal), which reach the process
+# it was opened of and never one that took its id after it; and a descriptor of another process's,
+# by pidfd_getfd. Lean core has no pidfd and no descriptor of another process.
 # 40: the process's environment as its exec gave it, each entry's bytes as they are, so that a
 # session's program starts with its command's entries byte for byte, one with no `=` and one that
 # is not UTF-8 among them (`environment_exact`, `Os.Env.Lists`), which Lean core lists only as
@@ -105,9 +101,9 @@
 # when a task's thread cannot start, which would leave a raw terminal raw.
 # 50: a directory's listing that reports a readdir(3) failure partway (errno cleared before each
 # call and read after one that returns NULL), so that a listing that failed with EIO or ESTALE is a
-# failure, never the names it read before (`Os.Shell.listFound`, `Os.Dir.Whole`), and no sweep,
-# prune or move takes a file for one a short listing missed; Lean core's listing reads no errno
-# once readdir(3) returns NULL.
+# failure, never the names it read before (`Os.Shell.listFound`, `Os.Dir.Whole`), and no sweep or
+# prune takes a file for one a short listing missed; Lean core's listing reads no errno once
+# readdir(3) returns NULL.
 # 51: a process's limit on the core it dumps, set to none (setrlimit(2)'s soft RLIMIT_CORE), so that
 # a session's worker that crashes is gone at once: writing its memory to a disk, or to a collector
 # of cores, would hold its session up until that ends (`Os.Shell.noCore`); Lean core sets no limit.
@@ -128,7 +124,9 @@
 # terminal shares, and no read or write of its waits for a terminal that takes nothing or that
 # another process writes (`Os.Shell.ttyOpenAgain`); Lean core names no terminal and opens no file
 # nonblocking.
-SHIM_CAP=53
+# 52: a descriptor of another process's, by pidfd_getfd, goes: no command takes a session over from
+# a daemon that hands nothing over.
+SHIM_CAP=52
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

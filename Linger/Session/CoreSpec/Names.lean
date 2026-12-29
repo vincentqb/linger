@@ -1,7 +1,6 @@
 module
 
 public import Linger.Session.CoreSpec.Frozen
-public import Linger.Session.CoreSpec.Migrate
 public import Linger.Session.CoreSpec.Values
 public import Linger.Target.CoreSpec
 public import Os.CoreSpec
@@ -11,14 +10,14 @@ public section
 /-! # How a session's resources are claimed, and the names that lead to sessions' IDs
 
 How daemons and offline readers claim a session's socket and checkpoint locks, and the names
-table, whose names lead to sessions' IDs, with how `rename` decides, how a name that holds a
-bidirectional control is renamed, which session a file of the state directory is of, the name a
-session's records carry, which of those files a sweep removes, an orphan's kept whole but one that
-holds only a dismissed end record, the names a sweep re-links orphans to and the name records it
-writes, and which entries a prune removes, each of reads it found whole, where a read of the names
-directory leads a name, a key checked against the name its session's records carry, and which name
-a listing shows a session by, the names directory, what it flushes as it changes, and those older
-lingers left. Bodies are exposed: each definition here is its own specification. -/
+table, whose names lead to sessions' IDs, with how `rename` decides, which session a file of the
+state directory is of, the name a session's records carry, which of those files a sweep removes, an
+orphan's kept whole but one that holds only a dismissed end record, the names a sweep re-links
+orphans to and the name records it writes, and which entries a prune removes, each of reads it found
+whole, where a read of the names directory leads a name, a key checked against the name its
+session's records carry, and which name a listing shows a session by, the names directory, what it
+flushes as it changes, and those that earlier builds left. Bodies are exposed: each definition here
+is its own specification. -/
 
 /-! ## Claiming a session's resources
 
@@ -152,9 +151,8 @@ namespace Linger.Session.Names
 A session's ID is fixed when the session is created: it keys the session's socket, checkpoint,
 end record and locks, and it is the `LINGER_SESSION` its program sees. Its name is a handle that
 leads to its ID, which `rename` changes. A session created under a name that is no session's ID
-takes that name for its ID, as every session did before names could change, so the files an
-older linger keyed by name keep the meaning they had; a name whose ID a renamed session holds
-gets a fresh ID, a dot and hexadecimal digits, which no name can be. The names table holds an
+takes that name for its ID where it is a key; any other name, and one whose ID a renamed session
+holds, gets a fresh ID, a dot and hexadecimal digits, which no name can be. The names table holds an
 entry for each session whose name is not its ID: the name, and the ID it leads to. Any other
 valid name leads to the ID that is that name, unless an entry leads to that ID, which a rename
 then gave another name. -/
@@ -240,11 +238,17 @@ def Call.run
   | .replace, names, src, dst =>
     some fun p => if p = dst then names src else if p = src then none else names p
 
-end Linger.Session.Names
-
-namespace Linger.Session.Migrate
-
 /-! ## The session a file is of -/
+
+/-- A file of a state directory: the directory below the state directory that holds it, `""` for
+the state directory itself, and its name there. -/
+structure File where
+  /-- The directory below the state directory that holds the file, `.locks` or `logs`, and `""`
+  for the state directory itself. -/
+  dir : String
+  /-- The file's name in that directory. -/
+  name : String
+  deriving DecidableEq, Repr
 
 /-- `r`, a name's characters in reverse, without `suffix`, which it ends with; none where it does
 not end with it. -/
@@ -278,11 +282,11 @@ def ownersRev (r : List Char) : List (List Char) :=
       id
 
 /-- **The session ID a file of a state directory is of**, as its name holds it: in the directory
-itself `<id>.ckpt`, `<id>.end`, `<id>.final` and `<id>.name`; in `logs` `<id>.log`,
-`<id>.handoff`, `<id>.start-<nonce>` and `<id>.takeover-<nonce>`; in `.locks` `<id>.lock` and
-`<id>.daemon`; each but a log or a lock with the files its writers keep beside it (`ownersRev`),
-and the ID a key (`Names.validKey`), the longest where two would do. Any other file, such as a
-names entry, the names lock or a temporary file of no session's, is of none. -/
+itself `<id>.ckpt`, `<id>.end`, `<id>.final` and `<id>.name`; in `logs` `<id>.log` and
+`<id>.start-<nonce>`; in `.locks` `<id>.lock` and `<id>.daemon`; each but a log or a lock with the
+files its writers keep beside it (`ownersRev`), and the ID a key (`validKey`), the longest where two
+would do. Any other file, such as a names entry, the names lock or a temporary file of no session's,
+is of none. -/
 @[expose]
 def File.id (f : File) : Option String :=
   let r := f.name.toList.reverse
@@ -292,16 +296,10 @@ def File.id (f : File) : Option String :=
     else
       if f.dir == "logs" then
         (dropRev ".log" r).toList ++
-          (ownersRev r).flatMap fun o =>
-            (dropRev ".handoff" o).toList ++
-              [".start-", ".takeover-"].filterMap fun s => (dropNonceRev o).bind (dropRev s)
+          (ownersRev r).filterMap fun o => (dropNonceRev o).bind (dropRev ".start-")
       else if f.dir == ".locks" then [".lock", ".daemon"].filterMap (dropRev · r) else []
-  ((found.map fun r => String.ofList r.reverse).filter Names.validKey).foldl
+  ((found.map fun r => String.ofList r.reverse).filter validKey).foldl
     (fun best id => if best.all (·.length < id.length) then some id else best) none
-
-end Linger.Session.Migrate
-
-namespace Linger.Session.Names
 
 /-! ## The name a session's records carry
 
@@ -311,7 +309,7 @@ leads to its ID. The process that places an entry writes the record: a start tha
 fresh ID before it places the entry, since it holds no names lock and a rename may move the entry
 as soon as it is placed, and a rename and a sweep's re-link once the entry is placed, holding the
 names lock; and a sweep writes the record of every entry whose ID's record carries another name or
-none, as of each session an older linger started, so that every name an entry gives is carried
+none, as a rename cut short or a lost file leaves it, so that every name an entry gives is carried
 within a sweep. Each write replaces
 the record whole: it writes a temporary sibling of its own, flushes it, renames it over the record
 (`Directory.recordCall`) and flushes the directory (`Directory.flushes`). Where an entry leads to
@@ -343,21 +341,19 @@ def NameRecord.headed (v : Nat) (bytes : List UInt8) : Bool :=
   bytes.take (NameRecord.header v).length == NameRecord.header v
 
 /-- **The name a name record's bytes hold**: past the header of format 1, the UTF-8 of a name a
-new session can have or a key (`Target.Name.Usable`, `Target.Name.Valid`), as each name an entry
-gives is once a load migrated it (`migrate`), and nothing after it; `none` for any other bytes, as
-a failing disk or a person leaves, of a newer linger's format (`NameRecord.newer`), or of a name
-that holds a bidirectional control, which a load migrates. -/
+command takes (`Target.Name.Accepted`), as each name an entry gives is, and nothing after it; `none`
+for any other bytes, as a failing disk or a person leaves, or of a newer linger's format
+(`NameRecord.newer`). -/
 @[expose]
 def NameRecord.decode (bytes : List UInt8) : Option String :=
   if NameRecord.headed 1 bytes then
     (String.fromUTF8? (ByteArray.mk (bytes.drop (NameRecord.header 1).length).toArray)).filter
-      fun name => decide (Target.Name.Usable name ∨ Target.Name.Valid name)
+      fun name => decide (Target.Name.Accepted name)
   else none
 
 /-- The format of a name record a newer linger wrote, of its bytes: the number its header gives,
-past `NameRecord.version`, of bytes that begin with the header of that format
-(`NameRecord.headed`); `none` for bytes that begin with no such header, as `Checkpoint.newer` reads
-a checkpoint's. -/
+past `NameRecord.version`, of bytes that begin with the header of that format (`NameRecord.headed`);
+`none` for bytes that begin with no such header, as `Checkpoint.foreign` reads a checkpoint's. -/
 @[expose]
 def NameRecord.newer (bytes : List UInt8) : Option Nat :=
   ((bytes.drop 4).head?.map (·.toNat)).filter fun v =>
@@ -381,7 +377,7 @@ def NameRecord.references : List NameRecord.Reference :=
   [{ format := 1, bytes := Frozen.nameRecord1, name := "r ✓" }]
 
 /-- **What a session's name record says of the name that leads to it**: nothing, where it has no
-record, as each session an older linger started and one whose name is its ID; the name it carries;
+record, as one whose name is its ID; the name it carries;
 that a newer linger wrote it, in a format this one does not read; that its bytes hold no name; or
 nothing it can tell, where its read failed. -/
 inductive Carried where
@@ -440,22 +436,22 @@ def keeps (carried : Carried) (id : String) : Bool :=
 
 /-- **What a sweep read of the files whose bytes it reads**: each file of the state directory it
 read, its name records and its end records, and what the read of its bytes found. -/
-abbrev Contents : Type := List (Migrate.File × Os.Found (List UInt8))
+abbrev Contents : Type := List (File × Os.Found (List UInt8))
 
 /-- **What a sweep found of the name record of the session with ID `id`**, of the files the
 listings of the state directory found (`files`) and what it read of their bytes (`contents`): no
 record where the listings found none, `<id>.name` at the top of the state directory, and otherwise
 what its read found says (`Carried.of`), a read that failed where the sweep did not read it. -/
 @[expose]
-def carriedIn (files : List Migrate.File) (contents : Contents) (id : String) : Carried :=
+def carriedIn (files : List File) (contents : Contents) (id : String) : Carried :=
   if files.contains ⟨"", id ++ ".name"⟩ then
     ((contents.lookup ⟨"", id ++ ".name"⟩).map Carried.of).getD .failed
   else .absent
 
-/-- The IDs of the files of the state directory (`Migrate.File.id`), each once, in the files'
+/-- The IDs of the files of the state directory (`File.id`), each once, in the files'
 order. -/
 @[expose]
-def idsIn (files : List Migrate.File) : List String := (files.filterMap Migrate.File.id).eraseDups
+def idsIn (files : List File) : List String := (files.filterMap File.id).eraseDups
 
 /-- **Whether the session with ID `id` holds only a dismissed end record**, of the files the
 listings of the state directory found and what a sweep read of their bytes: the top of the state
@@ -463,7 +459,7 @@ directory holds no checkpoint of it and holds its end record, which a read found
 as `dismissed` (`Record.decode`), as a kill leaves a session it discarded, so that nothing of it is
 left to resume, show or tell. -/
 @[expose]
-def dismissedOnly (files : List Migrate.File) (contents : Contents) (id : String) : Bool :=
+def dismissedOnly (files : List File) (contents : Contents) (id : String) : Bool :=
   !files.contains ⟨"", id ++ ".ckpt"⟩ && files.contains ⟨"", id ++ ".end"⟩ &&
     match contents.lookup ⟨"", id ++ ".end"⟩ with
     | some (.found bytes) => Record.decode bytes == some .dismissed
@@ -490,9 +486,8 @@ def linked (t : Table) (carried : String → Carried) (id : String) : Bool :=
 record says (`carried`): no name leads to it as its records carry it (`linked`), and no rename
 replaced it (`replaced`): a fresh ID no entry leads to; a key no entry leads to whose record carries
 another name, as a rename gave it, holds none or tells nothing; and a key whose name an entry
-took, as a start under a key that led nowhere takes it, whatever its record carries, as where an
-older linger renamed the session away and its entry went before this one wrote the record; as a
-lost entry leaves its session, whatever lost it, a crash, a bug or a person. The names table is an
+took, as a start under a key that led nowhere takes it, whatever its record carries; as a lost
+entry leaves its session, whatever lost it, a crash, a bug or a person. The names table is an
 index of the sessions, and no sweep takes a file of an orphan whose records are there (`swept`),
 but one's that holds only a dismissed end record. -/
 @[expose]
@@ -507,7 +502,7 @@ file is a record: not its final screen, its name record, a file a writer keeps b
 its log or another file of `logs`, or a lock file, `<id>.lock` at the top, as where the state
 directory holds the sockets too, or `<id>.lock` and `<id>.daemon` in `.locks`. -/
 @[expose]
-def there (held : List String) (files : List Migrate.File) (id : String) : Bool :=
+def there (held : List String) (files : List File) (id : String) : Bool :=
   held.contains id || files.contains ⟨"", id ++ ".ckpt"⟩ || files.contains ⟨"", id ++ ".end"⟩
 
 /-- **Whether a sweep keeps every file of the orphan with ID `id`**, of the files the listings of
@@ -517,12 +512,12 @@ read, so that no file goes for a name a read could not see; and where the top of
 directory holds a record of it (`there`), unless it holds only a dismissed end record
 (`dismissedOnly`), which keeps nothing a kill did not discard. -/
 @[expose]
-def keptWhole (files : List Migrate.File) (contents : Contents) (id : String) : Bool :=
+def keptWhole (files : List File) (contents : Contents) (id : String) : Bool :=
   (carriedIn files contents id).unreadable ||
     (there [] files id && !dismissedOnly files contents id)
 
 /-- **The files of the state directory a sweep removes**, of `files` and of what the sweep read of
-their bytes (`contents`): each file of an ID (`Migrate.File.id`) that no live process holds a lock
+their bytes (`contents`): each file of an ID (`File.id`) that no live process holds a lock
 of (`held`) and that a rename replaced (`replaced`) or no name leads to in the table `t`, as its
 records carry it (`linked`), but an orphan's that the sweep keeps whole (`orphan`, `keptWhole`): of
 an ID no live process holds a lock of, a sweep removes every file, its checkpoint, its end record,
@@ -534,10 +529,10 @@ whose name record a newer linger wrote or a read could not read, so that every s
 was lost keeps all it had, a key whose name a start took too, and no session a command may resume
 loses a file to a sweep but by a rename that replaced it. -/
 @[expose]
-def swept (t : Table) (held replaced : List String) (files : List Migrate.File)
-    (contents : Contents) : List Migrate.File :=
+def swept (t : Table) (held replaced : List String) (files : List File) (contents : Contents) :
+    List File :=
   files.filter fun f =>
-    (Migrate.File.id f).any fun id =>
+    (File.id f).any fun id =>
       !held.contains id && (replaced.contains id || !linked t (carriedIn files contents) id) &&
         !(orphan t (carriedIn files contents) replaced id && keptWhole files contents id)
 
@@ -548,7 +543,7 @@ def swept (t : Table) (held replaced : List String) (files : List Migrate.File)
 (`there`), in its place, and no other, so that the entry a start gave a fresh ID goes once the
 start started nothing. -/
 @[expose]
-def pruned (t : Table) (held : List String) (files : List Migrate.File) : Table :=
+def pruned (t : Table) (held : List String) (files : List File) : Table :=
   t.filter fun e => there held files e.2
 
 /-! ## The sessions no name leads to -/
@@ -573,8 +568,8 @@ record tells nothing this linger may act on (`Carried.unreadable`), a newer ling
 could not read, which a sweep tells, so that a record a newer linger wrote, or a failing disk keeps
 from a read, is seen, a live session's too. -/
 @[expose]
-def orphaned (t : Table) (replaced : List String) (files : List Migrate.File)
-    (contents : Contents) : List String :=
+def orphaned (t : Table) (replaced : List String) (files : List File) (contents : Contents) :
+    List String :=
   sortIds
     ((idsIn files).filter fun id =>
       orphan t (carriedIn files contents) replaced id && (carriedIn files contents id).unreadable)
@@ -586,8 +581,7 @@ fresh ID, each part in order (`sortIds`), so that a session whose record carries
 before a key whose record carries none, or holds none, takes it as its own, and no listing's order
 decides which session a name reaches. -/
 @[expose]
-def relinkOrder (files : List Migrate.File) (contents : Contents) (ids : List String) :
-    List String :=
+def relinkOrder (files : List File) (contents : Contents) (ids : List String) : List String :=
   sortIds (ids.filter fun id => (carriedIn files contents id).named) ++
     sortIds
       (ids.filter fun id =>
@@ -606,8 +600,8 @@ entry of the fresh ID it claimed before its daemon writes the ID's checkpoint or
 sweep lists the state directory before it reads the names directory, so that the ID of a start that
 has not placed its entry has no record a sweep sees, and is no session it re-links. -/
 @[expose]
-def relinkable (t : Table) (replaced : List String) (files : List Migrate.File)
-    (contents : Contents) : List String :=
+def relinkable (t : Table) (replaced : List String) (files : List File) (contents : Contents) :
+    List String :=
   relinkOrder files contents
     ((idsIn files).filter fun id =>
       orphan t (carriedIn files contents) replaced id &&
@@ -618,8 +612,8 @@ def relinkable (t : Table) (replaced : List String) (files : List Migrate.File)
 (`carried`): the name it carries; and, for one whose record carries none or holds none, its ID where
 that is a key (`Target.Name.Valid`), the name the session had, and else the digits of its fresh ID
 without its dot, the first `Target.Name.maxLen` of them, a key a person can type, as of a session
-an older linger started whose entry went before a sweep wrote its record, so that an ID of more
-digits than a key holds, which no linger makes, still leads to a name an entry can hold. -/
+whose entry and record both went, so that an ID of more digits than a key holds, which no linger
+makes, still leads to a name an entry can hold. -/
 @[expose]
 def relinkBase (carried : Carried) (id : String) : String :=
   match carried with
@@ -640,8 +634,7 @@ inductive Refusal where
   | missing
   /-- A live or saved session has the new name, an ended one still listed included. -/
   | taken
-  /-- The session's daemon was started by a linger whose wire this one does not speak, which
-  keeps no name but its ID. -/
+  /-- The session's daemon was started by a linger whose wire this one does not speak. -/
   | older
   deriving DecidableEq, Repr
 
@@ -656,8 +649,7 @@ inductive Plan where
 /-- What `rename` does, from whether the new name is valid, whether a live or saved session has
 the old name, whether its daemon was started by a linger whose wire this one does not speak, and
 whether a live or saved session has the new name: it refuses an invalid new name, a missing old
-one, a new one taken and a daemon that keeps no name but its ID, in that order, and otherwise
-moves the name. -/
+one, a new one taken and such a daemon, in that order, and otherwise moves the name. -/
 @[expose]
 def planOf (valid oldHeld older newHeld : Bool) : Plan :=
   if !valid then .refuse .invalid
@@ -687,87 +679,21 @@ of the state directory (`state`), of a rename of the session with ID `id`, which
 entry of `old` gone and one of `new` that leads to `id` before the others; or every file of `gone`
 gone. -/
 @[expose]
-def Step.run (old new id gone : String) (state : Table × List Migrate.File) :
-    Step → Table × List Migrate.File
-  | .forget =>
-    (state.1, state.2.filter (· != ({ dir := "", name := gone ++ ".end" } : Migrate.File)))
+def Step.run (old new id gone : String) (state : Table × List File) : Step → Table × List File
+  | .forget => (state.1, state.2.filter (· != ({ dir := "", name := gone ++ ".end" } : File)))
   | .unname => (state.1.filter (·.1 != new), state.2)
   | .place => ((new, id) :: state.1.filter (·.1 != old), state.2)
-  | .sweep => (state.1, state.2.filter fun f => Migrate.File.id f != some gone)
+  | .sweep => (state.1, state.2.filter fun f => File.id f != some gone)
 
 /-- What the steps `steps` of a rename that replaces a session leave, one after another, of the
 names table and of the files of the state directory (`state`), as `Step.run` says of each. -/
 @[expose]
-def runAll (old new id gone : String) (steps : List Step) (state : Table × List Migrate.File) :
-    Table × List Migrate.File := steps.foldl (Step.run old new id gone) state
+def runAll (old new id gone : String) (steps : List Step) (state : Table × List File) :
+    Table × List File := steps.foldl (Step.run old new id gone) state
 
 end Linger.Session.Names.Rename
 
 namespace Linger.Session.Names
-
-/-! ## Names that hold a bidirectional control
-
-No new name holds a bidirectional control (`Target.Name.bidiControl`), and every session an older
-linger named with one is renamed as a command loads the names table, each such character replaced
-with `_`. Keys have always been made of `okChar`s, and since linger build 198 every other name has
-led to a fresh ID through an entry, so a session's name holds one only in its entry, which the load
-moves. -/
-
-/-- Whether a name holds a bidirectional control (`Target.Name.bidiControl`). -/
-@[expose]
-def holdsBidi (name : String) : Bool := name.toList.any Target.Name.bidiControl
-
-/-- **The `k`th name a migrated session may take**, of the name it had: for `k` below 2, the name
-as a title shows it (`Target.Name.shown`), each bidirectional control as `_`, which a person can
-type; else that name, cut between glyphs (`Terminal.Vt.Ref.glyphsWithin`) to leave room within
-`Target.Name.maxBytes` for `-` and the decimal digits of `k`, then `-` and those digits: `"a_b"`,
-then `"a_b-2"`, `"a_b-3"` and so on. -/
-@[expose]
-def candidate (name : String) (k : Nat) : String :=
-  if k < 2 then Target.Name.shown name
-  else
-    String.ofList
-        (Terminal.Vt.Ref.glyphsWithin Char.utf8Size (Target.Name.maxBytes - 1 - (toString k).length)
-          (Target.Name.shown name).toList) ++
-      "-" ++
-      toString k
-
-/-- **Whether a name is in use** in a table, of the IDs some session's files have (`ids`): an entry
-has it, or it is a key no entry leads to, which leads to the ID it is (`Names.resolve`), and some
-session's files have that ID. -/
-@[expose]
-def inUse (ids : List String) (t : Table) (name : String) : Bool :=
-  (t.lookup name).isSome ||
-    (decide (Target.Name.Valid name) && !t.any (·.2 == name) && ids.contains name)
-
-/-- The migration's walk through the entries `rest`, of the IDs some session's files have and the
-entries it has walked, `done`, as they now are: an entry whose name holds a bidirectional control
-(`holdsBidi`) keeps its place and its ID and takes the first of its candidates (`candidate`) not in
-use in the table as the entries before it left it, itself still under its old name (`inUse`), of as
-many candidates as the table has entries and the files have IDs, and one more; every other entry
-stays as it is. -/
-@[expose]
-def migrateFrom (ids : List String) (done : Table) : Table → Table
-  | [] => done
-  | e :: rest =>
-    if holdsBidi e.1 then
-      migrateFrom ids
-        (done ++
-          [((((List.range ((done ++ e :: rest).length + ids.length + 1)).map fun i =>
-                        candidate e.1 (i + 1)).find?
-                    fun c => !inUse ids (done ++ e :: rest) c).getD
-                (Target.Name.shown e.1),
-              e.2)])
-        rest
-    else migrateFrom ids (done ++ [e]) rest
-
-/-- **The names table a command's load leaves**, of the IDs some session's files have (`ids`) and
-the table the names directory holds (`t`): each entry whose name holds a bidirectional control
-moves to the first of its candidates no entry and no session's files hold, in the table's order,
-keeping its place and its ID, so that the session it leads to keeps everything but its name, and
-every other entry stays as it is (`migrateFrom`). -/
-@[expose]
-def migrate (ids : List String) (t : Table) : Table := migrateFrom ids [] t
 
 /-! ## The names a sweep re-links orphans to -/
 
@@ -784,17 +710,24 @@ def taken (ids : List String) (carried : String → Carried) (t : Table) (name :
     (decide (Target.Name.Valid name) && !t.any (·.2 == name) && ids.contains name &&
       (keeps (carried name) name || (carried name).unreadable))
 
-/-- **The `k`th name a re-link may take**, of the name it starts from (`base`): its `k`th candidate
-(`candidate`), the name itself and then that name with `-2`, `-3` and so on; but, past the first, a
-key's cut to leave room within a key's `Target.Name.maxLen` characters for `-` and the decimal
-digits of `k`, so that a key's candidates are keys, which a command takes though one starts with
-`-`, as an older linger's key may. -/
+/-- **The `k`th name a re-link may take**, of the name it starts from (`base`): for `k` below 2 that
+name itself, and else that name with `-` and the decimal digits of `k` after it, `"a b-2"`,
+`"a b-3"` and so on, cut to leave room for them: a key within a key's `Target.Name.maxLen`
+characters, so that a key's candidates are keys, which a command takes though one starts with `-`,
+as a key may, and any other name between glyphs (`Terminal.Vt.Ref.glyphsWithin`) within
+`Target.Name.maxBytes`. -/
 @[expose]
 def relinkCandidate (base : String) (k : Nat) : String :=
-  if decide (Target.Name.Valid base) && 2 ≤ k then
-    String.ofList (base.toList.take (Target.Name.maxLen - 1 - (toString k).length)) ++ "-" ++
+  if k < 2 then base
+  else
+    (if decide (Target.Name.Valid base) then
+        String.ofList (base.toList.take (Target.Name.maxLen - 1 - (toString k).length))
+      else
+        String.ofList
+          (Terminal.Vt.Ref.glyphsWithin Char.utf8Size
+            (Target.Name.maxBytes - 1 - (toString k).length) base.toList)) ++
+      "-" ++
       toString k
-  else candidate base k
 
 /-- **The name a re-link gives an orphan none of whose candidates is free**, as of a table of
 `10 ^ 79` entries or more, of its ID `id`: the ID itself where it is a key (`Target.Name.Valid`),
@@ -806,7 +739,7 @@ def relinkLast (id : String) : String :=
   if decide (Target.Name.Valid id) then id else String.ofList (id.toList.take Target.Name.maxBytes)
 
 /-- The re-links' walk through the orphans `rest`, of the IDs some session's files have (`ids`),
-what each session's name record says (`carried`), the table the sweep read, migrated (`t`), and
+what each session's name record says (`carried`), the table the sweep read (`t`), and
 the entries the re-links before them placed (`done`): each orphan takes, as an entry after them
 that leads to its ID, the first of the names it may take (`relinkCandidate`) of the name it starts
 from (`relinkBase`) that a command takes (`Target.Name.Accepted`), so that its entry reads back as
@@ -834,9 +767,8 @@ of the IDs of the sessions a rename replaced (`replaced`), and of the files of t
 (`files`) and what the sweep read of their bytes (`contents`): of each session the sweep re-links
 (`relinkable`), in their order, the first of the names it may take (`relinkCandidate`) of the name
 its records carry, or of its key or its fresh ID's digits where they carry none (`relinkBase`),
-that a command takes and that is not taken (`taken`) in the table as a load migrates it
-(`migrate`) and the re-links before it left it, or, where none is, its own (`relinkFrom`,
-`relinkLast`): no entry has it, and it is no key
+that a command takes and that is not taken (`taken`) in the table as the re-links before it left it,
+or, where none is, its own (`relinkFrom`, `relinkLast`): no entry has it, and it is no key
 no entry leads to whose session's files are there and whose record lets the key lead to it or
 tells nothing; the name itself where it is free,
 and else that name with `-2`, `-3` and so on, where another session holds it now, as an entry that
@@ -845,10 +777,9 @@ entry a crash, a bug or a person lost is reached again by a name, and never by o
 another session. A sweep tells each re-link it placed, the name and the ID, since the session is
 reached by that name from then on (`Directory.told`). -/
 @[expose]
-def relinked (t : Table) (replaced : List String) (files : List Migrate.File)
-    (contents : Contents) : Table :=
-  relinkFrom (idsIn files) (carriedIn files contents) (migrate (idsIn files) t) []
-    (relinkable t replaced files contents)
+def relinked (t : Table) (replaced : List String) (files : List File) (contents : Contents) :
+    Table :=
+  relinkFrom (idsIn files) (carriedIn files contents) t [] (relinkable t replaced files contents)
 
 /-- The least of `names`, as `String`'s order orders them, if any. -/
 @[expose]
@@ -859,21 +790,19 @@ def leastName (names : List String) : Option String :=
 the IDs of the sessions a rename replaced (`replaced`), and of the files of the state directory
 (`files`) and what the sweep read of their bytes (`contents`): of each ID of a file of the state
 directory (`idsIn`), once and in order (`sortIds`), the least of the names that lead to it
-(`leastName`) by an entry of the table as a load migrates it (`migrate`) or by one its re-links
-place (`relinked`), where its name record carries another name, none or holds none (`carriedIn`),
-as each session an older linger started carries none, a rename that a crash or an older linger
-made leaves the name it moved from, and a re-link to a candidate leaves the name it started from;
-and none of an ID whose record a newer linger wrote or a read could not read
-(`Carried.unreadable`), which stays as it is. So each record a sweep reads whole carries, once the
-sweep is over, a name that leads to its session as a load migrates it, a live session's too, one
-name however many lead to it, so that the next sweep writes it again only where what leads to the
-session changed, and a session an older linger started is migrated, never taken as it is. -/
+(`leastName`) by an entry of the table or by one its re-links place (`relinked`), where its name
+record carries another name, none or holds none (`carriedIn`), as a rename that a crash cut short
+leaves the name it moved from, and a re-link to a candidate leaves the name it started from; and
+none of an ID whose record a newer linger wrote or a read could not read (`Carried.unreadable`),
+which stays as it is. So each record a sweep reads whole carries, once the sweep is over, a name
+that leads to its session, a live session's too, one name however many lead to it, so that the next
+sweep writes it again only where what leads to the session changed. -/
 @[expose]
-def restored (t : Table) (replaced : List String) (files : List Migrate.File)
-    (contents : Contents) : List (String × String) :=
+def restored (t : Table) (replaced : List String) (files : List File) (contents : Contents) :
+    List (String × String) :=
   (sortIds (idsIn files)).filterMap fun id =>
     (leastName
-          ((migrate (idsIn files) t ++ relinked t replaced files contents).filterMap fun e =>
+          ((t ++ relinked t replaced files contents).filterMap fun e =>
             if e.2 == id then some e.1 else none)).bind
       fun name =>
       if carriedIn files contents id != .name name && !(carriedIn files contents id).unreadable then
@@ -931,14 +860,14 @@ def wholeOf (entryName : String → Option String) (idOf : List UInt8 → Option
 in the listings' order, or why they are not whole: a directory that is not there holds none, and a
 listing that failed makes them not whole. -/
 @[expose]
-def filesOf : Listing → Except String (List Migrate.File)
+def filesOf : Listing → Except String (List File)
   | [] => .ok []
   | (dir, found) :: rest =>
     match found with
     | .missing => filesOf rest
     | .found names =>
       (filesOf rest).map fun files =>
-        names.map (fun name => ({ dir := dir, name := name } : Migrate.File)) ++ files
+        names.map (fun name => ({ dir := dir, name := name } : File)) ++ files
     | .failed why => .error s!"a listing of the state directory failed: {why}"
 
 /-- **Why a read of the names directory tells nothing of a name**, for which a command that names
@@ -1079,13 +1008,11 @@ operation places a name on disk, the file a name's entry is in and the name a fi
 bytes a session's name record holds, whether a process that holds a session's locks may act as its
 owner, what a process leaves of the lock files as it lets a name's locks go, what a process does
 about a session's lock it tried, from who holds it, how long a rename waits for the names lock,
-what a command's load leaves of the table, each name that holds a bidirectional control moved, what
-a migration moves of an older linger's state and removes of it, what a sweep removes of the state
-directory's files, the sessions whose records it keeps though no name leads to them and cannot
-re-link, the entries its re-links place and the name records it writes, the writes it makes of
-what it read and which it starts next, what it tells, the IDs a load and a sweep migrate the names
-table over, the steps a rename that replaces a session makes, what a prune removes of the names
-table, how a session's name record is placed on disk, what each change of an entry and each write
+what a sweep removes of the state directory's files, the sessions whose records it keeps though no
+name leads to them and cannot re-link, the entries its re-links place and the name records it
+writes, the writes it makes of what it read and which it starts next, what it tells, the steps a
+rename that replaces a session makes, what a prune removes of the names table, how a session's name
+record is placed on disk, what each change of an entry and each write
 of a record flushes to the device, where a read of the names directory leads a name, which name a
 listing shows a session by and which of its entries a read could not read. -/
 structure Directory where
@@ -1124,20 +1051,11 @@ structure Directory where
   /-- How long, in milliseconds, a rename waits for the names lock another rename holds before
   it refuses. -/
   lockWaitMs : Nat
-  /-- The names table a command's load leaves of the one the directory holds, of the IDs some
-  session's files have: each name that holds a bidirectional control moved to one a person can
-  type. -/
-  migrate : List String → Table → Table
-  /-- What a migration does with an older linger's state, of the old place's groups, one for each
-  session ID, and of what the state directory they move to holds: the files that move, each to the
-  same name there, and the files that go, and the names entries that move, each under the name it
-  takes there, and those that go. -/
-  relocate : List Migrate.Group → Migrate.Target → Migrate.Plan
   /-- What a sweep removes of the files of the state directory, of what a read of the names
   directory found, of the IDs a live process holds a lock of, of the IDs of the sessions a rename
   replaced, of what the listings of the state directory found and of what the sweep read of the
   bytes of their files. -/
-  sweep : Read → List String → List String → Listing → Contents → List Migrate.File
+  sweep : Read → List String → List String → Listing → Contents → List File
   /-- The sessions whose records a sweep keeps though no name leads to them and which it cannot
   re-link, which it tells, of what a read of the names directory found, of the IDs of the sessions
   a rename replaced, of what the listings of the state directory found and of what the sweep read
@@ -1159,9 +1077,6 @@ structure Directory where
   holding the lock, `none` where it took none, and of what came of each write it started, in
   order. -/
   told : Reads → Option Reads → List Outcome → Told
-  /-- The IDs a command's load and a sweep migrate the names table over (`migrate`), of the files
-  the listings of the state directory found. -/
-  sessionIds : List Migrate.File → List String
   /-- The steps a rename that replaces a session makes, in order. -/
   replaces : List Rename.Step
   /-- What a prune removes of the names table, of what a read of the names directory found, of the
@@ -1293,8 +1208,7 @@ def writesOf (N : Directory) (reads : Reads) : List Write :=
   (N.relinks reads.read [] reads.listing reads.contents).map (fun e => Write.relink e.1 e.2) ++
     (N.records reads.read [] reads.listing reads.contents).map (fun r => Write.record r.1 r.2) ++
     (sortIds
-          ((N.sweep reads.read [] [] reads.listing reads.contents).filterMap
-              Migrate.File.id).eraseDups).map
+          ((N.sweep reads.read [] [] reads.listing reads.contents).filterMap File.id).eraseDups).map
       Write.remove
 
 /-- **What a sweep tells**, of a names directory `N`, of what its first look found without the
@@ -1360,14 +1274,14 @@ def Listing.wrote (name : String) : Listing → Listing
     else (dir, found) :: Listing.wrote name rest
 
 /-- What the listings of the state directory find once every file of the ID `id` went
-(`Migrate.File.id`). -/
+(`File.id`). -/
 @[expose]
 def Listing.removed (id : String) (listing : Listing) : Listing :=
   listing.map fun d =>
     (d.1,
       match d.2 with
       | .found names =>
-        .found (names.filter fun name => Migrate.File.id { dir := d.1, name := name } != some id)
+        .found (names.filter fun name => File.id { dir := d.1, name := name } != some id)
       | found => found)
 
 /-- **What a sweep reads once it made the write `w`**, of a names directory `N`, of what it read
@@ -1392,31 +1306,22 @@ def Reads.wrote (N : Directory) (reads : Reads) : Write → Reads
 def Reads.after (N : Directory) (reads : Reads) (writes : List Write) : Reads :=
   writes.foldl (Reads.wrote N) reads
 
-/-- **A names directory an older linger left**, frozen: each file in it, its name and then its
-bytes, as that linger's daemons wrote them, and the names table its sessions had. -/
+/-- **A names directory an earlier build left**, frozen: each file in it, its name and then its
+bytes, as that build's daemons wrote them, and the names table its sessions had. -/
 structure Reference where
   /-- Each file in the directory, its name and then its bytes. -/
   files : List (String × List UInt8)
   /-- Each name the directory's sessions had and the ID it led to, in the order of their files. -/
   table : Table
 
-/-- **The names directories older lingers left**, as the daemons of linger builds 189, the first
-that kept one, 198, the first that spelled a name that is no key in hexadecimal, 243 and 439 left
-them (`Frozen.names189` to `Frozen.names439Dash`), each with the table its sessions had: the name
-each session had and its ID, as its program was told it (`LINGER_SESSION`). -/
+/-- **The names directories earlier builds left**, as the daemons of linger build 439 left them,
+laid out as every later one's (`Frozen.names439`, `Frozen.names439Dash`), each with the table its
+sessions had: the name each session had and its ID, as its program was told it (`LINGER_SESSION`).
+-/
 @[expose]
 def references : List Reference :=
-  [{ files := Frozen.names189, table := [("p189", ".af4edbb00493577f"), ("q189", "p189")] },
-    { files := Frozen.names198,
-      table :=
-        [("p198", ".27953e0bf13d84cd"), ("q198", "p198"), ("r 198 ✓", ".b57c447749c3c76d")] },
-    { files := Frozen.names243,
-      table :=
-        [("p243", ".50baad41a794e823"), ("q243", "p243"), ("r 243 ✓", ".e77d04b6c97f9f42")] },
-    { files := Frozen.names243Dash, table := [("-s243", ".3ca06a45ec2e10f7"), ("t243", "-s243")] },
-    { files := Frozen.names439,
-      table :=
-        [("p439", ".b6e7f287e8cb47b0"), ("q439", "p439"), ("r 439 ✓", ".1ad258f6a13c0176")] },
+  [{ files := Frozen.names439,
+     table := [("p439", ".b6e7f287e8cb47b0"), ("q439", "p439"), ("r 439 ✓", ".1ad258f6a13c0176")] },
     { files := Frozen.names439Dash, table := [("-s439", ".6e4b85ddb17dbf0c"), ("t439", "-s439")] }]
 
 /-- **No record outlives every name that leads to its session, but an orphan's, and each orphan
@@ -1434,10 +1339,10 @@ kill left it; it re-links exactly the orphans `relinked` says, each to the name 
 or to its key or the digits of its fresh ID where they carry none or hold none, or, where another
 session holds that name now, to the first of its candidates no session holds, `-2`, `-3` and so on,
 a live session included, and none whose records are not there, as a start's before it places its
-entry, and tells each; it writes exactly the name records `restored` says, each entry's, as a load
-migrates its name, and each re-link's, whose record carries another name, none or holds none, and
-none a newer linger wrote or a read could not read, so that every session a name leads to carries
-it, a session an older linger started too; it tells exactly the orphans `orphaned` says whose
+entry, and tells each; it writes exactly the name records `restored` says, each entry's and each
+re-link's, whose record carries another name, none or holds none, and none a newer linger wrote or a
+read could not read, so that every session a name leads to carries it; it tells exactly the orphans
+`orphaned` says whose
 records it keeps and cannot re-link, those whose name record a newer linger wrote or a read could
 not read, so that such a record is seen; and it re-links, writes and tells none where either read
 is not whole. Its writes are exactly those of what it read holding the names lock (`writesOf`),
@@ -1445,12 +1350,9 @@ re-links, then records, then removals, never of what it read before it took the 
 where it could not take it; and it starts each next as `writeNext` says, none once `sweepMs` has
 passed since it took the lock. It tells exactly what `toldOf` says: each write it planned is made,
 gives way to a start untold, or is told once, as failed or as not started, and each re-link it
-tells it placed, of the reads it took holding the lock. A load and a sweep migrate the names table
-over one set of IDs, those of every file the listings of the state directory found (`idsIn`). The
-order the listings found the files in changes none of its writes (`Listing.Same`), and a sweep over
-the reads a sweep's writes left (`Reads.after`) writes nothing, a table with two entries that lead
-to one ID included, of a names table that holds no name with a bidirectional control, as a load
-leaves it. -/
+tells it placed, of the reads it took holding the lock. The order the listings found the files in
+changes none of its writes (`Listing.Same`), and a sweep over the reads a sweep's writes left
+(`Reads.after`) writes nothing, a table with two entries that lead to one ID included. -/
 @[expose]
 def RecordsNamed (N : Directory) : Prop :=
   (∀ t, Wf t → ∀ id, named t id = true ↔ ∃ name, N.resolve t name = some id) ∧
@@ -1477,12 +1379,9 @@ def RecordsNamed (N : Directory) : Prop :=
     (∀ first held, N.writes first held = (held.map (writesOf N)).getD []) ∧
     (∀ since now left, N.nextWrite since now left = writeNext since now left) ∧
     (∀ first held outcomes, N.told first held outcomes = toldOf N first held outcomes) ∧
-    (∀ files, N.sessionIds files = idsIn files) ∧
     (∀ reads listing,
       Listing.Same reads.listing listing → writesOf N { reads with listing } = writesOf N reads) ∧
-    ∀ reads,
-      (∀ t, wholeOf N.entryName N.idOf reads.read = .ok t → ∀ e ∈ t, holdsBidi e.1 = false) →
-        writesOf N (Reads.after N reads (writesOf N reads)) = []
+    ∀ reads, writesOf N (Reads.after N reads (writesOf N reads)) = []
 
 /-- **No name outlives its session**, of a names directory `N`: a prune removes exactly the
 entries `pruned` does not keep of the names table a read of the names directory found whole and of
@@ -1557,7 +1456,7 @@ def ListingsKeep (N : Directory) (listed : List String → Os.Found (List String
               contents.lookup { dir := "", name := id ++ ".end" } = some (.found b) →
                 Record.decode b ≠ some .dismissed) →
         (∀ f ∈ N.sweep (readOfListing listed names bytes) live [] (listingOf listed held) contents,
-            Migrate.File.id f ≠ some id) ∧
+            File.id f ≠ some id) ∧
           ∀ e ∈ N.prune (readOfListing listed names bytes) live (listingOf listed held), e.2 ≠ id) ∧
     ∀ (held : List (String × List String)) (names : List String)
       (bytes : String → Os.Found (List UInt8)) (live : List String) (contents : Contents)
@@ -1567,7 +1466,7 @@ def ListingsKeep (N : Directory) (listed : List String → Os.Found (List String
         bytes file = .found b →
         N.idOf b = some id →
         (∀ f ∈ N.sweep (readOfListing listed names bytes) live [] (listingOf listed held) contents,
-            Migrate.File.id f ≠ some id) ∧
+            File.id f ≠ some id) ∧
           ∀ e ∈ N.relinks (readOfListing listed names bytes) [] (listingOf listed held) contents,
             e.2 ≠ id
 
@@ -1584,18 +1483,17 @@ table is the one a rename leaves (`rename`) of the table without the entry of `n
 steps move the entry. -/
 @[expose]
 def ReplacedGone (N : Directory) : Prop :=
-  (∀ (old new id gone : String) (t : Table) (files left : List Migrate.File) (contents : Contents)
+  (∀ (old new id gone : String) (t : Table) (files left : List File) (contents : Contents)
       (k : Nat),
       linked t (carriedIn files contents) gone = true →
-        ({ dir := "", name := gone ++ ".ckpt" } : Migrate.File) ∉ files →
+        ({ dir := "", name := gone ++ ".ckpt" } : File) ∉ files →
         left ⊆ (Rename.runAll old new id gone (N.replaces.take k) (t, files)).2 →
         (relinked (Rename.runAll old new id gone (N.replaces.take k) (t, files)).1 [] left
               contents).all
           (·.2 != gone)) ∧
-    (∀ (old new id gone : String) (t : Table) (files : List Migrate.File),
-      (Rename.runAll old new id gone N.replaces (t, files)).2.all fun f =>
-        Migrate.File.id f != some gone) ∧
-    ∀ (old new id gone : String) (t : Table) (files : List Migrate.File),
+    (∀ (old new id gone : String) (t : Table) (files : List File),
+      (Rename.runAll old new id gone N.replaces (t, files)).2.all fun f => File.id f != some gone) ∧
+    ∀ (old new id gone : String) (t : Table) (files : List File),
       (Rename.runAll old new id gone N.replaces (t, files)).1 =
         N.rename (t.filter (·.1 != new)) old new id
 

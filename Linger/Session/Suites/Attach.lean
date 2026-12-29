@@ -640,8 +640,7 @@ private def groupOf : Option UInt32 → IO String
 
 /-- A kill asks its session's program to end and waits for it, whatever time that takes
 (`stops_exactly`, `kill_waits_for_program`). The program, which saves its work once its terminal
-hangs up, saves for eleven seconds, longer than the ten an earlier build gave it before it killed
-it, and:
+hangs up, saves for eleven seconds, and:
 
 * it hears one hang-up in all that time, as a job of its process group does, and a job in a process
   group of its own, as each background job of an interactive shell is, hears none and outlives the
@@ -797,7 +796,7 @@ private def groupWaitChecks (e : Env) : IO Unit := do
           let ending :=
             msgs.find? fun m =>
               match m with
-              | .ended _ | .exited _ | .saved _ => true
+              | .ended _ | .saved _ => true
               | _ => false
           if let some m := ending then
             told.set (some (m, ← runs own))
@@ -949,11 +948,10 @@ private def sigkillChecks : IO Unit := do
 /-- A daemon an earlier linger started, or an ending one, at `socketPath`, for one connection.
 `level-2` answers `info` as a daemon at wire level 2 does, with `wire` 2, and refuses the attach of
 this level as a message it does not know; `newer` answers `info` as the daemon of a newer linger
-would, at the wire level after this one's; `unleveled` answers `info` with no level, neither `wire`
-nor the `protocol` a linger from before `wire` names it, and drops the attach without a reply, as a
-daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon;
-`ending` answers `info` as this linger's daemon does, then, at the attach, is gone, its socket
-removed and the attach's connection closed with nothing sent, as an ending daemon closes the
+would, at the wire level after this one's; `unleveled` answers `info` with no level, and drops the
+attach without a reply, as a daemon from before `wire` did; `silent` answers nothing, as a stopped
+daemon; `ending` answers `info` as this linger's daemon does, then, at the attach, is gone, its
+socket removed and the attach's connection closed with nothing sent, as an ending daemon closes the
 connections it has not let attach; and `ended` answers `info` as this linger's daemon does of a
 session whose program exited with 7, tells the attach so, as that daemon lets an attach in while it
 holds the name, and is gone. It ends once the client leaves: 0 when neither an attach nor a word of
@@ -1011,7 +1009,6 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
               send (.err "unknown message".toUTF8.toList)
             if mode == "ended" then
               send (.ended (.exited 7))
-              send (.exited 7)
             if mode == "ending" || mode == "ended" then
               IO.FS.removeFile socketPath
               return 3
@@ -1100,16 +1097,15 @@ private def olderLeft (e : Env) (name mode : String) (args : Array String) (says
           client.bye (sendDetach := false)
   return { told, ended, served }
 
-/-- A session whose daemon an earlier linger started, which cannot hand its session over, and from
-which a takeover fails, as it does from this fixture, which serves one connection, is refused, by a
-writable attach and by a watcher alike, as linger's client words it of the session and its level
-(`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach of this
-level as a message it does not know, and one from before the level was reported drops it without a
-reply, so an attach sent blind shows a bare refusal or waits for the detach key. Of a daemon that
-answers nothing, an attach says that it waits, and waits until it does or the person leaves it with
-^C, having sent no attach (`answers_true`). An attach that types to a session with no keyboard whose
-daemon says that the session ended is not refused for the keyboard: the daemon lets it in, as it
-does any attach while it holds the name, and the attach says how the session ended. -/
+/-- A session whose daemon an earlier linger started, which cannot hand its session over, is
+refused, by a writable attach and by a watcher alike, as linger's client words it of the session and
+its level (`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach
+of this level as a message it does not know, and one from before the level was reported drops it
+without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. Of a
+daemon that answers nothing, an attach says that it waits, and waits until it does or the person
+leaves it with ^C, having sent no attach (`answers_true`). An attach that types to a session with no
+keyboard whose daemon says that the session ended is not refused for the keyboard: the daemon lets
+it in, as it does any attach while it holds the name, and the attach says how the session ended. -/
 def olderDaemonChecks (e : Env) : IO Unit := do
   for (mode, said, options) in
     [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #[]),
@@ -1153,13 +1149,11 @@ private def olderSend (e : Env) (name mode : String) :
   besideOlder e name mode do
     return (← e.cliTimeout #["send", name, olderTyped]).map fun (code, _, err) => (code, err)
 
-/-- A send to a session with no keyboard, as one whose daemon an earlier linger started has none,
-asks that daemon only what it is, an `info` request, for a linger that keeps one to take the session
-up, and types nothing: it is refused, as linger's client answers and says it (`sendAnswer`), by a
-daemon of another wire level, from which a takeover fails, as it does from this fixture, naming the
-session and its level, and by one of this level that keeps no keyboard, saying so; and at one that
-answers nothing, as a stopped daemon, it says that nothing answers for the session yet, and waits,
-until the person leaves it with ^C. -/
+/-- A send to a session with no keyboard asks its daemon only what it is, an `info` request, and
+types nothing: it is refused, as linger's client answers and says it (`sendAnswer`), by a daemon of
+another wire level, naming the session and its level, and by one of this level that keeps no
+keyboard, saying so; and at one that answers nothing, as a stopped daemon, it says that nothing
+answers for the session yet, and waits, until the person leaves it with ^C. -/
 private def olderSendChecks (e : Env) : IO Unit := do
   for (mode, why, what) in
     [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")],
@@ -1181,10 +1175,10 @@ private def olderSendChecks (e : Env) : IO Unit := do
       s!"a send to {name} says that it waits at a daemon that answers nothing, and, left with ^C, \
         has sent it nothing (told={left.told}, {repr left.ended}, daemon {left.served})"
 
-/-- An attach that types to a session with no keyboard, as one that an older linger began may have
-none, here one whose keyboard's file is gone, is refused as a send there is, saying that nothing can
-be typed there (`Api.noKeyboard`): what is typed goes on the keyboard alone, and never over the
-wire. The session goes on, and a read-only attach shows it. -/
+/-- An attach that types to a session with no keyboard, here one whose keyboard's file is gone, is
+refused as a send there is, saying that nothing can be typed there (`Api.noKeyboard`): what is typed
+goes on the keyboard alone, and never over the wire. The session goes on, and a read-only attach
+shows it. -/
 private def keylessChecks (e : Env) : IO Unit := do
   let name := "keyless"
   try

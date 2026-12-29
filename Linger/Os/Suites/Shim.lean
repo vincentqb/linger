@@ -1725,9 +1725,9 @@ def testPlace : IO Unit :=
     check "renameNew onto a free name moves the name"
         ((← renameNew (at_ "c") (at_ "d")) && (← read "c") == none && (← read "d") == some "a")
 
-/-- `setTimes` sets an entry's access and modification times to a given second, or to now, and a
-link's own times rather than those of what it names; on a name that names nothing it answers
-`false` and throws nothing. -/
+/-- `setTimes` sets an entry's access and modification times to a given second, one before 1970
+among them, or to now, and a link's own times rather than those of what it names; on a name that
+names nothing it answers `false` and throws nothing. -/
 def testTimes : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let file := (dir / "file").toString
@@ -1737,16 +1737,19 @@ def testTimes : IO Unit :=
       return (info.accessed.sec, info.modified.sec)
     IO.FS.writeFile file ""
     let given : Int := 1000000000
-    let set ← orFalse (setTimes file (some given.toNat))
+    let set ← orFalse (setTimes file (some given.toInt64))
     check "setTimes sets a file's times to a given second"
         (set && (← timesOf file) == (given, given))
+    let old ← orFalse (setTimes file (some (-given).toInt64))
+    check "setTimes sets a file's times to a second before 1970"
+        (old && (← timesOf file) == (-given, -given))
     let before : Int := (← realtimeS).toNat
     let now ← orFalse (setTimes file none)
     let (accessed, modified) ← timesOf file
     check "setTimes with none sets a file's times to now"
         (now && accessed ≥ before - 1 && modified ≥ before - 1)
     let made ← IO.Process.output { cmd := "ln", args := #["-s", file, link] }
-    let linked ← orFalse (setTimes link (some given.toNat))
+    let linked ← orFalse (setTimes link (some given.toInt64))
     check "setTimes sets a link's own times and not those of what it names"
         (made.exitCode == 0 && linked && (← timesOf link) == (given, given) &&
           (← timesOf file) == (accessed, modified))
@@ -1995,6 +1998,39 @@ def withPiped {α : Type} (prog : String) (args : Array String) (act : UInt32 �
       close child.output
       close child.errors
 
+/-- Listen at `path` until the hang bound, as the process `testPeerPid` connects to. -/
+def listenProbe (path : String) : IO UInt32 := do
+  let fd ← unixListen path
+  let deadline := (← monotonicMs) + hangMs
+  while ← nap deadline 100 do
+    pure ()
+  close fd
+  return 0
+
+/-- A connection names the process that listens at its path, here this program started again, and a
+descriptor that is no connection, a directory's, names none (`peerPid`). -/
+def testPeerPid : IO Unit := do
+  let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-peer-{← getpid}")
+  try
+    let path := s!"{dir}/peer.sock"
+    let (probe, named) ←
+      withPiped (← IO.appPath).toString #["--listen-probe", path] fun probe => do
+          let deadline := (← monotonicMs) + hangMs
+          let mut named := none
+          while named.isNone && (← nap deadline 20) do
+            if let .ok fd← unixConnect path then
+              named ← peerPid fd
+              close fd
+          discard <| Os.Shell.signalChild probe 9
+          discard <| reap probe
+          return (probe, named)
+    check "a connection names the process that listens at its path" (named == some probe)
+    if let .directory fd ..← openDir dir.toString false then
+      check "a descriptor that is no connection names no process" (← peerPid fd).isNone
+      close fd
+  finally
+    IO.FS.removeDirAll dir
+
 /-- The signal pipe carries each signal it catches as one byte: 0 for a child's end, and a stop
 signal's own number, which then ends nothing: 1 for SIGHUP, 2 for SIGINT, 3 for SIGQUIT and 15 for
 SIGTERM. It installs this process's handlers for good, so it runs last. -/
@@ -2032,47 +2068,6 @@ def probeSaid (out : String) : IO String := do
     if said.isEmpty then
       IO.sleep 20
   return said
-
-/-- The image `execProbe` became for `testAdoptHolds`: take over a signal pipe whose ends are not
-open, as an image whose handed pipe was closed does, write to `out` whether that failed, and, once
-`sent` names the file the check writes after its SIGTERM, make a pipe of its own, as such an image
-does next, and write to `out` the bytes that pipe carries within the hang bound. -/
-def adoptFailedProbe (out sent : String) : IO UInt32 := do
-  let failed ← throws (adoptSignalPipe 1000 1001)
-  IO.FS.writeFile out (if failed then "failed" else "adopted")
-  let deadline := (← monotonicMs) + hangMs
-  while !(← System.FilePath.pathExists sent) do
-    unless ← nap deadline 20 do
-      break
-  let (fd, _) ← signalPipe
-  let mut heard : List UInt8 := []
-  while heard.isEmpty && (← monotonicMs) < deadline do
-    let revs ← poll #[fd] #[POLLIN] 200
-    if revs[0]! &&& POLLIN != 0 then
-      if let some bytes← read fd 65536 then
-        heard := heard ++ bytes.toList
-  IO.FS.writeFile out s!"heard {heard}"
-  return 0
-
-/-- A failed adoption of a signal pipe leaves the stop signals the exec before it blocked as they
-were, so a SIGTERM that comes before the image makes a pipe of its own waits for that pipe's
-handlers, which carry it as 15, and the image, which then ends as it chooses, exits 0. -/
-def testAdoptHolds : IO Unit :=
-  IO.FS.withTempDir fun dir => do
-    let out := (dir / "adopted").toString
-    let sent := (dir / "sent").toString
-    let args := #["--exec-probe", "--adopt-failed", out, sent]
-    withPiped (← IO.appPath).toString args fun probe => do
-        let said ← probeSaid out
-        discard <| Os.Shell.signalChild probe 15
-        IO.FS.writeFile sent ""
-        let status ← reap probe
-        if status == -1 then
-          discard <| Os.Shell.signalChild probe 9
-          discard <| reap probe
-        let heard := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
-        check "a failed adoption of a signal pipe holds a SIGTERM for the image's own pipe to carry"
-            (said == "failed" && status == 0 && heard == "heard [15]")
 
 /-- Whether making a signal pipe fails once this process has opened every descriptor its limit
 lets it, up to 4096: each one it opened closes as it returns. -/
@@ -2321,9 +2316,9 @@ def allChecks : IO UInt32 := do
   testWriteOnce
   testRuntimeAnswers
   testWaits
+  testPeerPid
   testExecFails
   testSpawnKeeping
-  testAdoptHolds
   testPipeFails
   testPipeFailsIgnored
   testSignalPipe
@@ -2358,8 +2353,8 @@ public def main (args : List String) : IO UInt32 := do
     return ← handedProbe out (ms.toNat?.getD 0) (handed == "true")
   if let "--exec-probe" :: rest := args then
     return ← execProbe rest
-  if let ["--adopt-failed", out, sent] := args then
-    return ← adoptFailedProbe out sent
+  if let ["--listen-probe", path] := args then
+    return ← listenProbe path
   if let ["--pipe-failed", out] := args then
     return ← pipeFailedProbe out
   if let ["--pipe-failed-ignored", out] := args then

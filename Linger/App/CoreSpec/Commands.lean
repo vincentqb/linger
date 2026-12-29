@@ -309,8 +309,9 @@ field has one writer: the user, through exactly one command, the session's progr
 it writes and what the operating system reports of its terminal, or linger. The program's fields
 a listing reports are readings of what the session keeps of it (`Session.Owned`), which only their
 sources change (`fields_from_owners`). The name is the one field the user owns, which
-`rename` writes: it says what the session is. A description an older linger saved is linger's to
-keep, read only, and shows where the program's title would while the program sets none. The name
+`rename` writes: it says what the session is. A description, the caption an import of a tmux pane
+gives the session it saves, is linger's to keep, read only, and shows where the program's title
+would while the program sets none. The name
 the session's starter gave, `started_by`, is a fact of its start, which linger writes once, when
 the session starts new, and keeps. -/
 
@@ -351,7 +352,7 @@ def table : List Field :=
     { key := "savelate", kind := .human, owner := .linger,
       role := "whether the save that runs is late" },
     { key := "description", kind := .human, owner := .linger,
-      role := "the caption an older linger saved" },
+      role := "the caption an import gave the session" },
     { key := "fg", kind := .human, owner := .program, role := "the program in the foreground" },
     { key := "fgdir", kind := .human, owner := .program,
       role := "the foreground program's directory" },
@@ -633,8 +634,7 @@ inductive Act where
   /-- Run a saved session again, as `Session.Start.resumeOf` decides. -/
   | resume
   /-- Type these bytes on a line of the session's keyboard, as they are, and hear of its holder how
-  many of them the program was given (`Send.Heard`); of a session with no keyboard, as one an older
-  linger's daemon keeps has none, first have this binary take its session up (`Handover.plan`). -/
+  many of them the program was given (`Send.Heard`). -/
   | deliver (bytes : List UInt8)
   /-- Type standard input's bytes so as they arrive, on one line, and no more once it ends. -/
   | pipe
@@ -713,9 +713,6 @@ inductive Found where
   | unstarted (status : UInt8)
   /-- The session it attached to or waited for ended this way. -/
   | ended (ending : Session.Ending)
-  /-- What it ran exited with this status, as a shell reports it: the program of a session whose
-  daemon, an older linger's, told no more. -/
-  | status (status : UInt32)
   /-- What a remote linger answered, through its host's `serve`: its answer, as it gave it. -/
   | heard (answer : Os.Answer)
   /-- A signal stopped it, once it had handed its terminal back. -/
@@ -734,7 +731,6 @@ def Found.answer : Found → Os.Answer
   | .unknown => .failed
   | .unstarted code => if code = 126 then .cannotRun else if code = 127 then .notFound else .failed
   | .ended ending => ending.answer
-  | .status code => .program code
   | .heard answer => answer
   | .stopped signal => .stopped signal
 
@@ -767,13 +763,12 @@ end Linger.App.Api
 
 namespace Linger.App.Commands
 
-/-- **What each operation can find**, and so the answers it gives: every operation can find
-that it did what was asked, refused, met an operand linger does not take, could not find out,
-relayed the status an older daemon told, or heard what a remote linger answered; each other
-finding belongs to the operations named. -/
+/-- **What each operation can find**, and so the answers it gives: every operation can find that it
+did what was asked, refused, met an operand linger does not take, could not find out, or heard what
+a remote linger answered; each other finding belongs to the operations named. -/
 @[expose]
 def Op.finds : Op → Api.Found → Bool
-  | _, .done | _, .refused | _, .invalid | _, .unknown | _, .status _ | _, .heard _ => true
+  | _, .done | _, .refused | _, .invalid | _, .unknown | _, .heard _ => true
   | op, .missing => op != .start && op != .serve
   | op, .late => op != .serve
   | op, .untold => op != .list && op != .capture && op != .wait && op != .serve
@@ -791,8 +786,7 @@ namespace Linger.App.Entry
 and handover, and a session's worker, which linger writes for itself and no person types. -/
 @[expose]
 def internal : List String :=
-  ["__handed", "__dirs", "__daemon", "__start", "__resume", "__work", "__upgraded",
-    "__handoff-formats", "__handoff-takes"]
+  ["__handed", "__dirs", "__daemon", "__start", "__resume", "__work", "__handoff-formats"]
 
 /-- What a session command line is (`top`). -/
 inductive Top where
@@ -943,8 +937,7 @@ otherwise a save, by the signal its record names; then a final screen, with how 
 ended; then the end record alone, how a program ended, `unknown` of a running session's record or
 of bytes that are no record; then the pane. A record that says that a kill discarded what the name
 kept keeps nothing, and so does one that says that a signal saved a session whose checkpoint is
-gone, as a kill of an older linger left it, or one cut short before it left `dismissed`, which no
-`resume` runs. -/
+gone, as a kill cut short before it left `dismissed` leaves it, which no `resume` runs. -/
 @[expose]
 def Kept.of (record : Option (List UInt8)) (checkpoint final pane : Bool) : Kept :=
   if checkpoint then
@@ -989,8 +982,6 @@ inductive Heard where
   /-- The daemon said how the session ended: how its program ended, or that a signal stopped the
   daemon, which saved the session. -/
   | ended (ending : Linger.Session.Ending)
-  /-- A daemon from before `Wire.Msg.ended` gave only the status a shell would report. -/
-  | status (status : UInt32)
   /-- The daemon said nothing before the time limit. -/
   | silent
   /-- The daemon refused, or answered without saying how the program ended. -/
@@ -1033,7 +1024,6 @@ has passed. -/
 @[expose]
 def decide (heldNameMs : Nat) (deadline heldSince : Option Nat) (now : Nat) : Heard → Next
   | .ended ending => .answer (.ended ending)
-  | .status status => .answer (.status status)
   | .refused => .answer .refused
   | .recorded none => .answer .missing
   | .recorded (some ending) => .answer (.ended ending)
@@ -1213,7 +1203,6 @@ and not done when the session refused it or it lost the session. -/
 def found : Session.Attach.End → Api.Found
   | .left | .detached => .done
   | .ended ending => .ended ending
-  | .status status => .status status
   | .refused _ | .unanswered | .lost => .refused
 
 end Linger.App.Attach
@@ -1314,23 +1303,28 @@ end Linger.App.Capture
 
 namespace Linger.App.Recovery
 
+/-- The linger that wrote a checkpoint of this format, one this linger does not read, by its age. -/
+@[expose]
+def writer (format : Nat) : String :=
+  if format < Session.Checkpoint.version then "an older linger" else "a newer linger"
+
 /-- **What a command says of a file of a name's it loads no session from**, its checkpoint or its
 final screen, of the name, the file's path and what its read found, each saying that the file stays
 as it is: of no file there, that no session holds the name; of a read that failed for any other
 reason, that the file could not be read, in the system's words; of bytes whose header names a
-format past the one this linger writes (`Session.Checkpoint.newer`), that a newer linger wrote
-them, which reads them; and of any other bytes, that the file is damaged and does not decode. None
-tells the person to discard the file, which may hold a session the linger that wrote it, or a read
-that succeeds, resumes. -/
+format this linger does not read (`Session.Checkpoint.foreign`), that an older linger or a newer one
+wrote them, which reads them; and of any other bytes, that the file is damaged and does not decode.
+None tells the person to discard the file, which may hold a session the linger that wrote it, or a
+read that succeeds, resumes. -/
 @[expose]
 def says (file : Capture.File) (name path : String) : Os.Found ByteArray → String
   | .missing => s!"no session '{name}'"
   | .failed why =>
     s!"session '{name}': its {file.noun} {path} could not be read, so it stays as it is: {why}"
   | .found bytes =>
-    match Session.Checkpoint.newer bytes.data.toList with
+    match Session.Checkpoint.foreign bytes.data.toList with
     | some format =>
-      s!"session '{name}': its {file.noun} {path} was written by a newer linger, in format \
+      s!"session '{name}': its {file.noun} {path} was written by {writer format}, in format \
         {format}, which this one does not read, so it stays as it is; use that linger"
     | none =>
       s!"session '{name}': its {file.noun} {path} is damaged and does not decode, so it stays \
@@ -1393,7 +1387,7 @@ structure Daemon where
   /-- The handoff format the daemon writes, which it reports as `handoff`. -/
   handoff : Option Nat
   /-- The daemon's build number, which it reports as `build`: the step of linger's history its
-  binary was built at. A daemon an older linger started reports none. -/
+  binary was built at. -/
   build : Option Nat
   deriving Repr, DecidableEq
 
@@ -1409,7 +1403,7 @@ this version reads. -/
 def Daemon.hands (d : Daemon) : Bool := d.handoff.any (Session.Handoff.formats.contains ·)
 
 /-- Whether the daemon's binary is older than build `b`: it reports a lower build number, or
-none, as a daemon an older linger started does. -/
+none. -/
 @[expose]
 def Daemon.older (d : Daemon) (b : Nat) : Bool := d.build.all (· < b)
 
@@ -1417,24 +1411,18 @@ def Daemon.older (d : Daemon) (b : Nat) : Bool := d.build.all (· < b)
 inductive Plan where
   /-- Hand the daemon over to the command's binary, by the handoff `Wire.Msg.upgrade` asks for. -/
   | handOver
-  /-- Take the session over from the daemon, which hands nothing over to the command's binary: a
-  daemon of that binary takes the daemon's terminal, socket and locks, and ends it, its program
-  going on (`Session.Takeover.next`). -/
-  | takeOver
   /-- Leave the daemon as it is. -/
   | keep
   deriving Repr, DecidableEq
 
 /-- The build of the session's daemon after a command by build `b` that planned `p` for the
-daemon `d`, which `took` the handoff, or the takeover took the session, or not: `b` when the
-command handed the daemon over and the daemon took it, or took the session over, the new daemon
-being the command's binary, and `d`'s own otherwise, since a daemon that refuses a handoff serves
-on as it was (`upgrade_continues`), and so does one a takeover gave up on. -/
+daemon `d`, which `took` the handoff or not: `b` when the command handed the daemon over and the
+daemon took it, the new daemon being the command's binary, and `d`'s own otherwise, since a daemon
+that refuses a handoff serves on as it was (`upgrade_continues`). -/
 @[expose]
 def after (p : Plan) (took : Bool) (d : Daemon) (b : Nat) : Option Nat :=
   match p, took with
   | .handOver, true => some b
-  | .takeOver, true => some b
   | _, _ => d.build
 
 /-- How this linger reaches the daemon of a session, as the daemon's `info` answer tells, the
@@ -1614,9 +1602,7 @@ structure Client.Policy (V : Type) where
   started (`Patience.takenWaitMs`). -/
   takenWaitMs : Nat
   /-- How long, in milliseconds, a command that hands its daemon over waits in silence for the
-  daemon's answer, which comes once the daemon's image is replaced, and one that begins a daemon to
-  take its session over waits for that daemon to serve the session or give up
-  (`Patience.upgradeWaitMs`). -/
+  daemon's answer, which comes once the daemon's image is replaced (`Patience.upgradeWaitMs`). -/
   upgradeWaitMs : Nat
 
 end Linger.App

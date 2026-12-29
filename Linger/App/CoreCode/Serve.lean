@@ -1219,14 +1219,10 @@ def records (rows : List (List (String × String))) : List Record :=
 A command on a remote session calls its host's `serve` with the method and params of its request
 there (`Remote.call`), after the handshake (`Remote.lines`), and reads the host's answer of what
 the host wrote (`Remote.heard`): the answer of the call, by name and code (`answerNamed`), with the
-members of its result; a host that refused `serve` with a usage answer, as a linger from before it
-does, is refused. A send's answer of a host whose `send` answers `done` whatever its session's
-daemon dropped is no confirmation (`Remote.sendUncounted`), nor are the answers of a control's keys
-of a host whose `serve` answers them so (`Remote.keysUncounted`, `Remote.taken`). A remote attach
-relays the host's stream to an attach client as frames (`Remote.relay`) and the client's size as
-the attach's conversation, a notification, which awaits no answer, to a host of
-`Remote.fencedBuild` or later (`Remote.fenced`) and a request to an older one (`Remote.up`), what
-its person types so too, as they type it (`Remote.forwarded`), and its leaving as a request. -/
+members of its result; a host whose linger is none this one speaks with is refused, saying so
+(`Remote.refusal`). A remote attach relays the host's stream to an attach client as frames
+(`Remote.relay`) and the client's size (`Remote.up`) and what its person types, as they type it
+(`Remote.forwarded`), as notifications, which await no answer, and its leaving as a request. -/
 
 /-- **A host's reply read exactly as a type writes it**: what the type's codec reads of the value,
 when writing that writes the value back; none otherwise, as for a member the type does not see, so
@@ -1238,122 +1234,18 @@ def Remote.exactly {α : Type} [ExactJSON.ToValue α] [ExactJSON.FromValue α]
   | .error _ => none
 
 /-- Whether a host's `serve` shook hands (`Remote.Shook`): its result of `initialize` is exactly a
-`Welcome` of a version this linger speaks. -/
+`Welcome` of a version this linger speaks, of the build `Remote.floor` or a later one. -/
 def Remote.shook (messages : List ExactJSON.Value) : Bool :=
   match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
-  | some welcome => versions.contains welcome.protocolVersion
-  | none => false
-
-/-- Whether a host's `serve` shook hands (`Remote.shook`) as a build of `Remote.fencedBuild` or
-later, as its welcome's `serverInfo` names its build. -/
-def Remote.fenced (messages : List ExactJSON.Value) : Bool :=
-  match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
   | some welcome =>
-    versions.contains welcome.protocolVersion && Remote.fencedBuild ≤ welcome.serverInfo.build
+    versions.contains welcome.protocolVersion && Remote.floor ≤ welcome.serverInfo.build
   | none => false
 
-/-- **The build of a host's `serve` on which linger refuses an attach or a table of `serve`'s**: a
-writable one on a host that shook hands (`Remote.shook`) as a build before `Remote.fencedBuild`,
-whose `serve` answers a control `done` once it wrote it, which `serve` would relay as its own; none
-for a read-only one, or a host of a later build (`Remote.Stale`). -/
-def Remote.refusing (readOnly : Bool) (messages : List ExactJSON.Value) : Option Nat :=
-  if readOnly then none
-  else
-    match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
-    | some welcome =>
-      if
-          versions.contains welcome.protocolVersion ∧
-            welcome.serverInfo.build < Remote.fencedBuild then
-        some welcome.serverInfo.build
-      else none
-    | none => none
-
-/-- What linger says of a host whose `serve` is of the build `build`, before
-`Remote.fencedBuild`, as it refuses a writable attach or table there (`Remote.refusing`): the one
+/-- What linger says of a host whose linger is none this one speaks with (`Remote.Foreign`): the one
 refusal, which tells what to do. -/
-def Remote.staleRefusal (host : String) (build : Nat) : String :=
-  s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose serve answers a key \
-    before its session's daemon takes it; upgrade it, or attach read-only"
-
-/-- The build a host's `serve` shook hands as (`Remote.shook`), as its welcome names it, when it is
-one before `threshold`; none for a host that did not shake hands, or one of `threshold` or later
-(`Remote.Before`). -/
-def Remote.builtBefore (threshold : Nat) (messages : List ExactJSON.Value) : Option Nat :=
-  match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
-  | some welcome =>
-    if versions.contains welcome.protocolVersion ∧ welcome.serverInfo.build < threshold then
-      some welcome.serverInfo.build
-    else none
-  | none => none
-
-/-- Whether a host's `serve` shook hands (`Remote.shook`) as the build `threshold` or a later one,
-as its welcome's `serverInfo` names its build (`Remote.Since`). -/
-def Remote.since (threshold : Nat) (messages : List ExactJSON.Value) : Bool :=
-  match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
-  | some welcome =>
-    versions.contains welcome.protocolVersion && threshold ≤ welcome.serverInfo.build
-  | none => false
-
-/-- **The build of a host's `serve` whose answer of a request linger takes as no confirmation**:
-the answer `done` or not done of a send, on a host that shook hands as a build before
-`Remote.sendCountBuild` (`Remote.builtBefore`), whose `send` answers `done` whatever its session's
-daemon dropped, and not done alike of what it knows did not reach the session and of what may or
-may not have; none for any other request or answer, or a host of a later build. -/
-def Remote.sendUncounted (request : Api.Request) (messages : List ExactJSON.Value)
-    (answer : Os.Answer) : Option Nat :=
-  if request.op = .send ∧ (answer = .done ∨ answer = .notDone) then
-    Remote.builtBefore Remote.sendCountBuild messages
-  else none
-
-/-- **The build of a host's `serve` whose answers of a control's requests linger takes as no
-confirmation**: those of keys, on a host that shook hands as a build before `Remote.keyCountBuild`
-(`Remote.builtBefore`), whose `serve` answers keys `done` whatever its session's daemon dropped;
-none for those of a size, which a daemon never drops, or a host of a later build. -/
-def Remote.keysUncounted (keys : Bool) (messages : List ExactJSON.Value) : Option Nat :=
-  if keys then Remote.builtBefore Remote.keyCountBuild messages else none
-
-/-- What linger says of a send to a host whose `serve` is of the build `build`, one before
-`Remote.sendCountBuild`, as it takes the host's answer as no confirmation
-(`Remote.sendUncounted`): the one line, which tells what to do. -/
-def Remote.sendUnconfirmed (host : String) (build : Nat) : String :=
-  s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose send does not tell what \
-    its session's daemon drops, so what was sent may or may not have reached the session; upgrade \
-    it"
-
-/-- **The failure of keys a host's `serve` answered**, -32803, LSP's RequestFailed: of a host whose
-`serve` is of the build `build`, one before `Remote.keyCountBuild`, which answers keys `done`
-whatever its session's daemon dropped, so that they may or may not have reached the session
-(`Remote.keysUncounted`); its message names the host, as clean text, and its build, and tells what
-to do. -/
-def Remote.keysUnconfirmed (host : String) (build : Nat) : ExactJSON.RPC.Error :=
-  { code := -32803,
-    message :=
-      s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose serve does not tell \
-        what its session's daemon drops, so these keys may or may not have reached the session; \
-        upgrade it" }
-
-/-- **What linger hands `serve`'s step of a host's answer** of a request a control became
-(`Event.replied`), `uncounted` the build of the host when it takes the host's answers of the
-request as no confirmation (`Remote.keysUncounted`): of such a host, a result is that the
-request's keys may or may not have reached the session (`Remote.keysUnconfirmed`), and any other
-answer is the host's. -/
-def Remote.taken (host : String) (uncounted : Option Nat)
-    (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
-    Except ExactJSON.RPC.Error ExactJSON.Value :=
-  match uncounted, answer with
-  | some build, .ok _ => .error (Remote.keysUnconfirmed host build)
-  | _, _ => answer
-
-/-- Whether a host's `serve` answered `initialize` with a result that is no `Welcome` of a version
-this linger speaks, as another build of linger answers: its welcome holds another `serverInfo`, as a
-linger from before its build was in it does. -/
-def Remote.unwelcomed (messages : List ExactJSON.Value) : Bool :=
-  (Remote.answerOf messages 1 "result").isSome && !Remote.shook messages
-
-/-- Whether a host refused `serve` with a usage answer (`Remote.Usage`): it did not shake hands,
-and its command exited 2 or its `serve` answered `initialize` with an error. -/
-def Remote.usage (messages : List ExactJSON.Value) (status : UInt32) : Bool :=
-  !Remote.shook messages && (status == 2 || (Remote.answerOf messages 1 "error").isSome)
+def Remote.refusal (host : String) : String :=
+  s!"{Linger.Target.Remote.scrub host} runs no linger this one can talk to; install the same \
+    linger on both"
 
 /-- The answer named `name` whose code is `code`, as a result gives an answer (`answered`): none
 for a name no answer has, or a code that is not the named answer's. -/
@@ -1382,13 +1274,19 @@ def Remote.callAnswer (messages : List ExactJSON.Value) : Option (Os.Answer × S
 
 /-- **What a host's `serve` told linger of its call**, of the messages it wrote and its command's
 exit status: the answer of the call and what its result shows, once it shook hands; a refusal when
-it refused `serve` with a usage answer; and otherwise nothing linger reads. -/
+its linger is none this one speaks with, as one that answered `initialize` otherwise, or exited 2;
+and otherwise nothing linger reads. -/
 def Remote.heard (messages : List ExactJSON.Value) (status : UInt32) : Remote.Heard :=
   if Remote.shook messages then
     match Remote.callAnswer messages with
     | some (answer, shows) => .answered answer shows
     | none => .silent
-  else if Remote.usage messages status then .refused else .silent
+  else
+    if
+        status == 2 || (Remote.answerOf messages 1 "result").isSome ||
+          (Remote.answerOf messages 1 "error").isSome then
+      .refused
+    else .silent
 
 /-- Whether `message` is a response to the request whose id is the integer `n`, as
 `Remote.answerOf` finds one (`ExactJSON.RPC.response?`). -/
@@ -1472,17 +1370,6 @@ def Remote.overdueSays (host : String) (untold : Bool) (errors : List String) : 
   errors.map
       (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
     [Remote.overdueWords (Linger.Target.Remote.scrub host) untold]
-
-/-- **How long a command waits for its host's `serve` to write something while it awaits the
-host's answer to a call of `method`**, of what the host wrote: `Patience.remoteWaitMs` for a
-method linger notices (`Remote.noticed`), `session/wait` or `session/kill`, on a host that shook
-hands as `Remote.noticeBuild` or a later build (`Remote.since`), whose `serve` writes that it still
-works on its requests at least every `Patience.noticeMs`; none otherwise, where the command waits
-for the answer alone (`Remote.answerMs`). -/
-def Remote.deadMs (messages : List ExactJSON.Value) (method : String) : Option Nat :=
-  if Remote.noticed.contains method && Remote.since Remote.noticeBuild messages then
-    some Patience.remoteWaitMs
-  else none
 
 /-- **What a command says of a host whose link it found dead**, of whether it can tell what was
 done there (`untold`) and of the lines its transport wrote on standard error: each of those lines

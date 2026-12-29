@@ -11,9 +11,8 @@ import all Linger.Session.CoreCode
 An ending the daemon or the end record tells is the answer, `saved` with its signal for a session
 a signal to its daemon saved; `wait` could not find out only when the program's ending is unknown
 or the name stays held, with no daemon answering, for `heldNameMs` from the look that first found
-it so; until then it looks again, keeping when that was; it looks again, until its deadline, at a
-name a daemon of another runtime directory holds; and its patience covers a daemon's ending, to
-its name's release. -/
+it so; until then it looks again, keeping when that was; and it looks again, until its deadline, at
+a name a daemon of another runtime directory holds. -/
 
 namespace Linger.App.Wait
 
@@ -30,7 +29,7 @@ theorem saved_answer (signal : UInt8) :
     (Linger.Session.Ending.saved signal).answer = .saved signal := rfl
 
 /-- How long `wait`'s patience for a held name is. -/
-theorem heldNameMs_eq : heldNameMs = 45000 := rfl
+theorem heldNameMs_eq : heldNameMs = 30000 := rfl
 
 /-- The answer that tells how a program ended is `failed` only for an unknown ending. -/
 theorem outcome_failed (o : Linger.Session.Outcome) : o.answer = .failed ↔ o = .unknown := by
@@ -62,7 +61,6 @@ theorem wait_held (deadline heldSince : Option Nat) (now : Nat) (heard : Heard) 
   refine ⟨?_, ?_⟩
   · cases heard with
     | ended e => simp [decide, Next.told, Api.Found.answer, ending_failed]
-    | status s => simp [decide, Next.told, Api.Found.answer]
     | silent =>
       simp only [decide]; split <;> simp [Next.told, Api.Found.answer]
     | elsewhere =>
@@ -107,15 +105,5 @@ theorem wait_elsewhere (deadline heldSince : Option Nat) (now : Nat)
     | none => simp
     | some due => simpa using early due rfl
   simp [decide, notDue]
-
-/-- **`wait`'s patience is the longest a daemon of an earlier build answers nobody as its session
-ends, and a margin**: the hang bound after each of the two signals that ended its program, one
-reply's silence (`Linger.Session.Disk.marginMs`), its connections' drain
-(`Linger.Session.drainTimeoutMs`) and five seconds for its disk. A daemon of this build answers
-every request until its name is free. -/
-theorem heldNameMs_whole_release :
-    heldNameMs =
-      2 * Os.hangMs + Linger.Session.Disk.marginMs + (Linger.Session.drainTimeoutMs + 5000) := by
-  decide
 
 end Linger.App.Wait

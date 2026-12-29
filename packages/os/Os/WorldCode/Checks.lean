@@ -31,7 +31,7 @@ what it placed and removed there and reading it back from a process started afte
 directory of thousands of files while a task of its own adds and removes others, by locking,
 deleting and creating lock files, by signalling a process group whose members note the signal, by
 signalling this driver, which reads its signal pipe, and makes one and execs itself (`pipedHelper`,
-`pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, by starting this driver
+`pipedExec`, `pipedHeld`), by sending datagrams to a socket of its own, by starting this driver
 to fill a pair of sockets and kill itself (`channelHelper`), by filling a connection and closing it
 before the other end reads, and by holding sockets of every kind the claim names, and connections,
 and closing them. Only this module of the boundary's imports Lean's TCP and UDP sockets, which it
@@ -660,10 +660,10 @@ def readsText (reads : List (List UInt8)) : String :=
 def readsOf (text : String) : List (List Nat) :=
   ((text.splitOn "\n").filter (· ≠ "")).map fun line => (line.splitOn " ").filterMap String.toNat?
 
-/-- What `Os.Signal.Piped` says the reads `text` tells (`readsText`) may not hold, of a pipe whose
-kinds `held` were held at an adopt, `came` came after it, and at least one came: a read that holds
-a kind twice, a byte of a kind that neither was held nor came, or a kind that was held or came and
-that no read holds; `none` when they hold none of these. -/
+/-- What `Os.Signal.Piped` says the reads `text` tells (`readsText`) may not hold, of a pipe made
+while the kinds `held` were pending, where `came` came after it, and at least one came: a read that
+holds a kind twice, a byte of a kind that neither was held nor came, or a kind that was held or came
+and that no read holds; `none` when they hold none of these. -/
 def pipedWrong (text : String) (held came : List UInt8) : Option String :=
   let reads := readsOf text
   let sent := (held ++ came).map (·.toNat)
@@ -688,27 +688,21 @@ public def pipedHelper (dir : System.FilePath) : IO Unit := do
   put dir "ready-b" ""
   put dir "heard-b" (readsText (← hearAll r Os.Signal.kinds (dir / "go-b").pathExists))
 
-/-- What this driver does as the program `checkSignalPiped` starts second, in `dir`: it makes its
-signal pipe, writes to it a SIGHUP twice and a SIGTERM, one byte for each, as a build whose
-handler wrote one byte for each signal left them unread, and execs this driver as
-`--piped-adopted`, keeping the pipe. -/
+/-- What this driver does as the program `checkSignalPiped` starts second, in `dir`: it execs this
+driver as `--piped-held`. -/
 public def pipedExec (dir : System.FilePath) : IO Unit := do
-  let (r, w) ← Os.Shell.signalPipe
-  Os.Shell.writeAll w ⟨#[1, 1, 15]⟩
-  Os.Shell.execImage (← IO.appPath).toString
-      #["--piped-adopted", dir.toString, toString r, toString w] #[r, w]
+  Os.Shell.execImage (← IO.appPath).toString #["--piped-held", dir.toString] #[]
 
-/-- What this driver does as the image `pipedExec` execs, in `dir`, with the signal pipe whose ends
-are `r` and `w`: before it adopts the pipe, with the pipe's signals blocked in every thread as the
-exec left them, it says which process it is and waits until told to; then it adopts the pipe
-(`Os.Shell.adoptSignalPipe`) and says so, waits until told to, and reads what the pipe held and
-what the signals the check sent came to (`hearAll`), and says so. -/
-public def pipedAdopted (dir : System.FilePath) (r w : UInt32) : IO Unit := do
-  put dir "pre-adopt" (toString (← Os.Shell.getpid))
+/-- What this driver does as the image `pipedExec` execs, in `dir`: before it makes its signal pipe,
+with the pipe's signals blocked in every thread as the exec left them, it says which process it is
+and waits until told to; then it makes the pipe (`Os.Shell.signalPipe`) and says so, waits until
+told to, and reads what the signals the check sent came to (`hearAll`), and says so. -/
+public def pipedHeld (dir : System.FilePath) : IO Unit := do
+  put dir "ready-c" (toString (← Os.Shell.getpid))
   await "the check to send signals the exec holds" (dir / "go-c").pathExists
-  Os.Shell.adoptSignalPipe r w
-  put dir "adopted" ""
-  await "the check to send a signal after the adopt" (dir / "go-d").pathExists
+  let (r, _) ← Os.Shell.signalPipe
+  put dir "ready-d" ""
+  await "the check to send a signal after the pipe is made" (dir / "go-d").pathExists
   put dir "heard-c" (readsText (← hearAll r [1, 2, 15]))
 
 /-- The signal pipe tells each kind of signal that came, none twice in a read: this driver,
@@ -716,11 +710,10 @@ started in a new terminal, makes its pipe and reads nothing while the check send
 signal, some twice or three times, a pause between each two, so that each signal's handler runs
 before the next comes; then reads in a loop while the check sends a burst of twenty of each kind;
 and each read holds no kind twice, and the reads of each run every kind sent and nothing else.
-Then the driver, started again, writes a SIGHUP twice and a SIGTERM to its pipe, as an older build
-left them, and execs itself, keeping the pipe; the new image, every thread of which blocks the
-pipe's signals, takes a SIGHUP, a SIGINT and a SIGTERM the check sends, which wait pending, adopts
-the pipe and unblocks them, and after one more SIGHUP the check sends reads each of the three, and
-no read holds one twice. SIGCHLD, a child's end, is sent by its number (`sigchld`). -/
+Then the driver, started again, execs itself; the new image, every thread of which blocks the pipe's
+signals, takes a SIGHUP, a SIGINT and a SIGTERM the check sends, which wait pending, makes its pipe,
+which unblocks them, and after one more SIGHUP the check sends reads each of the three, and no read
+holds one twice. SIGCHLD, a child's end, is sent by its number (`sigchld`). -/
 @[tests Os.Signal.Piped]
 public def checkSignalPiped : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -753,21 +746,21 @@ public def checkSignalPiped : IO Unit := do
       let (pid, master) ←
         Os.Shell.spawnPty 80 24 "" (← IO.appPath).toString #["--piped-exec", dir.toString]
       try
-        let ready ← awaitText dir "pre-adopt" "the driver's new image to start"
+        let ready ← awaitText dir "ready-c" "the driver's new image to start"
         unless ready == toString pid do
           throw (IO.userError s!"the driver {pid} says, after its exec, it is {ready}")
         for kind in [1, 2, 15] do
           discard <| Os.Shell.signalChild pid (number kind)
         put dir "go-c" ""
-        discard <| awaitText dir "adopted" "the new image to adopt the pipe"
+        discard <| awaitText dir "ready-d" "the new image to make its signal pipe"
         discard <| Os.Shell.signalChild pid 1
         put dir "go-d" ""
-        let heard ← awaitText dir "heard-c" "the new image to read what the pipe and the exec held"
-        if let some wrong := pipedWrong heard [1, 1, 15, 1, 2, 15] [1] then
+        let heard ← awaitText dir "heard-c" "the new image to read what waited for its pipe"
+        if let some wrong := pipedWrong heard [1, 2, 15] [1] then
           throw
               (IO.userError
-                s!"of a SIGHUP twice and a SIGTERM left in the pipe, and a SIGHUP, a SIGINT and a \
-                SIGTERM held across the adopt, {wrong}")
+                s!"of a SIGHUP, a SIGINT and a SIGTERM pending as the new image made its pipe, \
+                  {wrong}")
       finally
         stopStarted pid master
 

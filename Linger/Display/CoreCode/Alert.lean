@@ -13,11 +13,11 @@ dated it in the name's end record (`startFields`). A sample names exactly the se
 began after the client attached and after every ask of theirs it knew of, other than the client's
 own, whose bell and notifications already reach its terminal (`announce_changes`): so an ask is
 told once, never one that began before the attach, however late its record says it, and a record
-that lags shows only an ask known before (`known`). An ask with no start is never told: one that a
-daemon older than dated asks publishes, or one that a daemon's image found standing when it began.
-Each is told as one OSC 9 desktop notification, the name and the session's notification text, or
-`bell`, as clean text (`notification_clean`). A session whose daemon does not answer within a
-sample's window counts what it counted before (`held`), so that a late daemon changes no count. -/
+that lags shows only an ask known before (`known`). An ask with no start, one that a daemon's image
+found standing when it began, is never told. Each is told as one OSC 9 desktop notification, the
+name and the session's notification text, or `bell`, as clean text (`notification_clean`). A session
+whose daemon does not answer within a sample's window counts what it counted before (`held`), so
+that a late daemon changes no count. -/
 
 namespace Linger.Display.Alert
 

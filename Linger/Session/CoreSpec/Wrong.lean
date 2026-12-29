@@ -25,33 +25,17 @@ def silent (W : Codec) : Codec := { W with encode := fun _ => [] }
 @[expose]
 def anyLevel (W : Codec) : Codec := { W with admits := fun _ => true }
 
-/-- A wrong codec: `W`, which reads a daemon's `info` answer as it came, so that an older daemon's
-`protocol` is never read as `wire`. -/
-@[expose]
-def asSent (W : Codec) : Codec := { W with named := fun fields => fields }
-
-/-- A wrong codec: `W`, which drops an older daemon's `protocol` without reading it as `wire`. -/
-@[expose]
-def dropsProtocol (W : Codec) : Codec :=
-  { W with named := fun fields => fields.filter (·.1 != "protocol") }
-
 /-- A wrong codec: `W`, whose every decoder has failed, the one of a connection that brought
 nothing included, so that both ends drop each connection before it brings a frame. -/
 @[expose]
 def broken (W : Codec) : Codec := { W with failed := fun _ => true }
-
-/-- A wrong codec: `W`, which reads of an older daemon's `info` answer only its protocol level,
-`wire`, and drops every other field, its `pid` among them. -/
-@[expose]
-def levelOnly (W : Codec) : Codec :=
-  { W with named := fun fields => (W.named fields).filter (·.1 == "wire") }
 
 /-- The byte 6 as 250 and 250 as 6, every other byte as itself. -/
 @[expose]
 def swapSix (b : UInt8) : UInt8 := if b = 6 then 250 else if b = 250 then 6 else b
 
 /-- A wrong codec: `W`, which writes every byte 6 as 250 and 250 as 6 and reads them back, so
-that its frames read back but its `info` goes with a tag no older daemon knows. The headline that
+that its frames read back but its `info` goes with a tag no daemon knows. The headline that
 every format linger writes reads back rejects it. -/
 @[expose]
 def renumbersInfo (W : Codec) : Codec :=
@@ -180,7 +164,7 @@ client hears how a session ended exactly when its end record is written and that
 screen are shown to reject it. -/
 @[expose]
 def tellsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
-    S × List (Effect Plan) := ((step s ev).1, (step s ev).2 ++ [.send 0 (.exited 0)])
+    S × List (Effect Plan) := ((step s ev).1, (step s ev).2 ++ [.send 0 (.ended (.exited 0))])
 
 /-- A wrong transition: `step`, which asks for its closes before every other effect, as a daemon
 that hung up on its connections before it told them how the session ended would. The headline that
@@ -811,17 +795,6 @@ end Linger.Session.Driver
 
 namespace Linger.Session.Checkpoint
 
-/-- A title cut at a character, as linger cut one through step 563, rather than between glyphs:
-its longest start within `Terminal.Vt.Ref.titleCap` bytes of UTF-8, so that the first half of a
-flag or a character without its VS16 may end it. -/
-@[expose]
-def splitTitle (t : String) : String :=
-  String.ofList
-    (t.toList.take
-      (((List.range (t.toList.length + 1)).filter fun n =>
-            decide (((t.toList.take n).map Char.utf8Size).sum ≤ Terminal.Vt.Ref.titleCap)).foldl
-        max 0))
-
 namespace Store
 
 /-- A wrong store: `S`, loading no checkpoint from any bytes, as a reader that refused every file
@@ -835,15 +808,6 @@ would. The headline that every format reads back is shown to reject it. -/
 def savesOnly {V : Type} (S : Store V) (c : Ckpt V) : Store V :=
   { S with save := fun _ => S.save c }
 
-/-- A wrong store: `S`, saving each checkpoint with its terminal's title, as `title` reads it, cut
-at a character rather than between glyphs (`splitTitle`) and set as `retitle` sets it, so that the
-first half of a flag may end a title that loads. The headline that a saved title loads cut
-between glyphs is shown to reject it. -/
-@[expose]
-def splitsTitles {V : Type} (title : V → String) (retitle : V → String → V) (S : Store V) :
-    Store V :=
-  { S with save := fun c => S.save { c with vt := retitle c.vt (splitTitle (title c.vt)) } }
-
 /-- A wrong store: `S`, whose loads drop a checkpoint's description, as a reader that forgot the
 field would. The headline that every format reads back is shown to reject it. -/
 @[expose]
@@ -852,114 +816,16 @@ def forgetsDescription {V : Type} (S : Store V) : Store V :=
     load := fun b =>
       (S.load b).map fun c => { c with fields := c.fields.filter (·.1 != "description") } }
 
-/-- A wrong store: `S`, reading every checkpoint as of its newest format, whatever version its
+/-- A wrong store: `S`, reading every checkpoint as of this version's format, whatever version its
 bytes name, as a reader that never looked at the version would. The headline that every format
 reads back is shown to reject it. -/
 @[expose]
 def versionBlind {V : Type} (S : Store V) : Store V :=
   { S with load := fun b => S.load (b.set! 4 13) }
 
-/-- A wrong store: `S`, refusing every checkpoint of format 5, as a reader that dropped the
-layout versions 6 to 11 extend, which version 12 holds after its counts, would. The headline that
-every format reads back is shown to reject it. -/
-@[expose]
-def refusesFive {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 5] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 6, as a reader that dropped the
-layout versions 7 to 11 extend, which version 12 holds after its counts, would. The headline that
-every format reads back is shown to reject it. -/
-@[expose]
-def refusesSix {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 6] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 7, as a reader that dropped the
-layout versions 8 to 11 extend, which version 12 holds after its counts, would. The headline that
-every format reads back is shown to reject it. -/
-@[expose]
-def refusesSeven {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 7] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 8, as a reader that dropped the
-layout versions 9 to 11 extend, which version 12 holds after its counts, would. The headline that
-every format reads back is shown to reject it. -/
-@[expose]
-def refusesEight {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 8] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 9, as a reader that dropped the layout
-versions 10 and 11 extend, which version 12 holds after its counts, would. The headline that every
-format reads back is shown to reject it. -/
-@[expose]
-def refusesNine {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 9] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 10, as a reader that dropped the layout
-version 11 extends, which version 12 holds after its counts, would. The headline that every format
-reads back is shown to reject it. -/
-@[expose]
-def refusesTen {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b =>
-      if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 10] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 11, as a reader that dropped the layout
-versions 12 and 13 hold after their counts would. The headline that every format reads back is
-shown to reject it. -/
-@[expose]
-def refusesEleven {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b =>
-      if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 11] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 1, as a reader that dropped the layout
-with neither the cursor's shape nor the saved cursors' origin modes would. The headline that every
-format reads back is shown to reject it. -/
-@[expose]
-def refusesOne {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 1] then none else S.load b }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 2, as a reader that dropped the layout
-without the cursor's shape would. The headline that every format reads back is shown to reject
-it. -/
-@[expose]
-def refusesTwo {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 2] then none else S.load b }
-
-/-- The bytes a checkpoint writes of a count `n`: seven bits at a time, the least significant
-first, every byte but the last with its eighth bit set. -/
-@[expose]
-def countBytes (n : Nat) : List UInt8 :=
-  if n < 128 then [UInt8.ofNat n] else UInt8.ofNat (128 + n % 128) :: countBytes (n / 128)
-termination_by n
-decreasing_by omega
-
-/-- A wrong store: `S`, loading a checkpoint of an older format with the rows of its terminal's
-history (`scrollback`) counted as pushed onto it, as the record of this version's format that holds
-what `S` loads of it, with the history's length for its count of pushes, loads, as a reader that
-took every row it loaded for a row pushed would. The headline that every format reads back is shown
-to reject it. -/
-@[expose]
-def countsHistory {V : Type} (S : Store V) (scrollback : V → List Terminal.Vt.Row) : Store V :=
-  { S with
-    load := fun b =>
-      if formats.any fun v => decide (v < version) && headed v b.data.toList then
-        (S.load b).bind fun c =>
-          S.load
-            ⟨(header version ++ [0] ++ countBytes (scrollback c.vt).length ++ [0, 0] ++
-                  (S.save c).data.toList.drop 9).toArray⟩
-      else S.load b }
-
 /-- A wrong store: `S`, saving each checkpoint's terminal as it is once `feed` gave it DEL, which
-leaves it no character for REP to repeat, as format version 5's writer, which had no place for
-it, did. The headline that every format reads back is shown to reject it. -/
+leaves it no character for REP to repeat, as a writer with no place for it would. The headline that
+every format reads back is shown to reject it. -/
 @[expose]
 def forgetsRepeat {V : Type} (S : Store V) (feed : V → List UInt8 → V) : Store V :=
   { S with save := fun c => S.save { c with vt := feed c.vt [0x7F] } }
@@ -1030,40 +896,8 @@ def presumesSuccess {V : Type} (S : Store V) : Store V :=
       | .running _ => S.writeRecord (.ended (.exited 0))
       | record => S.writeRecord record }
 
-/-- A wrong store: `S`, refusing every checkpoint of format 1 or 2, as a reader that dropped the
-formats before the first a handoff ever carried would. The headline that every format reads back
-is shown to reject it. -/
-@[expose]
-def refusesFirst {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b => if headed 1 b.data.toList || headed 2 b.data.toList then none else S.load b }
-
-/-- A wrong store: `S`, loading every checkpoint of format 1 or 2 with the terminal `blank`, as a
-reader that kept an older checkpoint's directory and fields but not its screen would. The headline
-that every format reads back is shown to reject it. -/
-@[expose]
-def blanksOld {V : Type} (S : Store V) (blank : V) : Store V :=
-  { S with
-    load := fun b =>
-      if headed 1 b.data.toList || headed 2 b.data.toList then
-        (S.load b).map fun c => { c with vt := blank }
-      else S.load b }
-
-/-- A wrong store: `S`, but an end record of format 2 publishes what its byte says read by the bits
-of format 3, as a reader that took format 2's byte, which said whether output was recent and
-whether any arrived unseen, for format 3's would. The headline that every format reads as it meant
-then is shown to reject it. -/
-@[expose]
-def publishesTwo {V : Type} (S : Store V) : Store V :=
-  { S with
-    published := fun bytes =>
-      match bytes with
-      | [0x4C, 0x4E, 0x47, 0x45, 2, 0, flags] => S.published [0x4C, 0x4E, 0x47, 0x45, 3, 0, flags]
-      | _ => S.published bytes }
-
 /-- A wrong store: `S`, but no end record publishes what its daemon saw, so that a summary asks
-every daemon, as a reader from before end records published would. The headline that every
-format reads as it meant then is shown to reject it. -/
+every daemon. The headline that every format reads back is shown to reject it. -/
 @[expose]
 def neverPublishes {V : Type} (S : Store V) : Store V := { S with published := fun _ => none }
 
@@ -1102,8 +936,8 @@ def listsFailedAsMissing {V : Type} (S : Store V) : Store V :=
       | _ => S.savedRow found head }
 
 /-- A wrong store: `S`, but a saved session's row never says when its daemon asked for its
-checkpoint, as a listing that reads no checkpoint, or one from before checkpoints said when, would.
-The headline that a listing shows a saved session as an attach finds it is shown to reject it. -/
+checkpoint, as a listing that reads no checkpoint would. The headline that a listing shows a saved
+session as an attach finds it is shown to reject it. -/
 @[expose]
 def listsUndated {V : Type} (S : Store V) : Store V :=
   { S with savedRow := fun found _ => S.savedRow found [] }
@@ -1138,8 +972,8 @@ def tellsKept {V : Type} (S : Store V) : Store V :=
   { S with told := fun fields => (S.told fields).map fun left => (left.1, true) }
 
 /-- A wrong store: `S`, but the 1 in the byte of an end record of format 3 publishes progress
-under way, as linger build 215 meant it, and no command running, as every later build means it.
-The headline that every format reads as it meant then is shown to reject it. -/
+under way and no command running, as a reader that took a running command for a program that
+reports its progress would. The headline that every format reads back is shown to reject it. -/
 @[expose]
 def publishesWorking {V : Type} (S : Store V) : Store V :=
   { S with
@@ -1149,18 +983,6 @@ def publishesWorking {V : Type} (S : Store V) : Store V :=
           { seen with
             running := false, progress := some .indeterminate }
         else seen }
-
-/-- A wrong store: `S`, but the end record of format 2 whose byte is 0, which said that no output
-was recent and none arrived unseen, publishes an ask, as a reader that took a quiet session for one
-waiting on its user would. The headline that every format reads as it meant then is shown to
-reject it. -/
-@[expose]
-def asksIdleTwo {V : Type} (S : Store V) : Store V :=
-  { S with
-    published := fun bytes =>
-      if bytes = [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0] then
-        some { progress := none, running := false, unseen := false, asks := true }
-      else S.published bytes }
 
 /-- A wrong store: `S`, but a saved session's end record has a byte more, a 0, as a format that
 added a byte without raising its version would, so that every reader decodes it as no record
@@ -1173,15 +995,6 @@ def padsSaved {V : Type} (S : Store V) : Store V :=
       match record with
       | .saved signal => S.writeRecord (.saved signal) ++ [0]
       | record => S.writeRecord record }
-
-/-- A wrong store: `S`, refusing every checkpoint of format 12, the newest older format, as a
-reader that dropped the layout version 13 holds after its time would. The headline that every
-format reads back is shown to reject it. -/
-@[expose]
-def refusesTwelve {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b =>
-      if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 12] then none else S.load b }
 
 /-- A wrong store: `S`, which reads no time from a checkpoint's first bytes, as a listing that
 never told when the checkpoint of a session whose daemon is gone was asked would. The headline that
@@ -1196,19 +1009,8 @@ checkpoint holds is. The headline that every format reads back is shown to rejec
 def savesUndated {V : Type} (S : Store V) : Store V :=
   { S with save := fun c => S.save { c with asked := none } }
 
-/-- A wrong store: `S`, loading every checkpoint of an older format as asked at the epoch, as a
-reader that took the time an older format lacks for 0 would. The headline that every format reads
-back is shown to reject it. -/
-@[expose]
-def datesOlder {V : Type} (S : Store V) : Store V :=
-  { S with
-    load := fun b =>
-      if formats.any fun v => decide (v < version) && headed v b.data.toList then
-        (S.load b).map fun c => { c with asked := some 0 }
-      else S.load b }
-
-/-- A wrong store: `S`, but bytes it reads no time from, as no bytes and the record of an older
-format, read as asked at the epoch, as a reader that took a time it could not read for 0 would, so
+/-- A wrong store: `S`, but bytes it reads no time from, as no bytes and those of another format,
+read as asked at the epoch, as a reader that took a time it could not read for 0 would, so
 that a listing would date a session that kept no checkpoint. The headline that every format reads
 back is shown to reject it. -/
 @[expose]
@@ -1307,16 +1109,6 @@ def headless (bytes : ByteArray) : Option (List (List UInt8)) :=
   (nulEnded [] [] bytes.data.toList).bind fun parts => parts.tail?
 
 end Linger.Session.Start
-
-namespace Linger.Session.Upgrade
-
-/-- A wrong answer to whether a binary takes a handoff: yes to any bytes, those no image loads
-included. The headline that the take probe answers by the binary's own load is shown to reject
-it. -/
-@[expose]
-def takesAll (_ : List UInt8) : Bool := true
-
-end Linger.Session.Upgrade
 
 namespace Linger.Session.Buf
 
@@ -1516,18 +1308,17 @@ def nameOfBare (_t : Table) (id : String) : Option String := some id
 `swept`: a wrong sweep's. -/
 @[expose]
 def sweptBy (named' : Table → String → Bool) (t : Table) (held replaced : List String)
-    (files : List Migrate.File) (_ : Contents) : List Migrate.File :=
+    (files : List File) (_ : Contents) : List File :=
   files.filter fun f =>
-    (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named' t id)
+    (File.id f).any fun id => !held.contains id && (replaced.contains id || !named' t id)
 
 /-- A sweep of the names directory `N` that removes, of what a read of the names directory and the
 listings of the state directory found, what `sweep'` says of the names table and the files they
 found whole, and none otherwise: a wrong sweep's, where `sweep'` is wrong. -/
 @[expose]
 def sweepWhole (N : Directory)
-    (sweep' : Table → List String → List String → List Migrate.File → Contents → List Migrate.File)
-    (read : Read) (held replaced : List String) (listing : Listing) (contents : Contents) :
-    List Migrate.File :=
+    (sweep' : Table → List String → List String → List File → Contents → List File) (read : Read)
+    (held replaced : List String) (listing : Listing) (contents : Contents) : List File :=
   ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
         (filesOf listing).toOption.map fun files => sweep' t held replaced files contents).getD
     []
@@ -1536,8 +1327,8 @@ def sweepWhole (N : Directory)
 listings of the state directory found, each entry `prune'` does not keep of the names table and the
 files they found whole, and none otherwise: a wrong prune's, where `prune'` is wrong. -/
 @[expose]
-def pruneWhole (N : Directory) (prune' : Table → List String → List Migrate.File → Table)
-    (read : Read) (held : List String) (listing : Listing) : Table :=
+def pruneWhole (N : Directory) (prune' : Table → List String → List File → Table) (read : Read)
+    (held : List String) (listing : Listing) : Table :=
   ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
         (filesOf listing).toOption.map fun files => t.removeAll (prune' t held files)).getD
     []
@@ -1545,46 +1336,33 @@ def pruneWhole (N : Directory) (prune' : Table → List String → List Migrate.
 /-- The files the listings of the state directory found, taking a listing that failed for one that
 found no file, as a sweep's listing did. -/
 @[expose]
-def listed : Listing → List Migrate.File
+def listed : Listing → List File
   | [] => []
   | (dir, .found names) :: rest =>
-    names.map (fun name => ({ dir := dir, name := name } : Migrate.File)) ++ listed rest
+    names.map (fun name => ({ dir := dir, name := name } : File)) ++ listed rest
   | _ :: rest => listed rest
 
-/-- The `k`th name a migrated session may take, as `candidate` gives it, but cut at a character
-rather than between glyphs: the longest start of the name as a title shows it whose UTF-8 leaves
-room within `Target.Name.maxBytes` for `-` and the digits of `k`, so that the first half of a flag
-may end it. -/
+/-- The second name a re-link may take of the name `base` (`relinkCandidate`), but cut at a
+character rather than between glyphs: the longest start of the name whose UTF-8 leaves room within
+`Target.Name.maxBytes` for `-2`, so that the first half of a flag may end it. -/
 @[expose]
-def splitCandidate (name : String) (k : Nat) : String :=
-  if k < 2 then Target.Name.shown name
-  else
-    String.ofList
-        ((Target.Name.shown name).toList.take
-          (((List.range ((Target.Name.shown name).toList.length + 1)).filter fun n =>
-                decide
-                  ((((Target.Name.shown name).toList.take n).map Char.utf8Size).sum ≤
-                    Target.Name.maxBytes - 1 - (toString k).length)).foldl
-            max 0)) ++
-      "-" ++
-      toString k
+def splitSecond (base : String) : String :=
+  String.ofList
+      (base.toList.take
+        (((List.range (base.toList.length + 1)).filter fun n =>
+              decide
+                (((base.toList.take n).map Char.utf8Size).sum ≤ Target.Name.maxBytes - 2)).foldl
+          max 0)) ++
+    "-2"
 
-/-- `migrateFrom`, but each entry whose name holds a bidirectional control takes the first of its
-candidates cut at a character (`splitCandidate`) not in use: a wrong load's walk. -/
+/-- Whether a name is in use in a table, of the IDs some session's files have (`ids`), whatever
+their records say: an entry has it, or it is a key no entry leads to and some session's files have
+that ID. A wrong re-link's, which takes a key whose record carries another name for one that leads
+to its session. -/
 @[expose]
-def migrateSplitFrom (ids : List String) (done : Table) : Table → Table
-  | [] => done
-  | e :: rest =>
-    if holdsBidi e.1 then
-      migrateSplitFrom ids
-        (done ++
-          [((((List.range ((done ++ e :: rest).length + ids.length + 1)).map fun i =>
-                        splitCandidate e.1 (i + 1)).find?
-                    fun c => !inUse ids (done ++ e :: rest) c).getD
-                (Target.Name.shown e.1),
-              e.2)])
-        rest
-    else migrateSplitFrom ids (done ++ [e]) rest
+def inUse (ids : List String) (t : Table) (name : String) : Bool :=
+  (t.lookup name).isSome ||
+    (decide (Target.Name.Valid name) && !t.any (·.2 == name) && ids.contains name)
 
 /-- `relinkFrom`, but each orphan starts from what `base` says of what its record says and its ID,
 and takes the first of the names it may take that `taken'` does not take in the table and the
@@ -1777,8 +1555,8 @@ def dashless (N : Directory) : Directory :=
 
 /-- A wrong directory: `N`, but every entry is in the file of `=` and the file `N` puts it in, and
 only a file that begins with `=` holds one, so that every name reads back from the file this
-directory puts its entry in, and an entry an older linger wrote in the file of a key, as every
-linger has, holds none. The headline that each names directory an older linger left reads as the
+directory puts its entry in, and an entry an earlier build wrote in the file of a key, as every
+build has, holds none. The headline that each names directory an earlier build left reads as the
 table its sessions had is shown to reject it. -/
 @[expose]
 def prefixed (N : Directory) : Directory :=
@@ -1799,8 +1577,8 @@ def freshOnly (N : Directory) : Directory :=
 
 /-- A wrong directory: `N`, but an entry's bytes end in a newline, as a line of text does, and hold
 an ID only when they do, so that every ID reads back from the bytes this directory writes, and an
-entry an older linger wrote, with no newline, as every linger has, leads nowhere. The headline that
-each names directory an older linger left reads as the table its sessions had is shown to reject
+entry an earlier build wrote, with no newline, as every build has, leads nowhere. The headline that
+each names directory an earlier build left reads as the table its sessions had is shown to reject
 it. -/
 @[expose]
 def newlined (N : Directory) : Directory :=
@@ -1814,97 +1592,6 @@ headline that the names directory reads as every linger wrote it is shown to rej
 @[expose]
 def untrimmed (N : Directory) : Directory :=
   { N with idOf := fun bytes => (N.idOf bytes).filter fun id => id.toUTF8.data.toList == bytes }
-
-/-- A wrong directory: `N`, but a command's load leaves the table as the directory holds it, so
-that a session an older linger named with a bidirectional control keeps that name. The headline
-that the names directory reads as every linger wrote it is shown to reject it. -/
-@[expose]
-def keepsBidi (N : Directory) : Directory := { N with migrate := fun _ t => t }
-
-/-- A wrong directory: `N`, but a command's load drops each entry whose name holds a
-bidirectional control, so that the session it led to, whose ID is fresh, has no name left. The
-headline that the names directory reads as every linger wrote it is shown to reject it. -/
-@[expose]
-def dropsMigrated (N : Directory) : Directory :=
-  { N with migrate := fun _ t => t.filter fun e => !holdsBidi e.1 }
-
-/-- A wrong directory: `N`, but a command's load moves each entry whose name holds a bidirectional
-control to that name as a title shows it (`Target.Name.shown`), whatever already has that name, so
-that two entries hold one name. The headline that the names directory reads as every linger wrote
-it is shown to reject it. -/
-@[expose]
-def takesInUse (N : Directory) : Directory :=
-  { N with
-    migrate := fun _ t => t.map fun e => if holdsBidi e.1 then (Target.Name.shown e.1, e.2) else e }
-
-/-- A wrong directory: `N`, but a command's load moves each entry whose name holds a bidirectional
-control to the first of its candidates not in use, each cut at a character rather than between
-glyphs (`splitCandidate`), so that the first half of a flag may end the name it takes. The headline
-that the names directory reads as every linger wrote it is shown to reject it. -/
-@[expose]
-def splitsMigrated (N : Directory) : Directory :=
-  { N with migrate := fun ids t => migrateSplitFrom ids [] t }
-
-/-- A wrong directory: `N`, but a migration takes no live process for a holder of a session's lock,
-as one that tries no lock would, so that it moves the files of a session an older linger's daemon
-still runs and writes. The headline that a migration moves each session ID whole is shown to
-reject it. -/
-@[expose]
-def movesHeld (N : Directory) : Directory :=
-  { N with
-    relocate := fun old target => N.relocate (old.map fun g => { g with held := false }) target }
-
-/-- A wrong directory: `N`, but a migration reads nothing of the state directory it moves to, so
-that it moves a session onto the files a session there holds and gives it the names a session
-there goes by. The headline that a migration moves each session ID whole is shown to reject it. -/
-@[expose]
-def overwrites (N : Directory) : Directory :=
-  { N with relocate := fun old _ => N.relocate old { files := [], ids := [], names := [] } }
-
-/-- A wrong directory: `N`, but a migration removes the records of a session whose files or ID the
-state directory it moves to already holds, as one that takes them for a leftover copy would. The
-headline that a migration moves each session ID whole is shown to reject it. -/
-@[expose]
-def removesRecords (N : Directory) : Directory :=
-  { N with
-    relocate := fun old target =>
-      { N.relocate old target with
-        removes :=
-          (N.relocate old target).removes ++
-            (old.filter fun g => !g.held && g.blocked target).flatMap (·.records) } }
-
-/-- A wrong directory: `N`, but a migration moves only the files of the state directory itself and
-leaves a session's logs, locks and names entries behind, so that the old place's table leads its
-names to an ID that left. The headline that a migration moves each session ID whole is shown to
-reject it. -/
-@[expose]
-def leavesBehind (N : Directory) : Directory :=
-  { N with
-    relocate := fun old target =>
-      { N.relocate old target with
-        moves := (N.relocate old target).moves.filter (·.dir == ""), names := [] } }
-
-/-- A wrong directory: `N`, but a migration leaves in the old place each session that goes by a
-name the target already goes by, as a name or an ID, where only an older linger run without HOME
-reaches it. The headline that a migration moves each session ID whole is shown to reject it. -/
-@[expose]
-def strands (N : Directory) : Directory :=
-  { N with
-    relocate := fun old target =>
-      N.relocate (old.filter fun g => !g.names.any target.taken.contains) target }
-
-/-- A wrong directory: `N`, but a migration that gives a session the second of its name's
-candidates (`candidate`) gives it that candidate cut at a character rather than between glyphs
-(`splitCandidate`), so that the first half of a flag may end the name it takes. The headline that
-a migration moves each session ID whole is shown to reject it. -/
-@[expose]
-def splitsMoved (N : Directory) : Directory :=
-  { N with
-    relocate := fun old target =>
-      { N.relocate old target with
-        names :=
-          (N.relocate old target).names.map fun p =>
-            (p.1, if p.2 = candidate p.1 2 then splitCandidate p.1 2 else p.2) } }
 
 /-- A wrong directory: `N`, but a sweep removes nothing, as no command swept before, so that the
 records of a session a rename replaced outlive it, and come back under a key that named them once
@@ -1957,8 +1644,7 @@ def sweepsStrays (N : Directory) : Directory :=
     sweep :=
       sweepWhole N fun t held replaced files _ =>
         files.filter fun f =>
-          (Migrate.File.id f).all fun id =>
-            !held.contains id && (replaced.contains id || !named t id) }
+          (File.id f).all fun id => !held.contains id && (replaced.contains id || !named t id) }
 
 /-- A wrong directory: `N`, but a sweep leaves a session's log and reports, so that its log
 outlives it. The headline that no record outlives every name that leads to its session is shown
@@ -2010,7 +1696,7 @@ def keepsOnFiles (N : Directory) : Directory :=
       pruneWhole N fun t held files =>
         t.filter fun e =>
           there held files e.2 ||
-            [(⟨"", e.2 ++ ".lock"⟩ : Migrate.File), ⟨".locks", e.2 ++ ".lock"⟩,
+            [(⟨"", e.2 ++ ".lock"⟩ : File), ⟨".locks", e.2 ++ ".lock"⟩,
                   ⟨".locks", e.2 ++ ".daemon"⟩, ⟨"logs", e.2 ++ ".log"⟩].any
               files.contains }
 
@@ -2156,7 +1842,7 @@ def relinksUnkept (N : Directory) : Directory :=
     relinks := fun read replaced listing contents =>
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
-              relinkFrom (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+              relinkFrom (idsIn files) (carriedIn files contents) t []
                 (relinkOrder files contents
                   ((idsIn files).filter fun id =>
                     orphan t (carriedIn files contents) replaced id &&
@@ -2174,7 +1860,7 @@ def keepsDismissed (N : Directory) : Directory :=
     sweep :=
       sweepWhole N fun t held replaced files contents =>
         files.filter fun f =>
-          (Migrate.File.id f).any fun id =>
+          (File.id f).any fun id =>
             !held.contains id &&
               (replaced.contains id || !linked t (carriedIn files contents) id) &&
               !(orphan t (carriedIn files contents) replaced id &&
@@ -2191,7 +1877,7 @@ def dropsEnded (N : Directory) : Directory :=
     sweep :=
       sweepWhole N fun t held replaced files contents =>
         files.filter fun f =>
-          (Migrate.File.id f).any fun id =>
+          (File.id f).any fun id =>
             !held.contains id &&
               (replaced.contains id || !linked t (carriedIn files contents) id) &&
               !(orphan t (carriedIn files contents) replaced id &&
@@ -2199,9 +1885,9 @@ def dropsEnded (N : Directory) : Directory :=
                     files.contains ⟨"", id ++ ".ckpt"⟩)) }
 
 /-- A wrong directory: `N`, but a sweep writes no name record, as linger's sweep did, so that a
-session an older linger started never carries its name, and one whose entry goes is reached by no
-name. The headline that a sweep writes the record of every entry whose ID's record does not carry
-its name is shown to reject it. -/
+session whose record was lost never carries its name again, and one whose entry then goes is reached
+by no name. The headline that a sweep writes the record of every entry whose ID's record does not
+carry its name is shown to reject it. -/
 @[expose]
 def writesNoRecords (N : Directory) : Directory := { N with records := fun _ _ _ _ => [] }
 
@@ -2216,7 +1902,7 @@ def shadowsCarried (N : Directory) : Directory :=
     sweep :=
       sweepWhole N fun t held replaced files contents =>
         files.filter fun f =>
-          (Migrate.File.id f).any fun id =>
+          (File.id f).any fun id =>
             !held.contains id && (replaced.contains id || !named t id) &&
               !(orphan t (fun _ => .absent) replaced id && keptWhole files contents id) }
 
@@ -2276,16 +1962,15 @@ def recordsHeadless (N : Directory) : Directory :=
 
 /-- A wrong directory: `N`, but a sweep takes a key whose record carries no other name for named
 though an entry took the key as its name, as the statements first sent took it, so that it removes
-every file of a session whose name a start took while its entry was lost, as where an older linger
-renamed it away and its entry went before this one wrote its record. The headline that no record
-outlives every name that leads to its session, but an orphan's, is shown to reject it. -/
+every file of a session whose name a start took while its entry was lost. The headline that no
+record outlives every name that leads to its session, but an orphan's, is shown to reject it. -/
 @[expose]
 def sweepsTakenKeys (N : Directory) : Directory :=
   { N with
     sweep :=
       sweepWhole N fun t held replaced files contents =>
         files.filter fun f =>
-          (Migrate.File.id f).any fun id =>
+          (File.id f).any fun id =>
             !held.contains id &&
               (replaced.contains id || !linked t (carriedIn files contents) id) &&
               !(!replaced.contains id &&
@@ -2304,11 +1989,11 @@ def relinksDigits (N : Directory) : Directory :=
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
               relinkWalk relinkBaseDigits (taken (idsIn files) (carriedIn files contents))
-                (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                (idsIn files) (carriedIn files contents) t []
                 (relinkable t replaced files contents)).getD
         [] }
 
-/-- A wrong directory: `N`, but a re-link takes a name for taken as a load's migration does
+/-- A wrong directory: `N`, but a re-link takes a name for taken whatever a session's record says
 (`inUse`), every key whose session's files are there, one whose record carries another name and
 so leads nowhere too, so that a session re-linked to such a key takes it with `-2` for no session
 that holds it. The headline that each orphan is re-linked to the name its records carry, where no
@@ -2319,8 +2004,8 @@ def relinksAroundRenamed (N : Directory) : Directory :=
     relinks := fun read replaced listing contents =>
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
-              relinkWalk relinkBase (inUse (idsIn files)) (idsIn files) (carriedIn files contents)
-                (Names.migrate (idsIn files) t) [] (relinkable t replaced files contents)).getD
+              relinkWalk relinkBase (inUse (idsIn files)) (idsIn files) (carriedIn files contents) t
+                [] (relinkable t replaced files contents)).getD
         [] }
 
 /-- A wrong directory: `N`, but a re-link of a session whose name record holds no name re-links it
@@ -2344,7 +2029,7 @@ def relinksNewer (N : Directory) : Directory :=
     relinks := fun read replaced listing contents =>
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
-              relinkFrom (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+              relinkFrom (idsIn files) (carriedIn files contents) t []
                 (relinkOrder files contents
                   ((idsIn files).filter fun id =>
                     orphan t (carriedIn files contents) replaced id &&
@@ -2361,29 +2046,8 @@ def recordsOverNewer (N : Directory) : Directory :=
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
               (sortIds (idsIn files)).filterMap fun id =>
-                (leastOf (Names.migrate (idsIn files) t ++ relinked t replaced files contents)
-                      id).bind
-                  fun name =>
-                  if carriedIn files contents id != .name name then some (id, name) else none).getD
-        [] }
-
-/-- A wrong directory: `N`, but a sweep writes each entry's name record with the name the names
-directory holds, not as a load migrates it, so that a name that holds a bidirectional control is
-copied into a new record, which no reader takes. The headline that a sweep writes each record with
-the name a load migrates is shown to reject it. -/
-@[expose]
-def recordsUnmigrated (N : Directory) : Directory :=
-  { N with
-    records := fun read replaced listing contents =>
-      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
-            (filesOf listing).toOption.map fun files =>
-              (sortIds (idsIn files)).filterMap fun id =>
                 (leastOf (t ++ relinked t replaced files contents) id).bind fun name =>
-                  if
-                      carriedIn files contents id != .name name &&
-                        !(carriedIn files contents id).unreadable then
-                    some (id, name)
-                  else none).getD
+                  if carriedIn files contents id != .name name then some (id, name) else none).getD
         [] }
 
 /-- A wrong directory: `N`, but a sweep makes the writes of what its first look found, without the
@@ -2478,7 +2142,7 @@ def relinksInListingOrder (N : Directory) : Directory :=
     relinks := fun read replaced listing contents =>
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
-              relinkFrom (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+              relinkFrom (idsIn files) (carriedIn files contents) t []
                 ((idsIn files).filter fun id =>
                   orphan t (carriedIn files contents) replaced id &&
                     !(carriedIn files contents id).unreadable &&
@@ -2497,8 +2161,22 @@ def relinksUncut (N : Directory) : Directory :=
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
               relinkWalk relinkBaseUncut (taken (idsIn files) (carriedIn files contents))
-                (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                (idsIn files) (carriedIn files contents) t []
                 (relinkable t replaced files contents)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a re-link that takes the second of its names (`relinkCandidate`)
+takes it cut at a character rather than between glyphs (`splitSecond`), so that the first half of a
+flag may end the name. The headline that each orphan is re-linked to the name its records carry, or
+to the first of its candidates no session holds, is shown to reject it. -/
+@[expose]
+def relinksSplit (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((filesOf listing).toOption.map fun files =>
+            (N.relinks read replaced listing contents).map fun e =>
+              let base := relinkBase (carriedIn files contents e.2) e.2
+              (if e.1 = relinkCandidate base 2 then splitSecond base else e.1, e.2)).getD
         [] }
 
 /-- A wrong directory: `N`, but a sweep writes the name record of each entry's session with that
@@ -2512,24 +2190,13 @@ def recordsEachEntry (N : Directory) : Directory :=
     records := fun read replaced listing contents =>
       ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
             (filesOf listing).toOption.map fun files =>
-              (Names.migrate (idsIn files) t ++ relinked t replaced files contents).filterMap
-                fun e =>
+              (t ++ relinked t replaced files contents).filterMap fun e =>
                 if
                     (idsIn files).contains e.2 && carriedIn files contents e.2 != .name e.1 &&
                       !(carriedIn files contents e.2).unreadable then
                   some (e.2, e.1)
                 else none).getD
         [] }
-
-/-- A wrong directory: `N`, but a command's load migrates the names table over the IDs of the
-sessions whose checkpoint or end record the top of the state directory holds, not over the ID of
-every file the listings found, as a sweep does, so that the load may move a name that holds a
-bidirectional control to the key of a session that holds only its lock files, which the sweep
-takes as in use, and the two disagree on where the name leads. The headline that a load and a
-sweep migrate the names table over one set of IDs is shown to reject it. -/
-@[expose]
-def migratesOverRecords (N : Directory) : Directory :=
-  { N with sessionIds := fun files => (idsIn files).filter fun id => there [] files id }
 
 /-- A wrong directory: `N`, but a sweep re-links over a read of the names directory that failed as
 over one that found no entry, so that a listing a failing disk cut short gives every session a
@@ -2564,80 +2231,6 @@ def replacesUnmoved (N : Directory) : Directory := { N with replaces := [.forget
 end Directory
 
 end Linger.Session.Names
-
-namespace Linger.Session.Takeover
-
-/-- A wrong takeover: it stops the process the socket's peer names, proving nothing of it, though
-SO_PEERCRED names whichever process called listen(2), whose ID may since name another. The
-headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def trustsPid : List Bool → Next := nextIn (order.drop 4)
-
-/-- A wrong takeover: it stops a process whatever its user. The headline that an upgrade carries
-the session over rejects it. -/
-@[expose]
-def anyUser : List Bool → Next := nextIn (order.erase .user)
-
-/-- A wrong takeover: it stops the daemon before it proves that the daemon holds its program's
-terminal, so that it may stop a process that is not the session's daemon. The headline that an
-upgrade carries the session over rejects it. -/
-@[expose]
-def anyTerminal : List Bool → Next := nextIn (order.erase .terminal)
-
-/-- A wrong takeover: it takes the daemon's descriptors before it stops it, while the daemon still
-reads its master and may reap its program. The headline that an upgrade carries the session over
-rejects it. -/
-@[expose]
-def takesEarly : List Bool → Next :=
-  nextIn
-    [.user, .listener, .parent, .terminal, .state, .take, .stop, .pin, .recheck, .match, .ready,
-      .kill]
-
-/-- A wrong takeover: it ends the daemon before it takes its descriptors, so that the master's last
-descriptor closes and the program hears SIGHUP. The headline that an upgrade carries the session
-over rejects it. -/
-@[expose]
-def killsFirst : List Bool → Next :=
-  nextIn
-    [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .kill, .take, .match,
-      .ready]
-
-/-- A wrong takeover: it gives up after a failed step without continuing the daemon it stopped,
-which then stays stopped, its session frozen. The headline that an upgrade carries the session
-over rejects it. -/
-@[expose]
-def leavesStopped (passed : List Bool) : Next :=
-  match next passed with
-  | .resume => Next.quit
-  | n => n
-
-/-- A wrong takeover: it continues the daemon after a failed step before the stop too, though it
-did not stop it, so that it wakes a process another stopped. The headline that an upgrade carries
-the session over rejects it. -/
-@[expose]
-def continuesOthers (passed : List Bool) : Next :=
-  match next passed with
-  | .quit => .resume
-  | n => n
-
-/-- A wrong takeover: it gives up at once, as linger did before it took a session over from a
-daemon that hands nothing over, which left the session unreachable. The headline that an upgrade
-carries the session over rejects it. -/
-@[expose]
-def givesUp : List Bool → Next := fun _ => .quit
-
-/-- A wrong takeover: it ends the daemon before it holds all it serves the session with, reading
-them once the daemon has ended, as linger did before it read them first, so that a daemon lock it
-cannot take or a name it cannot read then leaves the program with no daemon, and the master's last
-descriptor, closing as the takeover gives up, ends it. The headline that an upgrade carries the
-session over rejects it. -/
-@[expose]
-def readsLate : List Bool → Next :=
-  nextIn
-    [.user, .listener, .parent, .terminal, .state, .stop, .pin, .recheck, .take, .match, .kill,
-      .ready]
-
-end Linger.Session.Takeover
 
 namespace Linger.Session
 
@@ -2679,7 +2272,7 @@ each wait is the one linger states rejects it. -/
 @[expose]
 def claimsForAnHour (P : Process) : Process := { P with claimWaitMs := 3600000 }
 
-/-- A wrong process: a daemon waits an hour for each probe of the binary an upgrade names, so that
+/-- A wrong process: a daemon waits an hour for its probe of the binary an upgrade names, so that
 an upgrade to a binary that hangs is refused an hour later. The headline that each wait is the one
 linger states rejects it. -/
 @[expose]
@@ -3078,11 +2671,6 @@ session over rejects it. -/
 @[expose]
 def anyFormat (P : Process) : Process := { P with proceeds := (·.isSome) }
 
-/-- A wrong process: this binary takes any bytes over, those no image loads included
-(`Upgrade.takesAll`). The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def takesAll (P : Process) : Process := { P with takes := Upgrade.takesAll }
-
 /-- A wrong process: a program that could not start gives 1, whatever kept it from starting. The
 headline that every signal means what its standard says rejects it. -/
 @[expose]
@@ -3117,13 +2705,12 @@ def childStops (P : Process) : Process :=
   { P with stopOf := fun bytes => P.stopOf (bytes.map fun b => if b = 0 then 15 else b) }
 
 /-- A wrong process: its daemon asks after its program's end only when its signal pipe polled
-readable, when it has no pipe or when the pidfd of a program it took over polled readable, as
-linger's did until the round its terminal closes asked too, so that a program that ended while an
-upgrade's exec held its SIGCHLD leaves its session running, though its end closed its terminal,
-until another signal comes. The headline that a daemon hears its program's end rejects it. -/
+readable or when it has no pipe, and not in the round its terminal closes, so that a program that
+ended while an upgrade's exec held its SIGCHLD leaves its session running, though its end closed
+its terminal, until another signal comes. The headline that a daemon hears its program's end
+rejects it. -/
 @[expose]
-def asksOnSignal (P : Process) : Process :=
-  { P with asks := fun t => !t.piped || t.carried || t.taken }
+def asksOnSignal (P : Process) : Process := { P with asks := fun t => !t.piped || t.carried }
 
 /-- A wrong process: its daemon asks after its program's end only in the round its terminal
 closes, so that a program whose terminal another process still holds, as a background job that
@@ -3137,8 +2724,7 @@ and not every round when it has no signal pipe, so that a daemon that could not 
 misses the end of a program whose terminal another process still holds. The headline that a
 daemon hears its program's end rejects it. -/
 @[expose]
-def asksUnpiped (P : Process) : Process :=
-  { P with asks := fun t => t.carried || t.closed || t.taken }
+def asksUnpiped (P : Process) : Process := { P with asks := fun t => t.carried || t.closed }
 
 /-- A wrong process: its daemon takes each stop signal for one that came after every child's end
 of its round, so that a session whose program ended in the round the system stopped the daemon
@@ -3284,17 +2870,6 @@ upgrade. The headline that an upgrade carries the session over rejects it. -/
 @[expose]
 def readsNoFormat (P : Process) : Process := { P with readFormats := fun _ => none }
 
-/-- A wrong process: this binary prints nothing when a daemon asks whether it takes a handoff, so
-that no daemon upgrades to it. The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def answersNothing (P : Process) : Process := { P with takesLine := fun _ => "" }
-
-/-- A wrong process: this binary answers yes when a daemon asks whether it takes a handoff, a
-handoff its load refuses included. The headline that an upgrade carries the session over rejects
-it. -/
-@[expose]
-def saysYes (P : Process) : Process := { P with takesLine := fun _ => "yes\n" }
-
 /-- A wrong process: its daemon holds no byte of a probe's answer, so that it refuses every
 upgrade. The headline of what linger bounds rejects it. -/
 @[expose]
@@ -3315,51 +2890,6 @@ linger bounds rejects it. -/
 @[expose]
 def gathersAll (P : Process) : Process :=
   { P with gather := fun held chunk => some (held ++ chunk) }
-
-/-- A wrong process: its takeover trusts the socket's peer (`Takeover.trustsPid`). The headline
-that an upgrade carries the session over rejects it. -/
-@[expose]
-def trustsPid (P : Process) : Process := { P with takeover := Takeover.trustsPid }
-
-/-- A wrong process: its takeover stops a process of any user (`Takeover.anyUser`). The headline
-that an upgrade carries the session over rejects it. -/
-@[expose]
-def anyUser (P : Process) : Process := { P with takeover := Takeover.anyUser }
-
-/-- A wrong process: its takeover stops a daemon it has not proved holds its program's terminal
-(`Takeover.anyTerminal`). The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def anyTerminal (P : Process) : Process := { P with takeover := Takeover.anyTerminal }
-
-/-- A wrong process: its takeover takes a running daemon's descriptors (`Takeover.takesEarly`). The
-headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def takesEarly (P : Process) : Process := { P with takeover := Takeover.takesEarly }
-
-/-- A wrong process: its takeover ends the daemon before it takes its descriptors
-(`Takeover.killsFirst`). The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def killsFirst (P : Process) : Process := { P with takeover := Takeover.killsFirst }
-
-/-- A wrong process: its takeover leaves a daemon it stopped stopped (`Takeover.leavesStopped`).
-The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def leavesStopped (P : Process) : Process := { P with takeover := Takeover.leavesStopped }
-
-/-- A wrong process: its takeover continues a daemon it did not stop
-(`Takeover.continuesOthers`). The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def continuesOthers (P : Process) : Process := { P with takeover := Takeover.continuesOthers }
-
-/-- A wrong process: its takeover gives up at once (`Takeover.givesUp`). The headline that an
-upgrade carries the session over rejects it. -/
-@[expose]
-def givesUp (P : Process) : Process := { P with takeover := Takeover.givesUp }
-
-/-- A wrong process: its takeover ends the daemon before it holds all it serves the session with
-(`Takeover.readsLate`). The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def readsLate (P : Process) : Process := { P with takeover := Takeover.readsLate }
 
 /-- A wrong process: a save that never ends is told late an hour after it was asked, so that a
 person types on for an hour in a session no disk holds, untold. The headline that what a clock
@@ -4562,38 +4092,14 @@ def unversioned {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
       M.load
         (Handoff.header Handoff.version ++ bytes.drop (Handoff.header Handoff.version).length) }
 
-/-- A wrong machine: `M`, which heads every handoff it saves with the header of format 3, an older
-format's, rather than this version's. The headline that every format linger writes reads back
+/-- A wrong machine: `M`, which heads every handoff it saves with the header of format 3, one no
+image reads, rather than this version's. The headline that every format linger writes reads back
 rejects it. -/
 @[expose]
 def staleHeader {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     save := fun s w =>
       (M.save s w).map fun bytes => Handoff.header 3 ++ bytes.drop (Handoff.header 3).length }
-
-/-- A wrong machine: `M`, which loads only a handoff of the format this version writes, as a
-reader that dropped every older format would. The headline that every format reads back rejects
-it. -/
-@[expose]
-def newestOnly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with
-    load := fun bytes => if Handoff.headed Handoff.version bytes then M.load bytes else none }
-
-/-- A wrong machine: `M`, which refuses every handoff of format 3, as a reader that skipped one
-older format would. The headline that every format reads back rejects it. -/
-@[expose]
-def refusesThree {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with load := fun bytes => if Handoff.headed 3 bytes then none else M.load bytes }
-
-/-- A wrong machine: `M`, which loads a handoff of an older format as a fresh boot of the session
-it carries, with the descriptors and metadata it held but a blank screen and no connections, as a
-takeover without a checkpoint serves it. The headline that every format reads back rejects it. -/
-@[expose]
-def blanksOld {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with
-    load := fun bytes =>
-      if Handoff.headed Handoff.version bytes then M.load bytes
-      else (M.load bytes).map fun r => (M.boot (M.bootVt none) (M.own r.1) (M.metadata r.1), r.2) }
 
 /-- A wrong machine: `M`, whose every boot starts from the terminal `vt`, a resume's among them.
 The headline that a resume restores the session rejects it. -/

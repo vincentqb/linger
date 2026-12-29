@@ -36,8 +36,7 @@
 #   a shell's own child, which only that shell reaps: the job a shell starts before it execs
 #   (`checkExecKeeps`);
 #   the program of a session, which the target of an upgrade ends before it runs linger and which
-#   its parent, the session's holder or the image an older daemon became, has yet to reap
-#   (`endFirst`);
+#   its parent, the session's holder, has yet to reap (`endFirst`);
 #   the remote suite's transports, which signal their parent once the system says it still is
 #   (`parentIs`), a window in which that parent could end and its pid go to another.
 # The list spells each `kill` as `k[i]ll`, which the gate above does not take for a signal.
@@ -126,12 +125,6 @@ held_want="$(printf '%s\n' \
   'Linger/Session/Suites/Delivery.lean: let got ← flock 0o600 path' \
   'Linger/Session/Suites/Delivery.lean: let got ← flock 0o600 lockPath' \
   'Linger/Session/Suites/Identity.lean: chmod d 0o700' \
-  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod path.toString mode' \
-  'Linger/Session/Suites/Migrate.lean: migrate p (thenChange (Os.Shell.chmod logs.toString 0o500))' \
-  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod logs.toString 0o700' \
-  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod p.old.toString 0o770' \
-  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod p.old.toString 0o500' \
-  'Linger/Session/Suites/Migrate.lean: Os.Shell.chmod p.old.toString 0o700' \
   'Linger/Session/Suites/Paths.lean: Os.Shell.chmod path.toString mode' \
   'Linger/Session/Suites/Paths.lean: Os.Shell.chmod named.toString 0o700' \
   'Linger/Session/Suites/Sweep.lean: Os.Shell.chmod dir.toString 0o700' \
@@ -172,12 +165,12 @@ main_arms() {                                # main_arms FILE: the branches of F
       else { sub(/^  [|] /, "", line); sub(/[[:space:]]*=>.*$/, "", line); print line } }' \
   | tr '\n' ' '
 }
-suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --fill-stdout --restart-probe --ancient-daemon --handing-daemon --keeping --brief-worker --take-owed --losing-session --older-daemon --cutting-daemon --held-daemon --watchless-daemon --previous-daemon --notice-probe --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-flood --delivery-signals --stalled-worker --api-probe --wait-probe --manager-probe --runner-probe'
+suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --fill-stdout --restart-probe --keeping --brief-worker --take-owed --losing-session --older-daemon --cutting-daemon --held-daemon --watchless-daemon --notice-probe --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-flood --delivery-signals --stalled-worker --api-probe --wait-probe --manager-probe --runner-probe'
 [ "$(main_arms Verify/Main.lean)" = "$suites_probes --suites words " ] \
   || fail "Verify/Main.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh, the batch runner nor a suite run through Verify.Harness.onAllowlist: $(main_arms Verify/Main.lean)"
-[ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder --children-piped _ " ] \
+[ "$(main_arms Verify/Checks.lean)" = "--clock-probe --children-piped _ " ] \
   || fail "Verify/Checks.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Verify/Checks.lean)"
-[ "$(main_arms Linger/Os/Suites/Shim.lean)" = "--closed-stdio --modes --detached-state --detached-option --detached-locale --term-raw --term-set --term-orphan --tty-again --tty-no-ctty --handed-probe --exec-probe --adopt-failed --pipe-failed --pipe-failed-ignored --detached-path-child " ] \
+[ "$(main_arms Linger/Os/Suites/Shim.lean)" = "--closed-stdio --modes --detached-state --detached-option --detached-locale --term-raw --term-set --term-orphan --tty-again --tty-no-ctty --handed-probe --exec-probe --listen-probe --pipe-failed --pipe-failed-ignored --detached-path-child " ] \
   || fail "Linger/Os/Suites/Shim.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Linger/Os/Suites/Shim.lean)"
 allowlist_got="$(code_grep '(^|[^[:alnum:]_])onAllowlist([^[:alnum:]_]|$)' 'Verify/*.lean' 'Linger/*/Suites/*.lean' \
   | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
@@ -265,6 +258,7 @@ roots_want="$(printf '%s\n' \
   'Linger/Import/Suites/Interop.lean: args := #["-d", (socketRoot / s!"linger-i-{← Os.Shell.getpid}-XXXXXX").toString] }' \
   'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-listen-{← getpid}")' \
   'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-busy-{← getpid}")' \
+  'Linger/Os/Suites/Shim.lean: let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-peer-{← getpid}")' \
   'Linger/Session/Suites/Paths.lean: let root ← makeOwn (socketRoot / s!"linger-paths-{← Os.Shell.getpid}")' \
   'Verify/Ci.lean: let root ← refusal #[("LINGER_DIR", some socketRoot.toString)]' \
   'Verify/Ci.lean: root == said "a probe" "sockets" socketRoot.toString &&' \

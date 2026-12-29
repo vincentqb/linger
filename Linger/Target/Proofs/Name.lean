@@ -126,10 +126,6 @@ theorem sanitize_length_le (s : String) : (sanitize s).toList.length ≤ maxLen 
 theorem usable_iff (s : String) : usable s = true ↔ Usable s := by
   simp [usable, Usable, List.all_eq_true, and_assoc]
 
-/-- `kept` decides `Kept`. -/
-theorem kept_iff (s : String) : kept s = true ↔ Kept s := by
-  simp [kept, Kept, List.all_eq_true, and_assoc]
-
 /-- `check` decides `Valid`. -/
 theorem check_isSome_iff (s : String) : (check s).isSome = true ↔ Valid s := by
   cases h : check s with
@@ -141,13 +137,13 @@ theorem check_isSome_iff (s : String) : (check s).isSome = true ↔ Valid s := b
     cases this
   | some r => simpa using ((check_eq_some_iff s r).mp h).2
 
-/-- **A name is accepted exactly as it is, when it is clean text or an older key.** -/
+/-- **A name is accepted exactly as it is, when it is clean text or a key.** -/
 theorem accept_eq_some_iff (s result : String) :
     accept s = some result ↔ result = s ∧ Accepted s := by
-  have exact : accept s = if kept s || (check s).isSome then some s else none := rfl
+  have exact : accept s = if usable s || (check s).isSome then some s else none := rfl
   rw [exact]
   unfold Accepted
-  rw [← kept_iff, ← check_isSome_iff]
+  rw [← usable_iff, ← check_isSome_iff]
   constructor
   · intro h
     split at h
@@ -155,7 +151,7 @@ theorem accept_eq_some_iff (s result : String) :
       exact ⟨(Option.some.inj h).symm, by simpa using ok⟩
     · cases h
   · rintro ⟨rfl, h⟩
-    have ok : (kept result || (check result).isSome) = true := by simpa using h
+    have ok : (usable result || (check result).isSome) = true := by simpa using h
     simp only [ok, ↓reduceIte]
 
 /-- **A new session takes a name exactly as it is, when it is clean text** (`Usable`), so that no

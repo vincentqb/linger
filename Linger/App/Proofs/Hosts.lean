@@ -25,7 +25,7 @@ import Std.Data.String.ToNat
 /-! # A remote host through `serve`: its answer is what it answered
 
 A host's messages read as an answer exactly when it shook hands and answered the call with it, by
-name and code, and as a refusal exactly when it refused `serve` with a usage answer; an answer's
+name and code, and as a refusal exactly when its linger is none this one speaks with; an answer's
 name and code read back as exactly that answer; and a host's rows are its records whose names a
 target takes, in order, each named `name@host`. -/
 
@@ -62,140 +62,6 @@ theorem Remote.shook_iff (messages : List Value) :
     cases read : (exactly result : Option Welcome) with
     | none =>
       simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
-      intro welcome same _
-      rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
-      cases read
-    | some welcome =>
-      have written := (exactly_iff result welcome).mp read
-      rw [toValue_welcome] at written
-      constructor
-      · intro speaks
-        exact ⟨welcome, written.symm, by simpa [versions] using speaks⟩
-      · rintro ⟨other, same, speaks⟩
-        have : other = welcome := by
-          rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
-          exact Option.some.inj read
-        subst this
-        simpa [versions] using speaks
-
-/-- **The build linger refuses an attach or a table on**: `Remote.refusing` names a build exactly
-when the open is writable and the host's `serve` is of that build, one before the fence
-(`Remote.Stale`). -/
-theorem Remote.refusing_iff (readOnly : Bool) (messages : List Value) (build : Nat) :
-    Remote.refusing readOnly messages = some build ↔
-      readOnly = false ∧ Remote.Stale messages build := by
-  unfold Remote.refusing Remote.Stale
-  cases readOnly with
-  | true => simp
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, true_and]
-    cases answered : Remote.answerOf messages 1 "result" with
-    | none => simp
-    | some result =>
-      simp only [Option.bind_some, Option.some.injEq]
-      cases read : (exactly result : Option Welcome) with
-      | none =>
-        simp only [reduceCtorEq, false_iff, not_exists, not_and]
-        intro welcome same _ _ _
-        rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
-        cases read
-      | some welcome =>
-        have written := (exactly_iff result welcome).mp read
-        rw [toValue_welcome] at written
-        have only : ∀ other : Welcome, result = other.json → other = welcome := by
-          intro other same
-          rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
-          exact Option.some.inj read
-        by_cases fits :
-          versions.contains welcome.protocolVersion = true ∧ welcome.serverInfo.build < fencedBuild
-        · simp only [fits, and_self, ↓reduceIte, Option.some.injEq]
-          constructor
-          · intro built
-            exact ⟨welcome, written.symm, by simpa [versions] using fits.1, built, built ▸ fits.2⟩
-          · rintro ⟨other, same, _, built, _⟩
-            rw [← only other same]
-            exact built
-        · simp only [fits, ↓reduceIte, reduceCtorEq, false_iff, not_exists, not_and]
-          intro other same speaks built before
-          cases only other same
-          exact fits ⟨by simpa [versions] using speaks, built ▸ before⟩
-
-/-- **The build of a host before a threshold**: `Remote.builtBefore` names a build exactly when the
-host's `serve` shook hands as that build, one before the threshold (`Remote.Before`). -/
-theorem Remote.builtBefore_iff (threshold : Nat) (messages : List Value) (build : Nat) :
-    Remote.builtBefore threshold messages = some build ↔
-      Remote.Before messages build threshold := by
-  unfold Remote.builtBefore Remote.Before
-  cases answered : Remote.answerOf messages 1 "result" with
-  | none => simp
-  | some result =>
-    simp only [Option.bind_some, Option.some.injEq]
-    cases read : (exactly result : Option Welcome) with
-    | none =>
-      simp only [reduceCtorEq, false_iff, not_exists, not_and]
-      intro welcome same _ _ _
-      rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
-      cases read
-    | some welcome =>
-      have written := (exactly_iff result welcome).mp read
-      rw [toValue_welcome] at written
-      have only : ∀ other : Welcome, result = other.json → other = welcome := by
-        intro other same
-        rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
-        exact Option.some.inj read
-      by_cases fits :
-        versions.contains welcome.protocolVersion = true ∧ welcome.serverInfo.build < threshold
-      · simp only [fits, and_self, ↓reduceIte, Option.some.injEq]
-        constructor
-        · intro built
-          exact ⟨welcome, written.symm, by simpa [versions] using fits.1, built, built ▸ fits.2⟩
-        · rintro ⟨other, same, _, built, _⟩
-          rw [← only other same]
-          exact built
-      · simp only [fits, ↓reduceIte, reduceCtorEq, false_iff, not_exists, not_and]
-        intro other same speaks built before
-        cases only other same
-        exact fits ⟨by simpa [versions] using speaks, built ▸ before⟩
-
-/-- **The build of a host whose send's answer linger takes as no confirmation**:
-`Remote.sendUncounted` names a build exactly for the answer `done` or not done of a send, of a
-host whose `serve` shook hands as that build, one before `Remote.sendCountBuild`. -/
-theorem Remote.sendUncounted_iff (request : Api.Request) (messages : List Value)
-    (answer : Os.Answer) (build : Nat) :
-    Remote.sendUncounted request messages answer = some build ↔
-      request.op = .send ∧
-        (answer = .done ∨ answer = .notDone) ∧
-        Remote.Before messages build Remote.sendCountBuild := by
-  unfold Remote.sendUncounted
-  by_cases sends : request.op = .send ∧ (answer = .done ∨ answer = .notDone)
-  · rw [ite_eq_left sends, Remote.builtBefore_iff]
-    exact ⟨fun before => ⟨sends.1, sends.2, before⟩, fun taken => taken.2.2⟩
-  · rw [ite_eq_right sends]
-    simp only [reduceCtorEq, false_iff]
-    exact fun taken => sends ⟨taken.1, taken.2.1⟩
-
-/-- **The build of a host whose answers of a control's keys linger takes as no confirmation**:
-`Remote.keysUncounted` names a build exactly for requests of keys, of a host whose `serve` shook
-hands as that build, one before `Remote.keyCountBuild`. -/
-theorem Remote.keysUncounted_iff (keys : Bool) (messages : List Value) (build : Nat) :
-    Remote.keysUncounted keys messages = some build ↔
-      keys = true ∧ Remote.Before messages build Remote.keyCountBuild := by
-  unfold Remote.keysUncounted
-  cases keys with
-  | true => simp [Remote.builtBefore_iff]
-  | false => simp
-
-/-- **Whether a host's `serve` is of a build or a later one is `Remote.Since`.** -/
-theorem Remote.since_iff (threshold : Nat) (messages : List Value) :
-    Remote.since threshold messages = true ↔ Remote.Since messages threshold := by
-  unfold Remote.since Remote.Since
-  cases answered : Remote.answerOf messages 1 "result" with
-  | none => simp
-  | some result =>
-    simp only [Option.bind_some, Option.some.injEq]
-    cases read : (exactly result : Option Welcome) with
-    | none =>
-      simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
       intro welcome same _ _
       rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
       cases read
@@ -212,26 +78,6 @@ theorem Remote.since_iff (threshold : Nat) (messages : List Value) :
           exact Option.some.inj read
         subst this
         exact ⟨by simpa [versions] using speaks, built⟩
-
-/-- **How long linger waits for a host to write something**: `Remote.deadMs` gives a wait exactly
-of a method linger notices, on a host whose `serve` is of `Remote.noticeBuild` or a later build, and
-that wait is `Patience.remoteWaitMs`. -/
-theorem Remote.deadMs_iff (messages : List Value) (method : String) (ms : Nat) :
-    Remote.deadMs messages method = some ms ↔
-      method ∈ Remote.noticed ∧
-        ms = Patience.remoteWaitMs ∧ Remote.Since messages Remote.noticeBuild := by
-  unfold Remote.deadMs
-  rw [← Remote.since_iff]
-  by_cases noticed : method ∈ Remote.noticed
-  · cases Remote.since Remote.noticeBuild messages <;> simp [noticed, eq_comm]
-  · simp [noticed]
-
-/-- **Whether a host refused `serve` with a usage answer is `Remote.Usage`.** -/
-theorem Remote.usage_iff (messages : List Value) (status : UInt32) :
-    Remote.usage messages status = true ↔ Remote.Usage messages status := by
-  unfold Remote.usage Remote.Usage
-  rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, Remote.shook_iff, Bool.or_eq_true,
-    beq_iff_eq]
 
 /-- The code of a signal's answer is 128 plus the signal's number. -/
 theorem signal_code (signal : UInt8) : (128 + signal.toUInt32).toNat = 128 + signal.toNat := by
@@ -342,18 +188,17 @@ theorem Remote.heard_answered (messages : List Value) (status : UInt32) (answer 
   · simp only [shook, Bool.false_eq_true, ↓reduceIte, false_and, iff_false]
     split <;> simp
 
-/-- **A host's answer reads as a refusal exactly when it refused `serve` with a usage answer.** -/
+/-- **A host's answer reads as a refusal exactly when its linger is none this one speaks with.** -/
 theorem Remote.heard_refused (messages : List Value) (status : UInt32) :
-    Remote.heard messages status = .refused ↔ Remote.Usage messages status := by
-  rw [← Remote.usage_iff]
-  unfold Remote.heard
+    Remote.heard messages status = .refused ↔ Remote.Foreign messages status := by
+  unfold Remote.heard Remote.Foreign
+  rw [← Remote.shook_iff]
   split
   · rename_i shook
-    have notUsage : Remote.usage messages status = false := by simp [Remote.usage, shook]
-    rw [notUsage]
+    simp only [shook, not_true_eq_false, false_and, iff_false]
     split <;> simp
   · rename_i notShook
-    split <;> simp_all
+    split <;> simp_all [or_assoc]
 
 /-! ## What linger keeps of a host's messages -/
 
@@ -478,35 +323,14 @@ theorem Remote.callAnswer_firsts (messages : List Value) :
   rw [Remote.answerOf_firsts messages 2 (.inr rfl) "result",
     Remote.answerOf_firsts messages 2 (.inr rfl) "error"]
 
-/-- Whether a host refused `serve` is the same of the messages linger keeps as of every message it
-wrote (`Remote.usage`). -/
-theorem Remote.usage_firsts (messages : List Value) (status : UInt32) :
-    Remote.usage (Remote.firsts messages) status = Remote.usage messages status := by
-  unfold Remote.usage
-  rw [Remote.shook_firsts, Remote.answerOf_firsts messages 1 (.inl rfl) "error"]
-
 /-- **What a host told linger is the same of the messages linger keeps** (`Remote.firsts`) as of
 every message it wrote: the answer of its call, or its refusal (`Remote.heard`). -/
 theorem Remote.heard_firsts (messages : List Value) (status : UInt32) :
     Remote.heard (Remote.firsts messages) status = Remote.heard messages status := by
   unfold Remote.heard
-  rw [Remote.shook_firsts, Remote.callAnswer_firsts, Remote.usage_firsts]
-
-/-- Whether a host answered with a welcome this linger does not read is the same of the messages
-linger keeps as of every message it wrote (`Remote.unwelcomed`). -/
-theorem Remote.unwelcomed_firsts (messages : List Value) :
-    Remote.unwelcomed (Remote.firsts messages) = Remote.unwelcomed messages := by
-  unfold Remote.unwelcomed
-  rw [Remote.answerOf_firsts messages 1 (.inl rfl) "result", Remote.shook_firsts]
-
-/-- The build a host shook hands as, when one before `threshold`, is the same of the messages linger
-keeps as of every message it wrote (`Remote.builtBefore`), so that linger takes a send's answer as
-no confirmation of the same hosts (`Remote.sendUncounted`). -/
-theorem Remote.builtBefore_firsts (threshold : Nat) (messages : List Value) :
-    Remote.builtBefore threshold (Remote.firsts messages) =
-      Remote.builtBefore threshold messages := by
-  unfold Remote.builtBefore
-  rw [Remote.answerOf_firsts messages 1 (.inl rfl) "result"]
+  rw [Remote.shook_firsts, Remote.callAnswer_firsts,
+    Remote.answerOf_firsts messages 1 (.inl rfl) "result",
+    Remote.answerOf_firsts messages 1 (.inl rfl) "error"]
 
 /-! ## A remote request is its host's -/
 

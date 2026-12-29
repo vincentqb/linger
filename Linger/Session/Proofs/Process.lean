@@ -167,10 +167,6 @@ theorem process_started : process.started = Start.started := rfl
 @[simp]
 theorem process_kept : process.kept = Handoff.kept := rfl
 
-/-- linger's session process takes a handoff as `Upgrade.takes` does. -/
-@[simp]
-theorem process_takes : process.takes = Upgrade.takes := rfl
-
 /-- linger's session process proceeds with an upgrade as `Upgrade.proceeds` decides. -/
 @[simp]
 theorem process_proceeds : process.proceeds = Upgrade.proceeds := rfl
@@ -182,10 +178,6 @@ theorem process_formatsText : process.formatsText = Upgrade.formatsText := rfl
 /-- linger's session process reads the formats a probe printed as `Upgrade.readFormats` does. -/
 @[simp]
 theorem process_readFormats : process.readFormats = Upgrade.readFormats := rfl
-
-/-- linger's session process prints whether it takes a handoff as `Upgrade.takesLine` does. -/
-@[simp]
-theorem process_takesLine : process.takesLine = Upgrade.takesLine := rfl
 
 /-- linger's session process holds at most `Upgrade.answerCap` bytes of a probe's answer. -/
 @[simp]
@@ -238,10 +230,6 @@ theorem process_admits (held : Nat) : process.admits held = maxClients - held :=
 /-- linger's session process lets go of the connections `Peer.excess` names. -/
 @[simp]
 theorem process_lets : process.lets = Peer.excess := rfl
-
-/-- linger's session process takes a session over as `Takeover.next` orders it. -/
-@[simp]
-theorem process_takeover : process.takeover = Takeover.next := rfl
 
 /-- linger's session process tells a save late `Disk.lateMs` after it was asked. -/
 @[simp]

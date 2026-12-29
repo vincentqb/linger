@@ -110,9 +110,8 @@ theorem OneRequest.remote_exact (h : OneRequest J C M R T S) (request : Api.Requ
         name input messages status replied shows host ∧
       T.argv t = t.command ++ ["linger", "serve"] ∧
       (carry (T.argv t) bytes = none ∨ carry (T.argv t) bytes = some bytes) := by
-  refine
-    ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2.2.2.2.1 t, ?_⟩
-  rw [h.2.2.2.2.2.2.2.2.2.1 t]
+  refine ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2.1 t, ?_⟩
+  rw [h.2.2.2.2.2.2.1 t]
   exact delivers bytes
 
 end Linger.App.Serve
@@ -481,9 +480,9 @@ theorem one_request_holds :
   have written : ExactJSON.Value.render = ExactJSON.write := funext ExactJSON.Value.render_eq_write
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
     remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_unheard,
-    remote_listing, remote_answerMs, remote_overdue, remote_overdueSays, remote_refusing,
-    remote_sendUncounted, remote_keysUncounted, remote_handshake, remote_request, remote_lines,
-    remote_up, remote_noted, remote_forwarded, remote_leave, remote_tabling, remote_keys, written]
+    remote_listing, remote_answerMs, remote_overdue, remote_overdueSays, remote_handshake,
+    remote_request, remote_lines, remote_up, remote_noted, remote_forwarded, remote_leave,
+    remote_tabling, remote_keys, written]
   exact
     ⟨Call.request?_eq, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_named _ ev,
@@ -496,7 +495,6 @@ theorem one_request_holds :
         Remote.found_answer replied shows, Remote.said_eq host shows⟩,
       ⟨Remote.rows_exact, Remote.unheard_eq, Remote.listing_eq, fun _ => rfl, fun _ => rfl,
         Remote.overdue_written, Remote.overdue_eq⟩,
-      Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
       Linger.Target.Remote.argv_eq, fun evs =>
       ⟨Keyed.bounded (keyed_reached evs), fun id w link held => awaits_bounded evs id w held link,
         fun version v id params m c req bytes ready asked read called parsed =>

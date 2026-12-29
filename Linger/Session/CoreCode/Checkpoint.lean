@@ -47,100 +47,29 @@ part 4):
   screen is wider, and not to the current screen's width: a resize legitimately
   preserves rows wider than it.
 
-Format: `magic "LNGR" ++ version 13 ++ payload`. Bump the version on
-any layout change, and on any change in what a record's fields mean; old daemons refuse newer
-files (load = none), and a command then starts nothing over the file and keeps it
-(`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
-terminal it saves: every field the emulator keeps round-trips but the partial parser state, so a
-field the emulator gains is one the format gains, under a new version. Version 3 added the
-cursor's shape after the modes, and version 2 the origin mode saved with the DECSC slot and with
-the stashed main screen; version 2 records still load with the terminal's own shape
-(`load_saveV2_live`), and version 1 records with the origin modes off too (`load_saveV1_live`).
+Format: `magic "LNGR" ++ version 13 ++ payload`. Bump the version on any layout change, and on any
+change in what a record's fields mean; a linger refuses a file of any format but its own (load =
+none), and a command then starts nothing over the file and keeps it (`Linger.App.Recovery.decide`),
+so a session is never lost to a format. A checkpoint is the terminal it saves: every field the
+emulator keeps round-trips but the partial parser state, so a field the emulator gains is one the
+format gains, under a new version.
 
-Version 4 keeps version 3's layout and changes what the labels mean: a version 4 record holds
-the labels as the session last had them, so a description it lacks is one nobody gave or one
-its user cleared. A record of an earlier version reads as it meant when it was written
-(`readFields`): one a tmux import made before a row had a description holds the import's labels
-and none, and it reads with the description today's import gives those labels
-(`importDescription`). A daemon that resumes it saves the current version, so a later clear
-lasts.
-
-The labels a record holds are the fields of the session's record since generic labels were
-removed: its description and the `tmux.` fields a tmux import records of its pane. A record an
-older linger wrote may hold labels of any key, which load as they were written, and a resume
-restores only the record's own fields of them (`State.boot`, `recordField`).
-
-Version 5 keeps version 4's layout and changes what the labels mean once more: the record's own
-fields gain `started_by`, the name the session's starter gave (`Start.started`), which only a
-version 5 record holds as that. A label `started_by` in an earlier record is one a person set while
-labels were generic, which never named a starter, so it reads as no field (`readFields`,
-`formats_round_trip`). A daemon that resumes such a record saves the current version, without it.
-
-Version 6 keeps version 5's layout, as a conservative extension of it, and adds what the terminal
-gained: the pen's concealed and doubly underlined text, the character sets each saved cursor
-saved, and the character REP repeats. Each follows a flag version 5 wrote as a byte of 0 or 1, in
-whose bit 1 version 6 says that it follows: struck-through text's for the pen (`wPenTail`), the
-saved origin mode's for a saved cursor (`wOriginTail`) and the bell's for the character
-(`wBellTail`). A record of a terminal that holds none of them is version 5's byte for byte but the
-tag, and every version 5 record reads as version 6 reads it, with none of them
-(`formats_round_trip`).
-
-Version 7 keeps version 6's layout, as a conservative extension of it, and adds what the terminal
-gained: the mouse reports' encoding, whichever of private modes 1005, 1006, 1015 and 1016 selected
-it, the cursor's blinking, reverse video, the meta key's eighth bit and an open synchronized update,
-and what XTSAVE saved of the modes for XTRESTORE. The encoding and the four modes follow the flag
-version 6 wrote for SGR's encoding as a byte of 0 or 1, in whose bit 1 version 7 says that they
-follow (`wEncodingTail`), and what XTSAVE saved follows the bell's byte, in whose bit 2 version 7
-says that it follows (`wBellTail`). A record of a terminal that holds none of them is version 6's
-byte for byte but the tag, and every version 6 record reads as version 7 reads it, with none of
-them (`formats_round_trip`).
-
-Version 8 keeps version 7's layout, as a conservative extension of it, and adds what the terminal
-gained: the alternate screen it keeps while the main one is shown, which private mode 47 shows
-again, and what DECSC saved for it. They follow what XTSAVE saved, when the bell's byte says in its
-bit 3 that they follow (`wBellTail`, `wKept`), which it says of a terminal only when they are not
-what a record without them loads with (`keptDefault`, `keptOf`): while the main screen is shown, a
-blank screen of the terminal's size that saved nothing, as a terminal that never showed its
-alternate screen keeps, and while the alternate one is shown, none. A record of a terminal that
-holds none of them is version 7's byte for byte but the tag, and every version 7 record reads as
-version 8 reads it, with the alternate screen blank and nothing saved for it
-(`formats_round_trip`).
-
-Version 9 keeps version 8's layout, as a conservative extension of it, and adds what the terminal
-gained: how its rows end, the shown screen's, the stashed main screen's, the kept alternate
-screen's and the history's in storage order. They follow the kept alternate screen, when the bell's
-byte says in its bit 4 that they follow (`wBellTail`, `wEnds`), which it says of a terminal only
-when it holds an end (`endsOf`): a record without them loads with none, every row ending hard
-(`Vt.rowEnd`, `Ring.endsArr`). The ends are taken as written, in arrays of any length. A record
-of a terminal that holds none of them is version 8's byte for byte but the tag, and every version 8
-record reads as version 9 reads it, every row ending hard (`formats_round_trip`).
-
-Version 10 keeps version 9's layout and lays cells out at this version's widths (`Ref.glyphWidth`,
-`Ref.keptMarks`): a record of version 9 loads as version 10's of its terminal, laid out anew by the
-door (`Vt.fit`, `formats_round_trip`).
-
-Version 11 keeps version 10's layout and writes the byte after each cursor's position, the shown
-cursor's and each saved one's, as `waitByte` does: 0 for a cursor that neither holds at the last
-column nor waits to wrap, 1 for one that holds and waits, as every earlier version's 1 meant, 2 for
-one that holds without waiting, as a print leaves it under autowrap off, and 3 for one that waits
-without holding, which linger never writes and the door drops (`Vt.fit`). Every version reads the
-byte so (`waitOf`); a record of version 11 or 12 holding any other byte there is refused, and an
-earlier one reads it as a hold that waits, as `rBool` read every byte but 0 (`formats_round_trip`).
-
-Version 12 puts the three counts of the terminal's history in front of version 11's layout: the
-rows pushed onto it (`Vt.pushes`), the rows a grow took back from it (`Vt.takes`) and its erasures
-whole (`Vt.erases`), each a `wNat` (`wCounts`). A terminal with no counts saves as the tag, then
-the bytes 0, 0 and 0, then version 11's payload, and each older version reads as that layout of a
-terminal with no counts (`rCounts`, `formats_round_trip`): every record of an older version that
-loads holds a terminal with no counts.
-
-Version 13 puts when the daemon asked for the checkpoint in front of version 12's layout: the
-time, in seconds since the epoch, after a tag of 1, or a tag of 0 for a checkpoint no daemon dated
-(`wAsked`), as a session's snapshot is. A time is held in exactly the bytes `wNat` writes of it
+The payload is when the daemon asked for the checkpoint (`wAsked`), the three counts of the
+terminal's history (`wCounts`), the terminal (`wVt`), the working directory, then the labels, the
+fields of the session's record as it last had them, so a description a record lacks is one nobody
+gave or one its user cleared; a resume restores only the record's own fields of them
+(`State.boot`, `recordField`). The time comes first, held in exactly the bytes `wNat` writes of it
 (`rAsked`), ten at most below `2 ^ 64`, so that a listing reads it from a record's first
-`askedSpan` bytes alone (`askedOf`). An undated checkpoint saves as the tag, then the byte 0, then
-version 12's payload, and every record of an older version reads as undated (`rAskedOf`,
-`formats_round_trip`).
+`askedSpan` bytes alone (`askedOf`).
+
+What few terminals hold follows a flag only where the terminal holds it, as a bit of the flag's
+byte says: the pen's concealed and doubly underlined text after struck-through text's flag
+(`wPenTail`), the character sets a saved cursor saved after its origin mode (`wOriginTail`), every
+encoding of the mouse reports but SGR's with the cursor's blinking, reverse video and an open
+synchronized update after SGR's (`wEncodingTail`), and, after the bell's (`wBellTail`), the
+character REP repeats, what XTSAVE saved of the modes (`wSlots`), the alternate screen kept while
+the main one is shown, unless it is the blank one a record without it loads with (`wKept`), and
+how the rows end, unless every one ends hard (`wEnds`).
 -/
 
 namespace Linger.Session.Checkpoint
@@ -391,33 +320,28 @@ waiting and 3 for one that waits without holding. -/
 def waitByte (c : Cursor) : UInt8 :=
   if c.pending then if c.armed then 1 else 2 else if c.armed then 3 else 0
 
-/-- The hold and the wait a cursor's byte says (`waitByte`), alike in every format for bytes 0 to
-3: a format before 11 (`old`) reads any other byte as a hold that waits, as `rBool` read every byte
-but 0, and formats 11 and 12 refuse it. -/
-def waitOf (old : Bool) (b : UInt8) : Option (Bool × Bool) :=
+/-- The hold and the wait a cursor's byte says (`waitByte`); a byte past 3 says none. -/
+def waitOf (b : UInt8) : Option (Bool × Bool) :=
   if b = 0 then some (false, false)
   else
     if b = 1 then some (true, true)
-    else
-      if b = 2 then some (true, false)
-      else if b = 3 then some (false, true) else if old then some (true, true) else none
+    else if b = 2 then some (true, false) else if b = 3 then some (false, true) else none
 
-/-- One byte of a cursor's hold and wait, as a format before 11 (`old`) or a later one reads it
-(`waitOf`). -/
-def rWait (old : Bool) : R (Bool × Bool) := fun l =>
+/-- One byte of a cursor's hold and wait (`waitOf`). -/
+def rWait : R (Bool × Bool) := fun l =>
   match l with
   | [] => none
-  | b :: rest => (waitOf old b).map (·, rest)
+  | b :: rest => (waitOf b).map (·, rest)
 
 /-- Column, row, then the cursor's hold and wait (`waitByte`). -/
 def wCursor (c : Cursor) : List UInt8 := wNat c.x ++ wNat c.y ++ [waitByte c]
 
-/-- Inverse of `wCursor` (`rt_cursor`), of a format before 11 (`old`) or of a later one
-(`rWait`). The position is not checked here; `Vt.ofDecoded` bounds it by the screen. -/
-def rCursor (old : Bool) : R Cursor := fun l => do
+/-- Inverse of `wCursor` (`rt_cursor`). The position is not checked here; `Vt.ofDecoded` bounds it
+by the screen. -/
+def rCursor : R Cursor := fun l => do
   let (x, l) ← rNat l
   let (y, l) ← rNat l
-  let ((pending, armed), l) ← rWait old l
+  let ((pending, armed), l) ← rWait l
   some ({ x, y, pending, armed }, l)
 
 /-- The byte a checkpoint writes of the mouse reports' encoding: 0 for none, then 1 to 4 for
@@ -438,23 +362,21 @@ def encodingOf (b : UInt8) : Option Encoding :=
       if b = 2 then some .sgr
       else if b = 3 then some .urxvt else if b = 4 then some .pixels else none
 
-/-- The flag format version 6 wrote for SGR's encoding, in bit 0 of a byte, with, when the
-encoding is another or the cursor blinks, the screen is reversed, the meta key sets the eighth bit
-or a synchronized update is open, bit 1 set and a byte after it of the encoding (`encodingByte`) in
-its bits 0 to 2, the blinking in bit 3, reverse video in bit 4, the meta key's bit in bit 5 and the
-update in bit 6: one byte of 0 or 1, as version 6 wrote its flag, when none of them holds. -/
-def wEncodingTail (e : Encoding) (blink reversed eighth synced : Bool) : List UInt8 :=
-  if (e == .none || e == .sgr) && !(blink || reversed || eighth || synced) then wBool (e == .sgr)
+/-- Whether the mouse reports' encoding is SGR's, in bit 0 of a byte, with, when it is another but
+none or the cursor blinks, the screen is reversed or a synchronized update is open, bit 1 set and a
+byte after it of the encoding (`encodingByte`) in its bits 0 to 2, the blinking in bit 3, reverse
+video in bit 4 and the update in bit 6: one byte of 0 or 1 when none of them holds. -/
+def wEncodingTail (e : Encoding) (blink reversed synced : Bool) : List UInt8 :=
+  if (e == .none || e == .sgr) && !(blink || reversed || synced) then wBool (e == .sgr)
   else
     [(if e == .sgr then 1 else 0) + 2,
       encodingByte e + (if blink then 8 else 0) + (if reversed then 16 else 0) +
-        (if eighth then 32 else 0) +
         (if synced then 64 else 0)]
 
 /-- Inverse of `wEncodingTail` (`rt_encodingTail`): bit 0 of a byte, SGR's encoding or none, and,
 when its bit 1 is set, the encoding in bits 0 to 2 of the byte after it, which fails past the last,
-and the four modes in its bits 3 to 6. -/
-def rEncodingTail : R (Encoding × Bool × Bool × Bool × Bool) := fun l =>
+and the three modes in its bits 3, 4 and 6. -/
+def rEncodingTail : R (Encoding × Bool × Bool × Bool) := fun l =>
   match l with
   | [] => none
   | b :: rest =>
@@ -463,25 +385,23 @@ def rEncodingTail : R (Encoding × Bool × Bool × Bool × Bool) := fun l =>
       | [] => none
       | x :: rest => do
         let e ← encodingOf (x &&& 7)
-        some ((e, x &&& 8 != 0, x &&& 16 != 0, x &&& 32 != 0, x &&& 64 != 0), rest)
-    else some ((if b &&& 1 != 0 then .sgr else .none, false, false, false, false), rest)
+        some ((e, x &&& 8 != 0, x &&& 16 != 0, x &&& 64 != 0), rest)
+    else some ((if b &&& 1 != 0 then .sgr else .none, false, false, false), rest)
 
 /-- Every mode in field order: a flag each, the mouse mode number through `wNat`, the encoding with
-the cursor's blinking, reverse video, the meta key's bit clear and a synchronized update after it
-when one is not as format version 6 wrote it (`wEncodingTail`), and, with `shape`, as format
-version 3 writes them, the cursor's shape through `wNat`. -/
-def wModes (m : Modes) (shape : Bool := true) : List UInt8 :=
+the cursor's blinking, reverse video and a synchronized update (`wEncodingTail`), and the cursor's
+shape through `wNat`. -/
+def wModes (m : Modes) : List UInt8 :=
   wBool m.wrap ++ wBool m.origin ++ wBool m.insert ++ wBool m.cursorVisible ++ wBool m.appCursor ++
     wBool m.appKeypad ++
     wBool m.bracketedPaste ++
     wNat m.mouse ++
-    wEncodingTail m.mouseEncoding m.cursorBlink m.reverseVideo false m.synchronized ++
+    wEncodingTail m.mouseEncoding m.cursorBlink m.reverseVideo m.synchronized ++
     wBool m.focusEvents ++
-    if shape then wNat m.cursorShape.val else []
+    wNat m.cursorShape.val
 
-/-- Inverse of `wModes` (`rt_modes`), and without `shape`, as format versions 1 and 2 wrote the
-modes, with the terminal's own cursor shape (`rt_modesV2`). A shape past 6 fails. -/
-def rModes (shape : Bool) : R Modes := fun l => do
+/-- Inverse of `wModes` (`rt_modes`). A shape past 6 fails. -/
+def rModes : R Modes := fun l => do
   let (wrap, l) ← rBool l
   let (origin, l) ← rBool l
   let (insert, l) ← rBool l
@@ -490,26 +410,17 @@ def rModes (shape : Bool) : R Modes := fun l => do
   let (appKeypad, l) ← rBool l
   let (bracketedPaste, l) ← rBool l
   let (mouse, l) ← rNat l
-  let ((mouseEncoding, cursorBlink, reverseVideo, _, synchronized), l) ← rEncodingTail l
+  let ((mouseEncoding, cursorBlink, reverseVideo, synchronized), l) ← rEncodingTail l
   let (focusEvents, l) ← rBool l
-  if shape then
-    let (n, l) ← rNat l
-    if h : n < 7 then
-      some
-          ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo,
-             synchronized },
-            l)
-    else
-      none
-  else
+  let (n, l) ← rNat l
+  if h : n < 7 then
     some
         ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-           mouseEncoding, focusEvents, cursorBlink, reverseVideo, synchronized },
+           mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo,
+           synchronized },
           l)
-
-/-- The saved cursor, then the saved pen: what format version 1 wrote of a saved cursor. -/
-def wSavedV1 (s : Saved) : List UInt8 := wCursor s.cur ++ wPen s.pen
+  else
+    none
 
 /-- The flag `origin` in bit 0 of a byte, with, when a saved character set is DEC Special
 Graphics or Shift Out was saved, bit 1 set and a byte after it of G0's in its bit 0, G1's in its
@@ -536,19 +447,14 @@ def rOriginTail : R (Bool × Bool × Bool × Bool) := fun l =>
 /-- The saved cursor, the saved pen, then the saved origin mode, with the saved character sets
 after it when one is not ASCII or Shift Out was saved (`wOriginTail`). -/
 def wSaved (s : Saved) : List UInt8 :=
-  wSavedV1 s ++ wOriginTail s.origin s.g0Line s.g1Line s.shiftOut
+  wCursor s.cur ++ wPen s.pen ++ wOriginTail s.origin s.g0Line s.g1Line s.shiftOut
 
-/-- Inverse of `wSaved` (`rt_saved`), of a format before 11 (`old`) or of a later one (`rCursor`),
-and with `legacy` of `wSavedV1`, origin mode off and the character sets ASCII, G0 shifted in
-(`rt_savedV1`). -/
-def rSaved (old legacy : Bool) : R Saved := fun l => do
-  let (cur, l) ← rCursor old l
+/-- Inverse of `wSaved` (`rt_saved`). -/
+def rSaved : R Saved := fun l => do
+  let (cur, l) ← rCursor l
   let (pen, l) ← rPen l
-  if legacy then
-    some ({ cur, pen }, l)
-  else
-    let ((origin, g0Line, g1Line, shiftOut), l) ← rOriginTail l
-    some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, l)
+  let ((origin, g0Line, g1Line, shiftOut), l) ← rOriginTail l
+  some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, l)
 
 /-- The ring's start index, then its rows in storage order rather than oldest first. -/
 def wRing (r : Ring) : List UInt8 :=
@@ -564,20 +470,18 @@ def rRing (l : List UInt8) (maxRows : Option Nat := none) (maxLength : Option Na
   some ({ data := rows.toArray, start }, l)
 
 /-- The stashed main screen, if any, behind a `wOpt` tag: its rows, then its saved cursor, pen,
-origin mode and character sets; with `legacy`, as format version 1 wrote it, with neither the
-origin mode nor the character sets. -/
-def wAlt (alt : Option (Array Row × Saved)) (legacy : Bool := false) : List UInt8 :=
-  wOpt (fun (g, s) => wList wRow g.toList ++ if legacy then wSavedV1 s else wSaved s) alt
+origin mode and character sets. -/
+def wAlt (alt : Option (Array Row × Saved)) : List UInt8 :=
+  wOpt (fun (g, s) => wList wRow g.toList ++ wSaved s) alt
 
-/-- Inverse of `wAlt` (`rt_alt`), of a format before 11 (`old`) or of a later one (`rSaved`).
-`maxRows` bounds the stash's row count before any row is read, and `maxCols` each row's cells
-before that row is expanded. -/
-def rAlt (old : Bool) (l : List UInt8) (maxCols : Option Nat := none) (maxRows : Option Nat := none)
-    (legacy : Bool := false) : Option (Option (Array Row × Saved) × List UInt8) :=
+/-- Inverse of `wAlt` (`rt_alt`). `maxRows` bounds the stash's row count before any row is read,
+and `maxCols` each row's cells before that row is expanded. -/
+def rAlt (l : List UInt8) (maxCols : Option Nat := none) (maxRows : Option Nat := none) :
+    Option (Option (Array Row × Saved) × List UInt8) :=
   rOpt
     (fun l => do
       let (rows, l) ← rList (fun bytes => rRow bytes maxCols) l maxRows
-      let (s, l) ← rSaved old legacy l
+      let (s, l) ← rSaved l
       some ((rows.toArray, s), l))
     l
 
@@ -591,8 +495,8 @@ def rEncoding : R Encoding := fun l =>
   | b :: rest => (encodingOf b).map (·, rest)
 
 /-- What XTSAVE saved of the modes: each flag's slot in the order `Slots` declares them, with a
-clear flag after the focus reports' where format version 7 wrote the meta key's, then the mouse
-protocols X10's mode and 1000 to 1003 saved, through `wNat`, then the encoding (`encodingByte`). -/
+clear flag after the focus reports', then the mouse protocols X10's mode and 1000 to 1003 saved,
+through `wNat`, then the encoding (`encodingByte`). -/
 def wSlots (s : Slots) : List UInt8 :=
   wBool s.appCursor ++ wBool s.reverseVideo ++ wBool s.origin ++ wBool s.wrap ++
     wBool s.cursorBlink ++
@@ -665,8 +569,8 @@ shown. -/
 def keptDefault (cols rows : Nat) (alt : Option (Array Row × Saved)) : Array Row × Saved :=
   if alt.isSome then (#[], {}) else (Array.replicate rows (blankRow cols {}), {})
 
-/-- The alternate screen a terminal keeps and what DECSC saved for it, which format version 8
-added, when they are not what a record holding neither loads with (`keptDefault`). -/
+/-- The alternate screen a terminal keeps and what DECSC saved for it, when they are not what a
+record holding neither loads with (`keptDefault`). -/
 def keptOf (v : Vt) : Option (Array Row × Saved) :=
   if (v.altKept, v.altSaved) = keptDefault v.cols v.rows v.altGrid then none
   else some (v.altKept, v.altSaved)
@@ -677,14 +581,14 @@ def wKept : Option (Array Row × Saved) → List UInt8
   | none => []
   | some (g, s) => wList wRow g.toList ++ wSaved s
 
-/-- Inverse of `wKept` (`rt_kept`), of a format before 11 (`old`) or of a later one (`rSaved`) and
-of a record whose bell's byte says that the kept screen follows (`follows`). `maxRows` bounds its
-row count before any row is read, and `maxCols` each row's cells before that row is expanded. -/
-def rKept (old follows : Bool) (l : List UInt8) (maxCols : Option Nat := none)
+/-- Inverse of `wKept` (`rt_kept`), of a record whose bell's byte says that the kept screen
+follows (`follows`). `maxRows` bounds its row count before any row is read, and `maxCols` each row's
+cells before that row is expanded. -/
+def rKept (follows : Bool) (l : List UInt8) (maxCols : Option Nat := none)
     (maxRows : Option Nat := none) : Option (Option (Array Row × Saved) × List UInt8) :=
   if follows then do
     let (rows, l) ← rList (fun bytes => rRow bytes maxCols) l maxRows
-    let (s, l) ← rSaved old false l
+    let (s, l) ← rSaved l
     some (some (rows.toArray, s), l)
   else some (none, l)
 
@@ -708,10 +612,9 @@ def rEnd : R End := fun l =>
   | [] => none
   | b :: rest => (endNamed b).map (·, rest)
 
-/-- How the rows of a terminal end, which format version 9 added: the shown screen's, the stashed
-main screen's and the kept alternate screen's, by row, and the history's, in storage order
-(`Ring.ends`), when it holds any end, and none when it holds none, as a record without them
-loads. -/
+/-- How the rows of a terminal end: the shown screen's, the stashed main screen's and the kept
+alternate screen's, by row, and the history's, in storage order (`Ring.ends`), when it holds any
+end, and none when it holds none, as a record without them loads. -/
 def endsOf (v : Vt) : Option (Array End × Array End × Array End × Array End) :=
   if (v.ends, v.stashEnds, v.keptEnds, v.sb.ends) = (#[], #[], #[], #[]) then none
   else some (v.ends, v.stashEnds, v.keptEnds, v.sb.ends)
@@ -737,23 +640,19 @@ def rEnds (follows : Bool) (l : List UInt8) :
     some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), l)
   else some (none, l)
 
-/-- The history's counts, which format version 12 writes in front of the terminal: the rows pushed
-onto it (`Vt.pushes`), the rows a grow took back from it (`Vt.takes`) and its erasures whole
-(`Vt.erases`), each a `wNat`. -/
+/-- The history's counts, in front of the terminal: the rows pushed onto it (`Vt.pushes`), the rows
+a grow took back from it (`Vt.takes`) and its erasures whole (`Vt.erases`), each a `wNat`. -/
 def wCounts (v : Vt) : List UInt8 := wNat v.pushes ++ wNat v.takes ++ wNat v.erases
 
-/-- The history's counts a record of format `version` holds (`rt_counts`): version 12's three
-(`wCounts`), and before version 12, which wrote none, no counts. -/
-def rCounts (version : Nat) : R (Nat × Nat × Nat) := fun l =>
-  if version < 12 then some ((0, 0, 0), l)
-  else do
-    let (pushed, l) ← rNat l
-    let (taken, l) ← rNat l
-    let (erased, l) ← rNat l
-    some ((pushed, taken, erased), l)
+/-- Inverse of `wCounts` (`rt_counts`). -/
+def rCounts : R (Nat × Nat × Nat) := fun l => do
+  let (pushed, l) ← rNat l
+  let (taken, l) ← rNat l
+  let (erased, l) ← rNat l
+  some ((pushed, taken, erased), l)
 
-/-- When the daemon asked for a checkpoint, which format version 13 writes in front of the
-history's counts: a tag of 0 for none, or a tag of 1 and the time, in seconds since the epoch,
+/-- When the daemon asked for a checkpoint, in front of the history's counts: a tag of 0 for one no
+daemon dated, as a session's snapshot is, or a tag of 1 and the time, in seconds since the epoch,
 through `wNat` (`wOpt`). -/
 def wAsked (asked : Option Nat) : List UInt8 := wOpt wNat asked
 
@@ -766,26 +665,19 @@ def rAsked : R (Option Nat) := fun l =>
     if (wNat n).length + rest.length + 1 = l.length then some (some n, rest) else none
   | r => r
 
-/-- When the daemon asked for a checkpoint of format `version` (`rt_asked`): version 13's time
-(`rAsked`), and before version 13, which wrote none, none. -/
-def rAskedOf (version : Nat) : R (Option Nat) := fun l =>
-  if version < 13 then some (none, l) else rAsked l
-
 /-- The parser state is deliberately not persisted. A poll boundary can bisect
 an escape sequence or a UTF-8 character; loading discards that partial parser
 state while retaining the screen and modes. This is a format choice, separate
-from the runtime's atomic file replacement. With `version` 1 or 2 it writes what those format
-versions wrote: neither saved the cursor's shape, and version 1 saved no origin mode with a
-saved cursor. -/
-def wVt (v : Vt) (version : Nat := 4) : List UInt8 :=
+from the runtime's atomic file replacement. -/
+def wVt (v : Vt) : List UInt8 :=
   wNat v.cols ++ wNat v.rows ++ wList wRow v.grid.toList ++ wCursor v.cursor ++ wPen v.pen ++
-    wModes v.modes (2 < version) ++
+    wModes v.modes ++
     wNat v.top ++
     wNat v.bot ++
     wList wBool v.tabs.toList ++
     wRing v.sb ++
-    wAlt v.altGrid (version == 1) ++
-    (if version == 1 then wSavedV1 v.saved else wSaved v.saved) ++
+    wAlt v.altGrid ++
+    wSaved v.saved ++
     wStr v.title ++
     wBool v.g0Line ++
     wBool v.g1Line ++
@@ -854,12 +746,9 @@ positive check that this function calls `ofDecoded`, and the negative one that n
 `Vt` field is assigned anywhere in this file). Same species of oracle as `SHIM_CAP`:
 evadeable by deliberately writing something new, not by reverting a fix.
 
-With `version` 1 or 2 it reads those format versions: neither saved the cursor's shape, which
-loads as the terminal's own, and version 1 saved no origin mode with a saved cursor. Before version
-11 it reads a cursor's byte above 3 as a hold that waits (`waitOf`). The history's counts
-(`pushed`, `taken`, `erased`) are the ones the record holds in front of the terminal (`rCounts`),
-and load as written. -/
-def rVt (version : Nat) (pushed taken erased : Nat) : R Vt := fun l => do
+The history's counts (`pushed`, `taken`, `erased`) are the ones the record holds in front of the
+terminal (`rCounts`), and load as written. -/
+def rVt (pushed taken erased : Nat) : R Vt := fun l => do
   let (cols, l) ← rNat l
   let (rows, l) ← rNat l
   if cols != clampDim cols || rows != clampDim rows then
@@ -867,21 +756,21 @@ def rVt (version : Nat) (pushed taken erased : Nat) : R Vt := fun l => do
   else
     do
       let (grid, l) ← rList (fun bytes => rRow bytes (some cols)) l (some rows)
-      let (cursor, l) ← rCursor (version < 11) l
+      let (cursor, l) ← rCursor l
       let (pen, l) ← rPen l
-      let (modes, l) ← rModes (2 < version) l
+      let (modes, l) ← rModes l
       let (top, l) ← rNat l
       let (bot, l) ← rNat l
       let (tabs, l) ← rList rBool l (some cols)
       let (sb, l) ← rRing l (some sbCap) (some 1000)
-      let (altGrid, l) ← rAlt (version < 11) l (some cols) (some rows) (version == 1)
-      let (saved, l) ← rSaved (version < 11) (version == 1) l
+      let (altGrid, l) ← rAlt l (some cols) (some rows)
+      let (saved, l) ← rSaved l
       let (title, l) ← rStr l
       let (g0Line, l) ← rBool l
       let (g1Line, l) ← rBool l
       let (shiftOut, l) ← rBool l
       let ((bell, last, slots, follows, endsFollow), l) ← rBellTail l
-      let (kept, l) ← rKept (version < 11) follows l (some cols) (some rows)
+      let (kept, l) ← rKept follows l (some cols) (some rows)
       let (endings, l) ← rEnds endsFollow l
       let k := kept.getD (keptDefault cols rows altGrid)
       let e := endings.getD (#[], #[], #[], #[])
@@ -896,42 +785,6 @@ def rVt (version : Nat) (pushed taken erased : Nat) : R Vt := fun l => do
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
 public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 13] -- "LNGR" v13
 
-/-- Format version 12's tag, which `load` still reads and `save` never writes. -/
-def magicV12 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 12] -- "LNGR" v12
-
-/-- Format version 11's tag, which `load` still reads and `save` never writes. -/
-def magicV11 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 11] -- "LNGR" v11
-
-/-- Format version 10's tag, which `load` still reads and `save` never writes. -/
-def magicV10 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 10] -- "LNGR" v10
-
-/-- Format version 9's tag, which `load` still reads and `save` never writes. -/
-def magicV9 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 9] -- "LNGR" v9
-
-/-- Format version 8's tag, which `load` still reads and `save` never writes. -/
-def magicV8 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 8] -- "LNGR" v8
-
-/-- Format version 7's tag, which `load` still reads and `save` never writes. -/
-def magicV7 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 7] -- "LNGR" v7
-
-/-- Format version 6's tag, which `load` still reads and `save` never writes. -/
-def magicV6 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 6] -- "LNGR" v6
-
-/-- Format version 5's tag, which `load` still reads and `save` never writes. -/
-def magicV5 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 5] -- "LNGR" v5
-
-/-- Format version 4's tag, which `load` still reads and `save` never writes. -/
-def magicV4 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 4] -- "LNGR" v4
-
-/-- Format version 3's tag, which `load` still reads and `save` never writes. -/
-def magicV3 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 3] -- "LNGR" v3
-
-/-- Format version 2's tag, which `load` still reads and `save` never writes. -/
-def magicV2 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 2] -- "LNGR" v2
-
-/-- Format version 1's tag, which `load` still reads and `save` never writes. -/
-def legacyMagic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 1] -- "LNGR" v1
-
 /-- The checkpoint record: `magic`, then when the daemon asked for it (`wAsked`), the history's
 counts (`wCounts`), the terminal, the working directory and the fields. Loading the record of a live
 state returns it with its parser quiesced (`load_save_live`). -/
@@ -939,154 +792,32 @@ def save (c : Ckpt Vt.Vt) : List UInt8 :=
   magic ++ wAsked c.asked ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++
     wList (wPair wStr wStr) c.fields
 
-/-- The record format version 12 wrote: version 13's layout without the time in front, under its
-own tag, which an undated checkpoint writes as version 13 does past it. Never written; it states
-what an old checkpoint is (`load_saveV12`). -/
-def saveV12 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV12 ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 11 wrote: version 12's layout without the history's counts in
-front, under its own tag, which a terminal with no counts writes as version 12 does past them.
-Never written; it states what an old checkpoint is (`load_saveV11_live`). -/
-def saveV11 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV11 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 10 wrote: version 11's layout under its own tag, which a terminal
-each of whose cursors waits exactly when it holds writes as version 10 did. Never written; it
-states what an old checkpoint is (`load_saveV10_live`). -/
-def saveV10 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV10 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 9 wrote: version 10's layout under its own tag, of cells laid out at
-version 9's widths, which the door lays out anew. Never written; it states what an old checkpoint
-is (`load_saveV9_live`). -/
-def saveV9 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV9 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 8 wrote: version 9's layout under its own tag, which a terminal
-that holds none of version 9's additions writes as version 8 did. Never written; it states what
-an old checkpoint is (`load_saveV8_live`). -/
-def saveV8 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV8 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 7 wrote: version 9's layout under its own tag, which a terminal
-that holds none of version 8's and 9's additions writes as version 7 did. Never written; it states
-what an old checkpoint is (`load_saveV7_live`). -/
-def saveV7 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV7 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 6 wrote: version 9's layout under its own tag, which a terminal
-that holds none of the additions of versions 7 to 9 writes as version 6 did. Never written; it
-states what an old checkpoint is (`load_saveV6_live`). -/
-def saveV6 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV6 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 5 wrote: version 9's layout under its own tag, which a terminal
-that holds none of the additions of versions 6 to 9 writes as version 5 did. Never written; it
-states what an old checkpoint is (`load_saveV5_live`). -/
-def saveV5 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV5 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 4 wrote: version 9's layout under its own tag. Never written; it
-states what an old checkpoint is (`load_saveV4_live`). -/
-def saveV4 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV4 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 3 wrote: version 9's layout under its own tag. Never written; it
-states what an old checkpoint is (`load_saveV3_live`), and a suite writes one as an older linger
-did. -/
-public def saveV3 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV3 ++ wVt c.vt 3 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 2 wrote: no cursor shape. Never written; it states what an old
-checkpoint is (`load_saveV2_live`). -/
-def saveV2 (c : Ckpt Vt.Vt) : List UInt8 :=
-  magicV2 ++ wVt c.vt 2 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- The record format version 1 wrote: no cursor shape, and no origin mode with the DECSC slot or
-the stashed screen. Never written; it states what an old checkpoint is (`load_saveV1_live`). -/
-def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
-  legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
-
-/-- Strip the format tag, and say which format version it is: 13, 12, 11, 10, 9, 8, 7, 6, 5, 4,
-3, 2 or 1. A **named stage** rather than the check inlined in `load`: with the decision inline,
-`load_save`'s round-trip proof carries it through the whole parser chain and times out at two
-million heartbeats, where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs
-no raise at all. Measured both ways — the AGENTS.md rule to design code for provability, on the
-smallest possible thing. -/
-def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
-  match magic.isPrefixOf? l with
-  | some rest => some (13, rest)
-  | none =>
-    match magicV12.isPrefixOf? l with
-    | some rest => some (12, rest)
-    | none =>
-      match magicV11.isPrefixOf? l with
-      | some rest => some (11, rest)
-      | none =>
-        match magicV10.isPrefixOf? l with
-        | some rest => some (10, rest)
-        | none =>
-          match magicV9.isPrefixOf? l with
-          | some rest => some (9, rest)
-          | none =>
-            match magicV8.isPrefixOf? l with
-            | some rest => some (8, rest)
-            | none =>
-              match magicV7.isPrefixOf? l with
-              | some rest => some (7, rest)
-              | none =>
-                match magicV6.isPrefixOf? l with
-                | some rest => some (6, rest)
-                | none =>
-                  match magicV5.isPrefixOf? l with
-                  | some rest => some (5, rest)
-                  | none =>
-                    match magicV4.isPrefixOf? l with
-                    | some rest => some (4, rest)
-                    | none =>
-                      match magicV3.isPrefixOf? l with
-                      | some rest => some (3, rest)
-                      | none =>
-                        match magicV2.isPrefixOf? l with
-                        | some rest => some (2, rest)
-                        | none => (legacyMagic.isPrefixOf? l).map (1, ·)
-
-/-- The fields a record of format `version` holds, as they meant when it was written. Versions 5
-to 13 record them as the session last had them, its starter among them. A record before version 5
-holds no starter: a label `started_by` there is one a person set while labels were generic, and it
-reads as no field. A record before version 4 that has no description reads with the description that
-the tmux import gives its labels, none for a session no import made: an import before a row had
-a description gave none, and no earlier format tells a cleared description from one never given.
--/
-def readFields (version : Nat) (labels : List (String × String)) : List (String × String) :=
-  if version < 5 then
-    let kept := labels.filter (·.1 != "started_by")
-    if version < 4 && (kept.lookup "description").isNone then kept ++ importDescription kept
-    else kept
-  else labels
+/-- Strip the format tag. A **named stage** rather than the check inlined in `load`: with the
+decision inline, `load_save`'s round-trip proof carries it through the whole parser chain, where
+naming it gives the round trip one rewrite (`stripMagic_magic`). -/
+def stripMagic (l : List UInt8) : Option (List UInt8) := magic.isPrefixOf? l
 
 /-- Total: any byte list either parses fully or is `none`. Trailing
 garbage is rejected (a torn write is not a checkpoint). -/
 def load (l : List UInt8) : Option (Ckpt Vt.Vt) := do
-  let (version, rest) ← stripMagic l
-  let (asked, rest) ← rAskedOf version rest
-  let (counts, rest) ← rCounts version rest
-  let (vt, rest) ← rVt version counts.1 counts.2.1 counts.2.2 rest
+  let rest ← stripMagic l
+  let (asked, rest) ← rAsked rest
+  let (counts, rest) ← rCounts rest
+  let (vt, rest) ← rVt counts.1 counts.2.1 counts.2.2 rest
   let (cwd, rest) ← rStr rest
-  let (labels, rest) ← rList (rPair rStr rStr) rest
+  let (fields, rest) ← rList (rPair rStr rStr) rest
   if rest.isEmpty then
-    some { vt, cwd, fields := readFields version labels, asked }
+    some { vt, cwd, fields, asked }
   else
     none
 
 /-- When the daemon asked for the checkpoint the bytes begin (`Store.asked`), read from its first
-bytes alone: format 13's tag, then its time (`rAsked`); none for bytes that begin with no tag of
-format 13, the one format that holds the time, or whose time does not read. -/
-public def askedOf (l : List UInt8) : Option Nat :=
-  match magic.isPrefixOf? l with
-  | some rest => (rAsked rest).bind (·.1)
-  | none => none
+bytes alone: the format's tag, then the time (`rAsked`); none for bytes that begin with another
+format's tag or none, or whose time does not read. -/
+public def askedOf (l : List UInt8) : Option Nat := do
+  let rest ← stripMagic l
+  let (asked, _) ← rAsked rest
+  asked
 
 /-! ## Writing into a byte array
 
@@ -1353,32 +1084,29 @@ def rRowB (b : ByteArray) (i : Nat) (maxLength : Option Nat := none) : Option (R
   rRLEB rCellB b i maxLength
 
 /-- `rWait` at a position. -/
-def rWaitB (old : Bool) : RB (Bool × Bool) := fun b i =>
-  if h : i < b.size then (waitOf old b[i]).map (·, i + 1) else none
+def rWaitB : RB (Bool × Bool) := fun b i =>
+  if h : i < b.size then (waitOf b[i]).map (·, i + 1) else none
 
 /-- `rCursor` at a position. -/
-def rCursorB (old : Bool) : RB Cursor := fun b i => do
+def rCursorB : RB Cursor := fun b i => do
   let (x, i) ← rNatB b i
   let (y, i) ← rNatB b i
-  let ((pending, armed), i) ← rWaitB old b i
+  let ((pending, armed), i) ← rWaitB b i
   some ({ x, y, pending, armed }, i)
 
 /-- `rEncodingTail` at a position. -/
-def rEncodingTailB : RB (Encoding × Bool × Bool × Bool × Bool) := fun b i =>
+def rEncodingTailB : RB (Encoding × Bool × Bool × Bool) := fun b i =>
   if h : i < b.size then
     if b[i] &&& 2 != 0 then
       if h1 : i + 1 < b.size then do
         let e ← encodingOf (b[i + 1] &&& 7)
-        some
-            ((e, b[i + 1] &&& 8 != 0, b[i + 1] &&& 16 != 0, b[i + 1] &&& 32 != 0,
-                b[i + 1] &&& 64 != 0),
-              i + 2)
+        some ((e, b[i + 1] &&& 8 != 0, b[i + 1] &&& 16 != 0, b[i + 1] &&& 64 != 0), i + 2)
       else none
-    else some ((if b[i] &&& 1 != 0 then .sgr else .none, false, false, false, false), i + 1)
+    else some ((if b[i] &&& 1 != 0 then .sgr else .none, false, false, false), i + 1)
   else none
 
 /-- `rModes` at a position. -/
-def rModesB (shape : Bool) : RB Modes := fun b i => do
+def rModesB : RB Modes := fun b i => do
   let (wrap, i) ← rBoolB b i
   let (origin, i) ← rBoolB b i
   let (insert, i) ← rBoolB b i
@@ -1387,23 +1115,17 @@ def rModesB (shape : Bool) : RB Modes := fun b i => do
   let (appKeypad, i) ← rBoolB b i
   let (bracketedPaste, i) ← rBoolB b i
   let (mouse, i) ← rNatB b i
-  let ((mouseEncoding, cursorBlink, reverseVideo, _, synchronized), i) ← rEncodingTailB b i
+  let ((mouseEncoding, cursorBlink, reverseVideo, synchronized), i) ← rEncodingTailB b i
   let (focusEvents, i) ← rBoolB b i
-  if shape then
-    let (n, i) ← rNatB b i
-    if h : n < 7 then
-      some
-          ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-             mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo,
-             synchronized },
-            i)
-    else
-      none
-  else
+  let (n, i) ← rNatB b i
+  if h : n < 7 then
     some
         ({ wrap, origin, insert, cursorVisible, appCursor, appKeypad, bracketedPaste, mouse,
-           mouseEncoding, focusEvents, cursorBlink, reverseVideo, synchronized },
+           mouseEncoding, focusEvents, cursorShape := ⟨n, h⟩, cursorBlink, reverseVideo,
+           synchronized },
           i)
+  else
+    none
 
 /-- `rOriginTail` at a position. -/
 def rOriginTailB : RB (Bool × Bool × Bool × Bool) := fun b i =>
@@ -1417,14 +1139,11 @@ def rOriginTailB : RB (Bool × Bool × Bool × Bool) := fun b i =>
   else none
 
 /-- `rSaved` at a position. -/
-def rSavedB (old legacy : Bool) : RB Saved := fun b i => do
-  let (cur, i) ← rCursorB old b i
+def rSavedB : RB Saved := fun b i => do
+  let (cur, i) ← rCursorB b i
   let (pen, i) ← rPenB b i
-  if legacy then
-    some ({ cur, pen }, i)
-  else
-    let ((origin, g0Line, g1Line, shiftOut), i) ← rOriginTailB b i
-    some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, i)
+  let ((origin, g0Line, g1Line, shiftOut), i) ← rOriginTailB b i
+  some ({ cur, pen, origin, g0Line, g1Line, shiftOut }, i)
 
 /-- `rRing` at a position. -/
 def rRingB (b : ByteArray) (i : Nat) (maxRows : Option Nat := none)
@@ -1434,13 +1153,12 @@ def rRingB (b : ByteArray) (i : Nat) (maxRows : Option Nat := none)
   some ({ data := rows.toArray, start }, j)
 
 /-- `rAlt` at a position. -/
-def rAltB (old : Bool) (b : ByteArray) (i : Nat) (maxCols : Option Nat := none)
-    (maxRows : Option Nat := none) (legacy : Bool := false) :
+def rAltB (b : ByteArray) (i : Nat) (maxCols : Option Nat := none) (maxRows : Option Nat := none) :
     Option (Option (Array Row × Saved) × Nat) :=
   rOptB
     (fun bytes j => do
       let (rows, j) ← rListB (fun bytes j => rRowB bytes j maxCols) bytes j maxRows
-      let (s, j) ← rSavedB old legacy bytes j
+      let (s, j) ← rSavedB bytes j
       some ((rows.toArray, s), j))
     b i
 
@@ -1485,11 +1203,11 @@ def rBellTailB : RB (Bool × Option Char × Slots × Bool × Bool) := fun b i =>
   else none
 
 /-- `rKept` at a position. -/
-def rKeptB (old follows : Bool) (b : ByteArray) (i : Nat) (maxCols : Option Nat := none)
+def rKeptB (follows : Bool) (b : ByteArray) (i : Nat) (maxCols : Option Nat := none)
     (maxRows : Option Nat := none) : Option (Option (Array Row × Saved) × Nat) :=
   if follows then do
     let (rows, j) ← rListB (fun bytes j => rRowB bytes j maxCols) b i maxRows
-    let (s, j) ← rSavedB old false b j
+    let (s, j) ← rSavedB b j
     some (some (rows.toArray, s), j)
   else some (none, i)
 
@@ -1508,13 +1226,11 @@ def rEndsB (follows : Bool) (b : ByteArray) (i : Nat) :
   else some (none, i)
 
 /-- `rCounts` at a position. -/
-def rCountsB (version : Nat) : RB (Nat × Nat × Nat) := fun b i =>
-  if version < 12 then some ((0, 0, 0), i)
-  else do
-    let (pushed, i) ← rNatB b i
-    let (taken, i) ← rNatB b i
-    let (erased, i) ← rNatB b i
-    some ((pushed, taken, erased), i)
+def rCountsB : RB (Nat × Nat × Nat) := fun b i => do
+  let (pushed, i) ← rNatB b i
+  let (taken, i) ← rNatB b i
+  let (erased, i) ← rNatB b i
+  some ((pushed, taken, erased), i)
 
 /-- `rAsked` at a position. -/
 def rAskedB : RB (Option Nat) := fun b i =>
@@ -1523,13 +1239,9 @@ def rAskedB : RB (Option Nat) := fun b i =>
     if (wNat n).length + (b.size - j) + 1 = b.size - i then some (some n, j) else none
   | r => r
 
-/-- `rAskedOf` at a position. -/
-def rAskedOfB (version : Nat) : RB (Option Nat) := fun b i =>
-  if version < 13 then some (none, i) else rAskedB b i
-
 /-- `rVt` at a position: the same dimension check before reading any row, the same bounds on
 the three screens, the tab ruler and the history, and the same checked constructor. -/
-def rVtB (version : Nat) (pushed taken erased : Nat) : RB Vt := fun b i => do
+def rVtB (pushed taken erased : Nat) : RB Vt := fun b i => do
   let (cols, i) ← rNatB b i
   let (rows, i) ← rNatB b i
   if cols != clampDim cols || rows != clampDim rows then
@@ -1537,21 +1249,21 @@ def rVtB (version : Nat) (pushed taken erased : Nat) : RB Vt := fun b i => do
   else
     do
       let (grid, i) ← rListB (fun bytes j => rRowB bytes j (some cols)) b i (some rows)
-      let (cursor, i) ← rCursorB (version < 11) b i
+      let (cursor, i) ← rCursorB b i
       let (pen, i) ← rPenB b i
-      let (modes, i) ← rModesB (2 < version) b i
+      let (modes, i) ← rModesB b i
       let (top, i) ← rNatB b i
       let (bot, i) ← rNatB b i
       let (tabs, i) ← rListB rBoolB b i (some cols)
       let (sb, i) ← rRingB b i (some sbCap) (some 1000)
-      let (altGrid, i) ← rAltB (version < 11) b i (some cols) (some rows) (version == 1)
-      let (saved, i) ← rSavedB (version < 11) (version == 1) b i
+      let (altGrid, i) ← rAltB b i (some cols) (some rows)
+      let (saved, i) ← rSavedB b i
       let (title, i) ← rStrB b i
       let (g0Line, i) ← rBoolB b i
       let (g1Line, i) ← rBoolB b i
       let (shiftOut, i) ← rBoolB b i
       let ((bell, last, slots, follows, endsFollow), i) ← rBellTailB b i
-      let (kept, i) ← rKeptB (version < 11) follows b i (some cols) (some rows)
+      let (kept, i) ← rKeptB follows b i (some cols) (some rows)
       let (endings, i) ← rEndsB endsFollow b i
       let k := kept.getD (keptDefault cols rows altGrid)
       let e := endings.getD (#[], #[], #[], #[])
@@ -1567,56 +1279,20 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
   | [], _, i => some i
   | x :: p, b, i => if h : i < b.size then if x == b[i] then prefixB p b (i + 1) else none else none
 
-/-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
-def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
-  match prefixB magic b 0 with
-  | some i => some (13, i)
-  | none =>
-    match prefixB magicV12 b 0 with
-    | some i => some (12, i)
-    | none =>
-      match prefixB magicV11 b 0 with
-      | some i => some (11, i)
-      | none =>
-        match prefixB magicV10 b 0 with
-        | some i => some (10, i)
-        | none =>
-          match prefixB magicV9 b 0 with
-          | some i => some (9, i)
-          | none =>
-            match prefixB magicV8 b 0 with
-            | some i => some (8, i)
-            | none =>
-              match prefixB magicV7 b 0 with
-              | some i => some (7, i)
-              | none =>
-                match prefixB magicV6 b 0 with
-                | some i => some (6, i)
-                | none =>
-                  match prefixB magicV5 b 0 with
-                  | some i => some (5, i)
-                  | none =>
-                    match prefixB magicV4 b 0 with
-                    | some i => some (4, i)
-                    | none =>
-                      match prefixB magicV3 b 0 with
-                      | some i => some (3, i)
-                      | none =>
-                        match prefixB magicV2 b 0 with
-                        | some i => some (2, i)
-                        | none => (prefixB legacyMagic b 0).map (1, ·)
+/-- `stripMagic` on a byte array: the position after the tag. -/
+def stripMagicB (b : ByteArray) : Option Nat := prefixB magic b 0
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/
 public def loadBytes (b : ByteArray) : Option (Ckpt Vt.Vt) := do
-  let (version, i) ← stripMagicB b
-  let (asked, i) ← rAskedOfB version b i
-  let (counts, i) ← rCountsB version b i
-  let (vt, i) ← rVtB version counts.1 counts.2.1 counts.2.2 b i
+  let i ← stripMagicB b
+  let (asked, i) ← rAskedB b i
+  let (counts, i) ← rCountsB b i
+  let (vt, i) ← rVtB counts.1 counts.2.1 counts.2.2 b i
   let (cwd, i) ← rStrB b i
-  let (labels, i) ← rListB (rPairB rStrB rStrB) b i
+  let (fields, i) ← rListB (rPairB rStrB rStrB) b i
   if b.size ≤ i then
-    some { vt, cwd, fields := readFields version labels, asked }
+    some { vt, cwd, fields, asked }
   else
     none
 

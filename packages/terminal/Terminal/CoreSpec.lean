@@ -688,12 +688,6 @@ structure Saved where
   so : Bool := false
   deriving DecidableEq
 
-/-- What DECSC saved, keeping only the cursor's position, its hold, its deferred wrap and the pen,
-with origin mode `origin` and ASCII in G0 and G1, G0 shifted in. -/
-@[expose]
-def Saved.plain (origin : Bool) (s : Saved) : Saved :=
-  { x := s.x, y := s.y, pending := s.pending, armed := s.armed, pen := s.pen, origin }
-
 /-- Cells by column and row, from 0. -/
 abbrev Grid := Nat → Nat → Cell
 
@@ -1731,30 +1725,6 @@ def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     s.history.map Prod.fst = scrollback v ∧
     s.history.map Prod.snd = historyEnds v ∧
     s.cap = cap ∧ s.saved = savedCursor v ∧ s.main.map (·.2.2) = stashedCursor v
-
-/-- `w` reads as `v` does through every accessor of a terminal but its modes and what DECSC saved:
-its size, its rows and how they end, the cursor, its hold and its deferred wrap, the pen, what
-XTSAVE saved, the history and how its rows end, the fields a repaint keeps (`Sticky`), the title,
-the character REP repeats, and whether it is between sequences and characters. -/
-@[expose]
-def ReadsAlike {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
-    (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat) (cursorHolds cursorWaits : V → Bool)
-    (getPen : V → Pen) (getSlots : V → Slots) (scrollback : V → List Row)
-    (historyEnds : V → List End) (stick : V → Sticky) (windowTitle : V → String)
-    (repeats : V → Option Char) (atBoundary : V → Bool) (v w : V) : Prop :=
-  colCount w = colCount v ∧
-    rowCount w = rowCount v ∧
-    getRow w = getRow v ∧
-    rowEnd w = rowEnd v ∧
-    cursorPos w = cursorPos v ∧
-    cursorHolds w = cursorHolds v ∧
-    cursorWaits w = cursorWaits v ∧
-    getPen w = getPen v ∧
-    getSlots w = getSlots v ∧
-    scrollback w = scrollback v ∧
-    historyEnds w = historyEnds v ∧
-    stick w = stick v ∧
-    windowTitle w = windowTitle v ∧ repeats w = repeats v ∧ atBoundary w = atBoundary v
 
 /-- Two screens agree on everything a screen holds, each grid on the screen's cells and rows. -/
 @[expose]

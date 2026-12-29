@@ -1752,7 +1752,7 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     Renderable v := by
-  obtain ⟨-, hv, hg⟩ := ofDecoded_eq_some h
+  obtain ⟨-, hv, hg, -⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
   exact
     (renderable_of_laidOut
@@ -1773,7 +1773,7 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     TabsOk v := by
-  obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
+  obtain ⟨-, -, hg, -⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
   exact (decodedRenderable_iff.mp hg.2).2.1
 
@@ -1789,7 +1789,7 @@ theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     ∀ r ∈ v.sb.toList, r.size ≤ 1000 := by
-  obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
+  obtain ⟨-, -, hg, -⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
   obtain ⟨-, -, -, -, -, -, hn, -⟩ := decodedOk_iff.mp hg.1
   exact fun r hr => hn r (Array.mem_toList_iff.1 (ring_mem_toList.1 hr))
@@ -1837,13 +1837,14 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
       (settleCursors_eq_self h.armHeld h.savArmHeld h.altArmHeld h.keptArmHeld)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, ↓reduceDIte]
-  rw [hl, titleFit_of_titled h.titleOk, hq,
+  rw [hl, hq,
     confine_eq_self (v := v.quiesce) h.originIn h.armHeld h.savArmHeld h.altArmHeld h.keptArmHeld]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
         exact
-          ⟨decodedOk_iff.mpr
+          ⟨titled_iff.mpr h.titleOk,
+            decodedOk_iff.mpr
               ⟨h.curX, h.curY, h.savX, h.savY, h.topLe, h.botLt, fun r hr =>
                 hn r (ring_mem_toList.2 (Array.mem_toList_iff.2 hr)), h.originIn, h.pendX,
                 h.savPendX, h.region, h.keptX, h.keptY, h.keptPendX, h.mouseOk, h.x10Ok, h.slotOk,
@@ -1874,18 +1875,17 @@ theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : C
         some v) :
     v =
       (Vt.relayout
-          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-            title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-            last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken,
+          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+            g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+            pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken,
             erased }).confine := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
   have hno :
     Vt.laidOut
-        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-          title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-          last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken, erased } ≠
+        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+          g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+          pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken,
+          erased } ≠
       true := by
     unfold Vt.laidOut
     simp [hne]

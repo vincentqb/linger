@@ -315,7 +315,7 @@ theorem oscEnd_noNl (seq p : Bytes) : NoNl (oscEnd seq p).replies := by
   · exact NoNl.nil
 
 /-- A byte in ground replies nothing. -/
-theorem groundStep_replies (idle : Bool) (b : UInt8) : (groundStep idle b).replies = [] := by
+theorem groundStep_replies (b : UInt8) : (groundStep b).replies = [] := by
   unfold groundStep
   repeat' split
   all_goals rfl
@@ -501,7 +501,7 @@ theorem escStep_bounded (b : UInt8) : (escStep b).scan.Bounded := by
   all_goals simp [Scan.Bounded, csiCap, oscCap]
 
 /-- …and so does a byte in ground, -/
-theorem groundStep_bounded (idle : Bool) (b : UInt8) : (groundStep idle b).scan.Bounded := by
+theorem groundStep_bounded (b : UInt8) : (groundStep b).scan.Bounded := by
   unfold groundStep
   repeat' split
   all_goals
@@ -539,7 +539,7 @@ theorem Scan.Bounded.stepLow {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
   all_goals
     first
     | with_reducible exact escStep_bounded _
-    | with_reducible exact groundStep_bounded _ _
+    | with_reducible exact groundStep_bounded _
     | with_reducible exact csiEnd_bounded _ _ _ _
     | with_reducible exact csiLongEnd_bounded _ _
     | with_reducible exact oscEnd_bounded _ _
@@ -559,7 +559,7 @@ theorem Scan.Bounded.step {s : Scan} {u v : Vt} {b : UInt8} (h : s.Bounded) :
       dsimp only
       split
       · exact Scan.Bounded.stepLow (s := inner) h
-      · exact groundStep_bounded _ _
+      · exact groundStep_bounded _
     all_goals
       dsimp only
       split
@@ -641,7 +641,7 @@ theorem escStep_low (b : UInt8) : (escStep b).scan.isC1 = false := by
   all_goals rfl
 
 /-- …and so does a byte in ground, -/
-theorem groundStep_low (idle : Bool) (b : UInt8) : (groundStep idle b).scan.isC1 = false := by
+theorem groundStep_low (b : UInt8) : (groundStep b).scan.isC1 = false := by
   unfold groundStep
   repeat' split
   all_goals rfl
@@ -662,7 +662,7 @@ theorem stepLow_low {s : Scan} {u v : Vt} {b : UInt8} (h : s.isC1 = false) :
   all_goals
     first
     | exact escStep_low _
-    | exact groundStep_low _ _
+    | exact groundStep_low _
     | (rw [csiEnd_scan]; rfl)
     | (rw [csiLongEnd_scan]; rfl)
     | (rw [oscEnd_scan]; rfl)
@@ -681,7 +681,7 @@ theorem step_flat {s : Scan} {u v : Vt} {b : UInt8} (h : s.Flat) : (s.step u v b
       dsimp only
       split
       · exact flat_of_isC1 (stepLow_low (s := inner) h)
-      · exact flat_of_isC1 (groundStep_low _ _)
+      · exact flat_of_isC1 (groundStep_low _)
     all_goals
       dsimp only
       split
@@ -863,8 +863,7 @@ theorem feed_append_heard (v : Vt) (s : Scan) (a b : Bytes) :
 def Outside (s : Scan) : Prop := s = .ground ∨ ∃ rev, s = .lead rev
 
 /-- In ground, every byte but ESC leaves the scanner outside every sequence. -/
-theorem groundStep_outside (idle : Bool) {b : UInt8} (h : b ≠ ESC) :
-    Outside (groundStep idle b).scan := by
+theorem groundStep_outside {b : UInt8} (h : b ≠ ESC) : Outside (groundStep b).scan := by
   unfold groundStep
   simp only [beq_iff_eq, h, ↓reduceIte]
   repeat' split
@@ -882,7 +881,7 @@ theorem outside_step (u v : Vt) {s : Scan} (hs : Outside s) {b : UInt8} (h : b �
       repeat' split
       all_goals
         first
-        | exact groundStep_outside _ h
+        | exact groundStep_outside h
         | simp [Outside]
 
 /-- Outside every sequence, a byte asks just when it is BEL. -/

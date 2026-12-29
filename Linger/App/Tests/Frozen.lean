@@ -7,9 +7,8 @@ meta import Linger.App.CoreSpec.Frozen
 meta import Linger.Display.CoreCode.Listing
 meta import ExactJSON.Solution.Read
 
-/-! Fixtures of the lines older hosts' `serve` wrote (`Linger.App.Serve.Frozen`): ExactJSON reads
-each text, at most `Listing.depth` deep, as exactly its value, and each update of an attach holds
-in base64 the bytes it carries. -/
+/-! Fixtures of the lines an older host's `serve` wrote (`Linger.App.Serve.Frozen`): ExactJSON reads
+each text, at most `Listing.depth` deep, as exactly its value. -/
 
 namespace Linger.App.Tests.Frozen
 
@@ -21,33 +20,19 @@ def readsAs (text : String) (value : ExactJSON.Value) : Bool :=
   | .ok read => read == value
   | .error _ => false
 
--- each host's welcome, as it wrote it
-#guard readsAs welcome243Text welcome243
+-- the welcome, the listing of no record and the refusal of a call build 619 wrote
+#guard readsAs welcome619Text welcome619
 
-#guard readsAs welcome245Text welcome245
+#guard readsAs listed619Text listed619
 
-#guard readsAs welcome257Text welcome257
+#guard readsAs refused619Text refused619
 
--- the listing of no record each wrote
-#guard readsAs listedText listed
+-- its update of an attach and of a table
+#guard readsAs output619Text output619
 
--- 243's refusal, whose data is an object, and 245's and 257's, whose data is text
-#guard readsAs refused243Text refused243
-
-#guard readsAs refused245Text refused245
-
--- each host's update of an attach, and of 257 its update of a table
-#guard readsAs output243Text output243
-
-#guard readsAs output245Text output245
-
-#guard readsAs output257Text output257
-
-#guard readsAs changed257Text changed257
+#guard readsAs changed619Text changed619
 
 -- a text is not read as another's value
-#guard !readsAs welcome243Text welcome245
-
-#guard !readsAs refused243Text refused245
+#guard !readsAs listed619Text refused619
 
 end Linger.App.Tests.Frozen

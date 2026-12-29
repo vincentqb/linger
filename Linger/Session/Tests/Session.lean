@@ -156,8 +156,8 @@ example :
   native_decide
 
 /-- Child exit first saves the terminal as the name's final screen, asking nothing of what the
-program left running, then flushes an incomplete prefix before exited/close effects and resets the
-scanner without feeding those bytes to `Vt` again; the attached client saw the ending, so the
+program left running, then flushes an incomplete prefix before the ending and the close and resets
+the scanner without feeding those bytes to `Vt` again; the attached client saw the ending, so the
 checkpoint is deleted. -/
 example :
     (let s : State := { s0 with scan := .csi [0x5B, ESC],
@@ -165,7 +165,7 @@ example :
      let r := step s (.childExited (.exited 0))
      r.1.scan == .ground && r.1.vt.cursor == s.vt.cursor &&
        r.2 == [.finalScreen, .send 7 (.output [ESC, 0x5B]),
-               .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
+               .send 7 (.ended (.exited 0)), .close 7,
                .record (.ended (.exited 0)), .dropCheckpoint, .exit]) = true := by
   native_decide
 
@@ -179,8 +179,8 @@ example :
       fed.1.scan == .lead [0x82, 0xE2] && fed.1.vt.u8need == 1 && r.1.scan == .ground &&
         Render.screenText r.1.vt == Render.screenText (step s (.ptyOut [0x61])).1.vt &&
         r.2 ==
-          [.finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
-            .record (.ended (.exited 0)), .dropCheckpoint, .exit]) =
+          [.finalScreen, .send 7 (.ended (.exited 0)), .close 7, .record (.ended (.exited 0)),
+            .dropCheckpoint, .exit]) =
       true := by
   native_decide
 
@@ -192,8 +192,8 @@ example :
      (step watched (.childExited (.exited 0))).2.getLast? == some .exit &&
        (step watched (.childExited (.exited 0))).2.contains .dropCheckpoint &&
        (step waited (.childExited (.exited 0))).2 ==
-         [.finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0),
-           .close 7, .record (.ended (.exited 0)), .checkpoint, .exit]) = true := by
+         [.finalScreen, .send 7 (.ended (.exited 0)), .close 7,
+           .record (.ended (.exited 0)), .checkpoint, .exit]) = true := by
   native_decide
 
 /-- A client closing changes nothing but the roster (a checkpoint
@@ -205,7 +205,7 @@ example :
      sB.clients.isEmpty && effsB.all (· == .checkpoint)
        && (sB.vt.getRow 0 == sA.vt.getRow 0)) = true := by native_decide
 
-/-- info replies with meta and the record's fields: a description an older linger saved. -/
+/-- info replies with meta and the record's fields: the description an import gave. -/
 example :
     (let (_, effs) :=
         run [.connected 1, .bytes 1 (encode .info)]
@@ -457,8 +457,8 @@ example :
       true := by
   native_decide
 
-/-- **No message changes the fields**: the description an older linger saved and the provenance a
-restored checkpoint gave stay through an attach, typing, a resize and a query. -/
+/-- **No message changes the fields**: the description and the provenance a restored checkpoint gave
+stay through an attach, typing, a resize and a query. -/
 example :
     (let (s, _) :=
         run
@@ -469,7 +469,7 @@ example :
       true := by
   native_decide
 
-/-- A booted session keeps only the record's own fields: a label an older linger saved is not
+/-- A booted session keeps only the record's own fields: any other key a checkpoint holds is not
 restored, and is never reported as a field of its own. -/
 example :
     (let s := State.boot (Vt.Vt.init 20 5) [("pid", "1"), ("description", "d"), ("env", "x")] []
@@ -544,21 +544,20 @@ example :
       true := by
   native_decide
 
-/-- `wait` parks until the child exits, then hears how it ended and the status a shell would
-report; the last screen is checkpointed, not dropped. -/
+/-- `wait` parks until the child exits, then hears how it ended; the last screen is checkpointed,
+not dropped. -/
 example :
     (let (_, effs) := run [.connected 1, .bytes 1 (encode .wait),
                            .childExited (.exited 0)]
      effs.contains (.send 1 (.ended (.exited 0)))
-       && effs.contains (.send 1 (.exited 0))
        && effs.contains .checkpoint
        && !effs.contains .dropCheckpoint
        && effs.contains .exit) = true := by native_decide
 
-/-- A signal reads as 128 plus its number, and the ending says it was a signal. -/
+/-- A wait hears that a signal killed the program, and which. -/
 example :
     (let (_, effs) := run [.connected 1, .bytes 1 (encode .wait), .childExited (.signaled 15)]
-     effs.contains (.send 1 (.ended (.signaled 15))) && effs.contains (.send 1 (.exited 143))) =
+     effs.contains (.send 1 (.ended (.signaled 15)))) =
       true := by
   native_decide
 
@@ -572,15 +571,15 @@ example :
       let r := step again.1 (.stopped (.signaled 1))
       effs == [.stopProgram, .close 2] && again.2 == effs &&
         r.2 ==
-          [.send 1 (.ended (.signaled 1)), .send 1 (.exited 129), .close 1, .close 2,
-            .record (.ended (.signaled 1)), .dropCheckpoint, .exit]) =
+          [.send 1 (.ended (.signaled 1)), .close 1, .close 2, .record (.ended (.signaled 1)),
+            .dropCheckpoint, .exit]) =
       true := by
   native_decide
 
 /-- A stop signal ends the session saved: the daemon hangs the program up, the waiter and the
-attached client hear that SIGTERM stopped the daemon and no status, the record says so, and the
-screen it found is saved, not dropped. A wait or an attach that comes once it ended hears the
-same. -/
+attached client hear that SIGTERM stopped the daemon and no ending of the program's, the record says
+so, and the screen it found is saved, not dropped. A wait or an attach that comes once it ended
+hears the same. -/
 example :
     (let (s, _) :=
         run
@@ -594,7 +593,7 @@ example :
         !r.2.any
             (fun e =>
               match e with
-              | .send _ (.exited _) => true
+              | .send _ (.ended _) => true
               | _ => false) &&
         r.2.getLast? == some .exit &&
         r.2.contains (.record (.saved 15)) &&
@@ -695,8 +694,7 @@ example :
 example :
     (let (s1, _) := run [.childExited (.exited 3)]
      let (_, effs) := run [.connected 9, .bytes 9 (encode (.attach .writable 80 24))] s1
-     effs.contains (.send 9 (.ended (.exited 3))) && effs.contains (.send 9 (.exited 3)))
-      = true := by native_decide
+     effs.contains (.send 9 (.ended (.exited 3)))) = true := by native_decide
 
 /-! ### Watchers and the size owner
 
@@ -1097,7 +1095,7 @@ example :
 
 /-- What a daemon publishes to its name's end record carries the ask, and reads back. An ask its
 daemon dated reads back with its start, however many bytes the start takes, and an undated one is
-a version 3 record, which a reader from before dated asks reads. -/
+a version 3 record. -/
 example :
     (Record.published
             (Record.encode

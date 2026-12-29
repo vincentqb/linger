@@ -412,7 +412,7 @@ def Listings.unstatused (L : Listings) : Listings :=
     program := fun info => L.program (info.filter fun field => field.1 != "status_text") }
 
 /-- Wrong listings: `L`, but a caption and a program of only the program's words, the title and the
-status text, which skip the description an older linger saved. The headline that the caption is
+status text, which skip a tmux import's description. The headline that the caption is
 the description when the program gives no words is shown to reject them. -/
 @[expose]
 def Listings.undescribed (L : Listings) : Listings :=

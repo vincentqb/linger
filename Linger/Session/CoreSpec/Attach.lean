@@ -96,8 +96,6 @@ inductive End where
   | detached
   /-- The session ended this way. -/
   | ended (ending : Ending)
-  /-- The session's program ended with this status, which is all an older linger's host tells. -/
-  | status (status : UInt32)
   /-- The session refused it, and said why. -/
   | refused (why : List UInt8)
   /-- The session closed its first connection before it said anything, as one that ends does. -/
@@ -123,7 +121,6 @@ inductive Effect where
 def End.of : Msg → Option End
   | .ended outcome => some (.ended (.program outcome))
   | .saved signal => some (.ended (.saved signal))
-  | .exited code => some (.status code)
   | .err why => some (.refused why)
   | .detached => some .detached
   | _ => none
@@ -133,7 +130,7 @@ as the session ends, the last of what it showed. One that ends for any other dro
 person who leaves waits for nothing they are no longer there to see. -/
 @[expose]
 def End.shows : End → Bool
-  | .ended _ | .status _ => true
+  | .ended _ => true
   | _ => false
 
 /-! ## What waits for its connection -/

@@ -703,7 +703,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
   | _ =>
     pure ()
   return match why with
-    | .detached | .status _ => .refused
+    | .detached => .refused
     | _ => Linger.App.client.attachFound why
 
 /-- Follow the session `watched` leads to, as the follow numbered `number`, its mirror keeping its
@@ -971,7 +971,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
         conn.atomically (modify fun s => { s with typists := s.typists.filter (·.1 != number) })
         throw err
     let why ← Linger.Session.Shell.Client.run mode 0 0 person
-    let ended := why matches .ended _ | .status _
+    let ended := why matches .ended _
     if ended then
       repeat
         let some control ← conn.atomically next | break
@@ -1284,7 +1284,7 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
     -- the daemon sends its last output to every client before it closes their connections: the
     -- mirror's last look is the screen the program left, which only a mirror that did not see the
     -- session end lacks
-    if why matches .ended _ | .status _ then
+    if why matches .ended _ then
       if let some watched := mirror then
         if let some (_, done)← mirrored.get then
           discard <| wokenWithin #[done.woken]

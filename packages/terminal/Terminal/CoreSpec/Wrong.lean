@@ -396,15 +396,6 @@ row of other widths keeps their layout. -/
 @[expose]
 def unfitted {V : Type} (v : V) : V := v
 
-/-- A wrong field update, which leaves the terminal as it was, so that the field it sets does not
-read as set. -/
-@[expose]
-def unset {V α : Type} (v : V) (_ : α) : V := v
-
-/-- A wrong field update: `set` after `f`, so that what `f` changes reads otherwise. -/
-@[expose]
-def setAfter {V α : Type} (f : V → V) (set : V → α → V) (v : V) (a : α) : V := set (f v) a
-
 /-- A wrong fit: `fit`, then CUF 1 (`CSI 1 C`) when its cursor stands at the last column, between
 sequences and with no character to repeat, as a fit that forgot the wrap the cursor waits for
 would: the cursor stays and no longer waits. -/

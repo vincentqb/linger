@@ -1,6 +1,6 @@
 module
 
-public import Os.WorldCode
+import Os.WorldCode
 public import Linger.Session.CoreCode.Start
 public import Terminal.CoreCode.Replay
 import Linger.Session.CoreCode.Process
@@ -22,13 +22,11 @@ public section
 /-! # Linger.Session.Shell.Daemon — a session's daemon
 
 A daemon serves one session, in two processes. The first claims the name's locks, then starts the
-session or resumes it, once its first writes are over, and runs its program (`serve`); or takes over
-the session an older linger's daemon handed it, whose image it replaced (`adopt`), or one that a
-daemon which hands nothing over held (`serveTaken`). Each then first logs what the host keeps from
-it (`Os.Shell.lacks`) and becomes the session's holder (`holdSession`, `Daemon/Hold.lean`), which
-starts the second, its worker (`work`): that one serves the session in the poll loop (`run`,
-`Daemon/Loop.lean`), whose calls that can wait on a disk or on another process the writers its image
-starts make (`Daemon/Writers.lean`). -/
+session or resumes it, once its first writes are over, and runs its program (`serve`). It then logs
+what the host keeps from it (`Os.Shell.lacks`) and becomes the session's holder (`holdSession`,
+`Daemon/Hold.lean`), which starts the second, its worker (`work`): that one serves the session in
+the poll loop (`run`, `Daemon/Loop.lean`), whose calls that can wait on a disk or on another process
+the writers its image starts make (`Daemon/Writers.lean`). -/
 
 namespace Linger.Session.Shell.Daemon
 
@@ -154,23 +152,22 @@ structure RecordFile (M : Session.Machine Terminal.Vt.Vt Plan) where
 /-- Hold the session of the machine `M` until it is over (`hold`), its workers starting from `st`
 with what `w` names: first saying in the daemon's log what the host keeps from it
 (`Os.Shell.lacks`). `own` says whether the checkpoint at the session's path is the session's own.
-Each worker holds the listener, the terminal and the locks `w` names, and the first the connections,
-if any; what `w` owes the program the holder gives it, which alone holds the keyboard `keysFd` and
-the socket `notifyFd`, which it closes. -/
+Each worker holds the listener, the terminal and the locks `w` names, and the holder alone the
+keyboard `keysFd` and the socket `notifyFd`, which it closes. -/
 private def holdSession (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (own : Bool)
-    (st : M.State) (w : Linger.Session.Handoff.World) (program : Program)
-    (signals keysFd notifyFd : Option UInt32) : IO Unit := do
+    (st : M.State) (w : Linger.Session.Handoff.World) (signals keysFd notifyFd : Option UInt32) :
+    IO Unit := do
   for lack in ← Os.Shell.lacks do
     report s!"linger: {lack.line}"
-  let some base :=
-    M.pack st { w with ptyIn := [] } | throw (IO.userError "an ended session has no worker")
+  let some base := M.pack st w | throw (IO.userError "an ended session has no worker")
   let exe := (← IO.appPath).toString
   let handed := ([w.listenFd, w.ptyFd] ++ w.locks).map UInt32.ofNat
   hold
       { id, own := if ← Os.Shell.procfs then "/proc/self/exe" else exe,
-        kept := Session.holder.begin exe own base, ptyFd := UInt32.ofNat w.ptyFd, program, signals,
-        notifyFd, keysFd, handed := handed.toArray, childArgs := ← Paths.childArgs }
-      exe (w.conns.map (UInt32.ofNat ·.fd)) w.ptyIn.toByteArray
+        kept := Session.holder.begin exe own base, ptyFd := UInt32.ofNat w.ptyFd,
+        program := UInt32.ofNat w.childPid, signals, notifyFd, keysFd, handed := handed.toArray,
+        childArgs := ← Paths.childArgs }
+      exe
 
 /-- The request of the command that began this daemon, as `start`, `resume` and an attach do: the
 command waits a bounded time for the answer, and when that wait runs out it races this daemon for
@@ -253,219 +250,6 @@ private def unbind (path : String) (fd : Option UInt32) : IO Unit := do
     close fd
   discard <| (IO.FS.removeFile path).toBaseIO
 
-/-- The locks an image this one replaced handed over, split into the name's two locks and its daemon
-lock, the one whose descriptor holds the file the session's daemon lock path names
-(`Paths.Listed.daemonLockPath`, `Os.Shell.namesHeld`), which an older image did not hold, and this
-one then takes (`Paths.Listed.takeDaemonLock`), as it holds the name's locks. Its exec already
-happened, so whatever befalls that take the image serves on: a daemon lock it cannot take, held by
-another process or not to be had at its path, it serves without, saying so, as an older linger's
-daemon serves. -/
-private def handedLocks (n : Paths.Listed) (handed : List UInt32) :
-    IO (List UInt32 × Option UInt32) := do
-  let path ← n.daemonLockPath
-  let mut locks := []
-  let mut daemonLock := none
-  for fd in handed do
-    let held ←
-      try
-        namesHeld fd path
-      catch _ =>
-        pure false
-    if held && daemonLock.isNone then
-      daemonLock := some fd
-    else
-      locks := locks ++ [fd]
-  if daemonLock.isNone then
-    daemonLock ←
-      try
-        n.takeDaemonLock
-      catch err =>
-        report s!"linger: taking the daemon lock {path} failed: {err}"
-        pure none
-    if daemonLock.isNone then
-      report (daemonLockLine (← Names.said n.name))
-  return (locks, daemonLock)
-
-/-- Take over the session of the machine `M` the image this one replaced handed over at `path`, as
-`__upgraded` asks, and serve it as `serve` does: the session's whole state, and the listener, the
-pty, the signal pipe, the locks and every connection, open at the numbers the handoff names
-(`Handoff.load`), with what the old image still owed the program and each connection. The
-handoff is read and removed, and the connection that asked hears `done`. Each connection's outbox
-owes its debt whole, its client shown output when the session holds it attached, and no
-connection is cut, whatever it owes: the first round's end marks it, as every round's end does.
-Once the handoff loads, a failure before the daemon serves the listener closes it
-(`Os.Shell.holdThen`).
-
-The exec already happened, and the image holds the session's program, which ends once the last
-descriptor of its terminal's master closes, so nothing the image looks at again ends the session:
-it derives the session's paths from the ID as the image it replaced spelled them, once the ID is a
-key, with no second look at their directories (`Paths.handed`), which one changed since would
-refuse, and serves without what it cannot have, its keyboard, its notification socket or its daemon
-lock, saying so (`bindKeys`, `bindNotify`, `handedLocks`).
-
-A handoff this image does not load, one that does not decode, which a probe that named its format
-makes unlikely but cannot exclude, or one that decodes to a session no daemon hands over, leaves
-no half-session: the image cannot serve the session's program, and keeps the session to resume: the
-checkpoint the replaced image saved just before its exec stays, for the first attach to resume, and
-the name's end record stays as the replaced image last wrote it, which says that the session runs,
-never that it ended, since nobody ended it. Its sockets' files go, and every descriptor the handoff
-named closes as the process ends, the master of the program's terminal among them, so that the
-system hangs the program up, which then ends in its own time. -/
-def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record : RecordFile M) :
-    IO Unit := do
-  ignoreSighup
-  let n ← Paths.handed id
-  let sockPath ← n.socketPath
-  let keysPath ← n.keysPath
-  let notifyPath ← n.notifyPath
-  let bytes ←
-    try
-      pure (some (← IO.FS.readBinFile path))
-    catch err =>
-      report s!"linger: reading the handoff failed: {err}"
-      pure none
-  try
-    IO.FS.removeFile path
-  catch _ =>
-    pure ()
-  let some (st, w) := bytes.bind (M.load ·.toList) |
-    do
-      report
-          s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
-            load; its program's terminal closes, and the session can be resumed from its checkpoint"
-      unbind keysPath none
-      unbind notifyPath none
-      unbind sockPath none
-  -- a live session has left no final screen, so one under its ID is an earlier session's, which
-  -- an older linger that began this one did not remove
-  try
-    record.restoreFinal none
-  catch err =>
-    report s!"linger: removing an earlier session's final screen failed: {err}"
-  let listenFd := UInt32.ofNat w.listenFd
-  let (keysFd, notifyFd, signals, locks, daemonLock) ←
-    holdThen listenFd do
-        -- what was handed over is taken before anything new is opened, which would take the number
-        -- of a handed descriptor that is gone, and pass for it
-        let sigRead := UInt32.ofNat w.signals.1
-        let sigWrite := UInt32.ofNat w.signals.2
-        -- the handed pipe, or, when its ends cannot be taken over, a pipe of this image's own,
-        -- whose handlers hear the signals the exec held, which the failed adoption left blocked,
-        -- and whose first byte, a 0, has the loop ask at once whether the program ended: a child's
-        -- end that the replaced image's handlers wrote to the handed pipe is lost with it, as is
-        -- one that a program the upgrade ran between the two images heard, as a shell does
-        let signals ←
-          try
-            adoptSignalPipe sigRead sigWrite
-            pure (some sigRead)
-          catch err =>
-            match ← signalPipe.toBaseIO with
-            | .ok (pipeRead, pipeWrite) =>
-              report
-                  s!"linger: the signal pipe the image this one replaced handed over could not be \
-                taken over, so this image hears signals on a pipe of its own: {err}"
-              discard <| (write pipeWrite (ByteArray.mk #[0]) 0).toBaseIO
-              pure (some pipeRead)
-            | .error made =>
-              report
-                  s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
-                daemon at once: {err}; {made}"
-              pure none
-        -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an
-        -- image that held none, to take
-        let (locks, daemonLock) ← handedLocks n (w.locks.map UInt32.ofNat)
-        return (← bindKeys keysPath, ← bindNotify notifyPath, signals, locks, daemonLock)
-  try
-    let pid := UInt32.ofNat w.childPid
-    holdSession M id true st
-        { w with
-          programFd := none, signals := (0, 0),
-          locks := (locks ++ daemonLock.toList).map (·.toNat) }
-        { pid, taken := w.programFd.map fun fd => { pid, fd := UInt32.ofNat fd } } signals keysFd
-        notifyFd
-  finally
-    if let some fd := daemonLock then
-      close fd
-    unbind keysPath keysFd
-    unbind notifyPath none
-    unbind sockPath (some listenFd)
-    for fd in locks do
-      close fd
-
-/-- What a daemon took of a session it takes over from one that hands nothing over
-(`Shell.Takeover`), each a descriptor of this process of an open file the replaced daemon held,
-which the replaced daemon's end leaves open, and what it took before that end so that it serves
-the session with nothing yet to read (`Session.Takeover.Step.ready`). -/
-structure Taken where
-  /-- The socket that listens at the session's path. -/
-  listenFd : UInt32
-  /-- The master of the program's terminal. -/
-  ptyFd : UInt32
-  /-- The pidfd of the session's program, which is not this daemon's child. -/
-  program : Os.Shell.Pidfd
-  /-- The descriptors that hold the name's two locks. -/
-  locks : List UInt32
-  /-- The descriptor that holds the name's daemon lock, which the daemon took as it listened on
-  the socket it took, before the replaced daemon ended. -/
-  daemonLock : UInt32
-  /-- The path of the session's socket, which the daemon removes as it stops listening. -/
-  sockPath : String
-  /-- The path of the session's keyboard, which the replaced daemon had none of. -/
-  keysPath : String
-
-/-- Serve, as `run` does, the session of the machine `M` a daemon took over from one that hands
-nothing over (`Shell.Takeover`): its program, which is not this daemon's child, on the terminal, at
-the socket and under the locks `taken` holds, the daemon lock among them, the session booted from
-`vt0`, the replaced daemon's last checkpoint or a blank screen, with the record fields `fields` and
-the `info` fields `metadata` the replaced daemon's answer gave (`Machine.boot`), `login` when that
-answer said the program is the session's login shell. The terminal takes `vt0`'s size when it has
-another, which the program hears as SIGWINCH. A live session leaves no final screen, so one under
-its ID is an earlier session's, which goes. The daemon listens on a keyboard of its own, binds no
-notification socket, which the program's environment names none of, and hears the program's end on
-its pidfd (`Holding.round`). It reads nothing anew before it serves: the takeover read all it needs
-before the replaced daemon ended, so the first thing it does is the `try` whose cleanup closes what
-it took, as an upgraded image closes what it was handed (`adopt`), once the session ends. -/
-def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
-    (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
-    (record : RecordFile M) : IO Unit := do
-  let mut keysFd := none
-  try
-    setNonblock taken.listenFd
-    try
-      record.restoreFinal none
-    catch err =>
-      report s!"linger: removing an earlier session's final screen failed: {err}"
-    keysFd ← bindKeys taken.keysPath
-    let cols := UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount)
-    let rows := UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)
-    try
-      if (← winsizeGet taken.ptyFd) != (cols, rows) then
-        winsizeSet taken.ptyFd cols rows
-    catch err =>
-      report s!"linger: setting the terminal's size failed: {err}"
-    let signals ←
-      match ← signalPipe.toBaseIO with
-      | .ok (sigRead, _) =>
-        pure (some sigRead)
-      | .error err =>
-        report
-            s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
-              daemon at once: {err}"
-        pure none
-    let w : Linger.Session.Handoff.World :=
-      { listenFd := taken.listenFd.toNat, ptyFd := taken.ptyFd.toNat,
-        childPid := taken.program.pid.toNat, signals := (0, 0),
-        locks := (taken.locks ++ [taken.daemonLock]).map (·.toNat), conns := [], ptyIn := [], login,
-        asker := 0 }
-    holdSession M id true (M.boot vt0 fields metadata) w
-        { pid := taken.program.pid, taken := some taken.program } signals keysFd none
-  finally
-    close taken.daemonLock
-    unbind taken.keysPath keysFd
-    unbind taken.sockPath (some taken.listenFd)
-    for fd in taken.locks do
-      close fd
-
 /-- The environment's entries of the command that began this daemon, which that command handed it
 on descriptor 3 (`Start.handEnvironment`), as the word `__handed` before the daemon's own words says
 it did: each entry, byte for byte, in its order. The daemon reads them wait by wait, each at most
@@ -508,49 +292,49 @@ private def standsOf (write : Task (Except IO.Error Unit)) : BaseIO Linger.Sessi
 
 /-- Run a session of the machine `M`, holding both ownership locks from before recovery through
 final cleanup. First it closes each descriptor the command that started it left open across exec
-(`Os.Shell.closeInherited`), which an image an upgrade started does not (`adopt`). `handed` is the
-environment of the command that began it, as that command handed it (`handedEnvironment`), and for a
-daemon begun otherwise its own, as its exec gave it (`Os.Shell.environ`): its program starts with
-exactly the environment `Start.programEnv` makes of it, each entry byte for byte, whatever the shell
-that started the daemon changed of the daemon's own environment, and the daemon reads `handed`'s
-`SHELL` and `HOME` as linger reads a variable that names a path (`Start.varOf`): SHELL when its
-session runs no program it was given, and HOME when a resumed one's directory is gone. One whose
-bytes are not UTF-8, or a HOME unset or empty where the session would run in it (`Env.resumeIn`),
-starts nothing, and the daemon tells why on the line the command that began it says before it begins
-a daemon, answering `notDone`, and never reads it as unset or as another text. Loading under the
-locks prevents a second runtime namespace from reading or overwriting a checkpoint that another
-daemon is still using. The claim waits out an offline reader, a daemon whose session ended, which
-lets the name go once its last writes are over, and a daemon that tells nothing, but not one whose
-session is live, which `start` hears (`claimRetry`); a daemon that answers on the name's socket
-while this one holds the locks is read as one ask of its `info` tells, within the claim's wait, and
-one that tells nothing then owns the name as far as this daemon can tell, which says so. The name's
-end record says the program runs before it starts and how it ended before the locks are released. A
-start waits for no flush and for no save (`Process.begins`, `one_owner`), but for its first writes,
-the previous final screen's removal and the record that says its program runs, each flushed to no
-device, as the session's process says of the begin fence (`Process.fenceFlushes`, `flushes_follow`):
-the disk's writer makes them, and the daemon waits for them however long the disk takes, since the
-last of them decides and no clock does (`Process.fenceDecides`, `last_write_decides`). One that
-failed starts nothing, which its command hears as linger's own failure (`Process.unsaved`). Once
-they landed, the daemon takes its request's ticket: a command whose wait ran out while the disk was
-slow took it first, and so answered for certain that nothing starts, and one that went while it
-waited, as one a person stopped did, called its request off. A session that does not start, for a
-first write, for its command or because its program cannot, puts back what of its first writes
-landed (`Process.putsBack`, `refused_leaves_nothing`), so that it leaves no checkpoint and the
-record and final screen as they were. The record reaches the device as the loop first writes it,
-before its first round (`run`), and a new session's first save is its loop's, at its first tick:
-`saver true`, which creates its checkpoint and never replaces one (`start_keeps_saved`), until one
-lands, and `saver false` from then on, as a resumed session's are, whose checkpoint is the one it
-loaded; until its first save lands a new session removes no checkpoint either, since none is its
-own. The daemon tells the command that began it what it did, through its request, `start` or, for an
-attach, `asks`: that its program runs, `started`; for `start`, that a live or saved session holds
-the name, `running` or `saved`, with the line `savedLine` says of the end record it reads holding
-the locks, and for `resume`, that a live one does, `running`; for either, that one that ended holds
-it, its daemon until its last writes are over (`endingLine`), `failed` with `notDone`; that no
-session holds the name, `missing`; or else that nothing started, `failed`, with the status that
-command answers. `missing` and `failed` carry the whole line the command says, which names the
-session and says that it did not start, or, a saved one, resume, and why, but for a refusal it would
-say before it began a daemon, which is that refusal's line, for one that ended, which is
-`endingLine`, and for a refusal of `recover`, which is the line `recover` gives.
+(`Os.Shell.closeInherited`). `handed` is the environment of the command that began it, as that
+command handed it (`handedEnvironment`), and for a daemon begun otherwise its own, as its exec gave
+it (`Os.Shell.environ`): its program starts with exactly the environment `Start.programEnv` makes of
+it, each entry byte for byte, whatever the shell that started the daemon changed of the daemon's own
+environment, and the daemon reads `handed`'s `SHELL` and `HOME` as linger reads a variable that
+names a path (`Start.varOf`): SHELL when its session runs no program it was given, and HOME when a
+resumed one's directory is gone. One whose bytes are not UTF-8, or a HOME unset or empty where the
+session would run in it (`Env.resumeIn`), starts nothing, and the daemon tells why on the line the
+command that began it says before it begins a daemon, answering `notDone`, and never reads it as
+unset or as another text. Loading under the locks prevents a second runtime namespace from reading
+or overwriting a checkpoint that another daemon is still using. The claim waits out an offline
+reader, a daemon whose session ended, which lets the name go once its last writes are over, and a
+daemon that tells nothing, but not one whose session is live, which `start` hears (`claimRetry`); a
+daemon that answers on the name's socket while this one holds the locks is read as one ask of its
+`info` tells, within the claim's wait, and one that tells nothing then owns the name as far as this
+daemon can tell, which says so. The name's end record says the program runs before it starts and how
+it ended before the locks are released. A start waits for no flush and for no save
+(`Process.begins`, `one_owner`), but for its first writes, the previous final screen's removal and
+the record that says its program runs, each flushed to no device, as the session's process says of
+the begin fence (`Process.fenceFlushes`, `flushes_follow`): the disk's writer makes them, and the
+daemon waits for them however long the disk takes, since the last of them decides and no clock does
+(`Process.fenceDecides`, `last_write_decides`). One that failed starts nothing, which its command
+hears as linger's own failure (`Process.unsaved`). Once they landed, the daemon takes its request's
+ticket: a command whose wait ran out while the disk was slow took it first, and so answered for
+certain that nothing starts, and one that went while it waited, as one a person stopped did, called
+its request off. A session that does not start, for a first write, for its command or because its
+program cannot, puts back what of its first writes landed (`Process.putsBack`,
+`refused_leaves_nothing`), so that it leaves no checkpoint and the record and final screen as they
+were. The record reaches the device as the loop first writes it, before its first round (`run`), and
+a new session's first save is its loop's, at its first tick: `saver true`, which creates its
+checkpoint and never replaces one (`start_keeps_saved`), until one lands, and `saver false` from
+then on, as a resumed session's are, whose checkpoint is the one it loaded; until its first save
+lands a new session removes no checkpoint either, since none is its own. The daemon tells the
+command that began it what it did, through its request, `start` or, for an attach, `asks`: that its
+program runs, `started`; for `start`, that a live or saved session holds the name, `running` or
+`saved`, with the line `savedLine` says of the end record it reads holding the locks, and for
+`resume`, that a live one does, `running`; for either, that one that ended holds it, its daemon
+until its last writes are over (`endingLine`), `failed` with `notDone`; that no session holds the
+name, `missing`; or else that nothing started, `failed`, with the status that command answers.
+`missing` and `failed` carry the whole line the command says, which names the session and says that
+it did not start, or, a saved one, resume, and why, but for a refusal it would say before it began a
+daemon, which is that refusal's line, for one that ended, which is `endingLine`, and for a refusal
+of `recover`, which is the line `recover` gives.
 
 Without `start`, as `attach` asks, the daemon resumes the saved session, or starts a new one when
 none is saved: `recover true` says which, and a checkpoint that does not decode starts nothing and
@@ -862,8 +646,8 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
             { listenFd := listenFd.toNat, ptyFd := ptyFd.toNat, childPid := pid.toNat,
               signals := (0, 0), locks := (locks ++ daemonLock.toList).map (·.toNat), conns := [],
               ptyIn := [], login := argv.isEmpty, asker := 0 }
-          holdSession M id restore.isSome (M.boot vt0 fields (metadata (toString pid))) w { pid }
-              signals keysFd notifyFd
+          holdSession M id restore.isSome (M.boot vt0 fields (metadata (toString pid))) w signals
+              keysFd notifyFd
         finally
           if let some fd := daemonLock then
             close fd
@@ -879,12 +663,13 @@ until it is over (`run`): the worker says that it is here, hears where it starts
 session as the last round that any worker said left it (`Worker.resume`), with the descriptors that
 session was packed with, which it holds at the same numbers and of which no program it runs holds
 one (`Os.Shell.trySpawnPiped`). A connection it does not hold is one that closed with its
-predecessor, which its first round tells the session; one it holds is owed what it was owed. The
-terminal takes the session's size, where its predecessor may have set another. A session that has
-ended is served as an ended one, and the writes its ending asked are asked again
-(`Hold.Resumed.ending`), since its predecessor may have ended before they were over; for one that
-runs a save is asked, unless its first tick asks one, since a save its predecessor had asked may be
-lost.
+predecessor, which its first round tells the session; one it holds is owed what it was owed. A
+worker that an exec put in the place of another, `held`, hears in its first round what that one's
+signal pipe still held, and what came since on a pipe of its own. The terminal takes the session's
+size, where its predecessor may have set another. A session that has ended is served as an ended
+one, and the writes its ending asked are asked again (`Hold.Resumed.ending`), since its predecessor
+may have ended before they were over; for one that runs a save is asked, unless its first tick asks
+one, since a save its predecessor had asked may be lost.
 
 The session's checkpoint is its own once it loaded it, as a resume does, or placed it, as a new
 session's first save does, by a link that never replaces a file there (`start_keeps_saved`): until
@@ -934,19 +719,17 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
   let listenFd := UInt32.ofNat w.listenFd
   let ptyFd := UInt32.ofNat w.ptyFd
   let conns := if held then w.conns else []
+  let mut stops : List UInt8 := []
   if held then
-    let ends := (UInt32.ofNat w.signals.1, UInt32.ofNat w.signals.2)
-    signals ←
-      if w.signals == (0, 0) then
-        own
-      else
-        try
-          adoptSignalPipe ends.1 ends.2
-          pure (some ends)
-        catch err =>
-          report
-              s!"linger: the signal pipe the last image handed over could not be taken over: {err}"
-          own
+    -- what the last image's handlers heard and no round of its read waits in its pipe, and what
+    -- came since its exec waits for the handlers of this image's own
+    if w.signals != (0, 0) then
+      let sigRead := UInt32.ofNat w.signals.1
+      if let .ok bytes← (signalRead sigRead).toBaseIO then
+        stops := bytes.toList
+      close sigRead
+      close (UInt32.ofNat w.signals.2)
+    signals ← own
   let shown (fd : Nat) : Bool := (M.peers r.st).any fun p => p.id == fd && p.attached
   let conns : List Conn :=
     conns.map fun c =>
@@ -980,9 +763,9 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
     { st := r.st, listenFd, ptyFd, chan, part, offer, noted := (noted, start.base.size),
       world :=
         { w with
-          conns := [], asker := 0 },
+          signals := (0, 0), conns := [], asker := 0 },
       ended := start.ended, conns, owned := ← IO.mkRef (conns.map (·.fd)), failed,
-      signals := signals.map (·.1), signalWrite := signals.map (·.2), saveCkpt := save,
+      signals := signals.map (·.1), signalWrite := signals.map (·.2), stops, saveCkpt := save,
       dropCkpt := drop, saveRecord := record.save true, saveFinal := record.saveFinal,
       dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id, exe,
       childArgs := ← Paths.childArgs }

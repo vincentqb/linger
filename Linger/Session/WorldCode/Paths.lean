@@ -49,9 +49,8 @@ command that began it, and under `/tmp`'s sticky bit no other user can move or r
 the user's.
 
 Every path is keyed by a session's ID (`Linger.Session.Names`): a valid name, which is the ID of
-every session whose name was free when it was created, an older linger's sessions among them, or
-a fresh ID. Every key must already be one before touching a path. Invalid input is rejected,
-never converted into another session's key.
+every session whose name was free when it was created, or a fresh ID. Every key must already be one
+before touching a path. Invalid input is rejected, never converted into another session's key.
 -/
 
 namespace Linger.Session.Shell.Paths
@@ -229,23 +228,11 @@ def withDirs {α : Type} (d : Dirs) (action : IO α) : IO α := do
   finally
     named.set before
 
-/-- Whether this process works in a namespace a caller named (`withDirs`), not the environment's. -/
-def isNamed : IO Bool := do
-  return (← named.get).isSome
-
 /-- The words that come first in the command line of a linger this process begins, a daemon or
 its new image, so that it works in this process's named namespace: `__dirs`, the sockets'
 directory and the state's, or none when the environment names it (`Hold.Talk.within`). -/
 def childArgs : IO (List String) := do
   return Session.talk.within ((← named.get).map fun d => (d.sockets, d.state))
-
-/-- The state directory an upgraded image works in, of its session's ID, `id`, and the path of the
-handoff it was handed, `path`: the directory that holds the `logs` that holds `<id>.handoff`, where
-every build since 179 leaves it (`handoffPath`), so that the new image keeps the session's files
-where the image it replaces kept them, whatever its own build reads of the environment, as where
-an older build kept them below `/tmp`; none for a path of another shape. -/
-def handedState (id path : String) : Option String :=
-  (path.dropSuffix? s!"/logs/{id}.handoff").map (·.toString)
 
 /-- What `Os.Shell.openDir` found at a path, as linger's environment policy tells it
 (`Linger.Os.Env.dirUse`), opened through a link at the path's last name when `follow`: nothing,
@@ -390,20 +377,11 @@ def checkSpelling (path : String) : IO Unit := do
       | .failed why =>
         throw (IO.userError s!"the directory {dir} could not be listed: {why}")
 
-/-- A session ID as a directory listing spells it, which is the spelling on disk, or as an upgraded
-image was handed it, which the image it replaced spelled its paths with (`handed`), so its paths
-need no `checkSpelling`. Only the listings below and `handed` make one. -/
+/-- A session ID as a directory listing spells it, which is the spelling on disk, so its paths need
+no `checkSpelling`. Only the listings below make one. -/
 structure Listed where private mk ::
   /-- The ID, spelled as on disk. -/
   name : String
-
-/-- The session ID `id` an upgraded image was handed (`__upgraded`), once `checkName` accepts it,
-taken as spelled: the image it replaced made sure of the session's directories and spelling as it
-started, and listens on its socket, so the upgraded one derives the session's paths as a listing
-does, with no second look, which a directory changed since would refuse, ending a session that
-serves on. -/
-def handed (id : String) : IO Listed := do
-  return ⟨← checkName id⟩
 
 /-- `dir/<name><suffix>`. A name a listing read is taken as spelled, in the directory the listing
 made sure of (`listNames`), so its paths cost no system call; any other must pass `checkName`,
@@ -479,8 +457,7 @@ def lockPath (name : String) : IO String := do
   namedPath (← socketDir) name ".lock"
 
 /-- Persistent checkpoint ownership, independent of the runtime directory. Its holder deletes it,
-holding it, once no record names the name, as `lockPath`'s. A takeover looks for the descriptor
-of the daemon it replaces that holds it (`Shell.Takeover`). -/
+holding it, once no record names the name, as `lockPath`'s. -/
 def stateLockPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/.locks") name ".lock"
 
@@ -502,17 +479,6 @@ def logPath (name : String) : IO String := do
 `logs/<name>.start-<nonce>` in `stateDir`: a name each command makes its own with `nonce`. -/
 def startReportPath (name nonce : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name s!".start-{nonce}"
-
-/-- Where the daemon a command began to take a session over from one that hands nothing over tells
-the command how far it went (`Shell.Takeover`), `logs/<name>.takeover-<nonce>` in `stateDir`: a
-name each command makes its own with `nonce`. -/
-def takeoverReportPath (name nonce : String) : IO String := do
-  namedPath ((← stateDir) ++ "/logs") name s!".takeover-{nonce}"
-
-/-- Where a daemon that upgrades leaves its handoff for the image that replaces it,
-`logs/<name>.handoff` in `stateDir`; the new image reads it and removes it. -/
-def handoffPath (name : String) : IO String := do
-  namedPath ((← stateDir) ++ "/logs") name ".handoff"
 
 /-- The socket of a session a listing named. -/
 def Listed.socketPath (n : Listed) : IO String := socketIn n.name .clients true
@@ -648,12 +614,11 @@ private def lockFilesGo (name socket notify checkpoint ending : String) : IO Boo
   return !(Linger.Session.names.release records name).locks.contains name
 
 /-- Delete the daemon lock file at `path`, if there is one, as a holder of the session's checkpoint
-lock does once no record names the name, and as a takeover that took the daemon lock does once it
-lets it go, giving the session back to the daemon it stopped (`Shell.Takeover`): no process holds
-the daemon lock meanwhile, since a daemon takes it only while it holds the checkpoint lock and lets
-it go first (`takeDaemonLock`), and a probe only reads it (`Os.Shell.lockHeld`), so nobody is left
-holding a lock its path no longer names. -/
-def dropDaemonLock (path : String) : IO Unit := do
+lock does once no record names the name: no process holds the daemon lock meanwhile, since a daemon
+takes it only while it holds the checkpoint lock and lets it go first (`takeDaemonLock`), and a
+probe only reads it (`Os.Shell.lockHeld`), so nobody is left holding a lock its path no longer
+names. -/
+private def dropDaemonLock (path : String) : IO Unit := do
   try
     IO.FS.removeFile path
   catch _ =>
@@ -751,16 +716,16 @@ def withSessionLockIfFree {α : Type} (name : String) (action : IO α) : IO (Opt
 its life, when one holds its daemon lock at `daemonPath`, as a daemon does exactly while it
 listens, in whichever runtime directory shares the state directory (`Os.Shell.lockHeld`), or, the
 daemon lock free, answers on the session's socket at `sockPath`, in this runtime directory, as one
-does before it takes that lock and as an older linger's does, which takes none, or listens there
-with its queue of connections full, as a stopped daemon's fills, which a nonblocking connect tells
-at once (`Process.unreached`), so that no look waits on a daemon that takes no connection;
-otherwise a process that holds it only for a while: an offline reader while it reads, or a daemon
-before it listens and once it has stopped. The probe comes first, and wakes no daemon, so a
-summary that finds a daemon there reads what it published without waking it. A connect that
-fails for any other reason (`Os.Connect.Failure.failed`), as one to a socket this process may not
-reach, proves nothing, and a claim reads it as such a process, which it only waits for; the
-sweep's probe of the same socket reads it the other way, as a daemon (`unheardAt`), since a sweep
-that took it for none would remove a live session's socket, by which alone it is reached. -/
+does before it takes that lock and as one that could not take it does, or listens there with its
+queue of connections full, as a stopped daemon's fills, which a nonblocking connect tells at once
+(`Process.unreached`), so that no look waits on a daemon that takes no connection; otherwise a
+process that holds it only for a while: an offline reader while it reads, or a daemon before it
+listens and once it has stopped. The probe comes first, and wakes no daemon, so a summary that finds
+a daemon there reads what it published without waking it. A connect that fails for any other reason
+(`Os.Connect.Failure.failed`), as one to a socket this process may not reach, proves nothing, and a
+claim reads it as such a process, which it only waits for; the sweep's probe of the same socket
+reads it the other way, as a daemon (`unheardAt`), since a sweep that took it for none would remove
+a live session's socket, by which alone it is reached. -/
 def holderAt (sockPath daemonPath : String) : IO Linger.Session.Claim.Holder := do
   if ← Os.Shell.lockHeld daemonPath then
     return .daemon
@@ -796,26 +761,16 @@ def unheardAt (name : String) : IO Bool := do
   catch _ =>
     return false
 
-/-- The lock of the daemon lock file at `path`, spelled as on disk when `listed`, tried again
-every 10 ms until `Os.hangMs` has passed (`takeDaemonLock`). -/
-private def takeDaemonLockAt (path : String) (listed : Bool) : IO (Option UInt32) := do
-  let deadline := (← Os.Shell.monotonicMs) + Os.hangMs
-  acquire path (Os.Shell.nap deadline 10) listed
-
 /-- Take the daemon lock of the session `name` (`daemonLockPath`), as its daemon does once it
 listens on the session's socket, holding the name's locks: the descriptor that holds it, which the
 daemon lets go just before it stops listening, so it holds it only while it listens. A probe holds
 it, shared, only for its one attempt (`Os.Shell.lockHeld`), so a held lock is tried again every
-10 ms until `Os.hangMs` has passed; `none` when it is held still: a daemon that starts or that an
-upgrade began then serves without it, as an older linger's does, and a takeover gives the session
-back to the daemon it stopped (`Shell.Takeover`). -/
+10 ms until `Os.hangMs` has passed; `none` when it is held still: the daemon then serves without
+it. -/
 def takeDaemonLock (name : String) : IO (Option UInt32) := do
-  takeDaemonLockAt (← daemonLockPath name) false
-
-/-- `takeDaemonLock` for a session an upgraded image was handed (`handed`): the lock of the file at
-its path as spelled, with no second look. -/
-def Listed.takeDaemonLock (n : Listed) : IO (Option UInt32) := do
-  takeDaemonLockAt (← n.daemonLockPath) true
+  let path ← daemonLockPath name
+  let deadline := (← Os.Shell.monotonicMs) + Os.hangMs
+  acquire path (Os.Shell.nap deadline 10) false
 
 /-- What a process does about a lock of a session another process holds, as the names directory's
 `onLock` decides (`Claim.moveOf`) from who holds it (`holderAt`) and whether `deadline`, on the

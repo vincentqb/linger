@@ -200,11 +200,6 @@ any other as it is; and gives one of the user's own that linger chose exactly 07
 another mode, which closes it to everyone else (`env`'s `dirUse`, which `user_alone` states). -/
 def dirUse : UInt32 → Bool → Env.Entry → Env.DirUse := env.dirUse
 
-/-- Whether the group or others of a directory with the mode bits `mode` may write in it, their `w`
-as `ls -l` shows it, so that another user may put a file there: where an older linger kept its
-sessions, a file linger would then read as one of theirs. -/
-def othersWrite (mode : UInt32) : Bool := mode &&& 0o022 != 0
-
 end Env
 
 end Linger.Os

@@ -1,7 +1,6 @@
 module
 
 public import Linger.Session.CoreCode.Claim
-public import Linger.Session.CoreCode.Migrate
 import Linger.Target.CoreCode.Remote
 
 public section
@@ -57,9 +56,9 @@ def decodeWord (word : String) : Option String :=
     (unhex digits []).bind fun bytes => String.fromUTF8? (ByteArray.mk bytes.toArray)
   | _ => none
 
-/-- The file a name's entry is in the names directory: the name itself when it is a key, as every
-entry was before names were clean text, and otherwise `=` and the name spelled in hexadecimal
-(`encodeWord`), which no key can be, since `=` is no `Name.okChar` (`entryName_entryFile`). -/
+/-- The file a name's entry is in the names directory: the name itself when it is a key, and
+otherwise `=` and the name spelled in hexadecimal (`encodeWord`), which no key can be, since `=` is
+no `Name.okChar` (`entryName_entryFile`). -/
 def entryFile (name : String) : String :=
   if (Linger.Target.Name.check name).isSome then name else "=" ++ encodeWord name
 
@@ -110,8 +109,7 @@ def call : Op → Call
 /-- What `rename` does, from whether the new name is valid, whether a live or saved session has
 the old name, whether its daemon was started by a linger whose wire this one does not speak, and
 whether a live or saved session has the new name: it refuses an invalid new name, a missing old
-one, a new one taken, and a daemon that keeps no name but its ID, in that order, and otherwise
-moves the name. -/
+one, a new one taken, and such a daemon, in that order, and otherwise moves the name. -/
 def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
   if !valid then .refuse .invalid
   else
@@ -129,7 +127,7 @@ and the listings of the state directory found and of what it read of their bytes
 `swept` says of the names table and the files they found whole (`wholeOf`, `filesOf`), and none
 otherwise. -/
 def sweepOf (read : Read) (held replaced : List String) (listing : Listing) (contents : Contents) :
-    List Migrate.File :=
+    List File :=
   ((wholeOf entryName idOf read).toOption.bind fun t =>
         (filesOf listing).toOption.map fun files => swept t held replaced files contents).getD
     []
@@ -167,9 +165,7 @@ of the files of each ID it sweeps (`sweepOf`), each ID once, in order (`sortIds`
 def writesIn (held : Reads) : List Write :=
   (relinksOf held.read [] held.listing held.contents).map (fun e => Write.relink e.1 e.2) ++
     (recordsOf held.read [] held.listing held.contents).map (fun r => Write.record r.1 r.2) ++
-    (sortIds
-          ((sweepOf held.read [] [] held.listing held.contents).filterMap
-              Migrate.File.id).eraseDups).map
+    (sortIds ((sweepOf held.read [] [] held.listing held.contents).filterMap File.id).eraseDups).map
       Write.remove
 
 /-- The writes a sweep makes, of what its first look found without the names lock and of what it
@@ -279,25 +275,19 @@ namespace Linger.Session
 each field is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`,
 `enters`, `release` and `onLock` `Claim.enters`, `Locks.release` and `Claim.move`
 (`Linger/Session/CoreCode/Claim.lean`), which the pure code calls by those names and the runtime
-through the bundle, `migrate` the specification's own (`Names.migrate`), which a command's load
-plans by, `recordBytes` the bytes of a session's name record (`Names.recordBytes`), placed as
-`recordCall` says (`Names.recordCall`), `sweep` and
-`prune` the specification's `Names.swept` and `Names.pruned` of reads found whole (`sweepOf`,
-`pruneOf`), which a sweep of the files no name leads to and a prune of the names no session holds
-plan by, `orphans`, `relinks` and `records` its `Names.orphaned`, `Names.relinked` and
-`Names.restored` of such reads (`orphansOf`, `relinksOf`, `recordsOf`), which a sweep tells,
-places and writes, `writes` and `told` the writes a sweep makes of what it read holding the names
-lock and what it tells of them (`Names.writesFor`, `Names.toldIn`), `nextWrite` the
-specification's `Names.writeNext`, which a sweep starts each write by, `sessionIds` its
-`Names.idsIn`, the IDs a load and a sweep migrate the table over, `replaces` the steps of a rename
-that replaces a session (`Names.replaceSteps`), `flushes` what each change of an entry flushes
-(`Names.flushes`), `lookup` where
-a read of the names directory leads a name, checked against its key's record (`Names.lookupIn`),
-which a command's resolution of a name goes by, `shows` the name a listing shows a session by
-(`Names.shownIn`), `unread` the entries such a read could not read (`Names.unreadIn`), which a
-listing of every session tells, and `relocate` `Migrate.plan`
-(`Linger/Session/CoreCode/Migrate.lean`), which a migration of an older linger's state plans
-by. -/
+through the bundle, `recordBytes` the bytes of a session's name record (`Names.recordBytes`), placed
+as `recordCall` says (`Names.recordCall`), `sweep` and `prune` the specification's `Names.swept` and
+`Names.pruned` of reads found whole (`sweepOf`, `pruneOf`), which a sweep of the files no name leads
+to and a prune of the names no session holds plan by, `orphans`, `relinks` and `records` its
+`Names.orphaned`, `Names.relinked` and `Names.restored` of such reads (`orphansOf`, `relinksOf`,
+`recordsOf`), which a sweep tells, places and writes, `writes` and `told` the writes a sweep makes
+of what it read holding the names lock and what it tells of them (`Names.writesFor`,
+`Names.toldIn`), `nextWrite` the specification's `Names.writeNext`, which a sweep starts each write
+by, `replaces` the steps of a rename that replaces a session (`Names.replaceSteps`), `flushes` what
+each change of an entry flushes (`Names.flushes`), `lookup` where a read of the names directory
+leads a name, checked against its key's record (`Names.lookupIn`), which a command's resolution of a
+name goes by, `shows` the name a listing shows a session by (`Names.shownIn`), and `unread` the
+entries such a read could not read (`Names.unreadIn`), which a listing of every session tells. -/
 @[expose]
 def names : Names.Directory where
   resolve := Names.resolve
@@ -315,8 +305,6 @@ def names : Names.Directory where
   release := Locks.release
   onLock := Claim.move
   lockWaitMs := Names.lockWaitMs
-  migrate := Names.migrate
-  relocate := Migrate.plan
   sweep := Names.sweepOf
   orphans := Names.orphansOf
   relinks := Names.relinksOf
@@ -327,7 +315,6 @@ def names : Names.Directory where
   writes := Names.writesFor
   nextWrite := Names.writeNext
   told := Names.toldIn
-  sessionIds := Names.idsIn
   replaces := Names.replaceSteps
   recordCall := Names.recordCall
   shows := Names.shownIn

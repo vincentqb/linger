@@ -47,27 +47,19 @@ once the new image serves it, and the session and its clients show what they wou
 moved. Only a client's repaint that waits for the program to end a string keeps it, until the string
 has ended.
 
-A daemon of a linger up to step 606, which `--handing-daemon` stands in for, serves its session in
-one process and hands it over in a file (`Handoff`): the image it becomes holds the session, whose
-program stays its child, and starts a worker. That image takes over the signal pipe it was handed,
-or says so and makes one of its own; takes the daemon lock it was handed, or says so and serves
-without; removes the handoff and a final screen an earlier session left; and keeps to resume a
-session whose handoff does not load.
-
 A command that must speak a session's wire (`Api.Act.needsWire`), by a binary of a higher build,
 hands the daemon over to that binary first (`upgrade_continues`): an attach in either mode, a rename
-and a send to a session that has no keyboard, as one of a daemon of a linger up to step 606. The
-suite makes a binary of build 0 by rewriting the digits of the built binary's stamp in a copy
-(`copyAsBuild`), and that copy starts the sessions: an attach by the built binary hands its daemon
-over, in the same process, the program keeping its pid and a client attached across it every line,
-and so do a read-only attach and a rename, even of a daemon stopped for a while; an attach by an
-equal build or a lower one, `ls`, `capture`, `detach`, `resize`, `kill` and a send, which types at
-the session's keyboard, leave the daemon as it is; and a daemon that refuses, here because a
-connection has sent it part of a request, serves on as it was, while the attach says why on one line
-and attaches. A daemon whose `info` names an older wire level and no handoff format is refused by
-every command that must speak its wire, each saying so on one line (`Handover.Refusal.says`), and
-never asked to hand over, and a listing says that this linger does not reach it (`Handover.Reach`).
--/
+and a send to a session that has no keyboard. The suite makes a binary of build 0 by rewriting the
+digits of the built binary's stamp in a copy (`copyAsBuild`), and that copy starts the sessions: an
+attach by the built binary hands its daemon over, in the same process, the program keeping its pid
+and a client attached across it every line, and so do a read-only attach and a rename, even of a
+daemon stopped for a while; an attach by an equal build or a lower one, `ls`, `capture`, `detach`,
+`resize`, `kill` and a send, which types at the session's keyboard, leave the daemon as it is; and a
+daemon that refuses, here because a connection has sent it part of a request, serves on as it was,
+while the attach says why on one line and attaches. A daemon whose `info` names an older wire level
+and no handoff format is refused by every command that must speak its wire, each saying so on one
+line (`Handover.Refusal.says`) and asking it nothing but what it is; a listing says that this linger
+does not reach it (`Handover.Reach`); and a kill ends it. -/
 
 namespace Linger.Session.Suites.Upgrade
 
@@ -135,11 +127,9 @@ def imageOf (pid : UInt32) : IO (Option String) := do
     return some ""
 
 /-- Ask the daemon behind `socket` for an upgrade to `target` over the wire, as a command that hands
-the daemon over asks it: `some why` for a refusal, `none` for `done`, once `done` ran on the
-connection, and `some ""` for no answer within `ms`, the hang guard unless the daemon is to take
-longer. -/
-def askUpgrade (socket target : String) (ms : Nat := hangMs)
-    (done : UInt32 → IO Unit := fun _ => pure ()) : IO (Option String) := do
+the daemon over asks it: `some why` for a refusal, `none` for `done`, and `some ""` for no answer
+within `ms`, the hang guard unless the daemon is to take longer. -/
+def askUpgrade (socket target : String) (ms : Nat := hangMs) : IO (Option String) := do
   let .ok fd ← unixConnect socket | return some "no daemon answers"
   try
     writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.upgrade target.toUTF8.toList)).toArray)
@@ -155,7 +145,6 @@ def askUpgrade (socket target : String) (ms : Nat := hangMs)
       for m in msgs do
         match m with
         | .done =>
-          done fd
           return none
         | .err why =>
           return some (String.fromUTF8? (ByteArray.mk why.toArray) |>.getD "?")
@@ -169,11 +158,11 @@ def askUpgrade (socket target : String) (ms : Nat := hangMs)
 /-- One connection to a daemon an older linger started, as far as a command asks it: each `info`
 is answered with the fields of a level-4 daemon, which name no handoff format, and every other
 message, as an upgrade request would be, is recorded in `asked` and answered with nothing, until
-the client leaves or the hang guard expires. -/
+the client leaves, a kill ends the connection, as it ends a daemon, or the hang guard expires. -/
 private def olderConnection (fd : UInt32) (asked : IO.Ref (List Linger.Session.Wire.Msg)) :
     IO Unit := do
   try
-    let reply := "pid\t1\nprotocol\t4\nversion\t0.1\n".toUTF8.toList
+    let reply := "pid\t1\nwire\t4\nversion\t0.1\n".toUTF8.toList
     let deadline := (← monotonicMs) + hangMs
     let mut decoder : Linger.Session.Wire.Decoder := {}
     while (← monotonicMs) < deadline do
@@ -200,6 +189,8 @@ private def olderConnection (fd : UInt32) (asked : IO.Ref (List Linger.Session.W
             pure ()
         | other =>
           asked.modify (· ++ [other])
+          if other == .kill then
+            return
   finally
     close fd
 
@@ -654,9 +645,10 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
           {part.dones} done, {part.infos} info; image {pImage} then {pImageAfter})"
   e.killAll #["p"]
   -- a daemon an older linger started, which names no handoff format, is refused by every command
-  -- that must speak its wire, each saying so on one line, and is never asked to hand over: it
+  -- that must speak its wire, each saying so on one line, and is asked nothing but what it is: it
   -- listens before they run, and answers every connection, the attached client's looks among
-  -- them; a listing says that this linger does not reach it
+  -- them; a listing says that this linger does not reach it, and a kill, which asks it nothing
+  -- else, ends it
   let oldSocket := s!"{e.dir}/old.sock"
   let oldListener ← unixListen oldSocket
   setNonblock oldListener
@@ -678,33 +670,33 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
       attach.bye
   let reach ← e.info "old" "reach"
   let listed ← runAs e next #["ls"]
+  let asked ← oldAsked.get
+  let killed ← runAs e next #["kill", "old"]
   stopOld.set true
   discard <| IO.wait older
   close oldListener
   IO.FS.removeFile oldSocket
-  let upgradesAsked :=
-    (← oldAsked.get).filter fun m =>
-      match m with
-      | .upgrade _ => true
-      | _ => false
   let refusal := Linger.App.client.refusal "old" [("wire", "4")]
   let said := Linger.App.cli.render { text := refusal }
   expect
-      (upgradesAsked.isEmpty && refused.length == 2 &&
+      (asked.isEmpty && refused.length == 2 &&
         (refused.all fun ran =>
           ran.any fun (rc, _, err) => rc == 1 && (err.splitOn said).length == 2) &&
         attaches.length == 2 &&
         attaches.all fun (code, output) => code == 1 && hasText output refusal)
       s!"a daemon an older linger started, which cannot hand its session over, is refused by a send \
           of text or of standard input and by an attach in either mode, each saying so on one \
-          line, and is never asked to hand over ({refused}, {attaches.map (·.1)}, \
-          {upgradesAsked.length} upgrade requests)"
+          line and asking it nothing but what it is ({refused}, {attaches.map (·.1)}, {repr asked})"
   expect
       (reach == some Linger.App.Handover.Reach.older.word &&
         listed.any fun (rc, out, _) =>
           rc == 0 && has out (Linger.Display.Listing.reachText [("reach", "older")]))
       s!"a listing says that this linger does not reach a daemon an older linger started: its \
           record's reach is older, and its row says so ({reach}, {listed})"
+  let ending ← oldAsked.get
+  expect (killed.any (·.1 == 0) && ending == [.kill])
+      s!"a kill ends a daemon an older linger started, asking it nothing else ({killed}, \
+          {repr ending})"
   -- the session's real ending reaches the client and the waiter
   let (killRc, _, _) ← e.cli #["kill", "u"]
   let waited ← waitProcess waiter hangMs
@@ -1101,20 +1093,27 @@ private def closePipes : String :=
   "for f in /dev/fd/*; do n=${f##*/}; " ++
     "if [ \"$n\" -gt 2 ] && [ -p \"$f\" ]; then eval \"exec $n>&-\"; fi; done"
 
+/-- The bash commands that write a stop signal's byte to every pipe past the standard three, a
+daemon's signal pipe among them, as its handler writes one: of a target the daemon's image is
+replaced with. -/
+private def stopPipes : String :=
+  "for f in /dev/fd/*; do n=${f##*/}; " ++
+    "if [ \"$n\" -gt 2 ] && [ -p \"$f\" ]; then printf '\\017' >&\"$n\"; fi; done 2> /dev/null"
+
 /-- The bash commands that end the session's program, the process `pid`, by force, and wait until it
-has ended: its parent, the session's holder or the image an older daemon became, has yet to reap it,
-so its pid is still its own. -/
+has ended: its parent, the session's holder, has yet to reap it, so its pid is still its own. -/
 private def endFirst (pid : String) : String :=
   s!"pid={pid}; " ++
     ("kill -9 \"$pid\"; n=0; " ++
       "while [ \"$n\" -lt 500 ] && ps -o stat= -p \"$pid\" | grep -qv Z; do " ++
       "n=$((n + 1)); sleep 0.01; done")
 
-/-- An upgrade into an image that cannot take over the signal pipe it was handed, here because its
-target closed the pipe before it ran linger: the image says so and hears signals on a pipe of its
-own, so a stop signal to the session's worker then saves the session. And a program that ended while
-no image of the worker ran, here because the target ended it, ends the session, since its holder
-hears that. Each target runs `next`, a second copy of the built binary. -/
+/-- An upgrade loses no stop signal: the new image hears what the signal pipe of the image before it
+still holds, here a stop that its target wrote there before it ran linger, as that image's handler
+writes one that comes just before the exec, and every later one on a pipe of its own, so that a stop
+saves the session though the target closed the pipe it was handed. And a program that ended while no
+image of the worker ran, here because the target ended it, ends the session, since its holder hears
+that. Each target runs `next`, a second copy of the built binary. -/
 def unpipedUpgrade (e : Env) (next : String) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "unpiped", "/bin/cat"]
@@ -1135,11 +1134,19 @@ def unpipedUpgrade (e : Env) (next : String) : IO Unit := do
         if let some held := daemon then
           held.close
     let record ← endOf e "unpiped"
-    let told := has (← e.log "unpiped") "could not be taken over"
-    expect (startRc == 0 && asked.isNone && told && gone && record == some (.saved 15))
-        s!"an image that cannot take over the signal pipe it was handed says so and hears a stop \
-          signal on a pipe of its own, which saves the session ({asked}, {told}, {gone}, \
-          {repr record})"
+    expect (startRc == 0 && asked.isNone && gone && record == some (.saved 15))
+        s!"an image whose target closed the signal pipe it was handed hears a stop signal on a \
+          pipe of its own, which saves the session ({asked}, {gone}, {repr record})"
+    let (stoppedRc, _, _) ← e.cli #["start", "stopped", "/bin/cat"]
+    let stoppedDaemon ← e.daemonPid "stopped"
+    let stopper ← before e "stopping" next "__work" stopPipes
+    let stoppedAsked ← askUpgrade s!"{e.dir}/stopped.sock" stopper
+    let stoppedGone ← endedBy stoppedDaemon "the daemon of stopped to end"
+    let stopped ← endOf e "stopped"
+    expect (stoppedRc == 0 && stoppedAsked.isNone && stoppedGone && stopped == some (.saved 15))
+        s!"a stop signal that the image before an upgrade's heard, and that waits in its signal \
+          pipe, reaches the new image, which saves the session ({stoppedAsked}, {stoppedGone}, \
+          {repr stopped})"
     let (endedRc, _, _) ← e.cli #["start", "ended", "/bin/cat"]
     let endedDaemon ← e.daemonPid "ended"
     let program := ((← e.info "ended" "pid").bind String.toNat?).getD 0
@@ -1153,7 +1160,7 @@ def unpipedUpgrade (e : Env) (next : String) : IO Unit := do
         s!"a program that ends while an upgrade replaces its session's worker ends the session, \
           which tells how ({endedAsked}, {endedGone}, {repr ended})"
   finally
-    e.killAll #["unpiped", "ended"]
+    e.killAll #["unpiped", "stopped", "ended"]
 
 /-- An upgrade to a target that names this format and then ends as it is run as the new image costs
 the connections the worker held and nothing else: the one that asked closes, unanswered, and the
@@ -1274,286 +1281,6 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["logs", "opened"]
 
-/-! ## A daemon of a linger up to step 606 -/
-
-/-- A daemon of a linger up to step 606, as far as an upgrade takes it (`--handing-daemon`): it
-serves the session `id` of the state directory `dir` in this one process. It holds the session's
-three locks, makes its signal pipe, runs `/bin/cat` on a terminal of its own as its child, saves the
-session, says in its end record that it runs, and listens; names its program's pid in the session's
-`.ready` file; and serves one connection, which may ask what it is, which it answers with its wire
-level and the format of its handoff, and asks it to upgrade: it writes the handoff of its session,
-which says that it owes its program the line `owed`, in the logs directory, as such a daemon does,
-and becomes the binary asked for, run as `__upgraded` with the session's ID, the handoff's path and
-its program's pid. It returns only when it did not: 2 when it cannot hold its locks, and 3 when
-nobody asked in time. -/
-def handingDaemon (dir id : String) : IO UInt32 := do
-  let M := Linger.Session.impl
-  let P := Linger.Session.process
-  let locks ←
-    [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock", s!"{dir}/.locks/{id}.daemon"].mapM
-        (holdLock 0o600)
-  unless locks.all (· ≥ 0) do
-    return 2
-  let (sigRead, sigWrite) ← signalPipe
-  let (program, master) ← spawnPty 80 24 "" "/bin/cat" #[]
-  setNonblock master
-  let fields := P.started "cli"
-  let st := M.boot (M.bootVt none) fields (P.metadata id (toString program) "0" "/bin/cat" dir none)
-  IO.FS.writeBinFile s!"{dir}/{id}.ckpt"
-      (Linger.Session.store.save { vt := M.bootVt none, cwd := dir, fields })
-  IO.FS.writeBinFile s!"{dir}/{id}.end" (Linger.Session.Record.encode (.running none)).toByteArray
-  let listener ← unixListen s!"{dir}/{id}.sock"
-  setNonblock listener
-  IO.FS.writeFile s!"{dir}/{id}.ready.part" (toString program)
-  IO.FS.rename s!"{dir}/{id}.ready.part" s!"{dir}/{id}.ready"
-  let some asker ← acceptWithin listener hangMs | return 3
-  let mut decoder : Linger.Session.Wire.Decoder := {}
-  repeat
-    let some bytes ← read asker 65536 | return 3
-    let (next, msgs) := Linger.Session.wire.feed decoder bytes.toList
-    decoder := next
-    if msgs.any (· matches .info) then
-      let fields :=
-        s!"wire\t{Linger.Session.Wire.protocol}\nhandoff\t{Linger.Session.Handoff.version}\n"
-      for m in [Linger.Session.Wire.Msg.infoReply fields.toUTF8.toList, .done] do
-        writeAll asker (ByteArray.mk (Linger.Session.Wire.encode m).toArray)
-    let asked : Linger.Session.Wire.Msg → Option (List UInt8)
-      | .upgrade exe => some exe
-      | _ => none
-    let some exe := msgs.findSome? asked | continue
-    let (st, _) := M.step st (.connected asker.toNat)
-    let (st, _) := M.step st (.msg asker.toNat (.upgrade exe))
-    let world : Linger.Session.Handoff.World :=
-      { listenFd := listener.toNat, ptyFd := master.toNat, childPid := program.toNat,
-        signals := (sigRead.toNat, sigWrite.toNat), locks := locks.map (·.toUInt64.toNat),
-        conns := [{ fd := asker.toNat, owed := [], closeBy := none }],
-        ptyIn := "owed\n".toUTF8.toList, login := false, asker := asker.toNat }
-    let some handoff := M.save st world | return 3
-    let path := s!"{dir}/logs/{id}.handoff"
-    IO.FS.writeBinFile path handoff.toByteArray
-    execImage (String.fromUTF8! exe.toByteArray) #["__upgraded", id, path, toString program]
-        ((P.kept world).map UInt32.ofNat).toArray
-  return 3
-
-/-- Send a daemon, on the connection `fd`, bytes that begin no frame, their length one no payload
-has, for which it closes the connection, and say whether the connection then closed: every process
-that holds the daemon's end of it has let go of it. -/
-private def closesOn (fd : UInt32) : IO Bool := do
-  writeAll fd (ByteArray.mk (Array.replicate 5 0xFF))
-  await "the connection that sent what is no frame to close" do
-      if (← poll #[fd] #[POLLIN] 0)[0]! == 0 then
-        return false
-      match ← (read fd 65536).toBaseIO with
-      | .ok (some _) =>
-        return false
-      | _ =>
-        return true
-
-/-- What a check has of a daemon of a linger up to step 606 (`handingDaemon`), once it was asked to
-upgrade. -/
-private structure Handing where
-  /-- The pid of the daemon, and of each image it becomes. -/
-  daemon : UInt32
-  /-- Its program's pid. -/
-  program : UInt32
-  /-- What the connection that asked heard, as `askUpgrade` gives it. -/
-  answer : Option String
-  /-- Whether that connection, once told that the upgrade is done, closes as the session closes it
-  (`closesOn`). -/
-  closes : Bool
-  /-- The daemon's exit status, waited for under the hang guard. -/
-  ended : IO (Option UInt32)
-
-/-- Run `f` beside the daemon of the session `name`, one of a linger up to step 606
-(`handingDaemon`), its log its session's, with its pid, its program's and a wait for its end under
-the hang guard, and then end the session and the daemon. -/
-private def besideFormer {α : Type} (e : Env) (name : String)
-    (f : UInt32 → UInt32 → IO (Option UInt32) → IO α) : IO α := do
-  for sub in ["logs", ".locks"] do
-    makeClosed s!"{e.dir}/{sub}"
-  let ready := s!"{e.dir}/{name}.ready"
-  let server ←
-    launch
-        (spawnGuarded
-          { cmd := "/bin/sh",
-            args :=
-              #["-c", "log=$1; shift; exec \"$@\" 2>> \"$log\"", "sh", s!"{e.dir}/logs/{name}.log",
-                (← IO.appPath).toString, "--handing-daemon", e.dir, name],
-            env := e.procEnv, stdin := .null, stdout := .null, stderr := .null })
-  try
-    unless ← await s!"{ready} to name a program" (System.FilePath.pathExists ready) do
-      throw (IO.userError s!"the older daemon of {name} did not become ready")
-    let some program :=
-      (←
-          readText
-              ready).trimAscii.toString.toNat? | throw (IO.userError s!"{ready} names no program")
-    f server.pid (UInt32.ofNat program) (awaitProcess server s!"the older daemon of {name} to end")
-  finally
-    e.killAll #[name]
-    reapOrKill server 0
-
-/-- Run `f` once the daemon of the session `name`, one of a linger up to step 606 (`besideFormer`),
-was asked to upgrade to `target`. -/
-private def besideHanding {α : Type} (e : Env) (name target : String) (f : Handing → IO α) : IO α :=
-  besideFormer e name fun daemon program ended => do
-    let closes ← IO.mkRef false
-    let answer ←
-      askUpgrade s!"{e.dir}/{name}.sock" target (done := fun fd => do
-          closes.set (← closesOn fd))
-    f { daemon, program, answer, closes := ← closes.get, ended }
-
-/-- A daemon of a linger up to step 606 hands its session over to this one (`handingDaemon`): the
-image it becomes, the same process, holds the session, its program its child and the same process,
-gives the program what the daemon still owed it and what is typed at the session's keyboard, which
-the image makes, and starts a worker that serves the session, which
-answers the connection that asked and closes it when the session does, which the image holds no
-more; the handoff goes, and so does the final screen an earlier session left under its ID, which an
-older linger that began the session did not remove. A kill then ends the program, the session and
-the daemon. -/
-private def handedOver (e : Env) (next : String) : IO Unit := do
-  let name := "handed"
-  let earlier := s!"{e.dir}/{name}.final"
-  IO.FS.writeFile earlier "an earlier session's final screen"
-  besideHanding e name next fun older => do
-      let holder ← e.holderPid name
-      let worker ← e.daemonPid name
-      let images := (← imageOf older.daemon, ← imageOf (worker.getD 0))
-      let (sendRc, _, _) ← e.cli #["send", name, "carried\n"]
-      let line ← e.line name
-      writeAll line "typed\n".toUTF8
-      close line
-      let shown ← ["owed", "carried", "typed"].allM (e.awaitCapture name)
-      let left ←
-        [s!"{e.dir}/logs/{name}.handoff", earlier].filterM fun (path : String) =>
-            System.FilePath.pathExists path
-      expect
-          (older.answer.isNone && older.closes && holder == some older.daemon && worker.isSome &&
-            worker != holder &&
-            images.1.all (· == next) &&
-            images.2.all (· == next) &&
-            (← e.info name "pid") == some (toString older.program) &&
-            (← e.info name "build") == some (toString Linger.Session.Build.number) &&
-            sendRc == 0 &&
-            shown &&
-            left.isEmpty)
-          s!"a daemon of a linger up to step 606 hands its session over: the image it becomes holds \
-            the session's program, its child, gives it the input still owed to it and what is \
-            typed at its keyboard, and starts a worker that serves the session, which alone holds \
-            the connection that asked, and the handoff and an earlier session's final screen go \
-            ({older.answer}, closed \
-            {older.closes}; daemon {older.daemon}, holder {holder}, worker {worker}, {images}; send \
-            {sendRc}, shown {shown}, left {left})"
-      let (killRc, _, _) ← e.cli #["kill", name]
-      let programGone ← await s!"the program of {name} to end" (hasEnded older.program)
-      let ended ← older.ended
-      expect (killRc == 0 && programGone && ended == some 0)
-          s!"a kill then ends the program, the session and the daemon ({killRc}, {programGone}, \
-            {ended})"
-
-/-- A send to a session that has no keyboard, as one of a daemon of a linger up to step 606 has none,
-hands that daemon over to its own binary, which makes one, and types there. -/
-private def handedToSend (e : Env) : IO Unit := do
-  let name := "handed-sent"
-  besideFormer e name fun daemon program _ => do
-      let keyless := !(← System.FilePath.pathExists s!"{e.dir}/{name}.keys")
-      let (sendRc, _, sendErr) ← e.cli #["send", name, "sent\n"]
-      let shown ← ["owed", "sent"].allM (e.awaitCapture name)
-      expect
-          (keyless && sendRc == 0 && shown && (← e.holderPid name) == some daemon &&
-            (← e.info name "pid") == some (toString program) &&
-            (← e.info name "build") == some (toString Linger.Session.Build.number))
-          s!"a send to a session of a daemon of a linger up to step 606, which has no keyboard, \
-            hands the daemon over to its own binary, which makes one, and types there ({sendRc}: \
-            {sendErr.trimAscii}; {← e.info name "build"})"
-
-/-- An image that cannot take over the signal pipe a daemon of a linger up to step 606 handed it,
-here because its target closed the pipe before it ran linger, says so and hears signals on a pipe of
-its own: a stop signal then saves the session, and a program that ended during the upgrade, before
-the image installed its handlers, ends the session, though the shell that is the target may have
-reaped it, and with it how it ended. -/
-private def handedUnpiped (e : Env) (next : String) : IO Unit := do
-  let target ← before e "unpiping" next "__upgraded" closePipes
-  besideHanding e "stopped" target fun older => do
-      let sent ← signalChild older.daemon 15
-      let ended ← older.ended
-      let record ← endOf e "stopped"
-      let told := has (← e.log "stopped") "could not be taken over"
-      expect (older.answer.isNone && told && sent && ended == some 0 && record == some (.saved 15))
-          s!"an image that cannot take over the signal pipe an older daemon handed it says so and \
-            hears a stop signal on a pipe of its own, which saves the session ({older.answer}, \
-            {told}, {ended}, {repr record})"
-  let target ←
-    before e "unpiping-ending" next "__upgraded"
-        (closePipes ++ "; for a; do pid=$a; done; " ++ endFirst "\"$pid\"")
-  besideHanding e "ended" target fun older => do
-      let ended ← older.ended
-      let record ← endOf e "ended"
-      let told := has (← e.log "ended") "could not be taken over"
-      expect (told && ended == some 0 && record matches some (.ended _))
-          s!"an image that cannot take over that signal pipe asks at once whether its program ended, \
-            so a program that ended during the upgrade ends the session ({older.answer}, {told}, \
-            {ended}, {repr record})"
-
-/-- A handoff of a daemon of a linger up to step 606 that does not load, here emptied as the image
-starts, stops the session's program and keeps the session to resume, saying so of a session whose
-name cannot be read, as when the names table is behind a link: its record says that it runs, never
-that it ended, its sockets' files are gone and its checkpoint kept, so that it lists as resumable.
--/
-private def handedUnloaded (e : Env) (next : String) : IO Unit := do
-  let name := "unloaded"
-  let names := s!"{e.dir}/names"
-  let namesAside := s!"{e.dir}/names.aside"
-  let target ←
-    before e "empties" next "__upgraded"
-        (": > \"$3\"; " ++
-          s!"mkdir -p '{names}' && mv '{names}' '{namesAside}' && ln -s '{namesAside}' '{names}'")
-  let (answer, program, ended) ←
-    try
-      besideHanding e name target fun older => do
-          return (older.answer, older.program, ← older.ended)
-    finally
-      if ← System.FilePath.pathExists namesAside then
-        discard <| (IO.FS.removeFile names).toBaseIO
-        IO.FS.rename namesAside names
-  let programGone ← await s!"the program of {name} to end" (hasEnded program)
-  let record ← endOf e name
-  let sockets ←
-    ["sock", "keys", "notify"].map (s!"{e.dir}/{name}.{·}") |>.filterM fun (path : String) =>
-        System.FilePath.pathExists path
-  let told := has (← e.log name) "session '?': the handoff"
-  expect
-      (answer == some "the connection closed" && ended == some 0 && programGone &&
-        record matches some (.running _) &&
-        sockets.isEmpty &&
-        told &&
-        (← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt") &&
-        (← e.state name) == .resumable)
-      s!"a handoff that does not load stops the session's program and keeps the session to resume, \
-        though its name cannot be read, its record saying that it runs, its sockets' files gone and \
-        its checkpoint kept ({answer}, {ended}, {repr record}, left {sockets}, told {told})"
-
-/-- An image that cannot take the daemon lock of a session a daemon of a linger up to step 606
-handed it, here a directory where its file was, serves without it, saying so, and a stop signal then
-saves the session as it saves any. -/
-private def handedLockless (e : Env) (next : String) : IO Unit := do
-  let name := "lockless"
-  let lock := s!"{e.dir}/.locks/{name}.daemon"
-  let target ← before e "blocks" next "__upgraded" s!"rm -f '{lock}'; mkdir '{lock}'"
-  besideHanding e name target fun older => do
-      discard <| (IO.FS.removeDir lock).toBaseIO
-      let (sendRc, _, _) ← e.cli #["send", name, "unlocked\n"]
-      let shown ← e.awaitCapture name "unlocked"
-      let told := has (← e.log name) "taking the daemon lock"
-      let sent ← signalChild older.daemon 15
-      let ended ← older.ended
-      let record ← endOf e name
-      expect
-          (older.answer.isNone && sendRc == 0 && shown && told && sent && ended == some 0 &&
-            record == some (.saved 15))
-          s!"an image that cannot take the daemon lock serves without it, saying so, and a stop \
-            signal then saves the session ({older.answer}, send {sendRc}, shown {shown}, told \
-            {told}, {ended}, {repr record})"
-
 /-- A daemon that ran an upgrade's probe still hears its program end, which it hears through its
 signal pipe alone (`Os.Shell.signalPipe`), its terminal's end of file ending nothing: a target that
 answers its probe with a failure is refused and the daemon serves on, and once the program then
@@ -1590,18 +1317,19 @@ private def timesOf (path : String) : IO (Option (Int × Int)) := do
 
 /-- A new image refreshes the times of the files its daemon keeps where a cleaner may clean, its
 sockets and its locks, in its first poll round (`files_outlast_cleaners`): the suite sets the times
-of each of the six files the session's process lists a day back, and reads them so, and once the
-session's daemon has moved onto `next`, each file's times are the upgrade's or later. -/
+of each of the six files the session's process lists a day back, until it reads them so, since the
+first image's own refresh, which a thread makes, may come after it, and once the session's daemon
+has moved onto `next`, each file's times are the upgrade's or later. -/
 private def refreshChecks (e : Env) (next : String) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "refresh", "/bin/cat"]
     let files := Linger.Session.process.refreshed e.dir e.dir "refresh"
     let dayAgo := (← realtimeS).toNat - 86400
     let ago : Int := dayAgo
-    let mut backdated := files.length == 6
-    for path in files do
-      let set ← setTimes path (some dayAgo)
-      backdated := backdated && set && (← timesOf path) == some (ago, ago)
+    let backdated ←
+      await "the files' times to stay a day back" do
+          let set ← files.allM (setTimes · (some dayAgo.toInt64))
+          return set && (← files.allM fun path => return (← timesOf path) == some (ago, ago))
     let before : Int := (← realtimeS).toNat
     let answer ← askUpgrade s!"{e.dir}/refresh.sock" next
     let fresh ←
@@ -1609,7 +1337,7 @@ private def refreshChecks (e : Env) (next : String) : IO Unit := do
           files.allM fun path => do
               return (← timesOf path).any fun (accessed, modified) =>
                   accessed ≥ before && modified ≥ before
-    expect (startRc == 0 && backdated && answer.isNone && fresh)
+    expect (startRc == 0 && files.length == 6 && backdated && answer.isNone && fresh)
         s!"a new image refreshes the times of its daemon's sockets and locks, set a day back, in its \
           first round ({files}, {answer})"
   finally
@@ -1697,53 +1425,16 @@ private def unreadUpgrade (e : Env) (next : String) : IO Unit := do
 /-- The window title a terminal shows once it has been written `out`: the last one set in it. -/
 def titleOf (out : ByteArray) : String := ((Terminal.Vt.Vt.init 80 24).feed out.toList).windowTitle
 
-/-- The frames `bytes` holds from its start, each its tag and its bytes, as the wire lays a frame
-out (`Wire.encode`): the tag, the length of the payload in four bytes, least significant first, and
-the payload. A frame that the end of `bytes` cuts short is left out. -/
-private def framesOf (bytes : ByteArray) : List (UInt8 × ByteArray) :=
-  Id.run do
-    let mut frames : List (UInt8 × ByteArray) := []
-    let mut pos := 0
-    -- a frame takes five bytes at least
-    for _ in [0:bytes.size / 5] do
-      if bytes.size < pos + 5 then
-        break
-      let len := (List.range 4).foldr (fun k n => n * 256 + (bytes.get! (pos + 1 + k)).toNat) 0
-      if bytes.size < pos + 5 + len then
-        break
-      frames := frames ++ [(bytes.get! pos, bytes.extract pos (pos + 5 + len))]
-      pos := pos + 5 + len
-    return frames
-
-/-- Whether a client of protocol level 8 that read the frames `frames` was shown output that holds
-`text` after its session told that its last save failed and then that none failed and none is
-late: such a client knows no tag of level 9, so it skips each frame of the tag of `Wire.Msg.saving`
-whole, by its length, as it skips any frame of a tag it does not know (`Wire.Msg.unknown`), and
-decodes each other frame as this version decodes it. What each skipped frame told is the check's
-reading, which the client does not make. -/
-private def shownAsLevel8 (frames : List (UInt8 × ByteArray)) (text : String) : Bool :=
-  let skipped := (Linger.Session.Wire.encode (.saving false false)).head!
-  let (_, _, after) :=
-    frames.foldl (init := (false, false, ByteArray.empty))
-      fun (failed, cleared, after) (tag, raw) =>
-      match tag == skipped, cleared, (({} : Linger.Session.Wire.Decoder).feed raw.toList).2 with
-      | true, _, [.saving f l] => (failed || f, cleared || (failed && !f && !l), after)
-      | false, true, [.output bytes] => (failed, cleared, after ++ ByteArray.mk bytes.toArray)
-      | _, _, _ => (failed, cleared, after)
-  hasText after text
-
 /-- An attached client's title tells what its session tells of its saves, across an upgrade too
 (`saves_shown`): each new image saves the session it takes up, and an upgrade waits for no save but
 one under way (`unsavedUpgrade`). While the session's checkpoint's temporary file is a directory,
 which the save's write cannot open, an upgrade goes and its image's save fails: the attached
 client's title says `(save failed)`, and so does that of a client that attaches then, told as it
 attaches. Once the directory is gone, the next image's save lands, and it tells each attached client
-that the session's saves keep up: the client's title says nothing of saves, and a client of protocol
-level 8, which knows no tag of level 9, skips the frame that tells it whole and stays attached,
-shown the session's output after it (`shownAsLevel8`). Then the next image's save goes into a FIFO
-that nothing reads, as into a disk that holds it up: the title says `(save late)` until the save,
-which waits in its open of the FIFO by then (`awaitOpen`), lands, once the FIFO is read
-(`readFifo`), and then nothing of saves. -/
+that the session's saves keep up: the client's title says nothing of saves. Then the next image's
+save goes into a FIFO that nothing reads, as into a disk that holds it up: the title says
+`(save late)` until the save, which waits in its open of the FIFO by then (`awaitOpen`), lands,
+once the FIFO is read (`readFifo`), and then nothing of saves. -/
 private def savesShown (e : Env) (next : String) : IO Unit := do
   let name := "saves"
   let socket := s!"{e.dir}/{name}.sock"
@@ -1758,36 +1449,10 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     client.awaitText seen (fun out => !has (titleOf out) "(save") (what := what)
   let title : IO String := do
     return (titleOf (← seen.get)).quote
-  -- the client of level 8: attached as a client attaches, read-only and with no size
-  let older ←
-    match ← unixConnect socket with
-    | .ok fd =>
-      pure (some fd)
-    | .error _ =>
-      pure none
-  let heard ← IO.mkRef ByteArray.empty
-  let cut ← IO.mkRef false
-  let pull : IO Unit := do
-    let some fd := older | cut.set true
-    try
-      let (bytes, ended) ← drainUntilEnd fd 200
-      heard.modify (· ++ bytes)
-      if ended then
-        cut.set true
-    catch _ =>
-      cut.set true
   try
     let drawn ←
       client.awaitText seen (hasBytes · Terminal.Render.syncEnd) (what :=
           s!"the attach of {name} to draw")
-    if let some fd := older then
-      writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.attach .readOnly 0 0)).toArray)
-    let olderIn ←
-      await s!"a client of level 8 to be told the saves of {name} as it attaches" do
-          pull
-          return (← cut.get) ||
-              (framesOf (← heard.get)).any fun (tag, _) =>
-                tag == (Linger.Session.Wire.encode (.saving false false)).head!
     let made ←
       await s!"a directory to take the place of {tmp}" do
           match ← (IO.FS.createDir tmp).toBaseIO with
@@ -1797,10 +1462,7 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
             return false
     let unsaved ← askUpgrade socket next
     let failed ← titled "(save failed)" s!"the title of {name} to say that its save failed"
-    expect
-        (startRc == 0 && daemon.isSome && drawn && older.isSome && olderIn && made &&
-          unsaved.isNone &&
-          failed)
+    expect (startRc == 0 && daemon.isSome && drawn && made && unsaved.isNone && failed)
         s!"an upgrade goes though the session's saves fail, and an attached client's title then says \
           that the last one failed ({unsaved}; title {(← title)})"
     let joiner ← e.spawn #["attach", name]
@@ -1832,17 +1494,6 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     expect (removed && upgraded.isNone && image.all (· == next) && kept == daemon && clear)
         s!"once a new image's save lands, it tells the attached client, whose title says nothing of \
           saves ({upgraded}; title {(← title)})"
-    let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
-    let shown ←
-      await s!"a client of level 8 to be shown the output after the save that landed" do
-          pull
-          return (← cut.get) || shownAsLevel8 (framesOf (← heard.get)) "go"
-    let frames := framesOf (← heard.get)
-    expect (sendRc == 0 && shown && !(← cut.get))
-        s!"a client of protocol level 8 attached across the upgrade skips the frame that tells \
-          it the session's saves keep up, whose tag it does not know, and stays attached, shown \
-          the output after it ({frames.length} frames, tags {(frames.map (·.1)).eraseDups}, \
-          cut={← cut.get})"
     let fifoMade ←
       await s!"a FIFO to take the place of {tmp}" do
           return (← IO.Process.output { cmd := "mkfifo", args := #[tmp] }).exitCode == 0
@@ -1865,8 +1516,6 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
           (in its open={writes}, {read}; title {(← title)})"
   finally
     client.bye
-    if let some fd := older then
-      close fd
     freeFifo tmp
     discard <| (IO.FS.removeDir tmp).toBaseIO
     e.killAll #[name]
@@ -2018,8 +1667,8 @@ private def killedChecks (e : Env) (next : String) : IO Unit := do
 /-- The upgrade suite. Every group but the upgrades of the suite's directory runs in a directory of
 its own (`Env.apart`), since a listing there asks every session of its directory, beside the others
 (`together`): the hand-overs, one of them of a stopped daemon, which waits out a daemon stopped for
-a while; the upgrades that change their directory, their target or their program beneath a daemon;
-and those of a daemon of a linger up to step 606. -/
+a while, and the upgrades that change their directory, their target or their program beneath a
+daemon. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
@@ -2032,10 +1681,6 @@ def run : IO UInt32 :=
           refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next,
           probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next,
           unsavedUpgrade (← e.apart "unsaved") next,
-          unrecordedUpgrade (← e.apart "unrecorded") next, killedChecks (← e.apart "killed") next,
-          handedOver (← e.apart "handed") next, handedToSend (← e.apart "handed-sent"),
-          handedUnpiped (← e.apart "handed-unpiped") next,
-          handedUnloaded (← e.apart "handed-unloaded") next,
-          handedLockless (← e.apart "handed-lockless") next]
+          unrecordedUpgrade (← e.apart "unrecorded") next, killedChecks (← e.apart "killed") next]
 
 end Linger.Session.Suites.Upgrade

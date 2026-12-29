@@ -13,7 +13,6 @@ import Linger.Os.CoreCode.Env
 import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
-import Linger.Session.CoreCode.Wire
 import Linger.Session.CoreSpec.Hold
 import Linger.Session.Suites.Crash
 import Linger.Session.WorldCode.Client
@@ -1512,8 +1511,7 @@ private def movedChecks (e : Env) : IO Unit := do
 /-- Who started a session, its record's `started_by`: the name the client of `serve` gave, for its
 `session/start` and for a `session/attach` that starts one, and `cli` for the command line. An
 attach and a detach by another client keep it, and so does a resume from the command line of the
-checkpoint a signal saved; the record names its daemon's wire level `wire`, and holds no
-`protocol`. -/
+checkpoint a signal saved; the record names its daemon's wire level `wire`. -/
 private def starters (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 3001 "session/start"
@@ -1567,14 +1565,13 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
   expect (daemon == some true && saved && resumeRc == 0 && resumedBy)
       s!"a session a signal saved, resumed from the command line, keeps its started_by ({resumeRc}, {← e.info "began" "started_by"})"
   let wire ← e.info "began" "wire"
-  let protocol ← e.info "began" "protocol"
   let line := (← e.reading "began" #["ls", "--porcelain", "--", "began"]).out
   let typed :=
     match Json.parse (line.trimAscii.toString) with
     | .ok record => (at? record ["wire"] matches some (.int _))
     | .error _ => false
-  expect (wire == some (toString Linger.Session.Wire.protocol) && typed && protocol.isNone)
-      s!"a session's record names its daemon's wire protocol level wire, a JSON integer, and holds no protocol ({wire}, {protocol})"
+  expect (wire == some (toString Linger.Session.Wire.protocol) && typed)
+      s!"a session's record names its daemon's wire protocol level wire, a JSON integer ({wire})"
   e.killAll #["began", "made", "typed-in"]
 
 /-- A screen watch asked for again after `sessions/unsubscribe` closed the first answers with the
@@ -1607,113 +1604,6 @@ private def resubscribe (e : Env) (p : Peer) : IO Unit := do
   p.say (request 3105 "sessions/unsubscribe" (.obj [("subscription", .int 3104)]))
   let _ ← p.answer 3105
   e.killAll #["again"]
-
-/-- A daemon a linger from before 242 started, at `socketPath`: it names its wire level `protocol`,
-at this linger's level, and holds no `wire`. It answers each connection's `info` with that field
-and an 80 by 24 terminal, and an attach with a synchronized repaint of `PREVIOUS-SCREEN`, as such
-a daemon repaints, until `stopPath` exists. -/
-def previousDaemon (socketPath readyPath stopPath : String) : IO UInt32 := do
-  let lfd ← Os.Shell.unixListen socketPath
-  Os.Shell.setNonblock lfd
-  let fields :=
-    s!"pid\t1\ncmd\tprevious\nprotocol\t{Linger.Session.Wire.protocol}\ncols\t80\nrows\t24\n"
-  let serveOne (fd : UInt32) : IO Unit := do
-    let send (m : Linger.Session.Wire.Msg) : IO Unit := do
-      try
-        Linger.Session.Shell.Client.sendMsg fd m
-      catch _ =>
-        pure ()
-    let mut dec : Linger.Session.Wire.Decoder := {}
-    try
-      repeat
-        if ← System.FilePath.pathExists stopPath then
-          break
-        let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] 100
-        if revs[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
-          continue
-        let received ←
-          try
-            Os.Shell.read fd 65536
-          catch _ =>
-            pure none
-        let some bytes := received | break
-        if bytes.isEmpty then
-          break
-        let (next, msgs) := dec.feed bytes.toList
-        dec := next
-        for m in msgs do
-          match m with
-          | .info =>
-            send (.infoReply fields.toUTF8.toList)
-            send .done
-          | .attach _ _ _ =>
-            send
-                (.output
-                  (Terminal.Render.syncBegin ++ "PREVIOUS-SCREEN".toUTF8.toList ++
-                    Terminal.Render.syncEnd))
-          | _ =>
-            pure ()
-    finally
-      Os.Shell.close fd
-  try
-    IO.FS.writeFile readyPath "ready"
-    while !(← System.FilePath.pathExists stopPath) do
-      if let some fd← acceptWithin lfd 200 then
-        discard <| IO.asTask (serveOne fd) .dedicated
-    return 0
-  finally
-    Os.Shell.close lfd
-
-/-- A daemon a linger from before 242 started names its wire level `protocol`, which this linger
-reads as its `wire` (`formats_round_trip`): its record carries `wire`, a JSON integer, and no
-`protocol`, and a read-only attach and a `session/screen` watch of it show its screen. -/
-private def previousChecks (e : Env) (p : Peer) : IO Unit := do
-  let name := "previous"
-  let socketPath := s!"{e.dir}/{name}.sock"
-  let readyPath := s!"{e.dir}/{name}.ready"
-  let stopPath := s!"{e.dir}/{name}.stop"
-  let server ←
-    IO.Process.spawn
-        { cmd := (← IO.appPath).toString,
-          args := #["--previous-daemon", socketPath, readyPath, stopPath], stdout := .null,
-          stderr := .null }
-  try
-    let ready ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
-    let line := (← e.reading name #["ls", "--porcelain", "--", name]).out
-    let wired :=
-      match Json.parse line.trimAscii.toString with
-      | .ok record =>
-        (at? record ["wire"] matches some (.int _)) &&
-          textAt? record ["wire"] == some (toString Linger.Session.Wire.protocol) &&
-          (at? record ["protocol"]).isNone
-      | .error _ => false
-    expect (ready && wired)
-        s!"ls --porcelain gives a daemon from before wire, which names its level protocol, that level as wire, a JSON integer, and no protocol ({line.trimAscii})"
-    let client ← e.spawn #["attach", "--read-only", name]
-    let seen ← IO.mkRef ByteArray.empty
-    let shown ← client.awaitText seen (hasText · "PREVIOUS-SCREEN")
-    client.detach
-    let code ← client.awaitExit
-    expect (shown && code == 0)
-        s!"a read-only attach to a daemon from before wire shows its screen and detaches (exit {code})"
-    p.say (request 3201 "session/screen" (named name))
-    let opened ← p.answer 3201
-    let painted :=
-      match opened.bind (at? · ["result", "rows"]) with
-      | some (.arr rows) => rows.any fun row => (textAt? row ["text"]).any (has · "PREVIOUS-SCREEN")
-      | _ => false
-    p.say (request 3202 "sessions/unsubscribe" (.obj [("subscription", .int 3201)]))
-    let _ ← p.answer 3202
-    expect (answerOf opened == some ("done", "0") && painted)
-        s!"a session/screen watch of a daemon from before wire answers with its screen ({answerOf opened})"
-  finally
-    IO.FS.writeFile stopPath ""
-    reapOrKill server hangMs
-    for path in [socketPath, readyPath, stopPath] do
-      try
-        IO.FS.removeFile path
-      catch _ =>
-        pure ()
 
 /-- Start the session `name`, whose program is the shell script `script`, which prints `program-up`,
 and attach to it under the id `on`: whether the attach is answered `done` and its stream shows what
@@ -2132,21 +2022,21 @@ private def deafProgram (e : Env) : IO Unit := do
 whatever order they come: a size and a line typed at once, as the host lets the attach in, both
 reach the far session, and each has its own answer, though the host gives that of the line first and
 then, for the size, an error of its own; and the attach goes on. The host is a transport that runs
-this checkout's `linger` in a directory of its own and gives the answers of the requests 4 and 5,
+this checkout's `linger` in a directory of its own and gives the answers of the requests 3 and 4,
 the first two controls the bridge writes it, so. -/
 private def swappedAnswers (e : Env) : IO Unit := do
   let far : Env := { e with dir := s!"{e.dir}/far" }
   let (home, transport) := (s!"{e.dir}/home", s!"{e.dir}/transport")
   let own : ExactJSON.RPC.Error := { code := -32803, message := "the size alone" }
-  let late := "{\"error\":" ++ ExactJSON.Value.render own.value ++ ",\"id\":4,\"jsonrpc\":\"2.0\"}"
+  let late := "{\"error\":" ++ ExactJSON.Value.render own.value ++ ",\"id\":3,\"jsonrpc\":\"2.0\"}"
   makeClosed far.dir
   IO.FS.createDirAll s!"{home}/.config/linger"
   writeProgram transport
       (s!"#!/bin/sh\nshift\nLINGER_DIR={shellQuote far.dir} {shellQuote e.bin} \"$@\" |\n" ++
         "while IFS= read -r line; do\n" ++
         "  case \"$line\" in\n" ++
-        "    '{\"id\":4,'*) ;;\n" ++
-        "    '{\"id\":5,'*) printf '%s\\n%s\\n' \"$line\" " ++
+        "    '{\"id\":3,'*) ;;\n" ++
+        "    '{\"id\":4,'*) printf '%s\\n%s\\n' \"$line\" " ++
         shellQuote late ++
         " ;;\n" ++
         "    *) printf '%s\\n' \"$line\" ;;\n" ++
@@ -3115,7 +3005,6 @@ private def peerChecks (e : Env) : IO Unit := do
     movedChecks e
     starters e p
     resubscribe e p
-    previousChecks e p
     killedWorker e
     stoppedWorker e
     unreadOutput e

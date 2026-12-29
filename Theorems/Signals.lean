@@ -520,8 +520,7 @@ theorem end_heard_rejects_asks_on_signal :
             App.Signals.EndHeard reads hangs (Process.asksOnSignal Session.process) := by
   intro h
   have round :=
-    ((h _ (fun _ => true) App.Signals.drained_piped rfl).2.2 [0] [] (by decide)).2 (by decide)
-      false false
+    ((h _ (fun _ => true) App.Signals.drained_piped rfl).2.2 [0] [] (by decide)).2 (by decide) false
   simp [Process.asksOnSignal, Session.process] at round
 
 theorem end_heard_rejects_asks_on_close :
@@ -533,7 +532,7 @@ theorem end_heard_rejects_asks_on_close :
   obtain ⟨_, -, -, asked⟩ :=
     ((h _ (fun _ => true) App.Signals.drained_piped rfl).2.2 [] [0] (by decide)).1
       (Or.inl (by decide))
-  have round := asked false false
+  have round := asked false
   simp [Process.asksOnClose, Session.process] at round
 
 theorem end_heard_rejects_asks_unpiped :
@@ -542,7 +541,7 @@ theorem end_heard_rejects_asks_unpiped :
           Pty.Hangs hangs →
             App.Signals.EndHeard reads hangs (Process.asksUnpiped Session.process) := by
   intro h
-  have round := (h _ (fun _ => true) App.Signals.drained_piped rfl).2.1 false false false
+  have round := (h _ (fun _ => true) App.Signals.drained_piped rfl).2.1 false false
   simp [Process.asksUnpiped, Session.process] at round
 
 end Linger

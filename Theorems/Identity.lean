@@ -40,7 +40,6 @@ import all Os.Proofs.Wait
 import Linger.Target.Proofs.Name
 import Linger.Target.Proofs.Remote
 import all Linger.Session.CoreSpec
-import all Linger.Session.CoreSpec.Migrate
 import all Linger.Session.CoreSpec.Names
 import all Linger.Session.CoreSpec.Values
 import all Linger.Session.Proofs.Buf
@@ -50,7 +49,6 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
-import Linger.Session.Proofs.Migrate
 import Linger.Session.Proofs.Process
 import Linger.Session.Proofs.Refresh
 import Linger.Session.Proofs.Sweep
@@ -74,7 +72,6 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
-import all Terminal.Proofs.Cut
 
 /-! # Part 5 of `Challenge.lean`, program identity: the proofs of its headline theorems and their kills
 
@@ -86,135 +83,6 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
-
-theorem titles_load_cut : Checkpoint.TitlesCut Session.store Vt.Vt.windowTitle Vt.Vt.withTitle := by
-  intro c t
-  rw [Session.store_load, Session.store_save, Checkpoint.loadBytes_eq, Checkpoint.loadBytes_eq,
-    Checkpoint.saveBytes_eq, Checkpoint.saveBytes_eq]
-  dsimp only
-  rw [show Vt.Vt.withTitle c.vt t = { c.vt with title := t } from rfl, Checkpoint.load_save_retitle]
-  cases Checkpoint.load (Checkpoint.save c) with
-  | none => rfl
-  | some d => exact congrArg some (Vt.titleFit_eq t)
-
-private theorem splits_load (c : Checkpoint.Ckpt Vt.Vt) :
-    (Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).load
-        ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).save c) =
-      (Checkpoint.load (Checkpoint.save c)).map fun d =>
-        { d with
-          vt := { d.vt with title := Vt.Vt.titleFit (Checkpoint.splitTitle c.vt.title) } } := by
-  rw [Checkpoint.Store.splitsTitles]
-  dsimp only
-  rw [Session.store_load, Session.store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
-  dsimp only
-  exact Checkpoint.load_save_retitle c (Checkpoint.splitTitle c.vt.title)
-
-private theorem splits_title (c d : Checkpoint.Ckpt Vt.Vt) (t : String)
-    (h0 : Checkpoint.load (Checkpoint.save c) = some d) :
-    ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).load
-            ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).save
-              { c with vt := Vt.Vt.withTitle c.vt t })).map
-        (fun d => Vt.Vt.windowTitle d.vt) =
-      some (Vt.Vt.titleFit (Checkpoint.splitTitle t)) := by
-  rw [splits_load, show Vt.Vt.withTitle c.vt t = { c.vt with title := t } from rfl,
-    Checkpoint.load_save_retitle, h0]
-  rfl
-
-private theorem splits_saved (c d : Checkpoint.Ckpt Vt.Vt) (s : String)
-    (h0 : Checkpoint.load (Checkpoint.save c) = some d) :
-    ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).load
-            ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).save
-              c)).map
-        (fun _ => s) =
-      some s := by
-  rw [splits_load, h0]
-  rfl
-
-private theorem as_utf8Size (k : Nat) : ((List.replicate k 'a').map Char.utf8Size).sum = k := by
-  rw [List.map_replicate, List.sum_replicate_nat, show Char.utf8Size 'a' = 1 by decide, Nat.mul_one]
-
-private theorem flag_sum (e : List Nat) :
-    ((List.replicate 2038 'a' ++ e.map Char.ofNat).map Char.utf8Size).sum =
-      2038 + ((e.map Char.ofNat).map Char.utf8Size).sum := by
-  rw [List.map_append, List.sum_append, as_utf8Size]
-
-private theorem flag_plain (k : Nat) (pts : List Nat)
-    (h : ∀ p ∈ pts, Vt.Ref.titleStop (Char.ofNat p) = false) :
-    ((List.replicate k 'a' ++ pts.map Char.ofNat).filter fun x => !Vt.Ref.titleStop x) =
-      List.replicate k 'a' ++ pts.map Char.ofNat := by
-  refine List.filter_eq_self.mpr fun x hx => ?_
-  rcases List.mem_append.mp hx with hx | hx
-  · rw [List.eq_of_mem_replicate hx]
-    decide
-  · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
-    rw [h p hp]
-    rfl
-
-private theorem flag_split :
-    Checkpoint.splitTitle
-        (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat)) =
-      String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat) := by
-  have hl : (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat).length = 2040 := by
-    rw [List.length_append, List.length_replicate, List.length_map]
-    rfl
-  have h39 :
-    List.take 2039 (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat) =
-      List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat := by
-    rw [List.take_append,
-      List.take_of_length_le (l := List.replicate 2038 'a') (i := 2039)
-        (by
-          rw [List.length_replicate]; omega),
-      List.length_replicate]
-    rfl
-  have h40 :
-    List.take 2040 (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat) =
-      List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat :=
-    List.take_of_length_le (Nat.le_of_eq hl)
-  have hm :
-    ((List.range ((List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat).length + 1)).filter
-            fun n =>
-            decide
-              (((List.take n (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat)).map
-                    Char.utf8Size).sum ≤
-                Vt.Ref.titleCap)).foldl
-        max 0 =
-      2039 := by
-    apply Cut.foldl_max_eq
-    · simp only [List.mem_filter, List.mem_range, hl, h39, flag_sum]
-      exact ⟨by omega, by decide⟩
-    · intro x hx
-      simp only [List.mem_filter, List.mem_range, hl] at hx
-      obtain ⟨hlt, hp⟩ := hx
-      by_cases h : x = 2040
-      · subst h
-        rw [h40, flag_sum] at hp
-        exact absurd hp (by decide)
-      · omega
-  unfold Checkpoint.splitTitle
-  rw [String.toList_ofList, hm, h39]
-
-private theorem flag_fit :
-    Vt.Vt.titleFit (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat)) =
-      String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat) := by
-  rw [Vt.titleFit_eq, String.toList_ofList, flag_plain 2038 [0x1F1EB] (by decide), Vt.Ref.titleCut,
-    ← Cut.glyphs_eq, Cut.glyphs_of_fits]
-  rw [flag_sum]
-  decide
-
-theorem titles_load_cut_rejects_split :
-    ¬Checkpoint.TitlesCut
-        (Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store)
-        Vt.Vt.windowTitle Vt.Vt.withTitle := by
-  intro h
-  have h0 := Checkpoint.load_save_live ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
-  have e :=
-    h ⟨Vt.Vt.init 1 1, "", [], none⟩
-      (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat))
-  rw [splits_title _ _ _ h0, splits_saved _ _ _ h0, flag_split, flag_fit, String.toList_ofList,
-    flag_plain 2038 [0x1F1EB, 0x1F1F7] (by decide), Cut.titleCut_flag] at e
-  have hl := congrArg String.length (Option.some.inj e)
-  rw [String.length_ofList, String.length_ofList, List.length_append, List.length_replicate] at hl
-  exact absurd hl (by decide)
 
 theorem names_one_to_one
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -304,7 +172,7 @@ theorem names_one_to_one_rejects_keyed :
   intro h
   have :=
     ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").1.mpr
-      ⟨rfl, .inl ((Name.kept_iff _).mp (by decide))⟩
+      ⟨rfl, .inl ((Name.usable_iff _).mp (by decide))⟩
   revert this
   decide
 
@@ -425,7 +293,7 @@ theorem names_one_to_one_rejects_no_separator :
   intro h
   have read :=
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a" "a").2
-        ((Name.kept_iff _).mp (by decide))).1
+        ((Name.usable_iff _).mp (by decide))).1
   simp [Target.noSeparator] at read
 
 theorem names_one_to_one_rejects_reversed_rest :
@@ -451,7 +319,7 @@ theorem names_one_to_one_rejects_unspelled :
             unfold Name.Valid; decide)
   have read :=
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").2
-        ((Name.kept_iff _).mp (by decide))).2
+        ((Name.usable_iff _).mp (by decide))).2
   simp [Names.Directory.unspelled, Session.names, Names.entryName, invalid] at read
 
 theorem names_one_to_one_rejects_local_only :
@@ -511,166 +379,13 @@ theorem names_one_to_one_rejects_untrimmed :
   fun h =>
   Names.untrimmed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
-theorem names_one_to_one_rejects_keeps_bidi :
-    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
-        Os.Place.NoReplace placed →
-          App.NamesOneToOne placed (Names.Directory.keepsBidi Session.names) Target.impl := by
-  intro h
-  have kept :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
-      [("a\u202Eb", ".1")]
-  revert kept
-  decide +kernel
-
-theorem names_one_to_one_rejects_drops_migrated :
-    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
-        Os.Place.NoReplace placed →
-          App.NamesOneToOne placed (Names.Directory.dropsMigrated Session.names) Target.impl := by
-  intro h
-  have dropped :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
-      [("a\u202Eb", ".1")]
-  revert dropped
-  decide +kernel
-
-theorem names_one_to_one_rejects_takes_in_use :
-    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
-        Os.Place.NoReplace placed →
-          App.NamesOneToOne placed (Names.Directory.takesInUse Session.names) Target.impl := by
-  intro h
-  have taken :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
-      [("a\u202Eb", ".1"), ("a_b", ".2")]
-  revert taken
-  decide +kernel
-
-/-- A name of 111 `a`s, U+202E and the flag of France, which a title shows as `shownFlag`. -/
-private def bidiFlag : String := String.ofList (List.replicate 111 'a' ++ ['\u202E', '🇫', '🇷'])
-
-/-- `bidiFlag` as a title shows it, with `_` for U+202E: 120 bytes, more than
-`Target.Name.maxBytes` leaves for `-2`, so that its second candidate cuts it. -/
-private def shownFlag : String := String.ofList (List.replicate 111 'a' ++ ['_', '🇫', '🇷'])
-
-private theorem shown_bidiFlag : Target.Name.shown bidiFlag = shownFlag := by
-  rw [Target.Name.shown, bidiFlag, shownFlag, String.toList_ofList]
-  exact congrArg String.ofList (by decide +kernel)
-
-private theorem glyphs_shownFlag :
-    Terminal.Vt.Ref.glyphsWithin Char.utf8Size 118 shownFlag.toList =
-      List.replicate 111 'a' ++ ['_'] := by
-  have len : (List.replicate 111 'a' ++ ['_', '🇫', '🇷']).length = 114 := by decide +kernel
-  have long : Cut.Longest Char.utf8Size 118 (List.replicate 111 'a' ++ ['_', '🇫', '🇷']) 112 :=
-    ⟨by omega, by decide +kernel, by decide +kernel, fun n above within fits => by
-      rcases (by omega : n = 113 ∨ n = 114) with rfl | rfl
-      · decide +kernel
-      · exact absurd fits (by decide +kernel)⟩
-  rw [shownFlag, String.toList_ofList, Cut.glyphsWithin_eq_take long]
-  decide +kernel
-
-private theorem candidate_bidiFlag_one : Names.candidate bidiFlag 1 = shownFlag := by
-  rw [Names.candidate, ite_eq_left (by decide : 1 < 2), shown_bidiFlag]
-
-private theorem candidate_bidiFlag_two :
-    Names.candidate bidiFlag 2 =
-      String.ofList (List.replicate 111 'a' ++ ['_']) ++ "-" ++ toString 2 := by
-  rw [Names.candidate, ite_eq_right (by decide : ¬2 < 2), shown_bidiFlag,
-    show Target.Name.maxBytes - 1 - (toString 2).length = 118 by decide +kernel, glyphs_shownFlag]
-
-private theorem splitCandidate_bidiFlag_one : Names.splitCandidate bidiFlag 1 = shownFlag := by
-  rw [Names.splitCandidate, ite_eq_left (by decide : 1 < 2), shown_bidiFlag]
-
-private theorem splitCandidate_bidiFlag_two :
-    Names.splitCandidate bidiFlag 2 =
-      String.ofList (List.replicate 111 'a' ++ ['_', '🇫']) ++ "-" ++ toString 2 := by
-  have len : (List.replicate 111 'a' ++ ['_', '🇫', '🇷']).length = 114 := by decide +kernel
-  have most :
-    ((List.range ((List.replicate 111 'a' ++ ['_', '🇫', '🇷']).length + 1)).filter fun n =>
-            decide
-              ((((List.replicate 111 'a' ++ ['_', '🇫', '🇷']).take n).map Char.utf8Size).sum ≤
-                Target.Name.maxBytes - 1 - (toString 2).length)).foldl
-        max 0 =
-      113 := by
-    refine
-      Cut.foldl_max_eq (List.mem_filter.mpr ⟨List.mem_range.mpr (by omega), by decide +kernel⟩)
-        fun x mem => ?_
-    obtain ⟨range, fits⟩ := List.mem_filter.mp mem
-    have below := List.mem_range.mp range
-    rcases (by omega : x ≤ 113 ∨ x = 114) with low | rfl
-    · exact low
-    · exact absurd fits (by decide +kernel)
-  rw [Names.splitCandidate, ite_eq_right (by decide : ¬2 < 2), shown_bidiFlag, shownFlag,
-    String.toList_ofList, most,
-    show (List.replicate 111 'a' ++ ['_', '🇫', '🇷']).take 113 = List.replicate 111 'a' ++ ['_', '🇫']
-      by decide +kernel]
-
-private theorem holdsBidi_bidiFlag : Names.holdsBidi bidiFlag = true := by
-  rw [Names.holdsBidi, bidiFlag, String.toList_ofList]
-  decide +kernel
-
-private theorem holdsBidi_shownFlag : Names.holdsBidi shownFlag = false := by
-  rw [Names.holdsBidi, shownFlag, String.toList_ofList]
-  decide +kernel
-
-private theorem inUse_shownFlag :
-    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")] shownFlag = true := by decide +kernel
-
-private theorem inUse_of_lookup {name : String}
-    (other : ([(bidiFlag, ".1"), (shownFlag, ".2")] : Names.Table).lookup name = none) :
-    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")] name = false := by
-  simp only [Names.inUse, other, List.contains_nil, Bool.and_false, Bool.or_false]
-  rfl
-
-private theorem range_three : List.range 3 = [0, 1, 2] := rfl
-
-private theorem migrate_bidiFlag :
-    Names.migrate [] [(bidiFlag, ".1"), (shownFlag, ".2")] =
-      [(String.ofList (List.replicate 111 'a' ++ ['_']) ++ "-" ++ toString 2, ".1"),
-        (shownFlag, ".2")] := by
-  have free :
-    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")]
-        (String.ofList (List.replicate 111 'a' ++ ['_']) ++ "-" ++ toString 2) =
-      false :=
-    inUse_of_lookup (by decide +kernel)
-  simp only [Names.migrate, Names.migrateFrom, holdsBidi_bidiFlag, holdsBidi_shownFlag,
-    Bool.false_eq_true, ↓reduceIte, List.nil_append, List.length_cons, List.length_nil,
-    Nat.reduceAdd, range_three, List.map_cons, List.map_nil, candidate_bidiFlag_one,
-    candidate_bidiFlag_two, List.find?_cons, inUse_shownFlag, free, Bool.not_true, Bool.not_false,
-    Option.getD_some, List.cons_append]
-
-private theorem migrateSplitFrom_bidiFlag :
-    Names.migrateSplitFrom [] [] [(bidiFlag, ".1"), (shownFlag, ".2")] =
-      [(String.ofList (List.replicate 111 'a' ++ ['_', '🇫']) ++ "-" ++ toString 2, ".1"),
-        (shownFlag, ".2")] := by
-  have free :
-    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")]
-        (String.ofList (List.replicate 111 'a' ++ ['_', '🇫']) ++ "-" ++ toString 2) =
-      false :=
-    inUse_of_lookup (by decide +kernel)
-  simp only [Names.migrateSplitFrom, holdsBidi_bidiFlag, holdsBidi_shownFlag, Bool.false_eq_true,
-    ↓reduceIte, List.nil_append, List.length_cons, List.length_nil, Nat.reduceAdd, range_three,
-    List.map_cons, List.map_nil, splitCandidate_bidiFlag_one, splitCandidate_bidiFlag_two,
-    List.find?_cons, inUse_shownFlag, free, Bool.not_true, Bool.not_false, Option.getD_some,
-    List.cons_append]
-
-theorem names_one_to_one_rejects_split :
-    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
-        Os.Place.NoReplace placed →
-          App.NamesOneToOne placed (Names.Directory.splitsMigrated Session.names) Target.impl := by
-  intro h
-  have split :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
-      [(bidiFlag, ".1"), (shownFlag, ".2")]
-  simp only [Names.Directory.splitsMigrated, migrateSplitFrom_bidiFlag, migrate_bidiFlag] at split
-  revert split
-  decide +kernel
-
 theorem names_one_to_one_rejects_headless :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.recordsHeadless Session.names) Target.impl := by
   intro h
   have read :=
-    ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a"
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a"
         (Or.inr
           (by
             unfold Name.Valid; decide))).1
@@ -946,137 +661,11 @@ theorem files_outlast_cleaners_rejects_locks_only :
   have files := (h (fun _ _ => false) (fun _ _ removed => absurd removed (by simp))).1 "" "" ""
   simp [Process.refreshesLocksOnly, Refresh.filesOf] at files
 
-theorem state_moves_whole : Migrate.MovesWhole Session.names.relocate := Migrate.plan_movesWhole
-
-theorem state_moves_whole_rejects_held :
-    ¬Migrate.MovesWhole (Names.Directory.movesHeld Session.names).relocate := by
-  intro h
-  have stays :=
-    (h [⟨"x", [], [⟨"", "x.ckpt"⟩], [], true⟩] ⟨[], [], []⟩ (by decide) (by decide)).1
-      ⟨"x", [], [⟨"", "x.ckpt"⟩], [], true⟩ (List.mem_singleton_self _) rfl ⟨"", "x.ckpt"⟩
-      (by decide)
-  have moves :=
-    ((state_moves_whole [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], []⟩ (by decide)
-              (by decide)).2.2.2.1
-          ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
-          (by decide)).1
-      ⟨"", "x.ckpt"⟩ (by decide)
-  exact stays.1 (List.count_pos_iff.mp (Nat.lt_of_lt_of_eq Nat.zero_lt_one moves.1.symm))
-
-theorem state_moves_whole_rejects_overwrites :
-    ¬Migrate.MovesWhole (Names.Directory.overwrites Session.names).relocate := by
-  intro h
-  have stays :=
-    (h [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[⟨"", "x.ckpt"⟩], [], []⟩ (by decide)
-          (by decide)).2.2.1
-      ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide) (by decide)
-      ⟨"", "x.ckpt"⟩ (by decide)
-  have moves :=
-    ((state_moves_whole [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], []⟩ (by decide)
-              (by decide)).2.2.2.1
-          ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
-          (by decide)).1
-      ⟨"", "x.ckpt"⟩ (by decide)
-  exact stays.1 (List.count_pos_iff.mp (Nat.lt_of_lt_of_eq Nat.zero_lt_one moves.1.symm))
-
-theorem state_moves_whole_rejects_removed_records :
-    ¬Migrate.MovesWhole (Names.Directory.removesRecords Session.names).relocate := by
-  intro h
-  have stays :=
-    (h [⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[⟨"", "x.ckpt"⟩], [], []⟩ (by decide)
-          (by decide)).2.2.1
-      ⟨"x", [], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide) (by decide)
-      ⟨"", "x.ckpt"⟩ (by decide)
-  exact stays.2 (List.mem_append_right _ (by decide))
-
-theorem state_moves_whole_rejects_left_behind :
-    ¬Migrate.MovesWhole (Names.Directory.leavesBehind Session.names).relocate := by
-  intro h
-  have named :=
-    ((h [⟨"x", ["x"], [⟨"logs", "x.log"⟩], [], false⟩] ⟨[], [], []⟩ (by decide) (by decide)).2.2.2.1
-          ⟨"x", ["x"], [⟨"logs", "x.log"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
-          (by decide)).2
-      "x" (List.mem_singleton_self _)
-  simp [Names.Directory.leavesBehind] at named
-
-theorem state_moves_whole_rejects_strands :
-    ¬Migrate.MovesWhole (Names.Directory.strands Session.names).relocate := by
-  intro h
-  have moves :=
-    ((h [⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], ["y"], ["x"]⟩ (by decide)
-              (by decide)).2.2.2.1
-          ⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩ (List.mem_singleton_self _) rfl (by decide)
-          (by decide)).1
-      ⟨"", "x.ckpt"⟩ (by decide)
-  obtain ⟨_, _, kept, _⟩ :=
-    (state_moves_whole
-          (([⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩] : List Migrate.Group).filter fun g =>
-            !g.names.any (Migrate.Target.taken ⟨[], ["y"], ["x"]⟩).contains)
-          ⟨[], ["y"], ["x"]⟩ (by decide) (by decide)).2.2.2.2.1
-      ⟨"", "x.ckpt"⟩ (List.count_pos_iff.mp (Nat.lt_of_lt_of_eq Nat.zero_lt_one moves.1.symm))
-  have empty :
-    ([⟨"x", ["x"], [⟨"", "x.ckpt"⟩], [], false⟩] : List Migrate.Group).filter
-        (fun g => !g.names.any (Migrate.Target.taken ⟨[], ["y"], ["x"]⟩).contains) =
-      [] := by
-    decide
-  rw [empty] at kept
-  cases kept
-
-private theorem assigns_second {ids taken : List String} {name new one two : String}
-    (named : Names.candidate name 1 = one) (second : Names.candidate name 2 = two)
-    (used : one ∈ taken ++ ids.filter (· != name)) (free : two ∉ taken ++ ids.filter (· != name))
-    (h : Migrate.Assigns ids taken [(name, new)]) : new = two := by
-  obtain ⟨⟨k, hk, e, fresh, before⟩, -⟩ := h
-  rcases (by omega : k = 1 ∨ k = 2 ∨ 3 ≤ k) with rfl | rfl | h3
-  · rw [e, named] at fresh
-    exact absurd used fresh
-  · exact e.trans second
-  · rw [← second] at free
-    exact absurd (before 2 (by omega) (by omega)) free
-
-theorem state_moves_whole_rejects_split :
-    ¬Migrate.MovesWhole (Names.Directory.splitsMoved Session.names).relocate := by
-  intro h
-  have fst :
-    (Session.names.relocate [⟨"x", [bidiFlag], [⟨"", "x.ckpt"⟩], [], false⟩]
-            ⟨[], [], [shownFlag]⟩).names.map
-        Prod.fst =
-      [bidiFlag] := by
-    rw [show Session.names.relocate = Migrate.plan from rfl, Migrate.plan_names_fst]
-    decide +kernel
-  obtain ⟨⟨q1, q2⟩, hq, hq1⟩ := List.map_eq_singleton_iff.mp fst
-  simp only at hq1
-  subst hq1
-  have real :=
-    (state_moves_whole [⟨"x", [bidiFlag], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], [shownFlag]⟩
-        (by decide) (by decide)).2.2.2.2.2.2.1
-  rw [hq] at real
-  have given :=
-    assigns_second candidate_bidiFlag_one candidate_bidiFlag_two (by decide +kernel)
-      (by decide +kernel) real
-  subst given
-  have wrong :=
-    (h [⟨"x", [bidiFlag], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], [shownFlag]⟩ (by decide)
-        (by decide)).2.2.2.2.2.2.1
-  change
-    Migrate.Assigns _ _
-      ((Session.names.relocate _ _).names.map fun p =>
-        (p.1, if p.2 = Names.candidate p.1 2 then Names.splitCandidate p.1 2 else p.2)) at wrong
-  rw [hq] at wrong
-  simp only [List.map_cons, List.map_nil] at wrong
-  rw [candidate_bidiFlag_two, splitCandidate_bidiFlag_two] at wrong
-  exact
-    absurd
-      (assigns_second candidate_bidiFlag_one candidate_bidiFlag_two (by decide +kernel)
-        (by decide +kernel) wrong)
-      (by decide +kernel)
-
 theorem records_named : Names.RecordsNamed Session.names := by
   refine
     ⟨fun t wf id => ⟨fun h => ?_, fun ⟨name, h⟩ => ?_⟩, fun _ _ _ _ _ => rfl, fun _ _ _ _ => rfl,
       fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ held => by cases held <;> rfl, fun _ _ _ => rfl,
-      fun _ held _ => by cases held <;> rfl, fun _ => rfl, Names.writesOf_same,
-      Names.writesOf_after⟩
+      fun _ held _ => by cases held <;> rfl, Names.writesOf_same, Names.writesOf_after⟩
   · rw [names_resolve]
     by_cases entry : t.any (·.2 == id) = true
     · obtain ⟨⟨n, i⟩, mem, eq⟩ := List.any_eq_true.mp entry
@@ -1318,15 +907,6 @@ theorem records_named_rejects_over_newer :
         [(⟨"", ".0.name"⟩, .failed "")])
       (by decide +kernel)
 
-theorem records_named_rejects_unmigrated :
-    ¬Names.RecordsNamed (Names.Directory.recordsUnmigrated Session.names) := by
-  intro h
-  exact
-    absurd
-      (h.2.2.2.2.1 (.found [(Names.entryFile "a\u202E", .found [46, 48])]) []
-        [("", .found [".0.end"])] [])
-      (by decide +kernel)
-
 theorem records_named_rejects_unlocked :
     ¬Names.RecordsNamed (Names.Directory.writesUnlocked Session.names) := by
   intro h
@@ -1395,7 +975,7 @@ theorem records_named_rejects_listing_order :
     List.Perm.swap _ _ _
   exact
     absurd
-      (h.2.2.2.2.2.2.2.2.2.1
+      (h.2.2.2.2.2.2.2.2.1
         { read := .found [], listing := [("", .found [".1.end", ".0.end"])], contents := [] }
         [("", .found [".0.end", ".1.end"])] same)
       (by decide +kernel)
@@ -1412,25 +992,26 @@ theorem records_named_rejects_uncut :
 theorem records_named_rejects_each_entry :
     ¬Names.RecordsNamed (Names.Directory.recordsEachEntry Session.names) := by
   intro h
-  have h0 :
-    (Names.wholeOf Session.names.entryName Session.names.idOf
-          (.found [("a", .found [46, 48]), ("b", .found [46, 48])])).toOption =
-      some [("a", ".0"), ("b", ".0")] := by
-    decide +kernel
   exact
     absurd
-      (h.2.2.2.2.2.2.2.2.2.2
+      (h.2.2.2.2.2.2.2.2.2
         { read := .found [("a", .found [46, 48]), ("b", .found [46, 48])],
-          listing := [("", .found [".0.end"])], contents := [] }
-        fun t ht => by
-        cases (congrArg Except.toOption ht).symm.trans h0
-        decide +kernel)
+          listing := [("", .found [".0.end"])], contents := [] })
       (by decide +kernel)
 
-theorem records_named_rejects_record_ids :
-    ¬Names.RecordsNamed (Names.Directory.migratesOverRecords Session.names) := by
+/-- Fifteen flags of France, 120 bytes, all that `Target.Name.maxBytes` lets a name hold, so that
+its second candidate leaves a flag out. -/
+private def flags : String := String.ofList (List.replicate 15 ['🇫', '🇷']).flatten
+
+theorem records_named_rejects_split :
+    ¬Names.RecordsNamed (Names.Directory.relinksSplit Session.names) := by
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.1 [⟨".locks", ".0.lock"⟩]) (by decide)
+  exact
+    absurd
+      (h.2.2.2.1 (.found [(Names.entryFile flags, .found [46, 49])]) []
+        [("", .found [".0.end", ".0.name"])]
+        [(⟨"", ".0.name"⟩, .found (Session.names.recordBytes flags))])
+      (by decide +kernel)
 
 theorem entries_recorded : Names.EntriesRecorded Session.names := fun _ _ _ => rfl
 

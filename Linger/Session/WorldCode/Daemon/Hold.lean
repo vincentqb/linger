@@ -1,6 +1,6 @@
 module
 
-public import Os.WorldCode
+import Os.WorldCode
 public import Linger.Session.CoreSpec.Hold
 public import Linger.Session.CoreCode.Buf
 public import Linger.Session.CoreCode.Hold
@@ -12,9 +12,9 @@ public section
 
 /-! # Linger.Session.Shell.Daemon.Hold — the loop of a session's holder
 
-A session's holder is the daemon that started its program, or took it over: it keeps the program,
-its terminal, the session's keyboard, the socket the program's notifications come to and its own
-signal pipe, and nothing else of the session (`Linger/Session/CoreSpec/Hold.lean`). It starts a
+A session's holder is the daemon that started its program: it keeps the program, its terminal, the
+session's keyboard, the socket the program's notifications come to and its own signal pipe, and
+nothing else of the session (`Linger/Session/CoreSpec/Hold.lean`). It starts a
 worker, its child, which holds the listener, the locks and the terminal's descriptor as well and
 does all the rest (`Daemon/Loop.lean`), and tells it what it reads, as linger's holder says
 (`Session.holder`), in linger's words (`Session.talk`). When the worker ends, however it ends, the
@@ -156,38 +156,11 @@ def takeConn (fd : UInt32) : IO (Option UInt32) := do
 
 /-! ## The program -/
 
-/-- The session's program as its holder reaches it: its pid, and, of a program that is not its
-child, the pidfd it was taken over by. -/
-structure Program where
-  /-- The program's pid. -/
-  pid : UInt32
-  /-- The pidfd of a program that is not the holder's child, which says when it has ended and
-  reaches it alone, whatever process its pid names once its new parent has reaped it; `none` for the
-  holder's child. -/
-  taken : Option Os.Shell.Pidfd := none
-
-/-- Whether the program's pid is still its own, and so its process group's id and no one else's:
-always, of the holder's child, which stays unreaped until the holder ends, and of a program the
-holder took over, while its pidfd says that its new parent has not reaped it
-(`Os.Shell.Pidfd.alive`). A pidfd that cannot say answers no. -/
-private def Program.unreaped (program : Program) : IO Bool := do
-  match program.taken with
-  | none =>
-    return true
-  | some pidfd =>
-    try
-      pidfd.alive
-    catch _ =>
-      return false
-
-/-- How the program ended, if it has: its exit code or signal, or `unknown` when it is no longer
-ours to wait for, as a program the holder took over never is, whose pidfd says that it ended and
-nothing of how. The holder's child stays unreaped, so its zombie keeps its pid, which is its process
+/-- How the program `pid` ended, if it has: its exit code or signal, or `unknown` when it is no
+longer ours to wait for. It stays unreaped, so its zombie keeps its pid, which is its process
 group's id, until the holder ends. -/
-private def programEnd (program : Program) : IO (Option Outcome) := do
-  if let some pidfd := program.taken then
-    return if ← pidfd.ended then some .unknown else none
-  match ← peekNohang program.pid with
+private def programEnd (pid : UInt32) : IO (Option Outcome) := do
+  match ← peekNohang pid with
   | .running =>
     return none
   | .exited code =>
@@ -196,23 +169,6 @@ private def programEnd (program : Program) : IO (Option Outcome) := do
     return some (.signaled signal)
   | .unreapable =>
     return some .unknown
-
-/-- Ask the program to end, as `ask` says: its signal to the program's process group at once
-(`Os.Shell.signalGroup`), by the program's pid, only while that is still its own
-(`Program.unreaped`), and after a hang-up SIGCONT, so that a stopped program hears it, as the
-system's own hang-up of a terminal does. Nothing else of the terminal session is signalled: a job in
-a group of its own hears what its shell tells it, and, in the terminal's foreground, what the system
-tells it as the program ends. The holder waits for nothing here: a poll round hears the program's
-end, whenever it comes. A signal that cannot be sent is reported. -/
-private def askProgram (program : Program) (ask : Linger.Session.Stop.Ask) : IO Unit := do
-  unless ← program.unreaped do
-    return
-  try
-    discard <| signalGroup program.pid ask.signal
-    if ask == .hangUp then
-      discard <| signalGroup program.pid sigcont
-  catch err =>
-    report s!"linger: signalling the program's process group failed: {err}"
 
 /-! ## The holder -/
 
@@ -228,8 +184,8 @@ structure Holding where
   kept : Session.holder.State
   /-- The nonblocking master of the program's terminal. -/
   ptyFd : UInt32
-  /-- The session's program. -/
-  program : Program
+  /-- The session's program, the holder's child. -/
+  program : UInt32
   /-- The read end of the holder's signal pipe (`Os.Shell.signalPipe`), which carries a 0 when a
   child of it ends and the number of each stop signal it hears, or `none` when it could not be made:
   every poll round then asks whether the program has ended, and a stop signal has its default
@@ -343,6 +299,21 @@ private def Holding.hush (h : Holding) : IO Holding := do
     close fd
   return { h with notifyFd := none }
 
+/-- Ask the program to end, as `ask` says: its signal to the program's process group at once
+(`Os.Shell.signalGroup`), by the program's pid, which stays its own until the holder ends, and after
+a hang-up SIGCONT, so that a stopped program hears it, as the system's own hang-up of a terminal
+does. Nothing else of the terminal session is signalled: a job in a group of its own hears what its
+shell tells it, and, in the terminal's foreground, what the system tells it as the program ends. The
+holder waits for nothing here: a poll round hears the program's end, whenever it comes. A signal
+that cannot be sent is reported. -/
+private def Holding.askProgram (h : Holding) (ask : Linger.Session.Stop.Ask) : IO Unit := do
+  try
+    discard <| signalGroup h.program ask.signal
+    if ask == .hangUp then
+      discard <| signalGroup h.program sigcont
+  catch err =>
+    report s!"linger: signalling the program's process group failed: {err}"
+
 /-- Do what the holder's machine says. -/
 private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
   | .tell word => do
@@ -359,11 +330,11 @@ private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
     return { h with input }
   | .ask .stop => do
     if h.ending.isNone then
-      askProgram h.program (Linger.Session.process.stop h.killed)
+      h.askProgram (Linger.Session.process.stop h.killed)
     return { h with killed := true }
   | .ask .hangUp => do
     if h.ending.isNone then
-      askProgram h.program .hangUp
+      h.askProgram .hangUp
     h.hush
   | .run exe failed => do
     let napped :=
@@ -407,21 +378,18 @@ private def Holding.tellUnstarted (h : Holding) (why : String) : IO Holding := d
   return { h with toldStart := some now }
 
 /-- Start a worker of the binary at `exe`, or of the holder's own image, on a channel of its own: it
-holds the session's descriptors (`handed`), and, with `conns`, the connections among them that this
-process was handed, which are then the worker's alone. It waits for no exec, and hears of one that
-failed as of any other end of a worker (`Holding.bury`). Where no child could be made, a worker
-ended. -/
-private def Holding.launch (h : Holding) (exe : Option String) (conns : Array UInt32 := #[]) :
-    IO Holding := do
+holds the session's descriptors (`handed`). It waits for no exec, and hears of one that failed as of
+any other end of a worker (`Holding.bury`). Where no child could be made, a worker ended. -/
+private def Holding.launch (h : Holding) (exe : Option String) : IO Holding := do
   let h := { h with startedAt := ← monotonicMs }
   let started ←
     (do
           let (ours, theirs) ← socketPair
           try
             setNonblock ours
-            let words := h.childArgs ++ Session.talk.begins h.id theirs.toNat !conns.isEmpty
+            let words := h.childArgs ++ Session.talk.begins h.id theirs.toNat false
             let (pid, starting) ←
-              spawnKeeping (exe.getD h.own) words.toArray (h.handed ++ conns ++ #[theirs])
+              spawnKeeping (exe.getD h.own) words.toArray (h.handed ++ #[theirs])
             return (ours, pid, starting)
           catch err =>
             close ours
@@ -692,8 +660,6 @@ def Holding.round (h : Holding) : IO Holding := do
     (if reads then POLLIN else 0) |||
       if Session.queue.owed h.input != 0 && !h.hung then POLLOUT else 0
   let watchSignals := h.signals.isSome && (h.ending.isNone || !h.gone.isEmpty)
-  -- a program the daemon took over is not its child, whose end no signal tells: its pidfd does
-  let watchTaken := h.ending.isNone && h.program.taken.isSome
   let owes := !h.out.isEmpty
   -- the keyboard while there is room for a line, and the lines the holder reads: one it leaves
   -- unread, whose client may be gone, would never let the poll sleep
@@ -706,8 +672,7 @@ def Holding.round (h : Holding) : IO Holding := do
   let others : Array UInt32 :=
     #[h.chan.getD closedFd, if h.ptyOpen && pty != 0 then h.ptyFd else closedFd,
       if watchSignals then h.signals.getD closedFd else closedFd,
-      if reads then h.notifyFd.getD closedFd else closedFd,
-      if watchTaken then (h.program.taken.map (·.fd)).getD closedFd else closedFd]
+      if reads then h.notifyFd.getD closedFd else closedFd]
   let fds : Array UInt32 :=
     (if rests.isSome then others.map fun _ => closedFd else others) ++
       #[if admits then h.keysFd.getD closedFd else closedFd] ++
@@ -715,15 +680,15 @@ def Holding.round (h : Holding) : IO Holding := do
   if let some due := rests then
     deadlines := [due]
   let evts : Array UInt32 :=
-    #[POLLIN ||| (if owes then POLLOUT else 0), pty, POLLIN, POLLIN, POLLIN, POLLIN] ++
+    #[POLLIN ||| (if owes then POLLOUT else 0), pty, POLLIN, POLLIN, POLLIN] ++
       Array.replicate lines.length POLLIN
   let some' : UInt32 := POLLIN ||| POLLHUP ||| POLLERR
-  -- a poll that fails finds nothing ready but the worker's channel, the signal pipe, the program's
-  -- pidfd, the keyboard and its lines, each of which the round reads without waiting, so that what
-  -- the worker says, a stop, the program's end and what is typed are heard all the same
+  -- a poll that fails finds nothing ready but the worker's channel, the signal pipe, the keyboard
+  -- and its lines, each of which the round reads without waiting, so that what the worker says, a
+  -- stop, the program's end and what is typed are heard all the same
   let mut revs : Array UInt32 :=
     #[if h.chan.isSome then POLLIN else 0, 0, if watchSignals then POLLIN else 0, 0,
-        if watchTaken then POLLIN else 0, if admits then POLLIN else 0] ++
+        if admits then POLLIN else 0] ++
       Array.replicate lines.length POLLIN
   try
     revs ← poll fds evts (P.pollTimeout now deadlines)
@@ -744,11 +709,11 @@ def Holding.round (h : Holding) : IO Holding := do
   if fds[1]! != closedFd then
     h := { h with hung := revs[1]! &&& POLLHUP != 0 }
   -- what is typed, which the program is given before the round reads any more of its output
-  if revs[5]! &&& some' != 0 then
+  if revs[4]! &&& some' != 0 then
     h ← h.admit
   h ←
     h.hearTyping
-        ((lines.zip (revs.toList.drop 6)).filterMap fun (fd, r) =>
+        ((lines.zip (revs.toList.drop 5)).filterMap fun (fd, r) =>
           if r &&& some' != 0 then some fd else none)
   h ← h.feed
   let mut closed := false
@@ -775,9 +740,8 @@ def Holding.round (h : Holding) : IO Holding := do
   if carried then
     if let .ok bytes← (signalRead (h.signals.getD closedFd)).toBaseIO then
       heard := bytes.toList
-  let taken := watchTaken && revs[4]! &&& some' != 0
   let mut ended : List Event := []
-  if h.ending.isNone && P.asks { piped := h.signals.isSome, carried, closed, taken } then
+  if h.ending.isNone && P.asks { piped := h.signals.isSome, carried, closed } then
     match ← (programEnd h.program).toBaseIO with
     | .error err =>
       -- the program runs on, as far as the holder knows, and a later round asks again
@@ -824,28 +788,20 @@ private def Holding.keepOpen (h : Holding) : IO (Option UInt32) := do
     report s!"linger: a program that closes its terminal and opens it again is not heard: {err}"
     return none
 
-/-- Hold the session of `h` until a worker says that it is over: give the program `owed`, what the
-image this one replaced still owed it, as that image's last round would, start its first worker,
-with the connections `conns` this process was handed, which it then closes, and then a round after
-another. It does not wait for that worker's end, which waits for its log alone. However it ends, it
-closes the program's terminal, so that the system hangs up a program that still runs, and reaps the
-program, unless it took it over, whose new parent reaps it. From its start, the lines of its log go
-to the log's writer (`Writers.beginLoop`), and neither it nor what it starts dumps a core
-(`Os.Shell.noCore`): the program, which started before, keeps the limit it was given. -/
-def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteArray := .empty) :
-    IO Unit := do
+/-- Hold the session of `h` until a worker says that it is over: start its first worker, and then a
+round after another. It does not wait for that worker's end, which waits for its log alone. However
+it ends, it closes the program's terminal, so that the system hangs up a program that still runs,
+and reaps the program. From its start, the lines of its log go to the log's writer
+(`Writers.beginLoop`), and neither it nor what it starts dumps a core (`Os.Shell.noCore`): the
+program, which started before, keeps the limit it was given. -/
+def hold (h : Holding) (exe : String) : IO Unit := do
   let peer ← h.keepOpen
   try
     Writers.beginLoop
     if let .error err← noCore.toBaseIO then
       report s!"linger: a worker of the session that crashes may dump a core: {err}"
     setNonblock h.ptyFd
-    let mut h := h
-    unless owed.isEmpty do
-      h ← h.hear (.said (.round { input := owed }))
-    h ← h.launch exe conns.toArray
-    for fd in conns do
-      close fd
+    let mut h ← h.launch exe
     while !h.over do
       h ← (← h.round).after
     for fd in h.lines do
@@ -855,7 +811,6 @@ def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteAr
     close h.ptyFd
     if let some fd := peer then
       close fd
-    if h.program.taken.isNone then
-      discard <| reapNohang h.program.pid
+    discard <| reapNohang h.program
 
 end Linger.Session.Shell.Daemon

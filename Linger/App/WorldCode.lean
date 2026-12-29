@@ -1,6 +1,5 @@
 module
 
-import Os.WorldCode
 import Linger.Os.CoreCode.Env
 import Linger.Target.CoreCode.Remote
 import Linger.Display.CoreCode.Listing
@@ -11,7 +10,6 @@ import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Daemon
 import Linger.Session.WorldCode.Daemon.Writers
-import Linger.Session.WorldCode.Migrate
 
 public section
 
@@ -221,17 +219,6 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     daemonEntry (Linger.App.Api.serveStart report id name cwd client argv handed)
   | ["__resume", report, id, name, cwd, client] =>
     daemonEntry (Linger.App.Api.serveResume report id name cwd client handed)
-  | ["__upgraded", id, path, _] =>
-    -- an older image names the session's ID too: a name, which was every session's ID; the last
-    -- word is the program's pid, which the handoff names too
-    let serve := Linger.App.Api.serveUpgraded id path
-    daemonEntry do
-        match Paths.handedState id path with
-        | some state =>
-          Paths.withDirs { sockets := ← Paths.socketDir, state } serve
-        | none =>
-          serve
-        return .done
   | "__work" :: _ =>
     match Linger.Session.talk.begun args with
     | some (id, chan, held) =>
@@ -240,27 +227,14 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
           return .done
     | none =>
       return .usage
-  | ["__take-over", report, id, pid] =>
-    match pid.toNat? with
-    | some pid =>
-      daemonEntry do
-          Linger.App.Api.serveTakeover report id (UInt32.ofNat pid)
-          return .done
-    | none =>
-      return .usage
   | ["__handoff-formats"] =>
     IO.println Linger.Session.process.formatsText
-    return .done
-  | ["__handoff-takes", path] =>
-    let bytes := (← IO.FS.readBinFile path).toList
-    IO.print (Linger.Session.process.takesLine (Linger.Session.process.takes bytes))
     return .done
   | args =>
     let top := Linger.App.cli.top args
     match top, top.told with
     | .request request, _ =>
       refusing Paths.dirs fun dirs => do
-          Linger.Session.Shell.Migrate.atStart
           let env : Linger.App.Api.Env :=
             { dirs, client := "cli", exe := (← IO.appPath).toString, source,
               remote := some { config := remoteConfig, terminal := true }, say := says,

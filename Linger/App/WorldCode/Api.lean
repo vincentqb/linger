@@ -1,6 +1,5 @@
 module
 
-import Os.WorldCode
 import Os.CoreCode.Tail
 public import Os.CoreSpec
 public import Linger.Session.WorldCode.Paths
@@ -9,7 +8,6 @@ import Linger.Session.WorldCode.Daemon
 import Linger.Session.WorldCode.Daemon.Writers
 public import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Inventory
-import Linger.Session.WorldCode.Takeover
 import Linger.Target.CoreCode.Remote
 import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Alert
@@ -26,7 +24,6 @@ public import Linger.App.WorldCode.Remote
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
-import Std.Async.Signal
 import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Process
@@ -326,8 +323,8 @@ private def findNamed (env : Env) (name : String) : IO (Except Found (Option Nam
 
 /-- Why a command that found no live session starts nothing, as `Recovery.decide` answered of what
 a read of the name's checkpoint found, `read`, in the words every command says of it
-(`Recovery.says`, `unloaded_told`): no session holds the name, a newer linger wrote its checkpoint,
-it is damaged, or its read failed, each staying as it is. -/
+(`Recovery.says`, `unloaded_told`): no session holds the name, an older linger or a newer one wrote
+its checkpoint, it is damaged, or its read failed, each staying as it is. -/
 private def refusalText (s : Names.Ref) (read : Os.Found ByteArray) : IO String := do
   return Linger.App.client.unloaded .checkpoint s.name (← Paths.ckptPath s.id) read
 
@@ -1050,31 +1047,11 @@ def serveResume (report id name cwd client : String) (handed : Option (List (Lis
       Daemon.serve Session.impl id name cwd [] (recoverFor { name, id }) (recordFile id) client
           (some req) (resume := true) (handed := handed)
 
-/-- The daemon that takes over the session the image this one replaced handed over at `path`, as
-`__upgraded` runs it. -/
-def serveUpgraded (id path : String) : IO Unit := do
-  Daemon.adopt Session.impl id path (recordFile id)
-
 /-- The worker of the session with ID `id`, which its holder began at the other end of `chan`,
 holding the session's connections when `held`, as `__work` runs it (`Daemon.work`). -/
 def serveWorker (id : String) (chan : UInt32) (held : Bool) : IO Unit := do
   Daemon.work Session.impl id chan held (← Resume.saver Session.impl id) (Resume.dropCkpt id)
       (recordFile id)
-
-/-- The daemon a command began to take the session with ID `id` over from its daemon, the process
-`pid`, which hands nothing over, as `__take-over` runs it, telling the command how far it went at
-`report` (`Takeover.run`): it takes the session over from a daemon that linger's client reaches as
-one of an older wire that cannot hand its session over (`Handover.Reach.of`), and boots it from
-that daemon's last checkpoint, as an attach that may start nothing reads it (`recoverFor`). Once it
-told a mark, and as it ends, it removes the report while no command waits for it, as the daemon of
-a request does (`settle`). -/
-def serveTakeover (report id : String) (pid : UInt32) : IO Unit := do
-  try
-    Linger.Session.Shell.Takeover.run Session.impl id report pid
-        (fun fields => Linger.App.client.reach Linger.App.cli.build fields == .older)
-        (recoverFor { name := ← Names.said id, id } false) (settle report) (recordFile id)
-  finally
-    settle report
 
 /-- A resumed session whose directory is gone runs in the home (`Paths.home`): say where it runs and
 where it was saved, from the fields start_dir and saved_dir of its daemon's `info` answer, `info`.
@@ -1371,47 +1348,40 @@ private def resolveRemotes (env : Env) (remote : Bool) :
   | some remote =>
     return some (← remote.config)
 
-/-- What a host answered `ls -r`: the records its `serve` listed (`Serve.Remote.heard`), that it
-refused `serve`, as a linger without it does, that it welcomed as another build does, or that it
-gave no answer linger reads. -/
+/-- What a host answered `ls -r`: the records its `serve` listed (`Serve.Remote.heard`), that its
+linger is none this one speaks with, or that it gave no answer linger reads. -/
 private inductive Listed where
   /-- The records the host's `sessions/list` returned. -/
   | records (records : List Serve.Record)
-  /-- It refused `serve` with a usage answer. -/
+  /-- Its linger is none this one speaks with. -/
   | refused
-  /-- It answered `initialize` with a welcome this linger does not read, as another build does. -/
-  | unwelcomed
   /-- It gave no answer linger reads: the last lines its transport wrote to its standard error, or
   why the transport could not start, as clean text (`Remote.errorLines`). -/
   | silent (errors : List String)
 
 /-- What a host's command wrote, read as `ls -r` reads it, of the messages linger kept of what its
-`serve` wrote (`Remote.kept`): the records its `sessions/list` returned, its refusal of `serve`, a
-welcome this linger does not read, or nothing linger reads, with what its transport wrote on
-standard error. -/
+`serve` wrote (`Remote.kept`): the records its `sessions/list` returned, that its linger is none
+this one speaks with, or nothing linger reads, with what its transport wrote on standard error. -/
 private def listedOf (output : Command.Fed (List ExactJSON.Value)) : Listed :=
-  let messages := output.stdout
   let silent := Listed.silent (Remote.errorLines output.stderr)
-  match Linger.App.Serve.remote.heard messages output.exitCode with
+  match Linger.App.Serve.remote.heard output.stdout output.exitCode with
   | .answered .done shows => (shows.records?.map .records).getD silent
   | .refused => .refused
-  | _ => if Serve.Remote.unwelcomed messages then .unwelcomed else silent
+  | _ => silent
 
 /-- Four transport commands at most share a three-second command deadline, the bounded wait
 linger keeps whatever the transport: a transport's own keepalives alone cannot bound a remote
 command that never exits. Each host's command runs its `serve` (`Remote.argv`), which takes the
 lines `Serve.Remote.lines` holds for `sessions/list` and ends with them: what it wrote is read as
 it comes, a line at a time up to `hostLineCap`, keeping only what linger reads of it
-(`Remote.kept`), and read as `Serve.Remote.heard` reads it, the records its `sessions/list`
-returned, or a refusal of `serve`. The deadline ends the wait, not the answers: once it passes,
-each remaining group is retired, and a command that had ended by itself before then answers as a
-polled one does (`Command.Feeding.finish`), so that how late linger looks changes when it lists,
-never what. Each host's answer, in host order, is the records, the refusal, the welcome of
-another build, or no answer, with what its transport wrote on standard error, or why it could not
-start; stop and join every remaining group. Signal waiters let a cancelled chooser's listing
-retire the transports' isolated groups: a watched signal that comes before the waiters stop, even
-while the groups are retired, ends the listing, which answers with the first that came
-(`Watched.came`). -/
+(`Remote.kept`), and read as `Serve.Remote.heard` reads it. The deadline ends the wait, not the
+answers: once it passes, each remaining group is retired, and a command that had ended by itself
+before then answers as a polled one does (`Command.Feeding.finish`), so that how late linger looks
+changes when it lists, never what. Each host's answer, in host order, is the records, the refusal,
+or no answer, with what its transport wrote on standard error, or why it could not start; stop and
+join every remaining group. Signal waiters let a cancelled chooser's listing retire the transports'
+isolated groups: a watched signal that comes before the waiters stop, even while the groups are
+retired, ends the listing, which answers with the first that came (`Watched.came`). -/
 private def listRemotes (client : String)
     (hosts : Array (String × Linger.Target.Remote.Transport)) : IO (Except UInt8 (Array Listed)) :=
   do
@@ -1544,12 +1514,10 @@ private def attentionSample (own : String) (since : Nat)
            known := Linger.Display.Alert.known known starts, alerts }
 
 /-- How a session ended, as its daemon reported it: its program's ending, or `saved` with the signal
-for a session a signal to its daemon saved; an older daemon's status is of a program that ended, and
-does not say how. -/
+for a session a signal to its daemon saved. -/
 private def endingTold : Client.Ending → Linger.Session.Ending
   | .outcome outcome => .program outcome
   | .saved signal => .saved signal
-  | .status _ => .program .unknown
 
 /-- Bytes a reply carries that a request does not show. -/
 private def unshown (_ : ByteArray) : IO Unit := pure ()
@@ -1557,9 +1525,8 @@ private def unshown (_ : ByteArray) : IO Unit := pure ()
 /-- Ask the daemon on `fd`, which answered `info` there, to replace its image with this binary,
 `Env.exe`, which carries the session over (`Msg.upgrade`), waiting for its answer, its probe of the
 new binary, its saves and the new image's start, which a loaded host slows, at most the client's
-`upgradeWaitMs`, past the hang bound (`patient`), as long as a command that begins a daemon to take
-its session over waits for that daemon to serve it or give up (`awaitMarks`): `none` once the new
-image answers, or why the daemon kept its own image. -/
+`upgradeWaitMs`, past the hang bound (`patient`): `none` once the new image answers, or why the
+daemon kept its own image. -/
 private def handOver (env : Env) (fd : UInt32) : IO (Option String) := do
   let waiting ← Client.Waiting.quietly (some ((← monotonicMs) + Linger.App.client.upgradeWaitMs))
   match ← Client.oneShotOn fd (.upgrade env.exe.toUTF8.toList) unshown waiting with
@@ -1580,7 +1547,7 @@ private inductive Reached where
   wire level; the caller closes `fd`. -/
   | spoken (fd : UInt32) (fields : List (String × String))
   /-- The daemon answered, in an `info` answer with these fields, at another level, or none, and
-  was neither handed over nor taken over to this binary. -/
+  was not handed over to this binary. -/
   | refused (fields : List (String × String))
   /-- The daemon answered `info` with what is no answer this linger reads, as `why` says. -/
   | unheard (why : String)
@@ -1589,229 +1556,45 @@ private inductive Reached where
   /-- Whoever asked has left before the daemon answered (`Env.left`). -/
   | left
 
-/-- The process at the other end of a connection to a session's socket, as a command pins it before
-the daemon answers there (`pinPeer`). -/
-private inductive Pin where
-  /-- Pinned by this pidfd: the process that called listen(2) on the socket, this user's. -/
-  | pinned (pidfd : Os.Shell.Pidfd)
-  /-- Not pinned, as `why` says: `unsupported` on a system with no pidfd, as macOS. -/
-  | unpinned (unsupported : Bool) (why : String)
-
-/-- The pidfd of a pinned process, if any. -/
-private def Pin.pidfd? : Pin → Option Os.Shell.Pidfd
-  | .pinned pidfd => some pidfd
-  | .unpinned .. => none
-
-/-- Pin the process at the other end of `fd`, a connection to a session's socket, by a pidfd
-(`Os.Shell.pidfdOpen`): the process that called listen(2) on the socket, as the kernel recorded it
-then (`Os.Shell.peerCred`), when it is this user's. A pidfd opened before the daemon answers on
-`fd` is of the daemon that answered, when that daemon listened on the socket and no other process
-holds it. -/
-private def pinPeer (fd : UInt32) : IO Pin := do
-  let untold := "the system does not tell which process listens at its socket"
-  let some (pid, uid) ← peerCred fd | return .unpinned false untold
-  unless uid == (← getuid) do
-    return .unpinned false s!"the process {pid} that listens at its socket is another user's"
-  match ← pidfdOpen pid with
-  | .ok pidfd =>
-    return .pinned pidfd
-  | .error why =>
-    return .unpinned (why == .unsupported)
-        s!"the process {pid} that listens at its socket cannot be pinned: \
-          {Linger.Session.Shell.Takeover.withheldText why}"
-
-/-- Whether the pinned process `p` is the daemon of the session `s` now: the holder of the socket
-that listens at the session's path, as its descriptors show (`Os.Shell.listenersAt`), and not
-reaped once they were read, so that they were its own, and not those of a process that took its
-pid. -/
-private def holds (s : Names.Ref) (p : Os.Shell.Pidfd) : IO Bool := do
-  try
-    let some held ← listenersAt p.pid (← Paths.socketPath s.id) | return false
-    return !held.isEmpty && (← p.alive)
-  catch _ =>
-    return false
-
-/-- What a command says when it could not take the session `name` over from the daemon an older
-linger started, as `why` says (`takeOver`). -/
-def takeoverFailed (name why : String) : String :=
-  s!"session '{name}': taking it over from the older linger that started it failed: {why}"
-
-/-- What a command says when this system cannot take the session `name` over, as `why` says, as on
-a system with no pidfd, such as macOS (`takeOver`). -/
-def takeoverUnsupported (name why : String) : String :=
-  s!"session '{name}': taking it over from the older linger that started it is unsupported on \
-    this system: {why}"
-
 /-- Why `send` types nothing at the session `name`, whose daemon answers and keeps no keyboard for it
 (`lineOn`), and why an attach that types is refused there (`attachSpoken`). -/
 def noKeyboard (name : String) : String :=
-  s!"session '{name}' has no keyboard, as one that an older linger began may have none: nothing \
-    can be typed there; attach --read-only shows it"
+  s!"session '{name}' has no keyboard: nothing can be typed there; attach --read-only shows it"
 
-/-- The daemon whose `info` answer on `fd` gave `fields`, once any handover or takeover is over:
-spoken to when it says that it speaks this version's wire level, and otherwise refused, `fd`
-closed. -/
+/-- The daemon whose `info` answer on `fd` gave `fields`, once any handover is over: spoken to when
+it says that it speaks this version's wire level, and otherwise refused, `fd` closed. -/
 private def spokenOn (fd : UInt32) (fields : List (String × String)) : IO Reached := do
   if Linger.Session.wire.admits ((fields.lookup "wire").bind String.toNat?) then
     return .spoken fd fields
   close fd
   return .refused fields
 
-/-- Meet the daemon of `s` (`meet`), pinned on each connection before it answers there (`pinPeer`),
-waiting for it as `waiting` waits, and go on with its answer as `k` does, given the connection, the
-answer's fields and the pin of the process that gave it, which is closed once `k` is done. -/
-private def pinnedMeet (s : Names.Ref) (waiting : Client.Waiting)
-    (k : UInt32 → List (String × String) → Pin → IO Reached) : IO Reached := do
-  let pin ← IO.mkRef (Pin.unpinned false "no connection to its socket was pinned")
-  let unpin : IO Unit := do
-    if let some p := (← pin.get).pidfd? then
-      p.close
-    pin.set (.unpinned false "its pin was let go")
-  try
-    let met ←
-      meet s.id waiting fun fd => do
-          unpin
-          pin.set (← pinPeer fd)
-    match met with
-    | .answered fd fields =>
-      k fd fields (← pin.get)
-    | .refused why =>
-      return .unheard why
-    | .gone =>
-      return .gone
-    | .left =>
-      return .left
-  finally
-    unpin
-
-/-- Meet the daemon of `s` anew, on a new connection, once a handover or a takeover is over, and go
-on with it as `spokenOn` does. -/
-private def reconnect (s : Names.Ref) (waiting : Client.Waiting) : IO Reached :=
-  pinnedMeet s waiting fun fd fields _ => spokenOn fd fields
-
-/-- The marks the daemon this command began to take a session over told at `report`
-(`Takeover.Mark`), looked for every 10 ms until it serves the session or gives up, ends, or
-`upgradeWaitMs` passes; and whether it ended, as `taker`, its pidfd, tells, or, with none, whether
-its pid `pid` names no process. -/
-private def awaitMarks (taker : Option Os.Shell.Pidfd) (pid : UInt32) (report : String) :
-    IO (List Linger.Session.Shell.Takeover.Mark × Bool) := do
-  let ended : IO Bool := do
-    match taker with
-    | some p =>
-      p.ended
-    | none =>
-      return !(← alive pid)
-  let deadline := (← monotonicMs) + Linger.App.client.upgradeWaitMs
-  repeat
-    let marks ← Linger.Session.Shell.Takeover.readMarks report
-    if marks.any fun m => m == .served || m matches .refused _ then
-      return (marks, ← ended)
-    if ← ended then
-      return (← Linger.Session.Shell.Takeover.readMarks report, true)
-    unless ← nap deadline 10 do
-      return (← Linger.Session.Shell.Takeover.readMarks report, ← ended)
-  return ([], false)
-
-/-- **Take the session `s` over from its daemon**, pinned by `pin`, whose `info` answer gave
-`fields` and which speaks an older wire and cannot hand its session over (`Handover.plan`): begin
-a daemon of this binary that takes the session over (`Takeover.run`), holding the wait lock of its
-report from before it begins it until it reads no more of the report, as `start` holds its
-request's (`holdWait`, `endWait`), and wait for it as long as `upgradeWaitMs` (`awaitMarks`); once
-it serves the session, hear the session's daemon anew on a new connection (`reconnect`). Otherwise
-say why, end that daemon when it has not ended in that time,
-continue the session's daemon when that daemon said it stopped it and did not say it continued it,
-once it has ended, and the session's daemon is still stopped and the session's, and refuse the
-session's daemon. On a system with no pidfd, as macOS, the takeover is unsupported, and the daemon
-refused. -/
-private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × String)) (pin : Pin)
-    (waiting : Client.Waiting) : IO Reached := do
-  let unable (why : String) : IO Unit := say env (takeoverFailed s.name why)
-  match pin with
-  | .unpinned true why =>
-    say env (takeoverUnsupported s.name why)
-    return .refused fields
-  | .unpinned false why =>
-    unable why
-    return .refused fields
-  | .pinned d =>
-    unless ← d.alive do
-      return .gone
-    let report ← Paths.takeoverReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
-    let log ← Paths.logPath s.id
-    let wait ←
-      try
-        holdWait report
-      catch err =>
-        unable s!"its daemon could not begin: {err}"
-        return .refused fields
-    let taker ←
-      try
-        beginDaemon env log ["__take-over", report, s.id, toString d.pid]
-      catch err =>
-        endWait report wait
-        unable s!"its daemon could not begin: {err}"
-        return .refused fields
-    let takerFd := (← pidfdOpen taker).toOption
-    try
-      let (marks, ended) ← awaitMarks takerFd taker report
-      if marks.contains .served then
-        return ← reconnect s waiting
-      -- one that did not end in that time is ended, so that the daemon it stopped goes on alone
-      if !ended then
-        if let some t := takerFd then
-          try
-            if ← t.signal sigkill then
-              discard <| t.endsBy ((← monotonicMs) + Os.hangMs)
-          catch _ =>
-            pure ()
-      let takerEnded ←
-        match takerFd with
-        | some t =>
-          t.ended
-        | none =>
-          pure ended
-      if takerEnded && marks.contains .stopped && !marks.contains .resumed then
-        let stopped :=
-          match ← threadStates d.pid with
-          | some states => !states.isEmpty && states.all (· == "T")
-          | none => false
-        if stopped && (← holds s d) then
-          try
-            discard <| d.signal sigcont
-          catch _ =>
-            pure ()
-      let said :=
-        marks.findSome? fun
-          | .refused why => some why
-          | _ => none
-      let waited := Linger.App.client.upgradeWaitMs / 1000
-      let why :=
-        if takerEnded then s!"its daemon ended without saying why (see {log})"
-        else s!"its daemon did not finish within {waited} s (see {log})"
-      unable (said.getD why)
-      return .refused fields
-    finally
-      if let some t := takerFd then
-        t.close
-      endWait report wait
-      -- the marks, which only this command reads, and the sibling a taker ended as it told leaves
-      -- (`Os.Shell.replaceFile`)
-      discard <| (IO.FS.removeFile report).toBaseIO
-      discard <| (IO.FS.removeFile s!"{report}.tmp").toBaseIO
+/-- Meet the daemon of `s` (`meet`), waiting for it as `waiting` waits, and go on with its answer as
+`k` does, given the connection and the answer's fields. -/
+private def whenMet (s : Names.Ref) (waiting : Client.Waiting)
+    (k : UInt32 → List (String × String) → IO Reached) : IO Reached := do
+  match ← meet s.id waiting with
+  | .answered fd fields =>
+    k fd fields
+  | .refused why =>
+    return .unheard why
+  | .gone =>
+    return .gone
+  | .left =>
+    return .left
 
 /-- **Reach the daemon of `s` for the transition `act`**, as linger's client decides it of the
 daemon's `info` answer, the one place a command decides whether it speaks a daemon's wire: meet the
-daemon, waiting for it as `waiting` waits, pinned before it answers (`pinnedMeet`); hand it over to
-this binary first when `Handover.plan` says so, as it says of a transition that must speak the
-session's wire to a daemon of an older build that can hand its session over (`upgrade_continues`),
-asking it on the connection on which it answered, saying on one line why when the daemon keeps its
-own image, and meet the daemon that answers then on a new connection; take the session over from a
-daemon of an older wire that cannot hand it over when the plan says so (`takeOver`); then go on over
-the connection only when the daemon says that it speaks this version's wire level (`Wire.admits`),
-as linger's client reaches it (`Handover.Reach.of`), and otherwise refuse it (`spokenOn`). -/
+daemon, waiting for it as `waiting` waits (`whenMet`); hand it over to this binary first when
+`Handover.plan` says so, as it says of a transition that must speak the session's wire to a daemon
+of an older build that can hand its session over (`upgrade_continues`), asking it on the connection
+on which it answered, saying on one line why when the daemon keeps its own image, and meet the
+daemon that answers then on a new connection; then go on over the connection only when the daemon
+says that it speaks this version's wire level (`Wire.admits`), as linger's client reaches it
+(`Handover.Reach.of`), and otherwise refuse it (`spokenOn`). -/
 private def reachOn (env : Env) (s : Names.Ref) (act : Act) (waiting : Client.Waiting) :
     IO Reached :=
-  pinnedMeet s waiting fun fd fields pin => do
+  whenMet s waiting fun fd fields => do
     match Linger.App.client.handover act Linger.App.cli.build fields with
     | .handOver =>
       let kept ←
@@ -1821,19 +1604,16 @@ private def reachOn (env : Env) (s : Names.Ref) (act : Act) (waiting : Client.Wa
           close fd
       if let some why := kept then
         say env s!"kept the older daemon: {why}"
-      reconnect s waiting
-    | .takeOver =>
-      close fd
-      takeOver env s fields pin waiting
+      whenMet s waiting spokenOn
     | .keep =>
       spokenOn fd fields
 
 /-- A connection a watch attaches over, to the daemon of the session `s` names, reached as a
-read-only attach reaches it (`reachOn`), which hands an older daemon over or takes its session over
-first: open once the daemon has said, in an `info` answer on it, that it speaks this linger's wire
-level, with that answer's fields, which give the terminal's size. None, saying why, when no daemon
-answers for the session, or it does not say which level it speaks, or this linger does not reach it,
-and saying nothing once the watch closed, as `left` tells (`Env.left`). -/
+read-only attach reaches it (`reachOn`), which hands an older daemon over first: open once the
+daemon has said, in an `info` answer on it, that it speaks this linger's wire level, with that
+answer's fields, which give the terminal's size. None, saying why, when no daemon answers for the
+session, or it does not say which level it speaks, or this linger does not reach it, and saying
+nothing once the watch closed, as `left` tells (`Env.left`). -/
 private def watchConnect (env : Env) (s : Names.Ref) (left : UInt32) :
     IO (Option (UInt32 × List (String × String))) := do
   let env := { env with left := some left }
@@ -2137,10 +1917,10 @@ private def attachAtOnce (env : Env) (s : Names.Ref) (waiting : Client.Waiting)
   return some (← IO.ofExcept reached, went)
 
 /-- **Open a line on the keyboard of the session `s`** for `send`, the transition `act`, asking its
-daemon nothing, and trying again while the keyboard's queue of connections is full. Of a session
-with no keyboard, as one that an older linger's daemon keeps has none, `send` first has this binary
-take the session up (`reachOn`). None, saying what `send` heard, when that leaves it none, or no
-session has the name. -/
+daemon nothing, and trying again while the keyboard's queue of connections is full. Where no line
+opens, `send` reaches the session's daemon (`reachOn`), which tells a session with no keyboard from
+one that ended and from one that this linger does not reach, and tries once more. None, saying what
+`send` heard, when that opens none, or no session has the name. -/
 private def lineOn (env : Env) (s : Names.Ref) (act : Act) :
     IO (Except Linger.App.Send.Heard UInt32) := do
   let waiting ← env.waits s.name
@@ -2271,7 +2051,6 @@ def endSays (name : String) : Linger.Session.Attach.End → String
     s!"session '{name}' was saved when signal {signal} stopped its daemon; attach to resume it"
   | .ended (.program outcome) => ended (.outcome outcome)
   | .ended .dismissed => ended (.outcome .unknown)
-  | .status status => ended (.status status)
   | .refused why => Client.replyText "attach refused" why
   | .unanswered | .lost => s!"connection lost for '{name}'"
 where
@@ -2445,18 +2224,6 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
       discard <| takeTicket report
       endBegan began
 
-/-- What linger says of a host whose `serve` refused with a usage answer, as a linger without it
-does: the one refusal, which tells what to do. -/
-private def remoteRefusal (host : String) : String :=
-  s!"{Linger.Target.Remote.scrub host} runs a linger without serve; install a current linger there"
-
-/-- What linger says of a host whose `serve` answered `initialize` with a welcome it does not read
-(`Serve.Remote.unwelcomed`), as another build of linger does, one from before its build was in
-the welcome among them: the one refusal, which tells what to do. -/
-private def remoteUnwelcomed (host : String) : String :=
-  s!"{Linger.Target.Remote.scrub host} runs another build of linger, whose serve's welcome this \
-    one does not read; run the same build on both"
-
 /-- How this linger reaches the daemon whose `info` answer gave `info`, as a listing row's `reach`
 words it (`Handover.Reach.word`), as linger's client decides it (`Handover.Reach.of`). -/
 private def reachWord (info : List (String × String)) : Option String :=
@@ -2489,9 +2256,9 @@ tmux-resurrect save's panes no record names (`Source.rows`); once they are shown
 state directory (`Inventory.tidy`, `Reply.after`), so that a listing prints its rows before its
 sweep writes anything. A host's rows are the records its `sessions/list` returned
 (`Serve.Remote.rows`); they keep only name, command, state and status, as the host's linger reports
-them. A host that listed nothing has no row, since a row is a session's: of one that refused
-`serve` or welcomed as another build does, linger says the one refusal, and of one that gave no
-answer within the bounded wait, what a command at a session of the host says
+them. A host that listed nothing has no row, since a row is a session's: linger says of one whose
+linger is none this one speaks with that it is refused (`Serve.Remote.refusal`), and of one that
+gave no answer within the bounded wait what a command at a session of the host says
 (`Serve.Remote.unheard`); and it finds what `ls -r` finds of its hosts (`Serve.Remote.listing`),
 `refused` when a host listed nothing, which exits 1. Finds `stopped`, with the signal, when a
 signal stops it while it queries remote hosts. What the sweep that tidies the state directory
@@ -2531,10 +2298,7 @@ private def cmdList (env : Env) (porcelain : Bool)
     | .records records =>
       hosts := hosts ++ [(host, some records)]
     | .refused =>
-      say env (remoteRefusal host)
-      hosts := hosts ++ [(host, none)]
-    | .unwelcomed =>
-      say env (remoteUnwelcomed host)
+      say env (Serve.Remote.refusal host)
       hosts := hosts ++ [(host, none)]
     | .silent errors =>
       for line in Linger.App.Serve.remote.unheard host errors do
@@ -2548,7 +2312,7 @@ private def cmdList (env : Env) (porcelain : Bool)
   let endings ← Paths.listRecordNames
   -- the names table the records hold, whose IDs keep their locks once the rows are shown, which
   -- need not be fresh (`Inventory.tidy`)
-  let table ← Names.load
+  let table ← Names.read
   let records : Linger.Session.Records :=
     { sockets := sockets.map (·.name), checkpoints := checkpoints.map (·.name),
       endings := endings.map (·.name), entries := table.flatMap fun (name, id) => [name, id] }
@@ -2571,46 +2335,31 @@ private def remoteShown (request : Request) (host : String) (shows : Serve.Shows
 
 /-- **What a request at a remote session finds and shows**, of what its host's `serve` told it: the
 host's answer, as it gave it (`Serve.Remote.found`), what the host said said as its host's
-(`Serve.Remote.said`), and what the request shows of its result (`remoteShown`); but of a send
-whose host's `send` answers `done` whatever its session's daemon dropped, as one of a build before
-`Serve.Remote.sendCountBuild` does, a `done` or not done is no confirmation, so that the send could
-not find out what reached the session, saying so and that the host is to be upgraded
-(`Serve.Remote.sendUncounted`, `Serve.Remote.sendUnconfirmed`). A host that
-refused `serve` or welcomed as another build does is refused with the one refusal that says what
-to do (`remoteRefusal`, `remoteUnwelcomed`), as is a writable attach or table of `serve`'s on a
-host whose `serve` is of a build before `Serve.Remote.fencedBuild`, naming that build
-(`Serve.Remote.staleRefusal`), and one that answered nothing linger reads is refused, saying what
-its transport wrote and that its `serve` gave no answer (`Serve.Remote.unheard`). A host whose
-`serve` gave no answer within the wait for it (`Serve.remote.answerMs`), or wrote nothing for as
-long as `Serve.remote.deadMs` says while linger awaited its answer, whose transport linger ended,
-finds what `Serve.remote.overdue` finds of the method it awaited and of whether linger wrote any of
-its call, that it cannot tell what was done there or that nothing was, saying what its transport
-wrote and so (`Linger.App.Remote.Asked.gaveUp`). -/
+(`Serve.Remote.said`), and what the request shows of its result (`remoteShown`). A host whose linger
+is none this one speaks with is refused, saying what to do (`Serve.Remote.refusal`), and one that
+answered nothing linger reads is refused, saying what its transport wrote and that its `serve` gave
+no answer (`Serve.Remote.unheard`). A host whose `serve` gave no answer within the wait for it
+(`Serve.remote.answerMs`), or wrote nothing for as long as `Serve.remote.deadMs` says while linger
+awaited its answer, whose transport linger ended, finds what `Serve.remote.overdue` finds of the
+method it awaited and of whether linger wrote any of its call, that it cannot tell what was done
+there or that nothing was, saying what its transport wrote and so
+(`Linger.App.Remote.Asked.gaveUp`). -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
   if let some (found, says) := asked.gaveUp host then
     for line in says do
       say env line
     return { found }
-  if let some build := asked.stale then
-    say env (Serve.Remote.staleRefusal host build)
-    return { found := .refused }
   match asked.heard with
   | .answered answer shows =>
     for line in Linger.App.Serve.remote.said host shows do
       say env line
-    if let some build := Linger.App.Serve.remote.sendUncounted request asked.wrote answer then
-      say env (Serve.Remote.sendUnconfirmed host build)
-      return { found := .unknown }
     return { found := Linger.App.Serve.remote.found answer shows,
              shown := remoteShown request host shows }
   | .refused =>
-    say env (remoteRefusal host)
+    say env (Serve.Remote.refusal host)
     return { found := .refused }
   | .silent =>
-    if asked.unwelcomed then
-      say env (remoteUnwelcomed host)
-      return { found := .refused }
     for line in Linger.App.Serve.remote.unheard host asked.errors do
       say env line
     return { found := .refused }
@@ -2629,10 +2378,10 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
   let bridged ←
     match env.tty.bind (·.looks) with
     | some looks =>
-      Linger.App.Remote.tableBridge transport remote.terminal env.client host name readOnly looks
+      Linger.App.Remote.tableBridge transport remote.terminal env.client name readOnly looks
           (env.tty.bind (·.asks)) Linger.App.Serve.remote.answerMs
     | none =>
-      Linger.App.Remote.bridge transport remote.terminal env.client host name readOnly command
+      Linger.App.Remote.bridge transport remote.terminal env.client name command
           (env.tty.bind (·.asks)) Linger.App.Serve.remote.answerMs
   match bridged with
   | .error asked =>
@@ -2770,10 +2519,10 @@ leads to, or, when it leads nowhere, a fresh one with an entry for the name (`Na
 claim the action lets go as it begins a request of the ID (`beginRequest`); an action that begins
 none, as one refused before it does, lets it go as it ends, and the ID's entry and files go
 unless its session is there (`Names.dropOwn`), so that no name is left leading nowhere. A new
-session's name is clean text (`Linger.Target.Name.fresh`, `cli_orthogonal`): any other name, as a
-key an older linger kept that starts with `-`, leads only to a session that is there (`present`),
-and to no new one, which is `invalid`. A name a read of the names directory tells nothing of is
-refused, as every command refuses it, and starts nothing over its entry (`findNamed`). -/
+session's name is clean text (`Linger.Target.Name.fresh`, `cli_orthogonal`): any other name, a key
+that starts with `-`, leads only to a session that is there (`present`), and to no new one, which is
+`invalid`. A name a read of the names directory tells nothing of is refused, as every command
+refuses it, and starts nothing over its entry (`findNamed`). -/
 private def withNew (env : Env) (request : Request) (target : String)
     (localAction : Names.Ref → IO Reply) : IO Reply :=
   withTarget env request target fun name => do
@@ -3125,8 +2874,6 @@ private def hear (env : Env) (s : Names.Ref) (m : Msg) (waiting : Client.Waiting
       return (.ended (.program outcome), "")
     | .exited (.saved signal) =>
       return (.ended (.saved signal), "")
-    | .exited (.status status) =>
-      return (.status status, "")
     | .silent =>
       return (.silent, "")
     | .refused why =>
@@ -3452,10 +3199,9 @@ private def held (id : String) (waiting : Client.Waiting) : IO Bool := do
 /-- What a rename to `new` says when it refuses the live session `s` for its daemon's wire level,
 once `reachOn` reached the daemon for the rename, handing it over first to this binary when
 `Handover.plan` says so: the refusal linger's client words (`Handover.Refusal.says`) of a daemon
-this linger does not reach, as one an older linger started, which keeps no name but its ID, or one a
-newer linger started; `none` for a session with no daemon, as a saved one, and for one whose daemon
-speaks this linger's wire level, which keeps the session's ID apart from its name, as every daemon
-that speaks it does. A daemon whose answer is none this linger reads throws. -/
+this linger does not reach, as one an older linger or a newer one started; `none` for a session with
+no daemon, as a saved one, and for one whose daemon speaks this linger's wire level. A daemon whose
+answer is none this linger reads throws. -/
 private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option String) := do
   match ← reachOn env s (.rename new) (← env.waits s.name) with
   | .spoken fd _ =>
@@ -3473,8 +3219,7 @@ names that changed each time before it took the names lock (`cmdRename`). -/
 private def renameTries : Nat := 3
 
 /-- `rename old new`: give the session `old` leads to the name `new`, as `Names.Rename.plan`
-decides, holding the names lock, under which it first moves each entry an older linger left under a
-name with a bidirectional control, as a command's load does (`Names.loadHeld`). It asks the
+decides, holding the names lock. It asks the
 sessions' daemons what it decides on before it takes the lock, waiting for each as every command
 does (`Env.waits`), so that a rename that waits on a daemon holds up no other command, and under the
 lock it reads the names again, and asks the daemon of a session it would replace once more, for at
@@ -3502,8 +3247,8 @@ session whose name record lets it (`Names.lookupRead`), so that a rename never r
 rename named otherwise. An old name, or a valid new one, that a read of the names directory tells
 nothing of is refused, as every command refuses it, changing nothing (`unread_refused`). -/
 private def cmdRename (env : Env) (new old : String) : IO Found := do
-  -- a new name is clean text (`cli_orthogonal`); an older key that starts with `-` stays
-  -- reachable, but is no new name
+  -- a new name is clean text (`cli_orthogonal`); a key that starts with `-` stays reachable, but
+  -- is no new name
   let valid := (Linger.Target.Name.fresh new).isSome
   -- what the rename says when it refuses the session's daemon for its wire level
   let refusal ← IO.mkRef (none : Option String)
@@ -3555,7 +3300,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
         pure none
     outcome ←
       Names.withLock do
-          let table ← Names.loadHeld
+          let table ← Names.read
           let read ← Names.readAll
           let oldNow ← Names.lookupRead read old
           let newNow ←

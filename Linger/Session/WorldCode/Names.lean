@@ -13,33 +13,28 @@ public section
 
 The names table (`Linger.Session.Names`) on disk: `names/` in `Paths.stateDir` holds a file for
 each entry, named as the session is when that name is a key, else `=` and the name in hexadecimal
-(`Names.entryFile`), and holding its ID. A session whose name is its ID, as every
-session an older linger started is, has no file, so nothing an older linger wrote is moved or
-rewritten. A start places an entry by linking a temporary file that holds the ID, and a rename
-moves one with a rename that may not replace, so neither ever replaces a name
-(`Os.Place.NoReplace`): of a start and a rename onto one name, at once, exactly one places it
-(`Names.call_second_fails`). A fresh ID is claimed by creating its persistent checkpoint lock the
-same way, held from before its file has the ID's name until the command begins a request of the
-ID, and that lock stays while a record or an entry names the ID (`Locks.release`). Each session's
-name record, `<id>.name` beside its checkpoint, carries the name that leads to it
-(`Names.NameRecord`): a start that gives its name a fresh ID writes it before it places the entry,
-a rename once it placed its name, and a listing's sweep each record that carries another name or
-none, each replacing the record whole (`writeRecord`). A command reads a key no entry has as
-leading to its own session only where that session's record lets it (`lookup`, `unread_refused`),
-and a listing shows a session by such a key only there (`shownOf`). Renames, and the removal of an
-entry whose session is gone, hold the names lock, `names/.lock`; a start needs no lock to place an
-entry, since it places one only where none is. A command's load of the table moves each entry
-whose name holds a bidirectional control, as an older linger left it, as a rename would
-(`Names.migrate`), holding the names lock it takes at one attempt; a daemon's look at a name reads
-the table as it is. A rename that replaces a session under its name makes the steps the names
-directory says (`replace`, `replaced_gone`), and a load's move of an entry onto a key sweeps the
-files of the session it replaced (`sweepReplaced`). A listing of every session, once it gave its
-rows, makes every write its sweep plans in one hold of the names lock (`sweep`): the entries that
-give each orphan whose records are there the name they carry back, the name records, and the
-removal of the files of each session no name leads to, holding the session's locks. It also prunes
-the entries of the sessions that are not there (`prune`), and a request that started nothing drops
-its ID's (`dropOwn`), as the names directory's prune says (`entries_recorded`), holding the same
-locks. -/
+(`Names.entryFile`), and holding its ID. A session whose name is its ID has no file. A start places
+an entry by linking a temporary file that holds the ID, and a rename moves one with a rename that
+may not replace, so neither ever replaces a name (`Os.Place.NoReplace`): of a start and a rename
+onto one name, at once, exactly one places it (`Names.call_second_fails`). A fresh ID is claimed by
+creating its persistent checkpoint lock the same way, held from before its file has the ID's name
+until the command begins a request of the ID, and that lock stays while a record or an entry names
+the ID (`Locks.release`). Each session's name record, `<id>.name` beside its checkpoint, carries the
+name that leads to it (`Names.NameRecord`): a start that gives its name a fresh ID writes it before
+it places the entry, a rename once it placed its name, and a listing's sweep each record that
+carries another name or none, each replacing the record whole (`writeRecord`). A command reads a key
+no entry has as leading to its own session only where that session's record lets it (`lookup`,
+`unread_refused`), and a listing shows a session by such a key only there (`shownOf`). Renames, and
+the removal of an entry whose session is gone, hold the names lock, `names/.lock`; a start needs no
+lock to place an entry, since it places one only where none is. A rename that replaces a session
+under its name makes the steps the names directory says (`replace`, `replaced_gone`), the last of
+which sweeps the files of the session it replaced (`sweepReplaced`). A listing of every session,
+once it gave its rows, makes every write its sweep plans in one hold of the names lock (`sweep`):
+the entries that give each orphan whose records are there the name they carry back, the name
+records, and the removal of the files of each session no name leads to, holding the session's locks.
+It also prunes the entries of the sessions that are not there (`prune`), and a request that started
+nothing drops its ID's (`dropOwn`), as the names directory's prune says (`entries_recorded`),
+holding the same locks. -/
 
 namespace Linger.Session.Shell.Names
 
@@ -98,8 +93,7 @@ private def entryPath (name : String) : IO String := do
 
 /-- The names table the directory holds now, as `Session.Names.readOf` reads its files
 (`Paths.namesTable`): each file that holds a name (`entryName`), as the directory spells it, and
-an ID (`idOf`). A file removed while this reads is left out. It moves no entry, as a daemon's look
-at a name and a message's name do not. -/
+an ID (`idOf`). A file removed while this reads is left out. -/
 def read : IO Table := Paths.namesTable
 
 /-- What a read of the names directory finds now, each entry's file and what a read of its bytes
@@ -196,9 +190,8 @@ def create (name id : String) : IO Bool := do
   return placed
 
 /-- Move `old`'s entry to `new` with a rename that may not replace (`Names.call .move`), its bytes
-flushed to the device before, as an older linger's may never have been, and the names directory
-after, as `Names.flushes` says: `false` when `new` already has an entry, and then both stay as they
-are. -/
+flushed to the device before and the names directory after, as `Names.flushes` says: `false` when
+`new` already has an entry, and then both stay as they are. -/
 def move (old new : String) : IO Bool := do
   let src ← entryPath old
   let dst ← entryPath new
@@ -325,14 +318,14 @@ private def stateListing : IO Linger.Session.Names.Listing := do
 
 /-- The files the listings `listing` of the state directory found, none of a listing that found no
 directory or failed. -/
-private def filesIn (listing : Linger.Session.Names.Listing) : List Linger.Session.Migrate.File :=
+private def filesIn (listing : Linger.Session.Names.Listing) : List Linger.Session.Names.File :=
   listing.flatMap fun (dir, found) =>
     match found with
     | .found names => names.map fun name => { dir, name }
     | _ => []
 
 /-- The listings `listing` of the state directory, of the files of the session ID `id` alone: each
-listing that found its directory's files keeps those of the ID (`Migrate.File.id`), and one that
+listing that found its directory's files keeps those of the ID (`Names.File.id`), and one that
 found no directory or failed stays as it is, so that what is read of the ID reads its failure
 too. -/
 private def listingFor (listing : Linger.Session.Names.Listing) (id : String) :
@@ -341,15 +334,14 @@ private def listingFor (listing : Linger.Session.Names.Listing) (id : String) :
     (dir,
       match found with
       | .found names =>
-        .found
-          (names.filter fun name => ({ dir, name } : Linger.Session.Migrate.File).id == some id)
+        .found (names.filter fun name => ({ dir, name } : Linger.Session.Names.File).id == some id)
       | found => found)
 
 /-- The files `files` of the state directory but the checkpoint lock file of the key `key`,
 `.locks/<key>.lock`, which this process holds as it reads them, so that what it reads of the key is
 what was there before it took the key's locks. -/
-private def besides (key : String) (files : List Linger.Session.Migrate.File) :
-    List Linger.Session.Migrate.File :=
+private def besides (key : String) (files : List Linger.Session.Names.File) :
+    List Linger.Session.Names.File :=
   files.filter (· != { dir := ".locks", name := key ++ ".lock" })
 
 /-- What a read of the names directory found, of a names table: each entry in the file
@@ -360,7 +352,7 @@ private def foundOf (t : Table) : Linger.Session.Names.Read :=
       (Linger.Session.names.entryFile e.1, .found (Linger.Session.names.entryBytes e.2)))
 
 /-- The path of the file `f` of the state directory `state`. -/
-private def pathOf (state : String) (f : Linger.Session.Migrate.File) : String :=
+private def pathOf (state : String) (f : Linger.Session.Names.File) : String :=
   if f.dir.isEmpty then s!"{state}/{f.name}" else s!"{state}/{f.dir}/{f.name}"
 
 /-- What a sweep reads of the bytes of the files the listings `listing` of the state directory
@@ -375,7 +367,7 @@ private def contentsOf (listing : Linger.Session.Names.Listing) :
   let top := (filesIn listing).filter (·.dir.isEmpty)
   top.filterMapM fun f => do
       let some id := f.id | return none
-      let ckpt : Linger.Session.Migrate.File := { dir := "", name := id ++ ".ckpt" }
+      let ckpt : Linger.Session.Names.File := { dir := "", name := id ++ ".ckpt" }
       unless f.name == id ++ ".name" || (f.name == id ++ ".end" && !top.contains ckpt) do
         return none
       return some (f, bytesOf (← Os.Shell.readFound (pathOf state f)))
@@ -389,11 +381,6 @@ private def readsNow : IO Linger.Session.Names.Reads := do
   let listing ← stateListing
   let read ← readAll
   return { read, listing, contents := ← contentsOf listing }
-
-/-- The files the listings of the state directory find now (`stateListing`, `Names.filesOf`),
-`none` where they are not whole. -/
-private def filesNow : IO (Option (List Linger.Session.Migrate.File)) := do
-  return (Linger.Session.Names.filesOf (← stateListing)).toOption
 
 /-- Whether a process holds the lock `flock` takes of the file at `path` (`Os.Shell.lockHeld`), a
 probe that fails counting as one that found it held, so that nothing goes for a holder a probe
@@ -416,7 +403,7 @@ sockets: a daemon of another state directory that shares this runtime directory 
 socket, and once a cleaner took the socket's lock file from its path, this process locks a new file
 there while that daemon still holds the old one. What it cannot remove it says, in the system's
 words (`Names.Outcome.failed`). -/
-private def removeHeld (id : String) (gone : List Linger.Session.Migrate.File) :
+private def removeHeld (id : String) (gone : List Linger.Session.Names.File) :
     IO Linger.Session.Names.Outcome := do
   let state ← Paths.stateDir
   let waits := gone.filter (·.name.endsWith ".wait")
@@ -450,12 +437,12 @@ private def removeHeld (id : String) (gone : List Linger.Session.Migrate.File) :
   | none =>
     return .made
 
-/-- **Sweep the session ID `id`, which a rename or a load's move replaced under its name**, as its
-caller does, holding the names lock and the ID's locks, once it placed the name or failed to: the
-listings of the state directory, then the names directory, read in that order, and every file of
-the ID goes as the names directory's sweep says of an ID a rename replaced
-(`Linger.Session.names`), none unless both reads are whole, unless a command waits for one of its
-reports (`removeHeld`). It throws nothing: what it cannot remove stays. -/
+/-- **Sweep the session ID `id`, which a rename replaced under its name**, as its caller does,
+holding the names lock and the ID's locks, once it placed the name or failed to: the listings of the
+state directory, then the names directory, read in that order, and every file of the ID goes as the
+names directory's sweep says of an ID a rename replaced (`Linger.Session.names`), none unless both
+reads are whole, unless a command waits for one of its reports (`removeHeld`). It throws nothing:
+what it cannot remove stays. -/
 def sweepReplaced (id : String) : IO Unit := do
   try
     let listing ← stateListing
@@ -499,11 +486,11 @@ private def toldBy (told : Linger.Session.Names.Told) (read : Linger.Session.Nam
 /-- **Place the entry that gives the key `name` to the session with ID `id`**, as a sweep's re-link
 does holding the key's locks (`relinkOne`): a look holding them reads the state directory and the
 names directory again (`readsNow`), and the entry is placed (`create`) only where the key is not
-taken (`Names.taken`) of what that look found: of the table it read, as a load migrates it
-(`Names.migrate`), over the IDs of the files its listings found but the lock file of the key this
-process holds (`Names.sessionIds`, `besides`), and of what each session's name record says
-(`Names.carriedIn`), so that no key a start is giving its session goes to another session. A key
-taken, or an entry there, gives way to that start; a look that is not whole fails, saying why. -/
+taken (`Names.taken`) of what that look found: of the table it read, of the IDs of the files its
+listings found but the lock file of the key this process holds (`Names.idsIn`, `besides`), and of
+what each session's name record says (`Names.carriedIn`), so that no key a start is giving its
+session goes to another session. A key taken, or an entry there, gives way to that start; a look
+that is not whole fails, saying why. -/
 private def relinkFree (name id : String) : IO Linger.Session.Names.Outcome := do
   let reads ← readsNow
   match
@@ -512,10 +499,9 @@ private def relinkFree (name id : String) : IO Linger.Session.Names.Outcome := d
     Linger.Session.Names.filesOf reads.listing with
   | .ok t, .ok files =>
     let files := besides name files
-    let ids := Linger.Session.names.sessionIds files
     if
-        Linger.Session.Names.taken ids (Linger.Session.Names.carriedIn files reads.contents)
-          (Linger.Session.names.migrate ids t) name then
+        Linger.Session.Names.taken (Linger.Session.Names.idsIn files)
+          (Linger.Session.Names.carriedIn files reads.contents) t name then
       return .yielded
     return if ← create name id then .made else .yielded
   | .error why, _ =>
@@ -552,7 +538,7 @@ private def recordOne (id name : String) : IO Linger.Session.Names.Outcome := do
 /-- Remove the files `gone` of the session ID `id`, as a sweep does (`removeHeld`), holding the
 ID's locks, taken at one attempt, so that it takes nothing of an ID a start claimed and holds,
 which it gives way to. It throws nothing, saying why it failed. -/
-private def removeOne (id : String) (gone : List Linger.Session.Migrate.File) :
+private def removeOne (id : String) (gone : List Linger.Session.Names.File) :
     IO Linger.Session.Names.Outcome := do
   try
     match ← Paths.withSessionLockIfFree id (removeHeld id gone) with
@@ -733,84 +719,10 @@ of, where the command has no answer of its own for it. -/
 private def unreadWords (name : String) : String :=
   s!"session '{name}': a read of the names directory tells nothing of it, so it stays as it is"
 
-/-- The files the listings of the state directory find now but the lock file of the key `key`,
-which this process holds (`besides`), and the IDs they have, as a command's load and a sweep
-migrate the names table over (`Names.sessionIds`): whether some session's files have `key`,
-`true` where the listings are not whole. -/
-private def keyFiled (key : String) : IO Bool := do
-  match ← filesNow with
-  | some files =>
-    return (Linger.Session.names.sessionIds (besides key files)).contains key
-  | none =>
-    return true
-
-/-- Move the entry `old` of the table `table` to `new`, as a rename moves one, with a rename that
-may not replace (`move`); onto a key that leads to the ID it is, holding that ID's locks, at one
-attempt, while no session's files have it, as a look holding them finds (`keyFiled`), so that no
-start takes the name meanwhile (`Paths.withSessionLockBy`), and then sweeping what files that ID
-has, which no name leads to once the entry has the key (`sweepReplaced`): `false` when it moves
-nothing. -/
-private def migrateOne (table : Table) (old new : String) : IO Bool := do
-  try
-    if Linger.Session.names.resolve table new == some new then
-      Paths.withSessionLockBy new (← Os.Shell.monotonicMs) do
-          if ← keyFiled new then
-            return false
-          let moved ← move old new
-          if moved then
-            sweepReplaced new
-          return moved
-    else
-      move old new
-  catch _ =>
-    return false
-
-/-- **Move the entries the migration renames**, of the table `table` the directory held as the
-names lock was taken, which the caller holds: each entry whose name holds a bidirectional control
-moves to the name `Names.migrate` gives it, of the IDs of the files the listings of the state
-directory find, as a sweep's migration reads them (`Names.sessionIds`), in the table's order
-(`migrateOne`), and none where the listings are not whole. It stops at the first entry it cannot
-move, which a later load moves. -/
-private def migrateHeld (table : Table) : IO Unit := do
-  let some files ← filesNow | return
-  let after := Linger.Session.names.migrate (Linger.Session.names.sessionIds files) table
-  for (entry, moved) in table.zip after do
-    if entry.1 != moved.1 then
-      unless ← migrateOne table entry.1 moved.1 do
-        return
-
-/-- **The names table a command loads**: the one the directory holds (`read`), once each entry
-whose name holds a bidirectional control, as an older linger left it, has moved as the migration
-says (`migrateHeld`), holding the names lock, which the load takes at one attempt, so that it never
-waits for a rename: when another process holds it, the load leaves the names as they are, and a
-later one moves them. -/
-def load : IO Table := do
-  let table ← read
-  unless table.any (Linger.Session.Names.holdsBidi ·.1) do
-    return table
-  match
-    ←
-      withLockBy (← Os.Shell.monotonicMs)
-          (do
-            migrateHeld (← read)) with
-  | some () =>
-    read
-  | none =>
-    return table
-
-/-- `load` for a rename, which holds the names lock already, and moves the entries holding it. -/
-def loadHeld : IO Table := do
-  let table ← read
-  unless table.any (Linger.Session.Names.holdsBidi ·.1) do
-    return table
-  migrateHeld table
-  read
-
 /-- Where `name` leads now, or why a read of the names directory tells nothing of it
-(`Names.lookup`, `unread_refused`), as the directory holds it once a command's load moved what it
-moves (`load`), a key no entry has read against its session's name record (`lookupRead`). -/
+(`Names.lookup`, `unread_refused`), a key no entry has read against its session's name record
+(`lookupRead`). -/
 def lookup (name : String) : IO Linger.Session.Names.Lookup := do
-  discard load
   lookupRead (← readAll) name
 
 /-- The ID `name` leads to now, as a command reads it (`lookup`): `none` for none; a name a read of
@@ -823,8 +735,7 @@ def resolve (name : String) : IO (Option String) := do
     throw (IO.userError (unreadWords name))
 
 /-- The ID `name` leads to now (`Names.resolve`), in the table as the directory holds it (`read`):
-a daemon's look at the name it was started under, which moves no entry and reads no name
-record. -/
+a daemon's look at the name it was started under, which reads no name record. -/
 def leadsTo (name : String) : IO (Option String) := do
   return Linger.Session.names.resolve (← read) name
 
@@ -876,7 +787,7 @@ of the ID (`Ref.letGo`); a name a read of the names directory tells nothing of t
 nothing. A start or a rename that places the name first wins, and then the name leads to that
 one's session, and the fresh ID's claim and record go (`dropClaim`). -/
 def claim (name : String) : IO Ref := do
-  let table ← load
+  let table ← read
   -- a name a read tells nothing of gets no ID: a fresh one would start a session over it
   match ← lookupRead (← readAll) name with
   | .unread _ =>

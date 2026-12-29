@@ -890,19 +890,21 @@ private def usageChecks (e : Env) : IO Unit := do
       return rc == 0 && first == Linger.App.Commands.versionLine &&
           first ==
             s!"linger {Terminal.Mediation.versionNumber} build {Linger.Session.Build.number} serve {Linger.App.Serve.protocolVersion}"
-  -- the handoff a newer linger asks this binary about is a file it reads, and nothing below `main`
-  -- catches the error of reading one that is not there, whose name holds an escape
+  -- a worker says first that it is here, and nothing below `main` catches the error of saying it on
+  -- a channel that is not open
   check e "uncaught"
-      "an error no command catches answers linger's own failure, 125, said as a command says it, its escape drawn"
+      "an error no command catches answers linger's own failure, 125, said as a command says it"
       fun f => do
-      let gone := f.root / "gone\x1b[2J"
-      let (rc, out, err) ← f.piped #["__handoff-takes", gone.toString]
+      let (rc, out, err) ← f.piped #["__work", "nobody", toString closedFd]
       IO.FS.writeFile (f.root / "uncaught-observation") s!"rc={rc} out={out.quote} err={err.quote}"
-      return rc == Linger.App.cli.code Linger.App.cli.uncaught && out.isEmpty &&
-          err.startsWith "linger: " &&
-          err.endsWith "\n" &&
-          !has err "\x1b" &&
-          has err s!"gone{Linger.App.Api.Said.drawn '\x1b'}[2J"
+      let why ←
+        match ← (writeAll closedFd (ByteArray.mk #[0])).toBaseIO with
+        | .ok () =>
+          pure ""
+        | .error why =>
+          pure why.toString
+      return rc == Linger.App.cli.code Linger.App.cli.uncaught && out.isEmpty && !why.isEmpty &&
+          err == Linger.App.cli.render { text := why }
   check e "removed"
       "a word no command has, a removed one's included, gets the ordinary usage error and says nothing of what it was"
       fun f => do
@@ -1419,7 +1421,7 @@ private def creationChecks (e : Env) : IO Unit := do
         return reset && noAttach && clean && (← f.visits) == attachVisit ["Alpha"]
   -- more bytes than a name may take, in fewer columns than a terminal's width
   let overlong := String.ofList (List.replicate (Linger.Target.Name.maxBytes / 3 + 1) '€')
-  -- every clean text is a name, and a key an older linger kept; these are neither
+  -- every clean text is a name; these are none
   for (slug, query) in
     [("leading-option", "-a b"), ("blank", "   "), ("option-unicode", "-界 x"),
       ("blank-remote", "   @host"), ("empty-host", "work@"), ("empty-local", "@host"),

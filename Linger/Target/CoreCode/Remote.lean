@@ -75,8 +75,8 @@ must never select a different name. -/
 @[expose]
 def check : String → Option String := impl.check
 
-/-- Accept an exact session name (`impl`'s `accept`): clean text (`Usable`), or a key an older
-linger kept (`Accepted`). Validation must never select a different name. -/
+/-- Accept an exact session name (`impl`'s `accept`): clean text (`Usable`), or a key (`Accepted`).
+Validation must never select a different name. -/
 @[expose]
 def accept : String → Option String := impl.accept
 

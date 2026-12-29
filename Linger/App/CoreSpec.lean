@@ -25,10 +25,10 @@ carries over, and what each listing and view shows, over the command line that
 `Linger.App.CoreSpec.Commands` states, how long its commands wait for a daemon, that
 `Linger.App.CoreSpec.Patience` states, the JSON and the lines to a host's `serve` that
 `Linger.App.CoreSpec.Remote` states, `serve`'s methods, its connection's machine and what it
-shows of a screen, that `Linger.App.CoreSpec.Serve` states, and the lines older hosts' `serve`
-wrote, that `Linger.App.CoreSpec.Frozen` holds, which this module imports. It also states what
-every exit status and variable linger reads means, and that what linger writes to a terminal is
-clean text. -/
+shows of a screen, that `Linger.App.CoreSpec.Serve` states, and the lines the oldest host linger
+speaks with wrote, that `Linger.App.CoreSpec.Frozen` holds, which this module imports. It also
+states what every exit status and variable linger reads means, and that what linger writes to a
+terminal is clean text. -/
 
 namespace Linger.App.Serve
 
@@ -40,10 +40,10 @@ A command reaches a remote session as any client reaches linger: it runs `serve`
 host, through the host's transport, shakes hands with it, and calls the method of the request the
 host performs there (`Remote.asked`), so a remote session is a session, the host's linger doing what
 the command line does there, and the command finds what the host answered (`Remote.Answered`), and
-says what the host said as its host's. A host whose `serve` does not shake hands, as a linger from
-before `serve` answers a command line it does not take, with a usage answer (`Remote.Usage`), is
-refused, saying so, and `ls -r`, which calls `sessions/list` of each host, lists it as a host that
-does not answer, saying why. A remote attach is an attach client's conversation with the host's
+says what the host said as its host's. A host whose linger is none this one speaks with, as one
+older than `Remote.floor` (`Remote.Foreign`), is refused, saying so, and `ls -r`, which calls
+`sessions/list` of each host, lists it as a host that does not answer, saying why. A remote attach
+is an attach client's conversation with the host's
 `session/attach`: linger relays each update of its stream to the client as the frames of the bytes
 it carries (`Remote.Relays`), and each key the client types as one `session/input`. -/
 
@@ -87,61 +87,18 @@ def Remote.answerOf (messages : List Value) (n : Int) (key : String) : Option Va
         (ExactJSON.RPC.response? message).any fun read => read.1 == .integer n).bind
     (member? key)
 
+/-- The oldest build of linger whose `serve` this linger speaks with: it refuses a host of an older
+one (`Remote.Foreign`). -/
+@[expose]
+def Remote.floor : Nat := 619
+
 /-- **A host's `serve` shook hands**: it answered `initialize`, request 1, with its result, exactly
-a `Welcome` of a version this linger speaks. -/
+a `Welcome` of a version this linger speaks, of the build `Remote.floor` or a later one. -/
 @[expose]
 def Remote.Shook (messages : List Value) : Prop :=
   ∃ welcome : Welcome,
-    Remote.answerOf messages 1 "result" = some welcome.json ∧ welcome.protocolVersion ∈ versions
-
-/-- The first build whose `serve` answers a control of an attach or a table `done` only once the
-session's daemon stepped it, and refuses one past the controls that may await it (`awaitCap`): the
-step that brought that, which `scripts/gates.sh` reads in the commit that first wrote this. -/
-@[expose]
-def Remote.fencedBuild : Nat := 335
-
-/-- **A host's `serve` is of the build `build`, one before `Remote.fencedBuild`**: it shook hands
-as that build, whose `serve` answers a control `done` once it wrote it. -/
-@[expose]
-def Remote.Stale (messages : List Value) (build : Nat) : Prop :=
-  ∃ welcome : Welcome,
     Remote.answerOf messages 1 "result" = some welcome.json ∧
-      welcome.protocolVersion ∈ versions ∧
-      welcome.serverInfo.build = build ∧ build < Remote.fencedBuild
-
-/-- The first build whose `send` answers `done` only once the session's daemon told it that it
-dropped none of what it sent, and not done once it told it dropped some: the step that brought that,
-which `scripts/gates.sh` reads in the commit that first wrote that count. -/
-@[expose]
-def Remote.sendCountBuild : Nat := 396
-
-/-- The first build whose `serve` answers a control of keys `done` only once the session's program
-is to read them all, and else says that it is not: the step that brought that, which
-`scripts/gates.sh` reads in the commit that first wrote it. -/
-@[expose]
-def Remote.keyCountBuild : Nat := 398
-
-/-- **A host's `serve` is of the build `build`, one before `threshold`**: it shook hands as that
-build. -/
-@[expose]
-def Remote.Before (messages : List Value) (build threshold : Nat) : Prop :=
-  ∃ welcome : Welcome,
-    Remote.answerOf messages 1 "result" = some welcome.json ∧
-      welcome.protocolVersion ∈ versions ∧ welcome.serverInfo.build = build ∧ build < threshold
-
-/-- The first build whose `serve` writes a client it has yet to answer and has written nothing for
-`Patience.noticeMs` that it still works on its requests (`Effect.pending`): the step that brought
-that, which `scripts/gates.sh` reads in the commit that first wrote `Effect.pending`. -/
-@[expose]
-def Remote.noticeBuild : Nat := 587
-
-/-- **A host's `serve` is of the build `threshold` or a later one**: it shook hands as such a
-build. -/
-@[expose]
-def Remote.Since (messages : List Value) (threshold : Nat) : Prop :=
-  ∃ welcome : Welcome,
-    Remote.answerOf messages 1 "result" = some welcome.json ∧
-      welcome.protocolVersion ∈ versions ∧ threshold ≤ welcome.serverInfo.build
+      welcome.protocolVersion ∈ versions ∧ Remote.floor ≤ welcome.serverInfo.build
 
 /-- **What a host answered the call**, request 2, of the answers whose codes `code` gives: its
 result, exactly a `Result` whose `answer` and `code` are the answer's name and code, and which shows
@@ -163,19 +120,21 @@ records. -/
 def Remote.Lists (code : Os.Answer → UInt32) (messages : List Value) (records : List Record) :
     Prop := ∃ shows, Remote.Answered code messages .done shows ∧ shows.records? = some records
 
-/-- **A host refused `serve` with a usage answer**: it did not shake hands, and its command exited
-with the usage answer's status, 2, as the command line of a linger from before `serve` answers a
-word it does not take, or its `serve` answered `initialize` with an error, as one that speaks no
-version this linger does. -/
+/-- **A host's linger is none this one speaks with**: it did not shake hands, though it answered
+`initialize`, with a result, as a build older than `Remote.floor` does, or with an error, as one
+that speaks no version this linger does, or its command exited with the usage answer's status, 2,
+as the command line of a linger without `serve` answers a word it does not take. -/
 @[expose]
-def Remote.Usage (messages : List Value) (status : UInt32) : Prop :=
-  ¬Remote.Shook messages ∧ (status = 2 ∨ (Remote.answerOf messages 1 "error").isSome)
+def Remote.Foreign (messages : List Value) (status : UInt32) : Prop :=
+  ¬Remote.Shook messages ∧
+    (status = 2 ∨
+      (Remote.answerOf messages 1 "result").isSome ∨ (Remote.answerOf messages 1 "error").isSome)
 
 /-- What a host's `serve` told linger of its call. -/
 inductive Remote.Heard where
   /-- It shook hands, and answered the call with this answer, showing this. -/
   | answered (answer : Os.Answer) (shows : Shows)
-  /-- It refused `serve` with a usage answer: a linger without `serve`, which linger refuses. -/
+  /-- Its linger is none this one speaks with, which linger refuses. -/
   | refused
   /-- It answered nothing linger reads. -/
   | silent
@@ -189,9 +148,10 @@ shows, `found`, the answer of what a command finds, `answerOf`, the lines a comm
 host `host` said, `said`, and how a name or a line is made clean text, `clean`: the host reads the
 call as exactly the request it performs for that session (`Remote.asked`), the request of the
 command line's call (`Method.call?`) it reads, none when there is none; linger reads an answer
-exactly when the host shook hands and answered the call with it, and a refusal exactly when the host
-refused `serve` with a usage answer; what the command finds answers exactly as the host answered;
-and the command says each line the host said, in order, as the host's: its name, then the line. -/
+exactly when the host shook hands and answered the call with it, and a refusal exactly when the
+host's linger is none this one speaks with; what the command finds answers exactly as the host
+answered; and the command says each line the host said, in order, as the host's: its name, then the
+line. -/
 @[expose]
 def Remote.Exact (call : Api.Request → String → List UInt8 → Option (String × Value))
     (reader : FromValue Method) (perform : Call → Except String (Api.Request × List UInt8))
@@ -207,7 +167,7 @@ def Remote.Exact (call : Api.Request → String → List UInt8 → Option (Strin
       Remote.asked request name input ∧
     (heard messages status = .answered answer shows ↔
       Remote.Shook messages ∧ Remote.Answered code messages answer shows) ∧
-    (heard messages status = .refused ↔ Remote.Usage messages status) ∧
+    (heard messages status = .refused ↔ Remote.Foreign messages status) ∧
     answerOf (found answer shows) = answer ∧
     said host shows = (shows.said?.getD []).map fun text => clean host ++ ": " ++ clean text
 
@@ -307,12 +267,19 @@ def Remote.Overdue (says : String → Bool → List String → List String) (cle
       [Remote.overdueWords (clean host) untold]
 
 /-- The methods of a host's `serve` whose answer linger awaits for no stated time, but whose link
-it takes as lost once a host that notices them has written nothing for `Patience.remoteWaitMs`:
-`session/wait`'s and `session/kill`'s, during which such a host writes that it still works on its
-requests at least every `Patience.noticeMs` (`Effect.pending`). An attach's and a table's, which a
-person may leave quiet for hours, are not among them. -/
+it takes as lost once the host has written nothing for `Patience.remoteWaitMs`: `session/wait`'s
+and `session/kill`'s, during which a host writes that it still works on its requests at least every
+`Patience.noticeMs` (`Effect.pending`). An attach's and a table's, which a person may leave quiet
+for hours, are not among them. -/
 @[expose]
 def Remote.noticed : List String := ["session/wait", "session/kill"]
+
+/-- **How long a command waits for its host's `serve` to write something** while it awaits the
+host's answer to a call of a method: `Patience.remoteWaitMs` for a method in `Remote.noticed`, and
+none for every other, where it waits for the answer alone (`Remote.answerMs`). -/
+@[expose]
+def Remote.deadMs (method : String) : Option Nat :=
+  if method ∈ Remote.noticed then some Patience.remoteWaitMs else none
 
 /-- What linger says last of a host, named as clean text, whose `serve` wrote nothing for
 `Patience.remoteWaitMs` while linger awaited its answer to a call it notices, once it has ended
@@ -341,13 +308,13 @@ def Remote.Dead (says : String → Bool → List String → List String) (clean 
 
 /-- **`ls -r` lists the sessions of the hosts that listed, and finds whether every host did**, of
 how `rows` makes a host's rows of the records its `sessions/list` returned and how `listing` lists
-them, of each host with the records it listed, none for a host that listed nothing, as one that
-gave no answer linger reads, refused `serve` or welcomed as another build does: the rows of each
-host that listed, in host order, and nothing of a host that listed nothing, which no row stands
-for, since a row is a session's: linger says why on standard error instead, as a command at a
-session of the host says it (`Remote.Unheard`); and `done` exactly when every host listed, else
-`refused`, as that command finds, whose answer, not done, exits 1, as `ls` exits for a directory
-it cannot read among those it lists. -/
+them, of each host with the records it listed, none for a host that listed nothing, as one that gave
+no answer linger reads or whose linger is none this one speaks with: the rows of each host that
+listed, in host order, and nothing of a host that listed nothing, which no row stands for, since a
+row is a session's: linger says why on standard error instead, as a command at a session of the host
+says it (`Remote.Unheard`); and `done` exactly when every host listed, else `refused`, as that
+command finds, whose answer, not done, exits 1, as `ls` exits for a directory it cannot read among
+those it lists. -/
 @[expose]
 def Remote.Listing (rows : String → List Record → List Record)
     (listing : List (String × Option (List Record)) → List Record × Api.Found)
@@ -364,9 +331,9 @@ makes the host's rows of the records it listed, what it says of a host that gave
 reads, how long it waits for each answer and what it finds and says of a host that gave none in
 that time, how long it waits for a host that notices a call to write something and what it says of
 one that wrote nothing in that time, what `ls -r` lists of its hosts and what it finds, how it
-relays the host's attach and writes the keys typed into it, what it takes of the host's table, on
-which hosts it opens no writable attach or table, the lines it writes the host's `serve`, and how
-it reads the lines the host's `serve` writes. linger's is `Linger.App.Serve.remote`. -/
+relays the host's attach and writes the keys typed into it, what it takes of the host's table, the
+lines it writes the host's `serve`, and how it reads the lines the host's `serve` writes. linger's
+is `Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -397,10 +364,10 @@ structure RemoteClient where
   overdueSays : String → Bool → List String → List String
   /-- How long, in milliseconds, a command on a `name@host` session waits for its host's `serve` to
   write something while it awaits the host's answer to a call of a method, from when it last did,
-  of what the host wrote and the method, past which it takes the link as lost, ends the transport,
-  and finds what it finds of a host that gave no answer in time to a call it wrote (`overdue`); none
-  where it waits for the answer alone, as long as `answerMs` says. -/
-  deadMs : List Value → String → Option Nat
+  past which it takes the link as lost, ends the transport, and finds what it finds of a host that
+  gave no answer in time to a call it wrote (`overdue`); none where it waits for the answer alone,
+  as long as `answerMs` says (`Remote.deadMs`). -/
+  deadMs : String → Option Nat
   /-- The lines a command says then of a host, of whether it can tell what was done there and of
   the lines its transport wrote on standard error (`Remote.Dead`). -/
   deadSays : String → Bool → List String → List String
@@ -417,16 +384,6 @@ structure RemoteClient where
   /-- The params of the `session/input` linger writes of keys typed into an attach
   (`Remote.keys`). -/
   keys : Id → List UInt8 → Value
-  /-- The build of a host's `serve` on which linger refuses an attach or a table of `serve`'s, of
-  whether it is read-only and what the host wrote, or none (`Remote.refusing`). -/
-  refusing : Bool → List Value → Option Nat
-  /-- The build of a host's `serve` whose answer of a request linger takes as no confirmation, of
-  the request, what the host wrote and its answer, or none (`Remote.sendUncounted`). -/
-  sendUncounted : Api.Request → List Value → Os.Answer → Option Nat
-  /-- The build of a host's `serve` whose answers of the requests a control of `serve`'s became
-  linger takes as no confirmation, of whether they carry keys and what the host wrote, or none
-  (`Remote.keysUncounted`). -/
-  keysUncounted : Bool → List Value → Option Nat
   /-- The handshake linger writes a host's `serve` for a client (`Remote.handshake`). -/
   handshake : String → String
   /-- A request, with its id, method and params, as the line linger writes a host's `serve`
@@ -436,12 +393,11 @@ structure RemoteClient where
   (`Remote.lines`). -/
   lines : String → String → Value → String
   /-- What linger writes a host's `serve` of a message an attach client sends an attach, of the
-  session it names, its command, whether the host is fenced and the id of the next request
-  (`Remote.up`). -/
-  up : Id → String → List String → Bool → Nat → Session.Wire.Msg → List String
-  /-- What linger writes a host's `serve` of the size a client sends an attach or a table, of
-  whether the host is fenced and the id of the next request (`Remote.noted`). -/
-  noted : Id → Bool → Nat → Session.Wire.Msg → List String
+  session it names and its command (`Remote.up`). -/
+  up : Id → String → List String → Session.Wire.Msg → List String
+  /-- What linger writes a host's `serve` of the size a client sends an attach or a table
+  (`Remote.noted`). -/
+  noted : Id → Session.Wire.Msg → List String
   /-- What linger writes a host's `serve` of what a person's control hands an attach or a table
   there, what they type among it, of whether the control awaits the host's answer and the id of the
   next request (`Remote.forwarded`). -/
@@ -482,13 +438,10 @@ and its command's exit status, whose `found` gives what a command finds of a hos
 records it listed, whose `unheard` the lines a command says of a host that gave no answer it reads,
 whose `answerMs` gives how long it waits for a host's answer, whose `overdue` and `overdueSays` give
 what a command finds and says of a host that gave none in that time,
-whose `listing` gives the remote rows of `ls -r` and what it finds, whose `refusing` names the build
-of a host it opens no attach or table on, whose `sendUncounted` and `keysUncounted` name the build
-of a host whose answers of a send and of a control's keys it takes as no confirmation, whose `keys`
-writes the keys typed into an attach,
-whose `handshake`, `request`, `lines`, `up`, `noted`, `forwarded`, `leave` and `tabling` write the
-lines it writes a host's `serve` and whose `hostStart` and `hostFeed` read the lines a host's
-`serve` writes, and linger's targets, `T`, whose `scrub` makes a name
+whose `listing` gives the remote rows of `ls -r` and what it finds, whose `keys` writes the keys
+typed into an attach, whose `handshake`, `request`, `lines`, `up`, `noted`, `forwarded`, `leave` and
+`tabling` write the lines it writes a host's `serve` and whose `hostStart` and `hostFeed` read the
+lines a host's `serve` writes, and linger's targets, `T`, whose `scrub` makes a name
 or a line clean text, whose `checkHosts` checks a list of hosts, whose `config` reads the remotes
 file, whose `transportFor` gives the transport that reaches a host, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs, and
@@ -513,15 +466,7 @@ transport linger ends, it finds that it cannot tell what was done there, `untold
 wrote any of a call of a method that changes something there, one not in `Remote.reads`, and else
 that nothing was done, `late`, and says what the transport wrote on standard error, as the host's,
 that no answer came within that time and whether it can tell what was done there
-(`Remote.Overdue`); a writable attach or table is refused on exactly a host whose `serve` is of a
-build before `Remote.fencedBuild`, naming that build
-(`Remote.Stale`), and a read-only one on none; the answer `done` or not done of a send is taken as
-no confirmation of exactly a host whose `serve` is of a build before `Remote.sendCountBuild`, naming
-that build (`Remote.Before`), whose `send` answers `done` whatever its session's daemon dropped, and
-no other answer or request of any host; the answers of a control's requests of keys are taken so of
-exactly a host whose `serve` is of a build before `Remote.keyCountBuild`, naming that build, whose
-`serve` answers keys `done` whatever its session's daemon dropped, and those of a size, which a
-daemon never drops, of none; a transport runs `linger serve` after its command; at every state a
+(`Remote.Overdue`); a transport runs `linger serve` after its command; at every state a
 connection holds, it holds at most `maxWatches` watches, and the link of each attach or table open
 awaits at most `awaitCap` answers (`Link.Bounded`), a read-only one's none; at every state a ready
 connection holds, a request alone on its line, of a call it reads as a request with its input, is
@@ -591,16 +536,6 @@ def OneRequest (J : Json) (C : Cli) (M : Machine) (R : RemoteClient) (T : Linger
         R.overdue method true = if method ∈ Remote.reads then .late else .untold) ∧
       ∀ (host : String) (untold : Bool) (errors : List String),
         Remote.Overdue R.overdueSays T.scrub host untold errors) ∧
-    (∀ (readOnly : Bool) (messages : List Value) (build : Nat),
-      R.refusing readOnly messages = some build ↔ readOnly = false ∧ Remote.Stale messages build) ∧
-    (∀ (request : Api.Request) (messages : List Value) (answer : Os.Answer) (build : Nat),
-      R.sendUncounted request messages answer = some build ↔
-        request.op = .send ∧
-          (answer = .done ∨ answer = .notDone) ∧
-          Remote.Before messages build Remote.sendCountBuild) ∧
-    (∀ (keys : Bool) (messages : List Value) (build : Nat),
-      R.keysUncounted keys messages = some build ↔
-        keys = true ∧ Remote.Before messages build Remote.keyCountBuild) ∧
     (∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]) ∧
     Reached M.init M.step
       (fun s =>
@@ -674,25 +609,19 @@ does as a remote host's client, `R` (`RemoteClient`), whose `deadMs` gives how l
 host's `serve` to write something while it awaits an answer and whose `deadSays` what it says of a
 host that wrote nothing in that time, and linger's targets, `T`, whose `scrub` makes a name or a
 line clean text: linger waits for a host's `serve` to write something, while it awaits the host's
-answer to a call of a method, `Patience.remoteWaitMs`, exactly when the method is one it notices
-(`Remote.noticed`), `session/wait` or `session/kill`, and the host shook hands as
-`Remote.noticeBuild` or a later build (`Remote.Since`), whose `serve` writes that it still works on
-its requests once it wrote nothing for `M.noticeMs` (`PendingNoticed`), and else waits for the
-answer alone (`RemoteClient.answerMs`), for no stated time of `wait`'s and `kill`'s, so that it
-never cuts the wait of a host of an earlier build, which writes no such notice; that wait is longer
-than the connection's silence before its notice and the longest a live link holds a line
-(`Patience.lagMs`) together, so that a live link's notice always comes first; and of a host that
+answer to a call of a method, `Patience.remoteWaitMs`, exactly when the method is one a host
+notices (`Remote.noticed`), `session/wait` or `session/kill`, during which its `serve` writes that
+it still works on its requests once it wrote nothing for `M.noticeMs` (`PendingNoticed`), and else
+waits for the answer alone (`RemoteClient.answerMs`); that wait is longer than the connection's
+silence before its notice and the longest a live link holds a line (`Patience.lagMs`) together, so
+that a live link's notice always comes first; and of a host that
 wrote nothing in that time, whose transport linger ends, linger says what the transport wrote on
 standard error, as the host's, and then that the host wrote nothing for that long, and whether it
 can tell what was done there (`Remote.Dead`). -/
 @[expose, reducible]
 def DeadLinksFound (M : Machine) (R : RemoteClient) (T : Linger.Target.Targets) : Prop :=
-  (∀ (messages : List Value) (method : String) (ms : Nat),
-      R.deadMs messages method = some ms ↔
-        method ∈ Remote.noticed ∧
-          ms = Patience.remoteWaitMs ∧ Remote.Since messages Remote.noticeBuild) ∧
-    (∀ (messages : List Value) (method : String) (ms : Nat),
-      R.deadMs messages method = some ms → M.noticeMs + Patience.lagMs < ms) ∧
+  (∀ method : String, R.deadMs method = Remote.deadMs method) ∧
+    (∀ (method : String) (ms : Nat), R.deadMs method = some ms → M.noticeMs + Patience.lagMs < ms) ∧
     ∀ (host : String) (untold : Bool) (errors : List String),
       Remote.Dead R.deadSays T.scrub host untold errors
 
@@ -790,26 +719,24 @@ def Remote.Tables
       (∀ params, ExactJSON.RPC.notification? message ≠ some ("session/table/changed", params)) →
         tableRelay id grid message = (none, relay id message)
 
-/-- **linger reads what older hosts' `serve` wrote as what it is**, of how linger reads what a
+/-- **linger reads what an older host's `serve` wrote as what it is**, of how linger reads what a
 host's `serve` wrote and its command's exit status, `heard`, what it relays of a line a host's
 `serve` writes for an attach, `relay`, and what it takes of one for a table, `tableRelay`: of the
-`serve` of each older build (`Frozen.hosts`), 243, 245 and 257, its welcome and then its result of
-a listing are a listing of no record, which says nothing; its welcome and then its refusal of a
-call whose params it does not take are the usage answer, showing nothing; and its update of an
-attach shows the bytes it carries. 257's update of a table, the first build's, a frame of
-serve-table 1, which serve-table 2 replaced, gives no look and ends the table, with
-`Remote.unadmitted`. -/
+`serve` of each older build it speaks with (`Frozen.hosts`), its welcome and then its result of a
+listing are a listing of no record, which says nothing; its welcome and then its refusal of a call
+whose params it does not take are the usage answer, showing nothing; its update of an attach shows
+the bytes it carries; and its update of a table gives the look it carries and relays nothing. -/
 @[expose]
 def Remote.Older (heard : List Value → UInt32 → Remote.Heard)
     (relay : Id → Value → List Session.Wire.Msg)
     (tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg) :
     Prop :=
-  (∀ host ∈ Frozen.hosts,
-      heard [host.welcome, host.listed] 0 =
-          .answered .done { records? := some [], said? := some [], saidDropped? := some 0 } ∧
-        heard [host.welcome, host.refused] 0 = .answered .usage {} ∧
-        Session.Wire.shown (relay (.integer 2) host.output) = host.shown) ∧
-    tableRelay (.integer 2) none Frozen.changed257 = (none, [.err Remote.unadmitted])
+  ∀ host ∈ Frozen.hosts,
+    heard [host.welcome, host.listed] 0 =
+        .answered .done { records? := some [], said? := some [], saidDropped? := some 0 } ∧
+      heard [host.welcome, host.refused] 0 = .answered .usage {} ∧
+      Session.Wire.shown (relay (.integer 2) host.output) = host.shown ∧
+      tableRelay (.integer 2) none host.changed = (some host.look, [])
 
 /-- **The looks an executor tells a remote table** (`Table.Relayed`), of linger as a remote host's
 client `R`, which takes a line of a host's table as `R.tableRelay` does, and of the connection `M`,
@@ -1201,11 +1128,11 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
 linger's client (`K`): of a name's checkpoint or final screen it loads no session from, a command
 says what `Recovery.says` says of what its read found, each saying that the file stays as it is:
 that no session holds the name where no file is there; that the file could not be read, in the
-system's words, where the read failed for any other reason; that a newer linger wrote it, in a
-format this one does not read, where its header names a format past this linger's
-(`Session.Checkpoint.newer`); and otherwise that it is damaged and does not decode. Of a name a read
-of the names directory tells nothing of (`Session.Names.Unread`), a command answers and says what
-`Recovery.unresolved` says of the state directory that holds it: which entry or name record and
+system's words, where the read failed for any other reason; that an older linger or a newer one
+wrote it, in a format this one does not read, where its header names such a format
+(`Session.Checkpoint.foreign`); and otherwise that it is damaged and does not decode. Of a name a
+read of the names directory tells nothing of (`Session.Names.Unread`), a command answers and says
+what `Recovery.unresolved` says of the state directory that holds it: which entry or name record and
 why, never that no session holds the name. No words tell the person to discard such a file, which
 may hold a session the linger that wrote it, or a read that succeeds, resumes. -/
 @[expose, reducible]
@@ -1337,12 +1264,6 @@ def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
   | .release => [(path P .release, K.heldNameMs)]
   | .exit => []
 
-/-- The longest that the daemon of a linger before step 607 takes to answer an upgrade: it probes
-the binary twice, each probe ten seconds for its answer and as many for its kill's end, and then
-holds its session still for its writes for five at most. -/
-@[expose]
-def olderUpgradeMs : Nat := 45000
-
 end Disk
 
 /-! ## What linger says of an ending, and of a send -/
@@ -1458,31 +1379,25 @@ def StartsOnce {V : Type} (K : Client.Policy V) : Prop :=
 
 /-! ## Names and sessions -/
 
-/-- **The names directory reads as every linger that kept one wrote it**, of a names directory
-`N`: every name a session may have, a name a person gave or a key, reads back from the file its
-entry is in (`entryFile`, `entryName`); every ID a session may have, a fresh one or a key, reads
-back from the bytes its entry holds (`entryBytes`, `idOf`); any bytes hold the ID
-`Session.Names.idOf` reads in them, so that an entry a person wrote with a newline after its ID
-leads to it; each names directory an older linger left reads, as `Session.Names.readOf` reads
-its files, as the table its sessions had (`Session.Names.references`); a command's load leaves
-the table as `Session.Names.migrate` says, of the IDs some session's files have: each entry whose
-name holds a bidirectional control moved, in the table's order, to the first of its candidates, the
-name with each such character as `_` and then that name with `-2`, `-3` and so on, that no entry
-and no session's files hold, keeping its ID; every name a session may have once a load migrated
-it, a name a new session can have or a key, reads back from the name record that carries it
-(`recordBytes`, `Session.Names.NameRecord.decode`), which begins with this version's header; and
-every format of a name record, from the first to this version's, has a
-frozen record (`Session.Names.NameRecord.references`), each holding the name its reference states,
-so that a later format reads the records this one wrote. -/
+/-- **The names directory reads as every build that wrote it meant it**, of a names directory `N`:
+every name a session may have, a name a person gave or a key, reads back from the file its entry is
+in (`entryFile`, `entryName`); every ID a session may have, a fresh one or a key, reads back from
+the bytes its entry holds (`entryBytes`, `idOf`); any bytes hold the ID `Session.Names.idOf` reads
+in them, so that an entry a person wrote with a newline after its ID leads to it; each names
+directory an earlier build left reads, as `Session.Names.readOf` reads its files, as the table its
+sessions had (`Session.Names.references`); every name a session may have reads back from the name
+record that carries it (`recordBytes`, `Session.Names.NameRecord.decode`), which begins with this
+version's header; and every format of a name record, from the first to this version's, has a frozen
+record (`Session.Names.NameRecord.references`), each holding the name its reference states, so that
+a later format reads the records this one wrote. -/
 @[expose, reducible]
 def NamesReadAsWritten (N : Session.Names.Directory) : Prop :=
   (∀ name, Target.Name.Accepted name → N.entryName (N.entryFile name) = some name) ∧
     (∀ id, Session.Names.Fresh id ∨ Target.Name.Valid id → N.idOf (N.entryBytes id) = some id) ∧
     (∀ bytes, N.idOf bytes = Session.Names.idOf bytes) ∧
     (∀ r ∈ Session.Names.references, Session.Names.readOf N r.files = r.table) ∧
-    (∀ ids t, N.migrate ids t = Session.Names.migrate ids t) ∧
     (∀ name,
-      Target.Name.Usable name ∨ Target.Name.Valid name →
+      Target.Name.Accepted name →
         Session.Names.NameRecord.decode (N.recordBytes name) = some name ∧
           Session.Names.NameRecord.headed Session.Names.NameRecord.version (N.recordBytes name) =
             true) ∧
@@ -1506,15 +1421,15 @@ a free one keeps the table one linger keeps, leads the new name to the session's
 elsewhere, and leaves every other name; a start's claim of an unnamed name for a fresh ID unused in
 the table does too, the name then leading to the ID; a name an ID shows as is its entry's, or the ID
 itself, checked; a rename plans as `Session.Names.Rename.planOf` says; of two placements of a name,
-once the first places a file the second fails; a name is accepted exactly as itself, clean text as
-an older linger took it, which may hold bidirectional controls, or a key, such a name reads back
-from a command's target words and from its entry file, and clean text with spaces and symbols is a
-name; a name checks exactly as itself, when it is a key; a list of hosts checks exactly as itself,
+once the first places a file the second fails; a name is accepted exactly as itself, clean text or a
+key, clean text reads back from a command's target words and from its entry file, and clean text
+with spaces and symbols is a name; a name checks exactly as itself, when it is a key; a list of
+hosts checks exactly as itself,
 when no host repeats and each is clean; a target is valid exactly by the one target grammar
 (`Target.Remote.validOf`); a command's target is read from its words as `Target.Remote.operand`
 reads it, after `--` or not, with the words after it as they are; a target splits at its first `@`
 as `Target.Remote.targetOf` splits one of that grammar, its name exact and its host verbatim; and
-the names directory reads as every linger that kept one wrote it (`NamesReadAsWritten`). -/
+the names directory reads as every build that wrote it meant it (`NamesReadAsWritten`). -/
 @[expose, reducible]
 def NamesOneToOne
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -1554,7 +1469,7 @@ def NamesOneToOne
         (N.call second).run placed after src' dst = none) ∧
     (∀ s name,
       (T.accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
-        (Target.Name.Kept name →
+        (Target.Name.Usable name →
           T.targetArgs ["--", name] = some (name, []) ∧
             N.entryName (N.entryFile name) = some name)) ∧
     T.accept "build · ✓ tests" = some "build · ✓ tests" ∧
@@ -1694,7 +1609,7 @@ def HandedFits (starts : List (List UInt8) → List (List UInt8) → Bool) (P : 
 /-- **No verdict linger gives rests on a wait shorter than the hang bound, each wait is the one
 linger states, no wait waits for a daemon, and no time ends a command's wait for its session**
 (`patient`), given the session's process (`P`), which tells how long a starting daemon waits for its
-name's locks, a daemon for each probe of the binary an upgrade names and for each part of the
+name's locks, a daemon for its probe of the binary an upgrade names and for each part of the
 environment the command that begins it hands it, how long a look that others wait for, as one taken
 holding a name's locks, waits for a daemon's answer, whether a command asks its session's daemon
 again, of what a look at it heard, and how long a daemon waits for a connection it closes to take
@@ -1761,15 +1676,14 @@ the clock on its path, the locks', plus `Session.Disk.marginMs`, is at most the 
 client that waits for its answer (`Disk.races`), so that no client gives up on a daemon whose disk
 is only slow, but a start, whose command then says that nothing starts, which no slow disk makes
 false; and so is an upgrade's by the clock, its probe of the binary, its answer and its kill's end,
-and that of an older linger's daemon (`Disk.olderUpgradeMs`), against the patience of a command that
-hands its daemon over (`upgradeWaitMs`). That command alone may give up on a slow disk, which holds
-a write under way up for longer (`Session.Disk.waitsFor`): the session is then as it was, and goes
-to the new binary once the write is over. -/
+against the patience of a command that hands its daemon over (`upgradeWaitMs`). That command alone
+may give up on a slow disk, which holds a write under way up for longer (`Session.Disk.waitsFor`):
+the session is then as it was, and goes to the new binary once the write is over. -/
 @[expose, reducible]
 def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Prop :=
   P.lateMs = Session.Disk.lateMs ∧
     (∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2) ∧
-    max (P.probeMs + P.probeMs) Disk.olderUpgradeMs + Session.Disk.marginMs ≤ K.upgradeWaitMs
+    P.probeMs + P.probeMs + Session.Disk.marginMs ≤ K.upgradeWaitMs
 
 /-- **A kill waits for its program and for nothing else** (`kill_waits_for_program`), of a session
 machine, how it boots, how it loads a handoff and its transition, observed through the record an
@@ -2072,27 +1986,25 @@ read does when it came, and when it was held, once any kind came after it; and, 
 the round that reads the end of the terminal of a program that alone held it, whatever came. Linux
 and XNU close an ending process's descriptors before it becomes waitable, so a master can read its
 end before the program's end can be asked after; but a child's end held across the exec is one the
-program had come to before the new image took the pipe over, which every round follows, so the
+program had come to before the new image made its pipe, which every round follows, so the
 round that reads the terminal's end finds it, and one that came after is in some read. The claims
 promise no round for a program whose terminal another process still holds, as a background job
 that kept it does, and whose child's end was held with no kind after it, as macOS gives a held
 kind only once another came: its daemon asks after its end once it takes another signal. Neither
 kernel is expected to reach it, for reasons no claim states: Linux delivers a held SIGCHLD as the
-new image adopts the pipe, and XNU revokes a session leader's terminal as it exits, so that its
+new image makes its pipe, and XNU revokes a session leader's terminal as it exits, so that its
 master reads its end whatever else holds it. -/
 @[expose, reducible]
 def EndHeard (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool)
     (P : Session.Process) : Prop :=
   (∀ t, P.asks t = Session.asksOf t) ∧
-    (∀ carried closed taken, P.asks { piped := false, carried, closed, taken } = true) ∧
+    (∀ carried closed, P.asks { piped := false, carried, closed } = true) ∧
     ∀ held came,
       (∀ b ∈ held ++ came, b ∈ Os.Signal.kinds) →
         (0 ∈ came ∨ came ≠ [] ∧ 0 ∈ held →
             ∃ r ∈ reads held came,
-              0 ∈ r ∧
-                ∀ closed taken, P.asks { piped := true, carried := true, closed, taken } = true) ∧
-          (0 ∈ held →
-            ∀ carried taken, P.asks { piped := true, carried, closed := hangs false, taken } = true)
+              0 ∈ r ∧ ∀ closed, P.asks { piped := true, carried := true, closed } = true) ∧
+          (0 ∈ held → ∀ carried, P.asks { piped := true, carried, closed := hangs false } = true)
 
 end Linger.App.Signals
 
@@ -2143,17 +2055,14 @@ def WritesClean {V P S W F : Type} (L : Display.Listings) (J : Serve.Json)
 
 /-! ## What an upgrade carries over -/
 
-/-- **A command hands a daemon over exactly when it must speak the session's wire and may, and
-takes the session over exactly when it must and the daemon speaks an older wire and cannot hand it
-over**, as `plan` decides it of a request's transition, the command's binary's build `b` and the
-daemon's `info` answer: it plans the handover exactly when the transition must speak this linger's
-wire to the daemon (`Api.Act.needsWire`), as an attach in either mode, a send and a rename must,
-and the daemon can hand its session to this binary and is of an older build, so that a listing, a
-capture, a detach, a resize, a wait and a kill never hand one over; it plans the takeover exactly
-when the transition must speak the wire and this linger reaches the daemon as `.older`
-(`Handover.Reach.of`), so that those never take one over either; and after such a transition of a
-daemon that can hand over, the daemon is of this build or a later one, or the command planned the
-handover and the daemon did not take it, which leaves its build as it was. -/
+/-- **A command hands a daemon over exactly when it must speak the session's wire and may**, as
+`plan` decides it of a request's transition, the command's binary's build `b` and the daemon's
+`info` answer: it plans the handover exactly when the transition must speak this linger's wire to
+the daemon (`Api.Act.needsWire`), as an attach in either mode, a send and a rename must, and the
+daemon can hand its session to this binary and is of an older build, so that a listing, a capture, a
+detach, a resize, a wait and a kill never hand one over; and after such a transition of a daemon
+that can hand over, the daemon is of this build or a later one, or the command planned the handover
+and the daemon did not take it, which leaves its build as it was. -/
 @[expose, reducible]
 def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Handover.Plan) : Prop :=
   ∀ (act : Api.Act) (b : Nat) (info : List (String × String)) (took : Bool),
@@ -2161,7 +2070,6 @@ def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Hando
         act.needsWire = true ∧
           (Handover.Daemon.ofInfo info).hands = true ∧
           (Handover.Daemon.ofInfo info).older b = true) ∧
-      (plan act b info = .takeOver ↔ act.needsWire = true ∧ Handover.Reach.of b info = .older) ∧
       (act.needsWire = true →
         (Handover.Daemon.ofInfo info).hands = true →
         (∃ n,
@@ -2174,9 +2082,9 @@ def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Hando
 
 /-- **An upgrade carries the session over, whole, at any instant**, given the terminal's operations
 and the states its decoder's door admits (`decodable`), how a session boots, loads a handoff, steps
-and saves a handoff, the session's process (`P`), which tells whether a binary takes a handoff,
-whether an upgrade proceeds, the descriptors an upgrade's exec keeps, and what a binary's probes
-print and how a daemon reads what one printed, linger's client (`K`), whose `handover` plans what a
+and saves a handoff, the session's process (`P`), which tells whether an upgrade proceeds, the
+descriptors an upgrade's exec keeps, and what a binary's probe prints and how a daemon reads what
+one printed, linger's client (`K`), whose `handover` plans what a
 command does with a daemon before it speaks to it, whose `reach` tells how the command reaches the
 daemon and whose `refusal` what it says when it refuses one for its wire level, and how an exec
 treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when its session is
@@ -2184,15 +2092,12 @@ unended, between any two bytes its program writes, within a sequence or a charac
 pieces of a paste; from a boot whose terminal a live session can hold, or from a handoff, the bytes
 it saves load as the very state it saved and the world it saved it with, so that the new image asks
 for the effects the old one would ask for on every later trace of events and shows after it what the
-old one would show; a binary takes a handoff exactly when its own load resumes a session from it; an
-upgrade proceeds exactly when the binary names the format this version writes; the exec keeps every
-descriptor the handoff names; a command hands a daemon over exactly when it must speak the session's
-wire and may, and takes the session over exactly when it must and the daemon hands nothing over
-(`Handover.Exact`), tells how it reaches the daemon as `Handover.Reach.of` does, and says why it
-refuses one as `Handover.Refusal.says` does; a binary prints the formats it reads and whether it
-takes a handoff as `Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon
-reads the formats a binary printed as `Session.Upgrade.readFormats` does; and a takeover runs its
-steps as `Session.Takeover.next` orders them. -/
+old one would show; an upgrade proceeds exactly when the binary names the format this version
+writes; the exec keeps every descriptor the handoff names; a command hands a daemon over exactly
+when it must speak the session's wire and may (`Handover.Exact`), tells how it reaches the daemon as
+`Handover.Reach.of` does, and says why it refuses one as `Handover.Refusal.says` does; and a binary
+prints the formats it reads as `Session.Upgrade.formatsText` does, and a daemon reads the formats a
+binary printed as `Session.Upgrade.readFormats` does. -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
@@ -2208,7 +2113,6 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
         ∀ (pre : List Session.Event) (w : Session.Handoff.World) (b : List UInt8),
           Session.saveAt boot load step save o pre w = some b →
             load b = (Session.reach boot load step o pre).map fun s => (s, w)) ∧
-    (∀ (bytes : List UInt8), P.takes bytes = (load bytes).isSome) ∧
     (∀ (reported : Option (List Nat)),
       P.proceeds reported = true ↔
         ∃ formats, reported = some formats ∧ Session.Handoff.version ∈ formats) ∧
@@ -2217,9 +2121,7 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     Handover.Exact K.handover ∧
     K.reach = Handover.Reach.of ∧
     K.refusal = Handover.Refusal.says ∧
-    P.formatsText = Session.Upgrade.formatsText ∧
-    P.readFormats = Session.Upgrade.readFormats ∧
-    P.takesLine = Session.Upgrade.takesLine ∧ P.takeover = Session.Takeover.next
+    P.formatsText = Session.Upgrade.formatsText ∧ P.readFormats = Session.Upgrade.readFormats
 
 /-! ## What each listing shows -/
 

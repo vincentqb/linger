@@ -1,6 +1,7 @@
 module
 
 import Linger.Os.CoreCode.Env
+import Os.WorldCode
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Offer
 import Linger.Session.CoreCode.Process
@@ -183,8 +184,7 @@ a session's program left when it ended by itself (`Effect.finalScreen`), which a
 once the session has ended and nothing ever resumes. Only the daemon that holds the name writes
 it: durably, after it told everyone how the program ended and before it gives the name up
 (`flushes_follow`), and until then it answers a capture itself; the next session that takes the
-name, by a start or a rename, removes it, as a daemon that takes over an upgraded session removes
-one an older linger left, and a kill discards it. -/
+name, by a start or a rename, removes it, and a kill discards it. -/
 
 /-- Leave the snapshot of the session machine `M`'s state as the name's final screen, whole: its
 terminal and record fields, with the directory the daemon recorded it started in, since its

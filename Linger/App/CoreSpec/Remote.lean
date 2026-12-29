@@ -625,44 +625,39 @@ def Remote.size (id : Id) (cols rows : UInt32) : Value :=
       subscription := id }
 
 /-- What linger writes the host's `serve` with `render` of a control, the method `method` with the
-params `params`, that awaits no answer: to a host of `Remote.fencedBuild` or later (`fenced`), a
-notification, which it answers nothing, since as a request it would await the session's daemon
-there, and one past the controls that may await it (`awaitCap`) would be refused, its keys lost; to
-an older host, whose `serve` answers a control once it wrote it, and before build 245 performs none
-that is a notification, the request `next`. -/
+params `params`: the request `next` when it awaits the host's answer (`asks`), and else a
+notification, which the host answers nothing, since a request awaits the session's daemon there,
+and one past the controls that may await it (`awaitCap`) is refused, its keys lost. -/
 @[expose]
-def Remote.control (render : Value → String) (fenced : Bool) (next : Nat) (method : String)
+def Remote.control (render : Value → String) (asks : Bool) (next : Nat) (method : String)
     (params : Value) : String :=
-  if fenced then Remote.notification render method params
-  else Remote.request render next method params
+  if asks then Remote.request render next method params
+  else Remote.notification render method params
 
 /-- What linger writes the host's `serve` with `render` of a message an attach client sends the
-attach or the table `id` once it attached, to a host that is `fenced` or not, `next` the id of the
-next request: a size its terminal has as `session/resize` (`Remote.size`), a control that awaits no
-answer (`Remote.control`), and nothing of any other message; what its person types goes there as
-they type it (`Remote.forwarded`), and who typed last with it. -/
+attach or the table `id` once it attached: a size its terminal has as `session/resize`
+(`Remote.size`), a notification, which awaits no answer, and nothing of any other message; what its
+person types goes there as they type it (`Remote.forwarded`), and who typed last with it. -/
 @[expose]
-def Remote.noted (render : Value → String) (id : Id) (fenced : Bool) (next : Nat) :
-    Session.Wire.Msg → List String
+def Remote.noted (render : Value → String) (id : Id) : Session.Wire.Msg → List String
   | .resize cols rows =>
     if cols == 0 || rows == 0 then []
-    else [Remote.control render fenced next "session/resize" (Remote.size id cols rows)]
+    else [Remote.notification render "session/resize" (Remote.size id cols rows)]
   | _ => []
 
 /-- What linger writes the host's `serve` with `render` of a message an attach client sends the
-attach `id`, to a host that is `fenced` or not, `next` the id of the next request: `session/attach`
-of the session `name`, with its mode and its command, request 2, then, for a writable attach whose
-terminal has a size, that size; and each size the client sends then (`Remote.noted`). -/
+attach `id`: `session/attach` of the session `name`, with its mode and its command, request 2,
+then, for a writable attach whose terminal has a size, that size; and each size the client sends
+then (`Remote.noted`). -/
 @[expose]
-def Remote.up (render : Value → String) (id : Id) (name : String) (command : List String)
-    (fenced : Bool) (next : Nat) : Session.Wire.Msg → List String
+def Remote.up (render : Value → String) (id : Id) (name : String) (command : List String) :
+    Session.Wire.Msg → List String
   | .attach mode cols rows =>
     let readOnly := mode == .readOnly
     let attached :=
       Remote.request render 2 "session/attach" (Remote.attaching name readOnly command)
-    if readOnly then [attached]
-    else attached :: Remote.noted render id fenced next (.resize cols rows)
-  | message => Remote.noted render id fenced next message
+    if readOnly then [attached] else attached :: Remote.noted render id (.resize cols rows)
+  | message => Remote.noted render id message
 
 /-- What linger writes the host's `serve` with `render` when the attach `id`'s client leaves:
 `session/detach` of it, the session running on. -/
@@ -697,11 +692,10 @@ otherwise a notification, which the host answers nothing (`Remote.control`). -/
 @[expose]
 def Remote.forwarded (render : Value → String) (keys : Id → List UInt8 → Value) (id : Id)
     (asks : Bool) (next : Nat) : Handed → String
-  | .type bytes => Remote.control render (!asks) next "session/input" (keys id bytes)
+  | .type bytes => Remote.control render asks next "session/input" (keys id bytes)
   | .keys events =>
-    Remote.control render (!asks) next "session/keys"
+    Remote.control render asks next "session/keys"
       (Strokes.json { events := events.map Stroke.of, subscription := id })
-  | .size cols rows =>
-    Remote.control render (!asks) next "session/resize" (Remote.size id cols rows)
+  | .size cols rows => Remote.control render asks next "session/resize" (Remote.size id cols rows)
 
 end Linger.App.Serve

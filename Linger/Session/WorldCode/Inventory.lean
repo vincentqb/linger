@@ -55,8 +55,7 @@ private inductive Heard where
   /-- The answer's fields, or why it gave none, with what that tells of the daemon. -/
   | finished (answer : Except (Linger.Session.Start.Look × String) (List (String × String)))
 
-/-- The fields of an info answer's bytes once its daemon said `done`, as this linger names them
-(`Wire.named`), or why they are none. -/
+/-- The fields of an info answer's bytes once its daemon said `done`, or why they are none. -/
 private def answerOf (acc : Linger.Session.Buf.Buf) :
     Except (Linger.Session.Start.Look × String) (List (String × String)) :=
   Id.run do
@@ -69,7 +68,7 @@ private def answerOf (acc : Linger.Session.Buf.Buf) :
         | [k, v] => some (k, v)
         | _ => none
     let some fields := fields? | return .error (.refused, "invalid info record")
-    return .ok (Linger.Session.wire.named fields)
+    return .ok fields
 
 /-- What `bytes`, read of an info conversation as `r` stands, bring to it: more to read, or what it
 came to, read up to the message that ends it, the daemon's `done` for its answer; `late` says that
@@ -101,9 +100,6 @@ private def Reading.feed (r : Reading) (bytes : ByteArray) (late : Bool) : Heard
         let ending := Client.Ending.saved signal
         return .finished
             (.error (.ending, s!"session ended before info completed ({ending.describe})"))
-      | .exited status =>
-        return .finished
-            (.error (.ending, s!"session ended before info completed (status {status})"))
       | _ =>
         return .finished (.error (.refused, "unexpected response to info"))
     return .more { dec, acc, lateBytes }
@@ -127,13 +123,11 @@ private def Reading.look (r : Reading) (fd : UInt32) (late : Bool) : IO (Option 
 the reader reads what waits, however many reads that takes, and waits for nothing more, so that how
 late it looks changes when it answers, never what. What it reads then is at most the reply's cap and
 one frame more, so a peer that keeps writing cannot extend it. Only `done` completes an answer; a
-failed prefix is never returned as info. The answer is read as this linger names its fields
-(`Wire.named`): a daemon an earlier linger started names its wire level `protocol`, which an attach,
-a watch, a listing and `serve`'s records read as its `wire`. What the conversation came to: the
-answer's fields, or why it gave none, with what that tells of the daemon (`Start.Look`): a
-connection lost before an answer completed, `lost`, as one whose read or write failed; no answer
-before the wait ended, `silent`; the daemon's telling how its session ended first, `ending`; and any
-other answer, which is no answer this linger reads, `refused`. -/
+failed prefix is never returned as info. What the conversation came to: the answer's fields, or why
+it gave none, with what that tells of the daemon (`Start.Look`): a connection lost before an answer
+completed, `lost`, as one whose read or write failed; no answer before the wait ended, `silent`; the
+daemon's telling how its session ended first, `ending`; and any other answer, which is no answer
+this linger reads, `refused`. -/
 private def readAnswer (fd : UInt32) (waiting : Client.Waiting) :
     IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
   let mut reading : Reading := {}
@@ -198,15 +192,14 @@ inductive Met where
   /-- The wait ended first: its caller's deadline passed, or whoever asked has left. -/
   | left
 
-/-- **Meet the daemon of the session `id`** before asking it for anything: connect to its socket,
-let `connected` see the connection, and ask the daemon for its `info`, again while a look tells
-nothing of it (`Process.again`), its connection lost, its queue of connections full or no answer
-yet, waiting as `waiting` waits, `askAgainMs` from one ask to the next. A command asks for the rest
-on the connection on which the daemon answered, so that nothing it asks waits in the queue of a
-daemon that answers nobody, as one SIGSTOP stopped, to be done once whoever asked has left; and it
-takes no daemon that is slow, or that it lost, for one that is not there. -/
-def meet (id : String) (waiting : Client.Waiting)
-    (connected : UInt32 → IO Unit := fun _ => pure ()) : IO Met := do
+/-- **Meet the daemon of the session `id`** before asking it for anything: connect to its socket and
+ask the daemon for its `info`, again while a look tells nothing of it (`Process.again`), its
+connection lost, its queue of connections full or no answer yet, waiting as `waiting` waits,
+`askAgainMs` from one ask to the next. A command asks for the rest on the connection on which the
+daemon answered, so that nothing it asks waits in the queue of a daemon that answers nobody, as one
+SIGSTOP stopped, to be done once whoever asked has left; and it takes no daemon that is slow, or
+that it lost, for one that is not there. -/
+def meet (id : String) (waiting : Client.Waiting) : IO Met := do
   waiting.renew
   repeat
     match ← Client.reach id with
@@ -216,7 +209,6 @@ def meet (id : String) (waiting : Client.Waiting)
     | .ok fd =>
       let asked ←
         try
-          connected fd
           askInfo fd waiting
         catch err =>
           close fd
@@ -379,8 +371,8 @@ private def removeStaleSocket (n : Paths.Listed) (deadline : Nat) : IO Bool := d
     return false
 
 /-- Let go of the locks of every name with a lock file but no socket, checkpoint or end record,
-which deletes their files (`Paths.Listed.withSessionLock`), as a crash or an older linger may
-have left them; a name another process holds keeps its lock files. -/
+which deletes their files (`Paths.Listed.withSessionLock`), as a crash may have left them; a name
+another process holds keeps its lock files. -/
 private def sweepLocks (named : List String) : IO Unit := do
   for listed in ← Paths.listLockNames do
     unless named.contains listed.name do
@@ -419,9 +411,9 @@ private def ckptHead (listed : Paths.Listed) : IO (List UInt8) := do
 proves that the session has not ended: a holder stops listening as its session ends, before anyone
 is told (`Holding.hush`). The connect wakes nobody: a datagram socket takes none, and the system
 says so, with a failure that is neither the refusal of a socket its holder closed nor the absence of
-one that is gone, or that the session never had, as one that a linger took over. A path too long to
-name a socket fails as an open socket does and names none, so the path must be there as well. A
-holder that a build before 625 started listens until it ends, and proves nothing by it. -/
+one that is gone, or that the session never had. A path too long to name a socket fails as an open
+socket does and names none, so the path must be there as well. A holder that a build before 625
+started listens until it ends, and proves nothing by it. -/
 private def unhushed (listed : Paths.Listed) : IO Bool := do
   let path ← listed.notifyPath
   match ← (unixConnect path true).toBaseIO with
@@ -485,9 +477,9 @@ daemons share (`Paths.Listed.withSessionLockBy`), and one still held then is lis
 status unknown. A session whose daemon tells that it ended (`Session.Record.told`), as it does until
 its last writes land, is listed by the end record they leave, as a saved session is, where they keep
 its checkpoint; one they keep none of has no row, and its name and end record come beside the rows.
-A description an older linger saved shows only while the session's name is its ID,
-so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live
-session whose end record says what its daemon saw is read from the record without waking the daemon
+The description an import gave shows only while the session's name is its ID, so a rename ends it.
+With `statusOnly`, as for a summary, a row carries only its status, and a live session whose end
+record says what its daemon saw is read from the record without waking the daemon
 (`rowStatus_published`), on proof that it has not ended (`publishedSeen`), with when its ask began,
 when the record dates it (`Linger.Display.Alert.startFields`). With `only`, just the rows of the
 names it holds. A live row whose daemon answered carries `reach` only as the caller words it of that
@@ -498,7 +490,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
     IO (List (List (String × String)) × List (String × Linger.Session.Record)) := do
   let deadline := stopAt.getD ((← monotonicMs) + waitMs)
-  let table ← Names.load
+  let table ← Names.read
   let named (ids : List Paths.Listed) : IO (List (Paths.Listed × String)) :=
     ids.filterMapM fun listed => do
       let some name ← Names.shownOf table listed.name (recordListed listed) | return none
@@ -507,8 +499,8 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
   let sockets :=
     (Linger.Display.View.byName Linger.Display.listing.before (·.2)
         (← named (← Paths.listSocketNames))).toArray
-  -- a description an older linger saved says what the session was called until it was renamed:
-  -- a session whose name is not its ID shows none
+  -- the description an import gave says what the session was called until it is renamed: a session
+  -- whose name is not its ID shows none
   let liveRow := fun (listed : Paths.Listed) name info =>
     Linger.Display.listing.rowFields name
         (if listed.name == name then info else info.filter (·.1 != "description")) ++

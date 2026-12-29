@@ -83,8 +83,8 @@ structure StateRec where
   /-- The connected clients, in arrival order. -/
   clients : List Peer := []
   /-- The fields of the session's record, at most `maxFields`, those it started with
-  (`Start.started`) or a restored checkpoint holds: its starter, the description an older linger
-  saved, and a tmux import's provenance. No message changes them. -/
+  (`Start.started`) or a restored checkpoint holds: its starter, and a tmux import's description
+  and provenance. No message changes them. -/
   fields : List (String × String) := []
   /-- name/pid/created/cwd…, set once by the runtime at boot. -/
   metaKv : List (String × String) := []
@@ -197,11 +197,9 @@ restored record fields, the boot-time metadata. Everything else a `State` ever h
 is `step`'s doing (the private fields above make the constructor private).
 
 Restored fields are kept to the record's own and capped HERE: `Checkpoint.loadBytes` is
-deliberately total on arbitrary bytes, so a corrupt
-or forged checkpoint could carry any list, and a checkpoint an older linger saved holds the
-labels it had, any key. Only `recordField`s are restored, and over the cap, the first
-`maxFields` of them. `boot_wf` is the claim; composed with `run_wf`
-(`run_boot_wf`), every state the daemon can hold is well-formed.
+deliberately total on arbitrary bytes, so a corrupt or forged checkpoint could carry any list. Only
+`recordField`s are restored, and over the cap, the first `maxFields` of them. `boot_wf` is the
+claim; composed with `run_wf` (`run_boot_wf`), every state the daemon can hold is well-formed.
 
 The boot counts as unsaved work, as a change does (`dirty`), so that the first tick saves the
 session, whose save clock reads 0 (`boot_due`): a session saved only once it changed would leave
@@ -766,8 +764,8 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         | none => (s, [.upgrade c.id exe])
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
-  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .missed _ _ |
-    .sized _ _ | .saving _ _ | .detached | .offer _ => (s, [])
+  | .output _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .missed _ _ | .sized _ _ |
+    .saving _ _ | .detached | .offer _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,

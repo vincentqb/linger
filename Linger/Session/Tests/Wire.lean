@@ -134,7 +134,10 @@ example :
 /-- Structured fields survive the trip. -/
 example : (decode (encode (.resize 213 58))).2 == [.resize 213 58] := by native_decide
 
-example : (decode (encode (.exited 127))).2 == [.exited 127] := by native_decide
+/-- Tag 9, the exit status that a daemon of build 619 sends after `ended`, reads as a message this
+linger does not know, its payload intact. -/
+example : (decode [9, 4, 0, 0, 0, 127, 0, 0, 0]).2 == [.unknown 9 [127, 0, 0, 0]] := by
+  native_decide
 
 /-- Golden frame: the line a resume offers is tag 28, its bytes as they are typed; it reads back as
 itself, and a client of a level before 11 reads it as a message it does not know. -/

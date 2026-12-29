@@ -113,22 +113,17 @@ private def Scan.cancel (s : Scan) (b : UInt8) : ScanStep :=
   { scan := .ground,
     visible := s.held ++ [0x18] ++ (if b == 0x1A then [0xE2, 0x90, 0xA6] else []) ++ s.owed }
 
-/-- A byte in ground, `idle` when the terminal's decoder holds no character once it has met the
-byte (`Vt.abortUtf8`): ESC and a byte that leads a UTF-8 character, `C2` to `F4`, are held;
-printable ASCII is released, and a control or DEL as `ctlShown` gives it; a byte that begins no
-character, `80` to `C1` or from `F5`, for which the terminal draws U+FFFD, is rewritten to
-U+FFFD's UTF-8; and a byte that continues a character the terminal holds and the scanner does not,
-whose lead an older linger released, is released. -/
-private def groundStep (idle : Bool) (b : UInt8) : ScanStep :=
+/-- A byte in ground: ESC and a byte that leads a UTF-8 character, `C2` to `F4`, are held; printable
+ASCII is released, and a control or DEL as `ctlShown` gives it; and a byte that begins no character,
+`80` to `C1` or from `F5`, for which the terminal draws U+FFFD, is rewritten to U+FFFD's UTF-8. -/
+private def groundStep (b : UInt8) : ScanStep :=
   if b == ESC then { scan := .esc }
   else
     if b < 0x80 then
       { scan := .ground, visible := if 0x20 ≤ b && b < 0x7F then [b] else ctlShown b }
     else
       if 0xC2 ≤ b && b < 0xF5 then { scan := .lead [b] }
-      else
-        if idle then { scan := .ground, visible := [0xEF, 0xBF, 0xBD] }
-        else { scan := .ground, visible := [b] }
+      else { scan := .ground, visible := [0xEF, 0xBF, 0xBD] }
 
 /-- After ESC, the byte after it, folded, neither CAN nor SUB nor from 0x80: a control sequence,
 an OSC, a DCS or an APC is held until the scanner can tell what it is; SOS and PM, which no client
@@ -240,10 +235,10 @@ withheld whole. A control sequence that outgrows `csiCap` bytes is followed to i
 holding nothing (`csiLongEnd`). -/
 private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
   match s with
-  | .ground => groundStep (u.u8need == 0 || !u.fits b) b
+  | .ground => groundStep b
   | .lead rev =>
     if u.u8need == 0 || !u.fits b then
-      let g := groundStep true b
+      let g := groundStep b
       { g with visible := [0xEF, 0xBF, 0xBD] ++ g.visible }
     else
       if u.u8need == 1 then
@@ -454,7 +449,7 @@ private def Scan.step (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
     | .c1 inner =>
       if 0x21 ≤ b && b ≤ 0x7F then inner.stepLow u v b
       else
-        let g := groundStep true b
+        let g := groundStep b
         { g with
           visible :=
             inner.held ++ (if inner.inside then [0x18] else []) ++ inner.owed ++ g.visible }
@@ -827,7 +822,7 @@ private theorem feed_plain (v : Vt) (b : UInt8) (bs : List UInt8) (hb : plain b 
     show Scan.step .ground v (v.step b) b = _
     unfold Scan.step
     rw [ite_eq_right (by simp [ne 0x18 (by decide), ne 0x1A (by decide)])]
-    show groundStep _ b = _
+    show groundStep b = _
     unfold groundStep
     unfold plain at hb
     rw [ite_eq_right (by simp [ne ESC (by decide)]), ite_eq_left hlow, ite_eq_left hb]

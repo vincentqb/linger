@@ -223,7 +223,7 @@ name's locks. -/
 private def recordsOf (name : String) : IO Linger.Session.Records := do
   let has := fun (path : String) => System.FilePath.pathExists path
   let only := fun (present : Bool) => if present then [name] else []
-  let table ← Names.load
+  let table ← Names.read
   return { sockets := only (← has (← Paths.socketPath name)),
            checkpoints := only (← has (← Paths.ckptPath name)),
            endings := only (← has (← Paths.recordPath name)),

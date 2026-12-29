@@ -33,9 +33,9 @@ provenance: booting keeps only the first this many restored fields. -/
 def maxFields : Nat := 64
 
 /-- The keys of the fields a session's record holds of its own: `started_by`, the name its
-starter gave, which a session started new holds from its start (`Start.started`), `description`,
-which an older linger's `describe` set and no command sets now, and the `tmux.` fields with which
-a tmux import records the pane it came from, which only the import sets. -/
+starter gave, which a session started new holds from its start (`Start.started`), and, which only a
+tmux import sets, `description` (`Checkpoint.importDescription`) and the `tmux.` fields with which
+it records the pane it came from. -/
 @[expose]
 def recordField (key : String) : Bool :=
   key == "started_by" || key == "description" || key.startsWith "tmux."
@@ -47,12 +47,11 @@ minute, in natural-number milliseconds, so that adding it to a deadline cannot w
 def ckptIntervalMs : Nat := 60000
 
 /-- What a client attached to a session, or waiting for its end, hears when the session ends this
-way: how its program ended and then the status a shell would report for that, or that a signal
-stopped the daemon, which saved the session; nothing for a dismissal, which a kill leaves with no
-daemon to tell it. -/
+way: how its program ended, or that a signal stopped the daemon, which saved the session; nothing
+for a dismissal, which a kill leaves with no daemon to tell it. -/
 @[expose]
 def Ending.told : Ending → List Msg
-  | .program outcome => [.ended outcome, .exited outcome.status]
+  | .program outcome => [.ended outcome]
   | .saved signal => [.saved signal]
   | .dismissed => []
 
@@ -559,11 +558,11 @@ def Effect.isOutput {Plan : Type} : Effect Plan → Bool
   | _ => false
 
 /-- Whether an effect tells a connection how the session ended: it sends a message that tells it
-(`Wire.Msg.Tells`), how the program ended, that ending's status, or that a signal stopped the
-daemon, which saved the session. -/
+(`Wire.Msg.Tells`), how the program ended, or that a signal stopped the daemon, which saved the
+session. -/
 @[expose]
 def Effect.tells {Plan : Type} : Effect Plan → Bool
-  | .send _ (.ended _) | .send _ (.exited _) | .send _ (.saved _) => true
+  | .send _ (.ended _) | .send _ (.saved _) => true
   | _ => false
 
 /-- Whether an effect is one that only a session's end asks for: its end record, its final screen

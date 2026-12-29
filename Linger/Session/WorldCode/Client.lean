@@ -152,12 +152,9 @@ def Waiting.again (w : Waiting) : IO Bool := do
 
 /-- How a session ended, as its daemon reported it. -/
 inductive Ending where
-  /-- The daemon said how the program ended, as daemons at `Wire.protocol` 2 and later do. -/
+  /-- The daemon said how the program ended. -/
   | outcome (outcome : Linger.Session.Outcome)
-  /-- An older daemon reported only the exit status a shell would show. -/
-  | status (status : UInt32)
-  /-- The daemon said that this signal stopped it and that it saved the session, as daemons at
-  `Wire.protocol` 4 and later do. -/
+  /-- The daemon said that this signal stopped it and that it saved the session. -/
   | saved (signal : UInt8)
   deriving Repr, Inhabited
 
@@ -167,7 +164,6 @@ def Ending.describe : Ending → String
   | .outcome (.exited code) => s!"status {code}"
   | .outcome (.signaled signal) => s!"killed by signal {signal}"
   | .outcome .unknown => "outcome unknown"
-  | .status reported => s!"status {reported}"
   | .saved signal => s!"saved: signal {signal} stopped its daemon"
 
 /-- How a request/reply conversation ended. Messages stay data until the CLI
@@ -226,11 +222,8 @@ private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → 
         match m with
         | .output payload | .infoReply payload =>
           sink (ByteArray.mk payload.toArray)
-        -- a daemon that says how its program ended says so before `exited`
         | .ended outcome =>
           return .exited (.outcome outcome)
-        | .exited status =>
-          return .exited (.status status)
         | .saved signal =>
           return .exited (.saved signal)
         | .done =>
@@ -591,8 +584,7 @@ def beginningWith {α : Type} (first : UInt32) (again : IO (Except Os.Connect.Fa
       close fd
 
 /-- Run `go` given how a client opens a line on the keyboard of the session with ID `id`, none when
-the session has none, as one that an older linger began may have none: the line that told so is the
-first it opens (`beginningWith`). -/
+the session has none: the line that told so is the first it opens (`beginningWith`). -/
 def onKeyboard {α : Type} (id : String)
     (go : Option (IO (Except Os.Connect.Failure UInt32)) → IO α) : IO α := do
   match ← openLine id with

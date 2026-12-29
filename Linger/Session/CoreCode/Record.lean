@@ -20,17 +20,14 @@ Format: the magic `LNGE`, version 1, then 0 for a running program, 1 and the end
 `Wire.outcomeBytes` writes it, 2 and the number of the signal that stopped the daemon, for a
 session it saved, or 3, for a name of which a kill discarded what it kept, a saved session, how a
 program ended or a saved tmux pane, which no program ran; or version 3, 0 and one byte of what the
-daemon saw (1 for a command its shell's marks say runs, 2 for new lines in the history, 4 for a bell or a notification since the last look, and 8 times the progress its
-program declared, 0 for none and 1 to 4 for ConEmu's states), for a running program whose daemon
-says so; or version 4, 0, that byte and then when the ask began, in milliseconds of the host's
-monotonic clock, base 256, the most significant byte first, for a running program whose daemon
-says so and dated its ask (`askStart`). A reader from before saved sessions reads one as no
-record, so it answers that the ending is unknown, and lists it resumable, and a reader from before
-dismissals reads one as no record too. Version 2, whose byte said whether output was recent and
-whether any arrived unseen, is read as no record, as a reader from before version 3 reads a
-version 3 record and one from before version 4 a version 4 record, so each asks the daemon. The
-record says nothing of how the shell's last command ended: that is no status, and the summary that
-reads the record shows statuses alone, so what it reads is what asking would tell it
+daemon saw (1 for a command its shell's marks say runs, 2 for new lines in the history, 4 for a bell
+or a notification since the last look, and 8 times the progress its program declared, 0 for none and
+1 to 4 for ConEmu's states), for a running program whose daemon says so; or version 4, 0, that byte
+and then when the ask began, in milliseconds of the host's monotonic clock, base 256, the most
+significant byte first, for a running program whose daemon says so and dated its ask (`askStart`).
+Bytes of any other version are no record, and a summary that finds them asks the daemon. The record
+says nothing of how the shell's last command ended: that is no status, and the summary that reads
+the record shows statuses alone, so what it reads is what asking would tell it
 (`rowStatus_published`). -/
 
 namespace Linger.Session
@@ -116,8 +113,8 @@ def published (bytes : List UInt8) : Option Seen :=
 
 /-- What the fields of a daemon's `info` answer tell that its last writes leave of its session once
 it ended: its end record, and whether its checkpoint is kept, as `kept` says; none while the session
-runs. An older linger's daemon says no `kept`, and its session is told kept, so that no listing
-hides a result nobody saw. -/
+runs. A daemon of build 619 says no `kept`, and its session is told kept, so that no listing hides a
+result nobody saw. -/
 def told (fields : List (String × String)) : Option (Record × Bool) :=
   (Ending.ofFields fields).map fun ending => (ending.record, fields.lookup "kept" != some "false")
 

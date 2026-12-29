@@ -198,8 +198,8 @@ end Linger.Display.Status
 namespace Linger.Display
 
 /-- **A character as linger draws text that is not a local session's name**, a program's title, a
-notification's text, a cell of a listing or a row a host's older linger gave: itself, or the
-replacement character U+FFFD for a bidirectional control (`Target.Name.bidiControl`). -/
+notification's text, a cell of a listing or a row a host gave: itself, or the replacement character
+U+FFFD for a bidirectional control (`Target.Name.bidiControl`). -/
 @[expose]
 def drawnChar (c : Char) : Char := if Target.Name.bidiControl c then '\uFFFD' else c
 
@@ -290,15 +290,15 @@ structure Layout where
   deriving DecidableEq, BEq, Repr, Inhabited
 
 /-- The display columns each part of a row laid out by `layout` takes: the attention's mark and a
-space, the state's glyph and a space, the name column, then each later column with a space on each side, or nothing for a column no row
-fills. -/
+space, the state's glyph and a space, the name column, then each later column with a space on each
+side, or nothing for a column no row fills. -/
 @[expose]
 def Layout.spans (layout : Layout) : List Nat :=
   2 :: 2 :: layout.nameCol :: layout.widths.map fun w => if w = 0 then 0 else w + 2
 
 /-- The fields each cell after the name reads, in order: the caption, which says how a session
 that is not running stands, or that the listing's linger does not reach its daemon, or that its
-saves fall behind, the program's title or status text or a description an older linger saved, a
+saves fall behind, the program's title or status text or a tmux import's description, a
 notification's text while it asks and how the last command ended; the foreground program, which
 the caption may already name; its directory, which the caption may already hold; the age, which a
 printing session lacks; and the watchers. -/
@@ -340,8 +340,8 @@ def ago (seconds : Nat) : String :=
 def look (info : List (String × String)) (key : String) : String := (info.lookup key).getD ""
 
 /-- The row's words: the title the program gave its window, else the status text it last gave
-through `sd_notify`, else a description an older linger saved, which shows where the program's
-words would while it gives none. The program's own words come first, its window's name before
+through `sd_notify`, else a tmux import's description, which shows where the program's words would
+while it gives none. The program's own words come first, its window's name before
 its status, and what linger kept last. -/
 @[expose]
 def caption (info : List (String × String)) : String :=
@@ -642,9 +642,8 @@ signal to it saved the session, whose program it stopped, as it holds the name o
 writes before an attach resumes the session; the status its `exit` field gives in decimal, once its
 program ended; the progress its `progress` field names; that a command runs, when its `running`
 field is `true`; that new lines entered its history since the last look, when its `unseen` field is
-`true` and the answer carries `running`, since a daemon older than that field meant by `unseen` any
-output since the look; and an ask, when its `asks` field is `true`. A field that is missing or reads
-otherwise says no. -/
+`true`; and an ask, when its `asks` field is `true`. A field that is missing or reads otherwise says
+no. -/
 @[expose]
 def observe (info : List (String × String)) : Status.Obs where
   known := info.any fun field => (field.1 == "pid" || field.1 == "cmd") && field.2 != ""
@@ -652,7 +651,7 @@ def observe (info : List (String × String)) : Status.Obs where
   exit := (info.lookup "exit").bind String.toNat?
   progress := progressNamed ((info.lookup "progress").getD "")
   running := info.lookup "running" == some "true"
-  unseen := (info.lookup "running").isSome && info.lookup "unseen" == some "true"
+  unseen := info.lookup "unseen" == some "true"
   asks := info.lookup "asks" == some "true"
 
 /-! ## A session's record as JSON
@@ -868,20 +867,19 @@ def Piece.bytes : Piece → List UInt8
   | .marked marker params final =>
     [0x1B, 0x5B, marker] ++ ((params.map digits).intersperse [0x3B]).flatten ++ [final]
 
-/-- The pieces linger may write. Text, titles and notifications are printable. A control sequence selects
-graphic rendition (`m`), moves the cursor (`H`) or to a column (`G`), sets the scroll region
+/-- The pieces linger may write. Text, titles and notifications are printable. A control sequence
+selects graphic rendition (`m`), moves the cursor (`H`) or to a column (`G`), sets the scroll region
 (`r`), erases the screen but not its scrollback (`J` with parameters at most 2), clears every tab
 stop (`3 g`), resets a mode (`l`), sets DEC private mode 7 (autowrap), 25 (cursor shown), 1049
 (alternate screen), 2004 (bracketed paste) or 2026 (synchronized update) (`h`), or sets a tab stop
-every eight columns (DECST8C, `? 5 W`).
-An escape ends a string (`\`), selects the keypad's numeric mode (`>`) or sets a tab stop at the
-cursor (`H`), a hyperlink ends, the cursor's shape goes back to the terminal's own, and the
-palette (OSC 104), the default foreground (110), the default background (111) and the cursor's
-colour (112) go back to the terminal's own. A marked control sequence returns xterm's
-modifyOtherKeys to the resource the person set (`CSI > 4 m`) or pops entries of kitty's keyboard
-flags (`CSI < n u`), so that keys arrive as the person set the terminal to send them. No piece asks
-the terminal for a reply, resets it or erases its scrollback, and bracketed paste is the one mode a
-piece sets that changes what the terminal sends. -/
+every eight columns (DECST8C, `? 5 W`). An escape ends a string (`\`), selects the keypad's numeric
+mode (`>`) or sets a tab stop at the cursor (`H`), a hyperlink ends, the cursor's shape goes back to
+the terminal's own, and the palette (OSC 104), the default foreground (110), the default background
+(111) and the cursor's colour (112) go back to the terminal's own. A marked control sequence returns
+xterm's modifyOtherKeys to the resource the person set (`CSI > 4 m`) or pops entries of kitty's
+keyboard flags (`CSI < n u`), so that keys arrive as the person set the terminal to send them. No
+piece asks the terminal for a reply, resets it or erases its scrollback, and bracketed paste is the
+one mode a piece sets that changes what the terminal sends. -/
 @[expose]
 def Piece.Ok : Piece → Prop
   | .text c => Printable c

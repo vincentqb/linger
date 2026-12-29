@@ -24,10 +24,9 @@ row (`Linger/Selector/Proofs/Picker.lean`).
 
 `cmdList` in `Linger.App.Shell` writes `terminalListing paint width` of its rows straight to
 stdout, plain and without width when stdout is not a terminal, so `terminalListing .plain none []`
-**is** the empty-state line and the suite cannot drift from its wording. A row shows the
-session's present: a description an older linger saved, until a rename ends it, the program in its
-terminal's foreground and that program's directory, and a shell at its prompt by its directory
-alone. -/
+**is** the empty-state line and the suite cannot drift from its wording. A row shows the session's
+present: the description an import gave it, until a rename ends it, the program in its terminal's
+foreground and that program's directory, and a shell at its prompt by its directory alone. -/
 
 namespace Linger.Display.Suites.Overview
 
@@ -40,9 +39,9 @@ def rowOf (e : Env) (name : String) : IO String := do
   let rows ← e.rows [name]
   return (rows.find? fun row => rowName row == name).getD ""
 
-/-- A row shows the session's present: a description an older linger saved, where the program's
-title would be while the program sets none, until a rename ends it; the program in its foreground
-with that program's directory; and a shell at its prompt by its directory alone. -/
+/-- A row shows the session's present: the description an import gave it, where the program's title
+would be while the program sets none, until a rename ends it; the program in its foreground with
+that program's directory; and a shell at its prompt by its directory alone. -/
 def present (e : Env) : IO Unit :=
   IO.FS.withTempDir fun scratch => do
     let dir := (← IO.FS.realPath scratch).toString
@@ -55,15 +54,15 @@ def present (e : Env) : IO Unit :=
       await "the row of described to show its caption"
           (return has (← rowOf e "described") "fixing the parser")
     expect (rrc == 0 && shown)
-        s!"an older record's description shows as the caption: {← rowOf e "described"}"
+        s!"an import's description shows as the caption: {← rowOf e "described"}"
     expect ((← e.field "described" "description") == some "fixing the parser")
-        "porcelain carries the description an older linger saved"
+        "porcelain carries the description an import gave"
     let (nrc, _, _) ← e.cli #["rename", "described", "renamed-now"]
     let row ← rowOf e "renamed-now"
     expect
         (nrc == 0 && !has row "fixing" && row != "" &&
           (← e.field "renamed-now" "description").isNone)
-        s!"a rename ends an older record's description: {row}"
+        s!"a rename ends an import's description: {row}"
     -- without `/proc` no row shows a program or its directory (`Os.Lack.words`): those checks
     -- say SKIP, and the porcelain then carries neither
     let measured := !(← Os.Shell.lacks).contains .words

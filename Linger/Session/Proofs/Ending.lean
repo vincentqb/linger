@@ -1007,15 +1007,7 @@ theorem Effect.tells_send (id : Nat) (m : Msg) :
 /-- No message an ending tells is an output frame. -/
 theorem told_not_output (ending : Ending) (id : Nat) (m : Msg) (told : m ∈ ending.told) :
     (Effect.send id m : Effect Plan).isOutput = false := by
-  cases ending with
-  | program o =>
-    simp only [Ending.told, List.mem_cons, List.not_mem_nil, or_false] at told
-    rcases told with rfl | rfl <;> rfl
-  | saved n =>
-    simp only [Ending.told, List.mem_cons, List.not_mem_nil, or_false] at told
-    subst told
-    rfl
-  | dismissed => simp [Ending.told] at told
+  rcases told_mem told with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
 
 /-- What an ending does after its output holds no output frame: its told messages, its closes and
 its last three effects. -/

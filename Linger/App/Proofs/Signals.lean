@@ -257,13 +257,13 @@ up. -/
 theorem end_heard_holds (reads : List UInt8 → List UInt8 → List (List UInt8)) (hangs : Bool → Bool)
     (piped : Os.Signal.Piped reads) (hung : Linger.Session.Pty.Hangs hangs) :
     EndHeard reads hangs Session.process := by
-  refine ⟨fun _ => rfl, fun _ _ _ => rfl, fun held came kinds => ⟨?_, fun _ _ _ => ?_⟩⟩
+  refine ⟨fun _ => rfl, fun _ _ => rfl, fun held came kinds => ⟨?_, fun _ _ => ?_⟩⟩
   · obtain ⟨-, -, cameRead, heldRead⟩ := piped held came kinds
     rintro (mem | ⟨nonempty, mem⟩)
     · obtain ⟨r, read, heard⟩ := cameRead 0 mem
-      exact ⟨r, read, heard, fun _ _ => rfl⟩
+      exact ⟨r, read, heard, fun _ => rfl⟩
     · obtain ⟨r, read, heard⟩ := heldRead nonempty 0 mem
-      exact ⟨r, read, heard, fun _ _ => rfl⟩
+      exact ⟨r, read, heard, fun _ => rfl⟩
   · simp [Session.asksOf, hung]
 
 end Linger.App.Signals

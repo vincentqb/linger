@@ -214,7 +214,7 @@ watches from its first state. -/
 theorem OneRequest.rejects_unbounded : ¬OneRequest json C (Machine.unbounded impl) R T S := by
   intro h
   have bound :=
-    (h.2.2.2.2.2.2.2.2.2.2.1 []).1 ((List.range (maxWatches + 1)).map fun k : Nat => .integer k)
+    (h.2.2.2.2.2.2.2.1 []).1 ((List.range (maxWatches + 1)).map fun k : Nat => .integer k)
       (ids_nodup _) (fun _ _ => rfl)
   simp only [List.length_map, List.length_range] at bound
   omega
@@ -223,8 +223,7 @@ theorem OneRequest.rejects_unbounded : ¬OneRequest json C (Machine.unbounded im
 holds an attach that awaits more than `awaitCap` once its first read came. -/
 theorem OneRequest.rejects_overdue : ¬OneRequest json C (Machine.overdue impl) R T S := by
   intro h
-  have bounded :=
-    (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])).2.1
+  have bounded := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) []])).2.1
   simp only [Machine.overdue, impl] at bounded
   rw [reach_stream] at bounded
   have over := (bounded (.integer 2) _ _ rfl rfl).1
@@ -241,7 +240,7 @@ theorem OneRequest.rejects_unasked : ¬OneRequest json C (Machine.unasked impl j
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have lone := loneCall?_eq json (c := .subscribe {}) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 cleanHandshake).2.2
+  have k := (h.2.2.2.2.2.2.2.1 cleanHandshake).2.2
   simp only [Machine.unasked, impl] at k
   rw [reach_rewrites, reach_cleanHandshake, json_reader, json_request?] at k
   exact
@@ -264,7 +263,7 @@ theorem OneRequest.rejects_overflowing :
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ (List.range maxWatches).map screenAt)).2.2
+  have k := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ (List.range maxWatches).map screenAt)).2.2
   simp only [Machine.overflowing, impl] at k
   rw [reach_rewrites, reach_screening _ (Nat.le_refl _), json_reader, json_request?] at k
   have full :
@@ -301,7 +300,7 @@ theorem OneRequest.rejects_rewatching :
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [screenLine])).2.2
+  have k := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ [screenLine])).2.2
   simp only [Machine.rewatching, impl] at k
   rw [reach_rewrites, reach_screen, json_reader, json_request?] at k
   exact
@@ -324,7 +323,7 @@ theorem OneRequest.rejects_shadowing : ¬OneRequest json C (Machine.shadowing im
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [subscribeLine])).2.2
+  have k := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ [subscribeLine])).2.2
   simp only [Machine.shadowing, impl] at k
   rw [reach_rewrites, reach_subscribed, json_reader, json_request?] at k
   exact
@@ -346,7 +345,7 @@ theorem OneRequest.rejects_subscribingOverWatch :
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have lone := loneCall?_eq json (c := .subscribe {}) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [screenLine])).2.2
+  have k := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ [screenLine])).2.2
   simp only [Machine.subscribingOverWatch, impl] at k
   rw [reach_rewrites, reach_screen, json_reader, json_request?] at k
   exact
@@ -368,7 +367,7 @@ theorem OneRequest.rejects_resubscribing :
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have lone := loneCall?_eq json (c := .subscribe {}) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 (cleanHandshake ++ [subscribeLine])).2.2
+  have k := (h.2.2.2.2.2.2.2.1 (cleanHandshake ++ [subscribeLine])).2.2
   simp only [Machine.resubscribing, impl] at k
   rw [reach_rewrites, reach_subscribed, json_reader, json_request?] at k
   exact
@@ -391,7 +390,7 @@ theorem OneRequest.rejects_screenAsHistory :
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 cleanHandshake).2.2
+  have k := (h.2.2.2.2.2.2.2.1 cleanHandshake).2.2
   simp only [Machine.screenAsHistory, impl] at k
   rw [reach_retold_handshake, reach_cleanHandshake, json_reader, json_request?] at k
   have room :
@@ -441,7 +440,7 @@ theorem OneRequest.rejects_escalating :
   have lone :=
     loneCall?_eq json (c := .attach { command? := none, name := "a", readOnly? := some true }) asked
       read rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 cleanHandshake).2.2
+  have k := (h.2.2.2.2.2.2.2.1 cleanHandshake).2.2
   simp only [Machine.escalating, impl] at k
   rw [reach_retold_handshake, reach_cleanHandshake, json_reader, json_request?] at k
   have room :
@@ -487,7 +486,7 @@ theorem OneRequest.rejects_deescalating :
   have lone :=
     loneCall?_eq json (c := .attach { command? := none, name := "a", readOnly? := none }) asked read
       rfl parsed
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 cleanHandshake).2.2
+  have k := (h.2.2.2.2.2.2.2.1 cleanHandshake).2.2
   simp only [Machine.deescalating, impl] at k
   rw [reach_retold_handshake, reach_cleanHandshake, json_reader, json_request?] at k
   have room :

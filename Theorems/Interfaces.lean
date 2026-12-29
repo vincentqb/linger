@@ -476,97 +476,6 @@ theorem one_request_rejects_remote_crossed :
     App.Serve.Remote.call_performed] at crossed
   simp [App.Serve.Remote.asked] at crossed
 
-/-- Some host's `serve` is of a build before the fence: one that welcomes as the build before
-`Remote.fencedBuild`, request 1's answer. -/
-private theorem stale_hello :
-    ∃ messages, App.Serve.Remote.Stale messages (App.Serve.Remote.fencedBuild - 1) :=
-  ⟨[.tableOf
-        [("id", .integer 1), ("jsonrpc", .string "2.0"),
-          ("result",
-            (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0"
-                (App.Serve.Remote.fencedBuild - 1)).json)]],
-    App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" (App.Serve.Remote.fencedBuild - 1), by
-    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
-      App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup],
-    List.mem_singleton.mpr rfl, rfl, by decide⟩
-
-theorem one_request_rejects_lenient :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl Display.status := by
-  intro h
-  obtain ⟨messages, stale⟩ := stale_hello
-  have refused :=
-    (h.2.2.2.2.2.2.1 false messages (App.Serve.Remote.fencedBuild - 1)).mpr ⟨rfl, stale⟩
-  simp [App.Serve.RemoteClient.lenient] at refused
-
-theorem one_request_rejects_modeless :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl Display.status := by
-  intro h
-  obtain ⟨messages, stale⟩ := stale_hello
-  have refused :=
-    (h.2.2.2.2.2.2.1 true messages (App.Serve.Remote.fencedBuild - 1)).mp
-      (by
-        simp only [App.Serve.RemoteClient.modeless, App.Serve.remote_refusing]
-        exact (App.Serve.Remote.refusing_iff false messages _).mpr ⟨rfl, stale⟩)
-  exact Bool.noConfusion refused.1
-
-/-- Some host's `serve` is of a build before a threshold: one that welcomes as that build, request
-1's answer. -/
-private theorem hello_before (build threshold : Nat) (before : build < threshold) :
-    ∃ messages, App.Serve.Remote.Before messages build threshold :=
-  ⟨[.tableOf
-        [("id", .integer 1), ("jsonrpc", .string "2.0"),
-          ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
-    App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
-    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
-      App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup],
-    List.mem_singleton.mpr rfl, rfl, before⟩
-
-theorem one_request_rejects_trusting :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl Display.status := by
-  intro h
-  obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
-  have taken :=
-    (h.2.2.2.2.2.2.2.1 (.send "x" (.text "")) messages .done 0).mpr ⟨rfl, .inl rfl, before⟩
-  simp [App.Serve.RemoteClient.trusting] at taken
-
-theorem one_request_rejects_doubting :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl Display.status := by
-  intro h
-  obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
-  have doubted :=
-    (h.2.2.2.2.2.2.2.1 (.kill "x") messages .done 0).mp
-      (by
-        simp only [App.Serve.RemoteClient.doubting, App.Serve.remote_sendUncounted]
-        exact (App.Serve.Remote.sendUncounted_iff _ messages .done 0).mpr ⟨rfl, .inl rfl, before⟩)
-  simp [App.Api.Request.op] at doubted
-
-theorem one_request_rejects_keys_trusting :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl Display.status := by
-  intro h
-  obtain ⟨messages, before⟩ :=
-    hello_before (App.Serve.Remote.keyCountBuild - 1) App.Serve.Remote.keyCountBuild (by decide)
-  have taken :=
-    (h.2.2.2.2.2.2.2.2.1 true messages (App.Serve.Remote.keyCountBuild - 1)).mpr ⟨rfl, before⟩
-  simp [App.Serve.RemoteClient.keysTrusting] at taken
-
-theorem one_request_rejects_size_doubting :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl Display.status := by
-  intro h
-  obtain ⟨messages, before⟩ :=
-    hello_before (App.Serve.Remote.keyCountBuild - 1) App.Serve.Remote.keyCountBuild (by decide)
-  have doubted :=
-    (h.2.2.2.2.2.2.2.2.1 false messages (App.Serve.Remote.keyCountBuild - 1)).mp
-      (by
-        simp only [App.Serve.RemoteClient.sizeDoubting, App.Serve.remote_keysUncounted]
-        exact (App.Serve.Remote.keysUncounted_iff true messages _).mpr ⟨rfl, before⟩)
-  exact Bool.noConfusion doubted.1
-
 /-- A notification, which has no id, is read as its method and params. -/
 private theorem request?_notification (method : String) (ms : List (String × ExactJSON.Value)) :
     ExactJSON.RPC.request? (ExactJSON.RPC.notification method (.tableOf ms)) =
@@ -658,11 +567,11 @@ theorem one_request_rejects_mute :
         (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl Display.status := by
   intro h
   have refused := (h.2.2.2.2.1 .serve "x" [] [] 2 .done {} "far").2.2.1
-  have usage : App.Serve.Remote.Usage [] 2 := by
-    simp [App.Serve.Remote.Usage, App.Serve.Remote.Shook, App.Serve.Remote.answerOf]
+  have foreign : App.Serve.Remote.Foreign [] 2 := by
+    simp [App.Serve.Remote.Foreign, App.Serve.Remote.Shook, App.Serve.Remote.answerOf]
   have real : App.Serve.Remote.heard [] 2 = .refused :=
-    (App.Serve.Remote.heard_refused [] 2).mpr usage
-  have := refused.mpr usage
+    (App.Serve.Remote.heard_refused [] 2).mpr foreign
+  have := refused.mpr foreign
   simp [App.Serve.RemoteClient.mute, App.Serve.remote_heard, real] at this
 
 theorem one_request_rejects_by_status :
@@ -695,7 +604,7 @@ theorem one_request_rejects_one_word :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.oneWord Target.impl) Display.status := by
   intro h
-  have := h.2.2.2.2.2.2.2.2.2.1 ⟨["ssh", "far"]⟩
+  have := h.2.2.2.2.2.2.1 ⟨["ssh", "far"]⟩
   revert this
   decide
 
@@ -814,7 +723,7 @@ theorem one_request_rejects_asks_none :
           ⟨List.nodup_nil, Nat.zero_le _⟩ App.Serve.protocolVersion _ (.integer 2) _ _
           (.list { names? := none }) req bytes rfl asked read rfl parsed).1
       rfl
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake).2.2
+  have k := (h.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake).2.2
   simp only [App.Serve.Machine.asksNone, App.Serve.impl] at k
   rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
   obtain ⟨ticket, k⟩ :=
@@ -889,7 +798,7 @@ theorem one_request_rejects_watches_none :
           ⟨List.nodup_nil, Nat.zero_le _⟩ App.Serve.protocolVersion _ (.integer 2) _ _
           (.history { name := "a" }) req bytes rfl asked read rfl parsed).2.2.2.1
       rfl unopened unwatched room
-  have k := (h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake).2.2
+  have k := (h.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake).2.2
   simp only [App.Serve.Machine.watchesNone, App.Serve.impl] at k
   rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
   have k1 :=
@@ -987,13 +896,13 @@ theorem one_request_rejects_no_remotes :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.noRemotes Target.impl) Display.status := by
   intro h
-  exact Target.Remote.config_rejects_no_remotes (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ["dev"])
+  exact Target.Remote.config_rejects_no_remotes (h.2.2.2.2.2.2.2.2.2.2.1 ["dev"])
 
 theorem one_request_rejects_any_file :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.anyFile Target.impl) Display.status := by
   intro h
-  exact Target.Remote.config_rejects_any_file (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ["dev", "dev"])
+  exact Target.Remote.config_rejects_any_file (h.2.2.2.2.2.2.2.2.2.2.1 ["dev", "dev"])
 
 theorem one_request_rejects_fileless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
@@ -1001,41 +910,38 @@ theorem one_request_rejects_fileless :
   intro h
   exact
     Target.Remote.transportFor_rejects_fileless
-      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("box", { command := ["docker", "exec", "-i", "box"] })]
-        "box")
+      (h.2.2.2.2.2.2.2.2.2.2.2.1 [("box", { command := ["docker", "exec", "-i", "box"] })] "box")
 
 theorem one_request_rejects_dashless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.dashless Target.impl) Display.status := by
   intro h
   exact
-    Target.Remote.transportFor_rejects_dashless
-      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] "-oProxyCommand=x")
+    Target.Remote.transportFor_rejects_dashless (h.2.2.2.2.2.2.2.2.2.2.2.1 [] "-oProxyCommand=x")
 
 theorem one_request_rejects_terminal :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.withTerminal Target.impl) Display.status := by
   intro h
-  exact Target.Remote.transportFor_rejects_terminal (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] "dev")
+  exact Target.Remote.transportFor_rejects_terminal (h.2.2.2.2.2.2.2.2.2.2.2.1 [] "dev")
 
 theorem one_request_rejects_clean_first :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.cleanFirst Target.impl) Display.status := by
   intro h
-  exact
-    Target.Remote.checkHosts_rejects_clean_first (h.2.2.2.2.2.2.2.2.2.2.2.2.1 ["b\x01", "a", "a"])
+  exact Target.Remote.checkHosts_rejects_clean_first (h.2.2.2.2.2.2.2.2.2.1 ["b\x01", "a", "a"])
 
 theorem one_request_rejects_nameless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.nameless Target.impl) Display.status := by
   intro h
-  exact Target.Remote.checkHosts_rejects_nameless (h.2.2.2.2.2.2.2.2.2.2.2.2.1 ["a", "a"])
+  exact Target.Remote.checkHosts_rejects_nameless (h.2.2.2.2.2.2.2.2.2.1 ["a", "a"])
 
 theorem one_request_rejects_blank :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.blank Target.impl) Display.status := by
   intro h
-  exact Target.Remote.scrub_rejects_blank (h.2.2.2.2.2.2.2.2.2.2.2.1 "a")
+  exact Target.Remote.scrub_rejects_blank (h.2.2.2.2.2.2.2.2.1 "a")
 
 /-- `1` as an integer's text. -/
 private theorem repr_one : Int.repr 1 = "1" := by
@@ -1094,7 +1000,7 @@ theorem one_request_rejects_silent :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.silent App.Serve.remote) Target.impl Display.status := by
   intro h
-  have written := congrArg String.length (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c")
+  have written := congrArg String.length (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 "c")
   simp [App.Serve.RemoteClient.silent, App.Serve.Remote.handshake, App.Serve.Remote.request,
     App.Serve.Remote.notification, String.length_append, String.length_push] at written
 
@@ -1102,7 +1008,7 @@ theorem one_request_rejects_reordered :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.reordered App.Serve.remote) Target.impl Display.status := by
   intro h
-  have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
+  have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
   simp only [App.Serve.RemoteClient.reordered, App.Serve.Remote.reordered,
     App.Serve.Remote.handshake, App.Serve.Remote.request, App.Serve.Remote.notification] at written
   have same := line_inj written
@@ -1113,7 +1019,7 @@ theorem one_request_rejects_unversioned :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unversioned App.Serve.remote) Target.impl Display.status := by
   intro h
-  have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
+  have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
   simp only [App.Serve.RemoteClient.unversioned, App.Serve.Remote.unversioned,
     App.Serve.Remote.handshake, App.Serve.Remote.request, App.Serve.Remote.notification] at written
   have same := line_inj written
@@ -1127,7 +1033,7 @@ theorem one_request_rejects_callless :
   intro h
   have written :=
     congrArg String.length
-      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c") "m") .null)
+      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c") "m") .null)
   simp [App.Serve.RemoteClient.callless, App.Serve.Remote.lines, App.Serve.Remote.handshake,
     App.Serve.Remote.request, App.Serve.Remote.notification, ExactJSON.Value.render_eq_write,
     String.length_append, String.length_push] at written
@@ -1136,12 +1042,54 @@ theorem one_request_rejects_renumbered :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.renumbered App.Serve.remote) Target.impl Display.status := by
   intro h
-  have written := congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) "m") .null
+  have written := congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) "m") .null
   simp only [App.Serve.RemoteClient.renumbered, App.Serve.remote_request, App.Serve.Remote.request,
     ExactJSON.Value.render_eq_write] at written
   have same := line_eq written
   simp [ExactJSON.RPC.request, ExactJSON.RPC.RequestId.value, App.Serve.tableOf_eq_tableOf_iff,
     List.lookup] at same
+
+/-- A remote client that reads what a host wrote, `messages`, as linger reads `read`, of a host
+that shook hands, does not refuse a host whose `serve` it cannot speak with. -/
+private theorem misreads {R : App.Serve.RemoteClient} {messages read : List ExactJSON.Value}
+    {status : UInt32}
+    (h : App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl R Target.impl Display.status)
+    (foreign : App.Serve.Remote.Foreign messages status)
+    (heard : R.heard messages status = App.Serve.Remote.heard read status)
+    (shook : App.Serve.Remote.Shook read) : False := by
+  have refused := ((h.2.2.2.2.1 .serve "x" [] messages status .done {} "far").2.2.1).mpr foreign
+  rw [heard] at refused
+  exact ((App.Serve.Remote.heard_refused read status).mp refused).1 shook
+
+theorem one_request_rejects_any_build :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.anyBuild App.Serve.remote) Target.impl Display.status := by
+  intro h
+  let older := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" (App.Serve.Remote.floor - 1)
+  let oldest := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" App.Serve.Remote.floor
+  have answered (welcome : App.Serve.Welcome) :
+    App.Serve.Remote.answerOf [ExactJSON.RPC.response (.integer 1) (.ok welcome.json)] 1 "result" =
+      some welcome.json := by
+    simp [App.Serve.Remote.answerOf, App.Serve.response?_response]
+    simp [ExactJSON.RPC.response, App.Serve.member?_tableOf, List.lookup]
+  refine
+    misreads (messages := [ExactJSON.RPC.response (.integer 1) (.ok older.json)]) (read :=
+      [ExactJSON.RPC.response (.integer 1) (.ok oldest.json)]) (status := 2) h ⟨?_, .inl rfl⟩ ?_
+      ⟨oldest, answered oldest, List.mem_singleton.mpr rfl, Nat.le_refl _⟩
+  · rintro ⟨welcome, found, -, since⟩
+    rw [answered older] at found
+    have built :=
+      congrArg
+        (fun result : Option ExactJSON.Value =>
+          (result.bind (App.Serve.member? "serverInfo")).bind (App.Serve.member? "build"))
+        found
+    simp [older, App.Serve.Welcome.json, App.Serve.Welcome.of, App.Serve.Server.json,
+      App.Serve.member?_tableOf, List.lookup] at built
+    rw [← Int.ofNat_inj.mp built] at since
+    exact absurd since (by decide)
+  · simp [App.Serve.RemoteClient.anyBuild, App.Serve.remote_heard, App.Serve.Remote.anyBuild,
+      App.Serve.withMember_tableOf, ExactJSON.RPC.response, App.Serve.Welcome.json,
+      App.Serve.Welcome.of, App.Serve.Server.json, older, oldest]
 
 theorem one_request_rejects_sizeless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1150,12 +1098,7 @@ theorem one_request_rejects_sizeless :
   have written :=
     congrArg List.length
       (congrFun
-        (congrFun
-          (congrFun
-            (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) "a")
-              [])
-            true)
-          3)
+        (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) "a") [])
         (.attach .writable 80 24))
   simp +decide at written
 
@@ -1164,9 +1107,7 @@ theorem one_request_rejects_deaf :
         (App.Serve.RemoteClient.deaf App.Serve.remote) Target.impl Display.status := by
   intro h
   have written :=
-    congrFun
-      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) true) 3)
-      (.resize 80 24)
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) (.resize 80 24)
   simp [App.Serve.RemoteClient.deaf, App.Serve.Remote.noted] at written
 
 theorem one_request_rejects_dropping :
@@ -1175,8 +1116,7 @@ theorem one_request_rejects_dropping :
   intro h
   have written :=
     congrFun
-      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false)
-        3)
+      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false) 3)
       (.type [97])
   simp [App.Serve.RemoteClient.dropping, App.Serve.Remote.forwarded, App.Serve.Remote.control,
     App.Serve.Remote.notification] at written
@@ -1187,7 +1127,7 @@ theorem one_request_rejects_staying :
   intro h
   have written :=
     congrArg String.length
-      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) 3)
+      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) 3)
   simp [App.Serve.RemoteClient.staying, App.Serve.Remote.leave, App.Serve.Remote.request,
     String.length_push] at written
 
@@ -1195,7 +1135,7 @@ theorem one_request_rejects_writable_table :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.writableTable App.Serve.remote) Target.impl Display.status := by
   intro h
-  have written := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a") true
+  have written := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a") true
   simp only [App.Serve.RemoteClient.writableTable, App.Serve.remote_tabling,
     App.Serve.Remote.tabling, App.Serve.Remote.request, ExactJSON.Value.render_eq_write] at written
   have same := line_eq written
@@ -1208,8 +1148,7 @@ theorem one_request_rejects_padded :
   intro h
   have written :=
     congrFun
-      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.attach false "a" []))
-        "a")
+      (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.attach false "a" [])) "a")
       []
   simp [App.Serve.RemoteClient.padded, App.Serve.remote_call, App.Serve.Remote.call,
     App.Serve.Remote.attaching, App.Serve.Attaching.json, App.Serve.optional,
@@ -1254,23 +1193,11 @@ theorem one_request_rejects_cli_named :
       App.Serve.clientName_leanvim] at k
   simp at k
 
-/-- A remote client that reads what a host wrote, `messages`, as linger reads `read`, of a host
-that shook hands, does not read the refusal of a host that refused `serve` with a usage answer. -/
-private theorem misreads {R : App.Serve.RemoteClient} {messages read : List ExactJSON.Value}
-    {status : UInt32}
-    (h : App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl R Target.impl Display.status)
-    (usage : App.Serve.Remote.Usage messages status)
-    (heard : R.heard messages status = App.Serve.Remote.heard read status)
-    (shook : App.Serve.Remote.Shook read) : False := by
-  have refused := ((h.2.2.2.2.1 .serve "x" [] messages status .done {} "far").2.2.1).mpr usage
-  rw [heard] at refused
-  exact ((App.Serve.Remote.heard_refused read status).mp refused).1 shook
-
 theorem one_request_rejects_methodless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.methodless App.Serve.remote) Target.impl Display.status := by
   intro h
-  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" App.Serve.Remote.floor
   obtain ⟨ms, listed, toList⟩ :=
     App.Serve.tableOf_listed
       [("id", .integer 1), ("jsonrpc", .string "2.0"), ("method", .string "initialize"),
@@ -1287,7 +1214,7 @@ theorem one_request_rejects_methodless :
             ("result", welcome.json)]])
       (read :=
       [.tableOf [("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
-      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl, Nat.le_refl _⟩
   · rintro ⟨w, found, -⟩
     simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
       List.lookup] at found
@@ -1300,7 +1227,7 @@ theorem one_request_rejects_stamped :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.stamped App.Serve.remote) Target.impl Display.status := by
   intro h
-  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" App.Serve.Remote.floor
   obtain ⟨ms, listed, toList⟩ :=
     App.Serve.tableOf_listed [("id", .integer 1), ("result", welcome.json)]
       (ExactJSON.Derive.keysIncrease_cons
@@ -1309,7 +1236,7 @@ theorem one_request_rejects_stamped :
   refine
     misreads (messages := [.tableOf [("id", .integer 1), ("result", welcome.json)]]) (read :=
       [.tableOf [("id", .integer 1), ("result", welcome.json), ("jsonrpc", .string "2.0")]])
-      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl, Nat.le_refl _⟩
   · rintro ⟨w, found, -⟩
     simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
       List.lookup] at found
@@ -1322,7 +1249,7 @@ theorem one_request_rejects_errorless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.errorless App.Serve.remote) Target.impl Display.status := by
   intro h
-  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" App.Serve.Remote.floor
   obtain ⟨ms, listed, toList⟩ :=
     App.Serve.tableOf_listed
       [("error", (ExactJSON.RPC.invalidParams "x").value), ("id", .integer 1),
@@ -1339,7 +1266,7 @@ theorem one_request_rejects_errorless :
             ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
       (read :=
       [.tableOf [("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
-      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+      (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl, Nat.le_refl _⟩
   · rintro ⟨w, found, -⟩
     simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
       List.lookup] at found
@@ -1352,7 +1279,7 @@ theorem one_request_rejects_takes_later :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.takesLater App.Serve.remote) Target.impl Display.status := by
   intro h
-  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" App.Serve.Remote.floor
   let refusal := ExactJSON.RPC.response (.integer 1) (.error (ExactJSON.RPC.invalidParams "x"))
   let welcomed := ExactJSON.RPC.response (.integer 1) (.ok welcome.json)
   have refused :
@@ -1367,8 +1294,8 @@ theorem one_request_rejects_takes_later :
   have result : App.Serve.member? "result" welcomed = some welcome.json := by
     simp [welcomed, ExactJSON.RPC.response, App.Serve.member?_tableOf, List.lookup]
   refine
-    misreads (messages := [refusal, welcomed]) (read := [welcomed]) (status := 0) h ⟨?_, .inr ?_⟩ ?_
-      ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
+    misreads (messages := [refusal, welcomed]) (read := [welcomed]) (status := 0) h
+      ⟨?_, .inr (.inr ?_)⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl, Nat.le_refl _⟩
   · rintro ⟨w, found, -⟩
     simp [App.Serve.Remote.answerOf, refused, noResult] at found
   · simp [App.Serve.Remote.answerOf, refused, anError]
@@ -1392,7 +1319,7 @@ theorem one_request_rejects_deaf_host :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.deafHost App.Serve.remote) Target.impl Display.status := by
   intro h
-  have lines := (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[123, 125, 10]]).1
+  have lines := (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[123, 125, 10]]).1
   rw [deafHost_run] at lines
   simp [App.Serve.Received.linesAt, App.Serve.Received.linesAfter] at lines
 
@@ -1431,7 +1358,7 @@ theorem one_request_rejects_serve_capped :
     simp [App.Serve.Received.ofLineAt, fits]
   have heard := (App.Serve.remote_hostLines [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
   have capped :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
         [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
   rw [stream] at heard capped
   rw [serveCapped_run] at capped
@@ -1455,8 +1382,7 @@ theorem one_request_rejects_hoarding :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.hoarding App.Serve.remote) Target.impl Display.status := by
   intro h
-  have held :=
-    congrArg Prod.snd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[1, 2, 3, 10]]).2
+  have held := congrArg Prod.snd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[1, 2, 3, 10]]).2
   rw [hoarding_run, hoarding_fresh] at held
   simp [App.Serve.Received.heldAt, App.Serve.Received.heldAfter] at held
 
@@ -1554,8 +1480,7 @@ theorem one_request_rejects_keys_unforwarded :
   intro h
   have written :=
     congrFun
-      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false)
-        3)
+      (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false) 3)
       (.keys [])
   simp [App.Serve.RemoteClient.keysUnforwarded, App.Serve.Remote.forwarded,
     App.Serve.Remote.control, App.Serve.Remote.notification] at written
@@ -1563,36 +1488,16 @@ theorem one_request_rejects_keys_unforwarded :
 theorem dead_links_found : App.Serve.DeadLinksFound App.Serve.impl App.Serve.remote Target.impl :=
   App.Serve.dead_links_found_holds
 
-/-- Some host's `serve` is of a build or a later one: one that welcomes as that build, request 1's
-answer. -/
-private theorem hello_since (build threshold : Nat) (since : threshold ≤ build) :
-    ∃ messages, App.Serve.Remote.Since messages threshold :=
-  ⟨[.tableOf
-        [("id", .integer 1), ("jsonrpc", .string "2.0"),
-          ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
-    App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
-    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
-      App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup],
-    List.mem_singleton.mpr rfl, since⟩
-
-/-- A host whose `serve` is of `Remote.noticeBuild` is one linger waits for, as it awaits its
-`wait`'s answer, as long as `Patience.remoteWaitMs`. -/
+/-- linger waits for what a host's `serve` writes next, as it awaits its `wait`'s answer, as long as
+`Patience.remoteWaitMs`. -/
 private theorem waits_noticed :
-    ∃ messages,
-      App.Serve.Remote.Since messages App.Serve.Remote.noticeBuild ∧
-        App.Serve.Remote.deadMs messages "session/wait" = some App.Patience.remoteWaitMs := by
-  obtain ⟨messages, since⟩ := hello_since _ _ (Nat.le_refl App.Serve.Remote.noticeBuild)
-  exact
-    ⟨messages, since,
-      (App.Serve.Remote.deadMs_iff messages "session/wait" _).mpr
-        ⟨by simp [App.Serve.Remote.noticed], rfl, since⟩⟩
+    App.Serve.Remote.deadMs "session/wait" = some App.Patience.remoteWaitMs := by decide
 
 theorem dead_links_found_rejects_sparse :
     ¬App.Serve.DeadLinksFound (App.Serve.Machine.sparse App.Serve.impl) App.Serve.remote
         Target.impl := by
   intro h
-  obtain ⟨messages, _, waits⟩ := waits_noticed
-  have longer := h.2.1 messages "session/wait" App.Patience.remoteWaitMs (by simpa using waits)
+  have longer := h.2.1 _ _ ((h.1 "session/wait").trans waits_noticed)
   simp only [App.Serve.Machine.sparse] at longer
   exact absurd longer (by decide)
 
@@ -1600,40 +1505,25 @@ theorem dead_links_found_rejects_waits_dead :
     ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.waitsDead App.Serve.remote)
         Target.impl := by
   intro h
-  obtain ⟨messages, since, _⟩ := waits_noticed
-  have waits :=
-    (h.1 messages "session/wait" App.Patience.remoteWaitMs).mpr
-      ⟨by simp [App.Serve.Remote.noticed], rfl, since⟩
+  have waits := (h.1 "session/wait").trans waits_noticed
   simp [App.Serve.RemoteClient.waitsDead] at waits
 
 theorem dead_links_found_rejects_impatient :
     ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.impatient App.Serve.remote)
         Target.impl := by
   intro h
-  obtain ⟨messages, _, waits⟩ := waits_noticed
-  have impatient :=
-    (h.1 messages "session/wait" App.Patience.noticeMs).mp
-      (by simp [App.Serve.RemoteClient.impatient, waits])
-  exact absurd impatient.2.1 (by decide)
-
-theorem dead_links_found_rejects_unfenced :
-    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.unfenced App.Serve.remote)
-        Target.impl := by
-  intro h
-  obtain ⟨_, _, welcome, answered, _⟩ :=
-    (h.1 [] "session/wait" App.Patience.remoteWaitMs).mp
-      (by simp [App.Serve.RemoteClient.unfenced, App.Serve.Remote.noticed])
-  simp [App.Serve.Remote.answerOf] at answered
+  have impatient := (h.1 "session/wait").trans waits_noticed
+  simp only [App.Serve.RemoteClient.impatient, App.Serve.remote_deadMs, waits_noticed,
+    Option.map_some, Option.some.injEq] at impatient
+  exact absurd impatient (by decide)
 
 theorem dead_links_found_rejects_unscoped :
     ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.unscoped App.Serve.remote)
         Target.impl := by
   intro h
-  obtain ⟨messages, _, waits⟩ := waits_noticed
-  have attached :=
-    (h.1 messages "session/attach" App.Patience.remoteWaitMs).mp
-      (by simp [App.Serve.RemoteClient.unscoped, waits])
-  simp [App.Serve.Remote.noticed] at attached
+  have attached := h.1 "session/attach"
+  simp only [App.Serve.RemoteClient.unscoped, App.Serve.remote_deadMs, waits_noticed] at attached
+  exact absurd attached (by decide)
 
 theorem dead_links_found_rejects_dead_mutes :
     ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.deadMutes App.Serve.remote)
@@ -1655,17 +1545,23 @@ theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
       App.Serve.remote.tableRelay := App.Serve.Remote.older
 
-theorem older_hosts_rejects_text_data :
-    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.textData App.Serve.remote).heard
-        (App.Serve.RemoteClient.textData App.Serve.remote).relay
-        (App.Serve.RemoteClient.textData App.Serve.remote).tableRelay := by
-  exact App.Serve.Remote.older_rejects_textData
+theorem older_hosts_rejects_drops_floor :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.dropsFloor App.Serve.remote).heard
+        (App.Serve.RemoteClient.dropsFloor App.Serve.remote).relay
+        (App.Serve.RemoteClient.dropsFloor App.Serve.remote).tableRelay := by
+  exact App.Serve.Remote.older_rejects_dropsFloor
 
-theorem older_hosts_rejects_drops_old_welcome :
-    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).heard
-        (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).relay
-        (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).tableRelay := by
-  exact App.Serve.Remote.older_rejects_dropsOldWelcome
+theorem older_hosts_rejects_undecoded :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.undecoded App.Serve.remote).heard
+        (App.Serve.RemoteClient.undecoded App.Serve.remote).relay
+        (App.Serve.RemoteClient.undecoded App.Serve.remote).tableRelay := by
+  exact App.Serve.Remote.older_rejects_undecoded
+
+theorem older_hosts_rejects_passless :
+    ¬App.Serve.Remote.Older (App.Serve.RemoteClient.passless App.Serve.remote).heard
+        (App.Serve.RemoteClient.passless App.Serve.remote).relay
+        (App.Serve.RemoteClient.passless App.Serve.remote).tableRelay := by
+  exact App.Serve.Remote.older_rejects_passless
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec App.Serve.impl

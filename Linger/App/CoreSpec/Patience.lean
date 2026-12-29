@@ -16,11 +16,9 @@ waits for them `summaryMs`; `start` and `resume` wait for their daemon's report 
 `socketWaitCapMs`, and past either a command waits on only while a daemon that took its request
 lives, until that daemon reports or ends, and at most `takenWaitMs` more, after which it says that
 it cannot tell whether the program started; `wait`, and every command that reads a name's files,
-looks at a name another process holds, answering nobody, `heldNameMs`, longer than the daemon of an
-earlier build does as its session ends; and a command that hands its daemon over, before it speaks
-the session's wire to it, waits in silence for the daemon's answer `upgradeWaitMs`, the longest path
-to that answer and a margin, as long as one that begins a daemon to take its session over waits for
-that daemon to serve it or give up. Each of these two holds the waits on its path and a margin, as
+looks at a name another process holds, answering nobody, `heldNameMs`; and a command that hands its
+daemon over, before it speaks the session's wire to it, waits in silence for the daemon's answer
+`upgradeWaitMs`, which holds the waits on the path to that answer and a margin, as
 `disk_waits_bounded` states. `kill` waits for the session's program to end as long as that takes,
 and says so (`Kill.says`). A command on a `name@host` session waits for each answer it awaits of its
 host's `serve` `remoteWaitMs`, longer than any of these, which `one_request` holds linger's remote
@@ -61,24 +59,19 @@ past its commit point, as one a signal stopped does, holds no command past both 
 def takenWaitMs : Nat := 30000
 
 /-- How long `wait` looks at a name another process holds with no daemon answering, from the look
-that first found it so, and every other command at a name it reads holding it: a daemon answers
-every request until its name is free, however long its program takes to end, but the daemon of an
-earlier build answers nobody as it stops its program, for up to twenty seconds, drains its
-connections and waits for its disk, and an offline reader holds a name while it reads: forty-five
-seconds, so that no command gives up on a daemon whose session is only ending
-(`disk_waits_bounded`). -/
+that first found it so, and every other command at a name it reads holding it: thirty seconds. A
+daemon answers every request until its name is free, however long its program takes to end, so a
+name is held unanswered only as its daemon begins, or while an offline reader reads its files, which
+a loaded host slows. -/
 @[expose]
-def heldNameMs : Nat := 45000
+def heldNameMs : Nat := 30000
 
 /-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
-waits in silence for the daemon's answer to the upgrade it asks for: fifty-five seconds, past the
-daemon's probe of the new binary, its answer and then its kill's end (`Session.probeMs`), and as
-long as the longest path of the daemon of a linger before step 607 (`Disk.olderUpgradeMs`), with one
-reply's margin (`Session.Disk.marginMs`, `disk_waits_bounded`); and how long one that begins a
-daemon to take its session over from a daemon that hands nothing over waits for that daemon to serve
-the session or give up, through checks, waits and a stop each bounded by the hang bound. -/
+waits in silence for the daemon's answer to the upgrade it asks for: thirty seconds, past the
+daemon's probe of the new binary, its answer and then its kill's end (`Session.probeMs`), with one
+reply's margin (`Session.Disk.marginMs`, `disk_waits_bounded`). -/
 @[expose]
-def upgradeWaitMs : Nat := 55000
+def upgradeWaitMs : Nat := 30000
 
 /-- How long a command on a `name@host` session waits for its host's `serve` to answer each request
 it awaits of it, from when linger begins to write the request: five minutes. A command on the host
@@ -89,9 +82,9 @@ takes the link as lost, or the session there as one that does not answer, ends t
 says that the host gave no answer in time, so that no lost link holds a command for the hours a
 connection takes to fail. The answers of `wait` and `kill`, which come as their session ends, and
 the conversation of an attach or a table, which a person leaves with the detach key, wait for none
-(`Serve.Remote.unawaited`); but `wait` and `kill` take the link of a host that notices them
-(`Serve.Remote.noticed`) as lost once the host has written nothing for as long, end the transport,
-and say that the host wrote nothing for that long. -/
+(`Serve.Remote.unawaited`); but `wait` and `kill` (`Serve.Remote.noticed`) take the link as lost
+once the host has written nothing for as long, end the transport, and say that the host wrote
+nothing for that long. -/
 @[expose]
 def remoteWaitMs : Nat := 300000
 
@@ -99,10 +92,9 @@ def remoteWaitMs : Nat := 300000
 nothing before it writes that it still works on its requests (`Serve.Effect.pending`): thirty
 seconds, so that a client that awaits an answer that may take hours, as `wait`'s and `kill`'s, hears
 from a live host at least that often, and tells a live link from a lost one by its silence. A later
-build may lower it but never raise it: a client of this build or a later one takes the link of a
-host of `Serve.Remote.noticeBuild` or a later build as lost once the host was silent for longer than
-this and `lagMs` together (`dead_links_found`), and no host's build changes how long an earlier
-client waits. -/
+build may lower it but never raise it, since a client of this build takes the link of its host as
+lost once the host was silent for longer than this and `lagMs` together (`dead_links_found`),
+whatever the host's build. -/
 @[expose]
 def noticeMs : Nat := 30000
 

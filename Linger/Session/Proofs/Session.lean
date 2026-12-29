@@ -123,21 +123,13 @@ theorem endingFields_program (o : Outcome) : endingFields (.program o) = outcome
 theorem outcomeFields_ne_nil (o : Outcome) : outcomeFields o ≠ [] := by
   cases o <;> simp [outcomeFields]
 
-/-- What an ending tells a client is how its program ended, the status a shell would report, or
-the signal that stopped the daemon: no rendered frame, and nothing a daemon serves. -/
+/-- What an ending tells a client is how its program ended or the signal that stopped the daemon:
+no rendered frame, and nothing a daemon serves. -/
 theorem told_mem {e : Ending} {m : Msg} (h : m ∈ e.told) :
-    (∃ o, m = .ended o) ∨ (∃ status, m = .exited status) ∨ ∃ signal, m = .saved signal := by
+    (∃ o, m = .ended o) ∨ ∃ signal, m = .saved signal := by
   cases e with
-  | program o =>
-    simp only [Ending.told] at h
-    rcases List.mem_cons.mp h with rfl | h
-    · exact .inl ⟨_, rfl⟩
-    · rcases List.mem_singleton.mp h with rfl
-      exact .inr (.inl ⟨_, rfl⟩)
-  | saved n =>
-    simp only [Ending.told] at h
-    rcases List.mem_singleton.mp h with rfl
-    exact .inr (.inr ⟨_, rfl⟩)
+  | program o => exact .inl ⟨o, List.mem_singleton.mp h⟩
+  | saved n => exact .inr ⟨n, List.mem_singleton.mp h⟩
   | dismissed => simp [Ending.told] at h
 
 /-- Wrong-direction messages are no request, and are dropped. -/
@@ -1348,7 +1340,7 @@ this is the guard-free totality that makes the reply a contract: the branches
 are exhaustive, so a future branch that silently drops (the attached path's
 `(s, [])` shape) cannot appear here without failing this. It is the pure half
 of the no-hang story — `Client.drainReplies` with `Client.replySilenceMs` owns
-the other half, against daemons that predate the verb entirely. -/
+the other half, against a daemon that says nothing. -/
 theorem controlResize_replies (s : State) (c : Peer) (cols rows : UInt32) :
     (controlResize s c cols rows).2.any
         (fun e =>
@@ -2607,7 +2599,7 @@ theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
   all_goals simp_all [Effect.rendered, Outbox.sized]
   all_goals
     intro m told
-    rcases told_mem told with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
+    rcases told_mem told with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
 
 /-- Filtering by a test that holds nowhere keeps nothing. -/
 theorem filter_false_nil {α : Type} (l : List α) : l.filter (fun _ => false) = [] :=

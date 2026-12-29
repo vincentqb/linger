@@ -1,10 +1,9 @@
 # A lock file is deleted only by its holder, through `Os.Shell.unlinkHeld`, as `withOwnership` lets
 # the locks go (`locks_named`), and a daemon lock's only through `dropDaemonLock`, by a holder of
-# its checkpoint lock or a takeover that gives up: deleted by another, two processes could hold one
-# lock, which only a race would show.
+# its checkpoint lock: deleted by another, two processes could hold one lock, which only a race
+# would show.
 [ "$(code_count 'removeFile|rename' Linger/Session/WorldCode/Paths.lean)" -eq 1 ] \
   && [ "$(code_count 'dropDaemonLock' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
-  && [ "$(code_count 'dropDaemonLock' 'Linger/*.lean' ':!Linger/Session/WorldCode/Paths.lean')" -eq 1 ] \
   && [ "$(code_count 'Os[.]Shell[.]unlinkHeld' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
   || fail "a lock file is deleted other than by its holder (locks_named)"
 # What linger keeps and listens on is its user's alone (`user_alone`), whatever the umask: each
@@ -105,7 +104,7 @@ flat_has "$paths_code" 'def thereAt [(]path : String[)] : IO Bool := do return !
 # `rename` decides on what it reads holding the names lock: only a race would show a decision on
 # what it read before.
 api_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)"
-flat_has "$api_code" 'outcome ← Names[.]withLock do let table ← Names[.]loadHeld let read ← Names[.]readAll let oldNow ← Names[.]lookupRead read old let newNow ← if valid then Names[.]lookupRead read new else pure [(][.]leads none[)] let unread := [[][(]old, oldNow[)], [(]new, newNow[)][]][.]findSome[?] fun [(]name, found[)] => match found with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return some [(][.]refuse [.]missing[)] unless oldNow == [.]leads oldId && newNow == [.]leads newId do return none' \
+flat_has "$api_code" 'outcome ← Names[.]withLock do let table ← Names[.]read let read ← Names[.]readAll let oldNow ← Names[.]lookupRead read old let newNow ← if valid then Names[.]lookupRead read new else pure [(][.]leads none[)] let unread := [[][(]old, oldNow[)], [(]new, newNow[)][]][.]findSome[?] fun [(]name, found[)] => match found with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return some [(][.]refuse [.]missing[)] unless oldNow == [.]leads oldId && newNow == [.]leads newId do return none' \
   || fail "rename decides on names other than those it read again holding the names lock, each as a command reads it (unread_refused)"
 # The elapsed-time theorems use Nat. A clock narrowed here would wrap past any suite's end, and the
 # proofs would not see it.
@@ -167,7 +166,7 @@ for bound in \
   'let [(]rows, j[)] ← rListB [(]fun bytes j => rRowB bytes j maxCols[)] bytes j maxRows' \
   'let [(]tabs, i[)] ← rListB rBoolB b i [(]some cols[)]' \
   'let [(]sb, i[)] ← rRingB b i [(]some sbCap[)] [(]some 1000[)]' \
-  'let [(]altGrid, i[)] ← rAltB [(]version < 11[)] b i [(]some cols[)] [(]some rows[)] [(]version == 1[)]'; do
+  'let [(]altGrid, i[)] ← rAltB b i [(]some cols[)] [(]some rows[)]'; do
   code_grep "^[[:space:]]+$bound\$" 'Linger/Session/CoreCode/Checkpoint.lean' > /dev/null \
     || fail "a byte-array checkpoint reader stopped forwarding its bound: $bound"
 done

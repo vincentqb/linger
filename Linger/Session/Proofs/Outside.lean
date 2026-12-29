@@ -52,8 +52,7 @@ theorem passes_escStep (b : UInt8) : Output.passes (escStep b).scan = false := b
   all_goals simp [Output.passes]
 
 /-- A byte in ground leads to no string. -/
-theorem passes_groundStep (idle : Bool) (b : UInt8) :
-    Output.passes (groundStep idle b).scan = false := by
+theorem passes_groundStep (b : UInt8) : Output.passes (groundStep b).scan = false := by
   unfold groundStep
   repeat' split
   all_goals simp [Output.passes]
@@ -94,7 +93,7 @@ theorem step_outside (u v : Vt) (b : UInt8) (s : Scan) (h : Output.passes s = tr
     · simp [Scan.cancel, Output.outside]
     · split
       · exact stepLow_outside u v b inner h
-      · simp [outside_self _ (passes_groundStep _ _)]
+      · simp [outside_self _ (passes_groundStep _)]
   | oscPass escSeen =>
     simp only [Output.outside, Scan.step]
     split

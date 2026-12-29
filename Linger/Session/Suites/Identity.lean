@@ -300,7 +300,6 @@ private def playDaemon (fd : UInt32) (over : IO Bool := pure false) : IO Bool :=
   while (← monotonicMs) < deadline do
     if waits && (← over) then
       send (.ended (.exited 3))
-      send (.exited 3)
       return false
     let revs ← poll #[fd] #[POLLIN] 100
     if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
@@ -693,22 +692,14 @@ starting nothing, unless another process holds its name's socket lock (`ownedChe
 private def targetChecks (e : Env) : IO Unit := do
   e.typeIn "a_b" #["true"]
   let pid ← e.info "a_b" "pid"
-  for name in ["", "   ", "a\tb", "a\u009bb", String.ofList (List.replicate 121 'a')] do
+  for name in ["", "   ", "a\tb", "a\u009bb", "a\u202Eb", String.ofList (List.replicate 121 'a')] do
     let (rc, _, _) ← e.cli #["ls", "--porcelain", name]
-    expect (rc == 2) s!"invalid target {repr name} is a usage error"
+    expect (rc == 2) s!"invalid target '{escapedText name}' is a usage error"
   let (prefixRc, _, _) ← e.cli #["ls", "--porcelain", "a"]
   expect (prefixRc != 0) "command lookup never selects a name by prefix"
   let (killRc, _, _) ← e.cli #["kill", "a b"]
   expect (killRc == Linger.Os.Answer.code .notFound && (← e.info "a_b" "pid") == pid && pid.isSome)
       "a kill of a name no session has is never rewritten into a similar one's"
-  -- what linger says of a typed name it draws as it is written, U+FFFD for a bidirectional
-  -- control, which would reorder the text after it
-  let (bidiRc, bidiOut, bidiErr) ← e.cli #["kill", "a\u202Eb"]
-  expect
-      (bidiRc == Linger.Os.Answer.code .notFound && bidiOut.isEmpty &&
-        bidiErr == "linger: no session 'a\uFFFDb'\n")
-      s!"the line that says no session has a typed name holding U+202E shows U+FFFD for it \
-        ({escapedText bidiErr})"
   let (waitRc, _, _) ← e.cli #["wait", "missing name"]
   expect (waitRc == Linger.Os.Answer.code .notFound)
       "wait of a clean name no session has answers that none has it"
@@ -1053,15 +1044,15 @@ private def unreadChecks (e : Env) : IO Unit := do
 /-- What a listing of every session tells on standard error of the sweep it makes (`Names.Told`),
 in a namespace of its own, each listing exiting 0 and listing the saved session there: nothing,
 where its read of the names directory is whole and finds no session no name leads to, as it writes
-the name record of the session whose entry an older linger wrote, carrying the entry's name; a line
-for each session whose entry went and that it gives a name back, the digits of its fresh ID where
-its records carry none (`Recovery.relinked`), whose entry and name record it writes, and a line for
-each session whose records it keeps though no name leads to them and that it cannot re-link, as one
-whose name record a newer linger wrote, which stay as they are, its log too (`Recovery.orphaned`),
-as it prunes an entry no session holds and sweeps a log no name leads to; and, where an entry
-could not be read, a line for each such entry in the words a command that names it says
-(`Client.Policy.unresolved`) and no row for it, while the sweep and the prune write nothing and
-tell no orphan, as `names_one_to_one` states of a read that is not whole. -/
+the name record of a session that has none, carrying its entry's name; a line for each session whose
+entry went and that it gives a name back, the digits of its fresh ID where its records carry none
+(`Recovery.relinked`), whose entry and name record it writes, and a line for each session whose
+records it keeps though no name leads to them and that it cannot re-link, as one whose name record a
+newer linger wrote, which stay as they are, its log too (`Recovery.orphaned`), as it prunes an entry
+no session holds and sweeps a log no name leads to; and, where an entry could not be read, a line
+for each such entry in the words a command that names it says (`Client.Policy.unresolved`) and no
+row for it, while the sweep and the prune write nothing and tell no orphan, as `names_one_to_one`
+states of a read that is not whole. -/
 private def toldChecks (e : Env) : IO Unit := do
   let ns := s!"{e.dir}/told"
   let names ← namespaceAt ns
@@ -1089,8 +1080,8 @@ private def toldChecks (e : Env) : IO Unit := do
         {escapedText wholeErr})"
   let keptRecord ← bytesAt s!"{ns}/{kept}.name"
   expect (keptRecord == some (Linger.Session.names.recordBytes "kept"))
-      s!"a listing writes the name record of a session whose entry an older linger wrote, \
-        carrying the entry's name ({keptRecord})"
+      s!"a listing writes the name record of a session that has none, carrying its entry's name \
+        ({keptRecord})"
   let leftovers := [s!"{ns}/{orphan}.ckpt", s!"{names}/stale", s!"{ns}/logs/{swept}.log"]
   let plantLeftovers : IO Unit := do
     IO.FS.writeBinFile s!"{ns}/{orphan}.ckpt" bytes
@@ -1147,15 +1138,14 @@ namespace of its own: a rename onto the key of a session that a rename named oth
 entry went, replaces nothing and leaves that session's files as they were, and writes the renamed
 session's name record, carrying its new name; the listing that follows gives the session whose
 entry went the name its record carries, writing its entry and saying so, a line, writes the name
-record of a session whose entry an older linger wrote, removes every file of a session that holds
-only a dismissed end record, keeps the records of a session whose name record a newer linger
-wrote, saying so, a line, and lists a session whose end record could not be read as one whose
-state it cannot tell; a capture by the name given back shows that session's screen; one of the key
-whose record a newer linger wrote refuses it, saying why, in the words of
-`Client.Policy.unresolved`; a rename to `r ✓` writes the name record as the first build that wrote
-one wrote it (`Frozen.nameRecord1`); and a start under a key whose record carries another name
-gives its session a fresh ID, whose name record carries the key, leaving the session the key was
-as it was. -/
+record of a session that has none, removes every file of a session that holds only a dismissed end
+record, keeps the records of a session whose name record a newer linger wrote, saying so, a line,
+and lists a session whose end record could not be read as one whose state it cannot tell; a capture
+by the name given back shows that session's screen; one of the key whose record a newer linger wrote
+refuses it, saying why, in the words of `Client.Policy.unresolved`; a rename to `r ✓` writes the
+name record as the first build that wrote one wrote it (`Frozen.nameRecord1`); and a start under a
+key whose record carries another name gives its session a fresh ID, whose name record carries the
+key, leaving the session the key was as it was. -/
 private def relinkChecks (e : Env) : IO Unit := do
   let ns := s!"{e.dir}/relink"
   let names ← namespaceAt ns
@@ -1186,8 +1176,8 @@ private def relinkChecks (e : Env) : IO Unit := do
       s!"a rename onto the key of a session a rename named otherwise, whose entry went, replaces \
         nothing, and writes the renamed session's name record (rc {renameRc}, kept {kept.isSome}, \
         entry {entry}, record {record}: {escapedText renameErr})"
-  -- an entry an older linger wrote, a session that holds only a dismissed end record, a session
-  -- whose name record a newer linger wrote, and one whose end record no read can read
+  -- a session that has no name record, one that holds only a dismissed end record, one whose name
+  -- record a newer linger wrote, and one whose end record no read can read
   IO.FS.writeFile s!"{names}/p" ".00000000000000f1"
   IO.FS.writeBinFile s!"{ns}/.00000000000000f1.ckpt" (screen "p")
   IO.FS.writeBinFile s!"{ns}/.00000000000000b8.end"
@@ -1215,8 +1205,7 @@ private def relinkChecks (e : Env) : IO Unit := do
         line, and says, a line, that it keeps the records of a session whose name record a newer \
         linger wrote (rc {lsRc}, listed {listed lsOut}, entry {given}: {escapedText lsErr})"
   expect (pRecord == some (Linger.Session.names.recordBytes "p"))
-      s!"a listing writes the name record of a session whose entry an older linger wrote \
-        ({pRecord})"
+      s!"a listing writes the name record of a session that has none ({pRecord})"
   expect (!dismissed && !dismissedNamed)
       s!"a listing removes every file of a session that holds only a dismissed end record, and \
         gives it no name (end record left {dismissed}, named {dismissedNamed})"

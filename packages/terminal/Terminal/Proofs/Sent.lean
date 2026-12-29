@@ -1732,11 +1732,9 @@ theorem byteTold_ground_lead (u : Vt) {b : UInt8} (h1 : 0xC2 ≤ b) (h2 : b < 0x
     Bool.false_eq_true, ↓reduceIte, Option.toList]
 
 /-- What one byte from 0x80 that begins no character tells in ground: the U+FFFD the terminal
-draws for it, or the byte itself where it continues a character the terminal holds. -/
+draws for it. -/
 theorem byteTold_ground_stray (u : Vt) {b : UInt8} (hb : 0x80 ≤ b ∧ b ≤ 0xC1 ∨ 0xF5 ≤ b) :
-    byteTold .ground u b =
-      { scan := .ground,
-        visible := if (u.u8need == 0 || !u.fits b) = true then [0xEF, 0xBF, 0xBD] else [b] } := by
+    byteTold .ground u b = { scan := .ground, visible := [0xEF, 0xBF, 0xBD] } := by
   have h80 : 0x80 ≤ b := by
     rcases hb with ⟨h, -⟩ | h
     · exact h
@@ -1747,11 +1745,8 @@ theorem byteTold_ground_stray (u : Vt) {b : UInt8} (hb : 0x80 ≤ b ∧ b ≤ 0x
   have hlo : ¬b < 0x80 := by u8
   have hr : (0xC2 ≤ b && b < 0xF5) = false := by u8
   rw [byteTold_plain u (fun _ h => Scan.noConfusion h) (fun _ h => Scan.noConfusion h) rfl hc]
-  by_cases hi : (u.u8need == 0 || !u.fits b) = true
-  · simp only [Scan.stepLow, groundStep, Scan.hears, Scan.mark, Scan.clip, hc, hbel, he, hlo, hr,
-      hi, Bool.false_eq_true, ↓reduceIte, Option.toList]
-  · simp only [Scan.stepLow, groundStep, Scan.hears, Scan.mark, Scan.clip, hc, hbel, he, hlo, hr,
-      hi, Bool.false_eq_true, ↓reduceIte, Option.toList]
+  simp only [Scan.stepLow, groundStep, Scan.hears, Scan.mark, Scan.clip, hc, hbel, he, hlo, hr,
+    Bool.false_eq_true, ↓reduceIte, Option.toList]
 
 /-- A byte that continues the character the scanner holds, with more to come. -/
 theorem byteTold_lead_hold (u : Vt) (rev : Bytes) {b : UInt8} (h80 : 0x80 ≤ b)
@@ -2219,23 +2214,12 @@ theorem char_quiet (v : Vt) (c : Char) (ht : (Stream.Token.char c).Ok) :
     dsimp only at hX
     exact ⟨_, hX⟩
 
-/-- A byte that begins no character, fed from any terminal, as clients are shown it. -/
+/-- A byte that begins no character, fed from any terminal, as clients are shown it: U+FFFD. -/
 theorem stray_told (v : Vt) (b : UInt8) (ht : (Stream.Token.stray b).Ok) :
     (feed v .ground (Stream.Token.stray b).bytes).told =
-      tokenTold (.stray b) (v.feed (Stream.Token.stray b).bytes)
-        (if (v.u8need == 0 || !v.fits b) = true then [0xEF, 0xBF, 0xBD] else [b]) := by
-  rw [tokenTold_stray, show (Stream.Token.stray b).bytes = [b] from rfl, told_single,
-    byteTold_ground_stray v ht]
-
-/-- A byte that begins no character, fed between sequences and characters, as clients are shown
-it: U+FFFD. -/
-theorem stray_told_at {v : Vt} (hb : v.atBoundary = true) (b : UInt8)
-    (ht : (Stream.Token.stray b).Ok) :
-    (feed v .ground (Stream.Token.stray b).bytes).told =
       tokenTold (.stray b) (v.feed (Stream.Token.stray b).bytes) (Stream.Token.stray b).shown := by
-  obtain ⟨-, hu⟩ := Conform.boundary hb
-  have hi : (v.u8need == 0 || !v.fits b) = true := by simp [hu]
-  rw [stray_told v b ht, stray_shown, ite_eq_left hi]
+  rw [tokenTold_stray, show (Stream.Token.stray b).bytes = [b] from rfl, told_single,
+    byteTold_ground_stray v ht, stray_shown]
 
 /-! ### What the terminal makes of them -/
 
@@ -2387,12 +2371,10 @@ theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
       exact ite_cond_congr (propext ⟨fun h => h.elim (fun h' => absurd h' (by decide)) And.right,
         fun h => .inr ⟨rfl, h⟩⟩)
   | stray b =>
-    refine ⟨_, stray_told v b ht, fun hs => absurd rfl (hs.2.2.2 b), fun hb _ _ _ => ?_,
+    exact ⟨_, stray_told v b ht, fun _ => rfl, fun _ _ _ _ => rfl,
       fun _ hw => absurd hw (ne_widens_of_ne_char ht fun _ h => Stream.Token.noConfusion h),
       fun _ r h' => absurd h' (verdict_ne_restates (by simp [Stream.Token.unowned])),
       fun _ h' => absurd h' (verdict_ne (by simp [Stream.Token.unowned]))⟩
-    exact (congrArg Told.visible (stray_told v b ht)).symm.trans
-      (congrArg Told.visible (stray_told_at hb b ht))
 
 /-- Bytes from space to `?` within a control sequence keep it one, with no character pending, and
 keep the title. -/

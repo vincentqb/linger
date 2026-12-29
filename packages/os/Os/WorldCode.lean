@@ -23,19 +23,17 @@ are thin wrappers over Lean core's own primitives rather than our shim — `getp
 looks that read `ENOENT` alone as nothing there, `readFound` and `lookFound` — so the shim is
 smaller for them. A listing is the shim's (`listFound`): Lean's own reads no errno once readdir(3)
 returns NULL, so a listing that failed partway reads as the names it read before. The environment
-is the shim's (`environ`): Lean's own listing changes
-an entry that is not UTF-8. A process's words and directory are read from Linux's `/proc` in Lean
-(`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the
-command line asks a tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which
-runs no tool, tells neither (`Os.Lack`). Another process's state, user ids and descriptors are
-read from Linux's `/proc` in Lean too (`procStat`, `threadStates`, `userIds`, `descriptors`,
-`masters`, `listenersAt`), and a pidfd refers to that process alone (`pidfdOpen`), as a descriptor
-it holds does once taken (`Pidfd.takeFd`). A detached start runs `/bin/sh` through Lean's spawn
-(`spawnDetached`), and a fresh daemon closes what it was left open reading `/proc`
-(`closeInherited`). A terminal's raw mode is `/bin/stty`'s, which runs once the process is in the
-terminal's foreground (`termRaw`), and its handback tcsetattr(3)'s, which starts no process and no
-thread (`termRestore`). A thread linger starts it starts once it found that one can start
-(`dedicated`), since Lean's runtime ends the process when one cannot.
+is the shim's (`environ`): Lean's own listing changes an entry that is not UTF-8. A process's words
+and directory are read from Linux's `/proc` in Lean (`cmdlineOf`, and `dirOf` through `readLink`);
+on a host without it, the command line asks a tool for a process's directory (`Tool.run`,
+`getcwdOf`), and a daemon, which runs no tool, tells neither (`Os.Lack`). Another process's parent,
+group and session are read from Linux's `/proc` in Lean too (`procStat`), and a pidfd refers to that
+process alone (`pidfdOpen`). A detached start runs `/bin/sh` through Lean's spawn (`spawnDetached`),
+and a fresh daemon closes what it was left open reading `/proc` (`closeInherited`). A terminal's raw
+mode is `/bin/stty`'s, which runs once the process is in the terminal's foreground (`termRaw`), and
+its handback tcsetattr(3)'s, which starts no process and no thread (`termRestore`). A thread linger
+starts it starts once it found that one can start (`dedicated`), since Lean's runtime ends the
+process when one cannot.
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -396,22 +394,16 @@ descriptor exhaustion, throw. The accepted fd is close-on-exec and blocking on e
 platform; callers that poll it set nonblocking. -/
 def accept (fd : UInt32) : IO Int64 := Boundary.accept fd
 
-/-- The process at the other end of the Unix stream connection `fd` and its effective user, as the
-kernel recorded them when that end listened or connected (`SO_PEERCRED` on Linux, `LOCAL_PEERPID`
-and `getpeereid` on macOS, untested there): for a connection to a listener, the process that
-called listen(2) and its user then. `none` when the kernel cannot tell, as for a descriptor that is
-no such connection. -/
-def peerCred (fd : UInt32) : IO (Option (UInt32 × UInt32)) := do
-  match ← (Boundary.peerCred fd).toBaseIO with
-  | .ok (pid, uid) =>
-    return if 0 < pid && pid ≤ 0x7FFFFFFF then some (pid, uid) else none
+/-- The process at the other end of the Unix stream connection `fd`, as the kernel recorded it when
+that end listened or connected (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS, untested there):
+for a connection to a listener, the process that called listen(2). `none` when the kernel cannot
+tell, as for a descriptor that is no such connection. -/
+def peerPid (fd : UInt32) : IO (Option UInt32) := do
+  match ← (Boundary.peerPid fd).toBaseIO with
+  | .ok pid =>
+    return if 0 < pid && pid ≤ 0x7FFFFFFF then some pid else none
   | .error _ =>
     return none
-
-/-- The process at the other end of the Unix stream connection `fd`, as `peerCred` reads it: for a
-connection to a listener, the process that listens. `none` when the kernel cannot tell. -/
-def peerPid (fd : UInt32) : IO (Option UInt32) := do
-  return (← peerCred fd).map (·.1)
 
 /-- Whether `path` names the file the descriptor `fd` holds open, as `fstat` and `stat` report
 their device and inode numbers (the world claim `Os.Lock.Tells`); `false` when the path names
@@ -509,13 +501,13 @@ def renameNew (src dst : String) : IO Bool := do
   checkCString "renameNew destination" dst
   Boundary.renameNew src dst
 
-/-- Set the access and modification times of the entry at `path` to `seconds` since the epoch, or
-to now with `none`, as utimensat(2) does with `AT_SYMLINK_NOFOLLOW`, so that a link's own times are
-set and not those of what it names; its status change time becomes now: `true` once set, `false`
-when `path` names nothing. Any other failure throws. -/
-def setTimes (path : String) (seconds : Option Nat) : IO Bool := do
+/-- Set the access and modification times of the entry at `path` to `seconds` since the epoch,
+before it where negative, or to now with `none`, as utimensat(2) does with `AT_SYMLINK_NOFOLLOW`, so
+that a link's own times are set and not those of what it names; its status change time becomes now:
+`true` once set, `false` when `path` names nothing. Any other failure throws. -/
+def setTimes (path : String) (seconds : Option Int64) : IO Bool := do
   checkCString "setTimes path" path
-  Boundary.setTimes path seconds.isNone (UInt64.ofNat (seconds.getD 0))
+  Boundary.setTimes path seconds.isNone (seconds.getD 0)
 
 /-- Ask the device to keep what the file system holds of the file at `path`, or with
 `directory` of the directory there, which must be one: open it read-only, flush it and close
@@ -1051,35 +1043,23 @@ def signalChild (pid sig : UInt32) : IO Bool := do
 SIGHUP, SIGINT, SIGQUIT or SIGTERM, so a poll loop can wait for its program's end, and hear the
 system stop it, instead of asking on a timer: its read end, then its write end. It carries one
 byte for each kind of signal that came since the last read (`signalRead`), however many of that
-kind came: 0 for a child's end, else the signal's number, the kinds of `Os.Signal.kinds`. Call it,
-or `adoptSignalPipe`, once per process, before starting the program: it installs the process's
-handlers for those five signals, so the four stop signals no longer end the process, and unblocks
-them. A handler runs on whichever thread the kernel gives its signal to: Lean runs `main` on a
-thread it starts (`lean_run_main`, with a 1 GiB stack) and joins, so the process's first thread
-runs no Lean code and takes signals as any other. Both ends close on exec. When it fails, it gives
-the five signals their default actions, which the process may have set aside, as a job a shell
-starts with `&` ignores SIGINT and SIGQUIT, `ignoreSighup` ignores SIGHUP and a process may
-inherit SIGCHLD ignored, which has its children reaped unread, and unblocks them all the same, so
-a process left without handlers is ended by any stop signal and reads how its program ended. -/
+kind came: 0 for a child's end, else the signal's number, the kinds of `Os.Signal.kinds`. Call it
+once per process, before starting the program: it installs the process's handlers for those five
+signals, so the four stop signals no longer end the process, and unblocks them. A handler runs on
+whichever thread the kernel gives its signal to: Lean runs `main` on a thread it starts
+(`lean_run_main`, with a 1 GiB stack) and joins, so the process's first thread runs no Lean code and
+takes signals as any other. In an image `execImage` started, every thread begins with them blocked,
+and one that came meanwhile, which the exec kept pending, is delivered as they are unblocked: on
+Linux before this returns; on macOS XNU left it with the process's first thread, which the unblock,
+process-wide there, unblocks but does not wake: that thread takes it with the next signal the
+process takes (`Os.Signal.Piped`). Both ends close on exec. When it fails, it gives the five signals
+their default actions, which the process may have set aside, as a job a shell starts with `&`
+ignores SIGINT and SIGQUIT, `ignoreSighup` ignores SIGHUP and a process may inherit SIGCHLD ignored,
+which has its children reaped unread, and unblocks them all the same, so a process left without
+handlers is ended by any stop signal and reads how its program ended. -/
 def signalPipe : IO (UInt32 × UInt32) := do
-  let packed ← Boundary.signalPipe 0xFFFFFFFF 0xFFFFFFFF
+  let packed ← Boundary.signalPipe
   return (packed.toUInt32, (packed >>> 32).toUInt32)
-
-/-- `signalPipe` for the pipe whose ends are `read` and `write`, as an image `execImage` started
-inherits them: the bytes the previous image's handlers wrote that nobody read are still in it, as
-an older build may have left any number of each kind, and are kept, one of each kind; then the
-handlers are installed and the signals unblocked, every thread of the new image having begun with
-them blocked. On Linux a signal the exec kept pending is delivered before this returns. On macOS
-XNU left it with the process's first thread, which the unblock, process-wide there, unblocks but
-does not wake: that thread takes it with the next signal the process takes (`Os.Signal.Piped`).
-Both ends close on exec again. When they cannot be taken over, as when either is not open, or a
-number is no descriptor, it throws and leaves the signals as the exec left them, blocked, so the
-caller makes a pipe of its own (`signalPipe`), whose handlers then hear a signal that came
-meanwhile. -/
-def adoptSignalPipe (read write : UInt32) : IO Unit := do
-  if read == 0xFFFFFFFF || write == 0xFFFFFFFF then
-    throw (IO.userError "adoptSignalPipe: not a descriptor")
-  discard <| Boundary.signalPipe read write
 
 /-- What the signal pipe's read end `fd` holds (`signalPipe`), without waiting: its bytes, in the
 order they came, and none when it holds none; then each kind among them may come again, a byte of
@@ -1112,11 +1092,10 @@ name and with this process's environment, by `execve`, which keeps the process's
 and every descriptor not marked close-on-exec (the world claim `Os.Exec.Keeps`): each of `keep`
 stays open at its number in the new image (`keeping`). SIGCHLD and the four stop signals are blocked
 in the calling thread first, whose mask every thread of the new image begins with, so one that comes
-before the new image calls `signalPipe` or `adoptSignalPipe` waits for it, pending, which the exec
-keeps; until the exec, the image's other threads take them, and their handlers write to the pipe.
-Returns only when the exec fails: each descriptor of `keep` is then marked close-on-exec again, as
-it was, and the mask is put back, and it throws with the reason, so the process carries on as it
-was. -/
+before the new image calls `signalPipe` waits for it, pending, which the exec keeps; until the exec,
+the image's other threads take them, and their handlers write to its pipe. Returns only when the
+exec fails: each descriptor of `keep` is then marked close-on-exec again, as it was, and the mask is
+put back, and it throws with the reason, so the process carries on as it was. -/
 def execImage (prog : String) (args : Array String) (keep : Array UInt32) : IO Unit := do
   checkCommand "execImage" prog args
   keeping keep (Boundary.execImage prog args)
@@ -1190,16 +1169,12 @@ setuid. -/
 private initialize realUid : IO.Ref (Option UInt32) ←
   IO.mkRef none
 
-/-- The user ids that a Linux `/proc/<pid>/status` states, the numbers of its `Uid:` line: the
-real, effective, saved and filesystem ones. -/
-private def statusUids (status : String) : List Nat :=
-  ((status.splitOn "\n").find? (·.startsWith "Uid:")).elim [] fun line =>
-    ((line.drop 4).toString.split (fun c => c == '\t' || c == ' ')).toStringList.filterMap
-      String.toNat?
-
 /-- The real user id that a Linux `/proc/self/status` states: the first number of its `Uid:`
 line. -/
-private def statusUid (status : String) : Option Nat := (statusUids status).head?
+private def statusUid (status : String) : Option Nat :=
+  ((status.splitOn "\n").find? (·.startsWith "Uid:")).bind fun line =>
+    ((line.drop 4).toString.split (fun c => c == '\t' || c == ' ')).toStringList.findSome?
+      String.toNat?
 
 /-- The user id `/usr/bin/id -ru` prints, or what it wrote to its errors when it printed none: run
 on pipes this process keeps (`trySpawnPiped`), never through Lean's runtime, which reaps a program
@@ -1326,7 +1301,7 @@ private def fdFlags (info : String) : Option Nat :=
 closes on exec: one the process that started this one left open, since linger and Lean's runtime
 open each of theirs close-on-exec. A daemon started fresh does it first, so it holds nothing of the
 command that started it, of which `spawnDetached` closes 3 to 9 alone; an image an upgrade started
-keeps every descriptor, which it adopts. It reads `/proc` itself and runs nothing; on a host without
+keeps every descriptor it was handed. It reads `/proc` itself and runs nothing; on a host without
 `/proc` it closes none (`Os.Lack.descriptors`). -/
 def closeInherited : IO Unit := do
   unless ← procfs do
@@ -1763,30 +1738,15 @@ def stderrFd : UInt32 := 2
 terminal: 22 on Linux and on macOS. -/
 private def sigttou : UInt32 := 22
 
-/-- What Linux's `/proc/<pid>/stat`, or a thread's `/proc/<pid>/task/<tid>/stat`, states of its
-process or thread after its name (`procStat`). -/
+/-- What Linux's `/proc/<pid>/stat` states of its process after its name (`procStat`). -/
 structure ProcStat where
-  /-- Its state, a letter: `R` running, `S` and `D` asleep, `T` stopped by a signal, `t` stopped by
-  a tracer, `Z` ended and not yet reaped and `X` being reaped, among others. -/
-  state : String
   /-- Its parent's id. -/
   parent : Nat
   /-- Its process group. -/
   group : Nat
   /-- Its session. -/
   session : Nat
-  /-- Its controlling terminal's device number, as Linux packs it, the major in bits 8 to 19
-  and the minor in bits 0 to 7 and 20 to 31: 0 for none. -/
-  terminal : Nat
   deriving Repr, DecidableEq
-
-/-- The index `N` of the terminal `/dev/pts/N` that is the controlling terminal of the process a
-stat states, by its device number: major 136, Linux's for every terminal of `/dev/pts`, whose minor
-is `N`; `none` for no terminal or a terminal of another kind. -/
-def ProcStat.pts (s : ProcStat) : Option Nat :=
-  if (s.terminal >>> 8) &&& 0xFFF == 136 then
-    some ((s.terminal &&& 0xFF) ||| ((s.terminal >>> 12) &&& 0xFFF00))
-  else none
 
 /-- What a Linux `/proc/<pid>/stat` states of its process after the process's name, which may hold
 any byte and ends at the line's last `)`. -/
@@ -1795,23 +1755,18 @@ private def statFields (stat : String) : Option ProcStat :=
   | [] | [_] => none
   | pieces =>
     match ((pieces.getLast?.getD "").splitOn " ").filter (· != "") with
-    | state :: parent :: group :: session :: terminal :: _ => do
-      return { state, parent := ← parent.toNat?, group := ← group.toNat?,
-               session := ← session.toNat?, terminal := ← terminal.toNat? }
+    | _ :: parent :: group :: session :: _ => do
+      return { parent := ← parent.toNat?, group := ← group.toNat?, session := ← session.toNat? }
     | _ => none
 
-/-- What the stat file at `path` states (`statFields`): `none` when it tells nothing, as of a
-process or thread that has ended. -/
-private def statAt (path : String) : IO (Option ProcStat) := do
-  match ← (IO.FS.readFile path).toBaseIO with
+/-- What Linux's `/proc/<pid>/stat` states of the process `pid` (`statFields`): `none` when it
+tells nothing, as of a process that has ended. -/
+private def statOf (pid : Nat) : IO (Option ProcStat) := do
+  match ← (IO.FS.readFile s!"/proc/{pid}/stat").toBaseIO with
   | .ok text =>
     return statFields text
   | .error _ =>
     return none
-
-/-- What Linux's `/proc/<pid>/stat` states of the process `pid` (`statFields`): `none` when it
-tells nothing, as of a process that has ended. -/
-private def statOf (pid : Nat) : IO (Option ProcStat) := statAt s!"/proc/{pid}/stat"
 
 /-- What Linux's `/proc/<pid>/stat` states of the process `pid`: `none` when it tells nothing, as of
 a process that has ended and been reaped, and on a host without `/proc`. -/
@@ -1829,28 +1784,6 @@ def groupMembers (pgid : UInt32) : IO (List UInt32) := do
       found := pid.toUInt32 :: found
   return found
 
-/-- The state of each thread of the process `pid`, by `/proc/<pid>/task/<tid>/stat`, in no order:
-`none` when none can be read, as of a process that has ended and been reaped, and on a host
-without `/proc`. A thread that ends while they are read is left out. -/
-def threadStates (pid : UInt32) : IO (Option (List String)) := do
-  discard <| checkPid "threadStates" pid
-  let some entries := (← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO).toOption
-    | return none
-  let mut states := []
-  for entry in entries do
-    if let some stat← statAt s!"{entry.path}/stat" then
-      states := stat.state :: states
-  return if states.isEmpty then none else some states
-
-/-- The user ids of the process `pid`, as its `/proc/<pid>/status` states them: the real, the
-effective, the saved and the filesystem one; `none` when they cannot be read, as of a process that
-has ended and been reaped, and on a host without `/proc`. -/
-def userIds (pid : UInt32) : IO (Option (List Nat)) := do
-  discard <| checkPid "userIds" pid
-  let some status := (← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO).toOption | return none
-  let ids := statusUids status
-  return if ids.isEmpty then none else some ids
-
 /-- Each descriptor the process `pid` holds and what its link under `/proc/<pid>/fd` names, in no
 order: `none` when they cannot be listed, as for a process that has ended, one this user may not
 trace, and on a host without `/proc`. A descriptor that closes while they are read is left out. -/
@@ -1865,81 +1798,13 @@ def descriptors (pid : UInt32) : IO (Option (List (Nat × String))) := do
       held := (fd, link) :: held
   return some held
 
-/-- The index `N` of the terminal `/dev/pts/N` whose master the descriptor `fd` of the process `pid`
-holds, by the `tty-index:` line of `/proc/<pid>/fdinfo/<fd>`, which Linux writes for a master
-alone, opened by `/dev/ptmx` or `/dev/pts/ptmx`, which its link names: `none` for a descriptor that
-holds no master, one that has closed, a process that has ended or one this user may not trace, and
-on a host without `/proc`. -/
-def masterIndex (pid : UInt32) (fd : Nat) : IO (Option Nat) := do
-  discard <| checkPid "masterIndex" pid
-  let some link := (← (readLink s!"/proc/{pid}/fd/{fd}").toBaseIO).toOption.join | return none
-  unless link == "/dev/ptmx" || link == "/dev/pts/ptmx" do
-    return none
-  let some info := (← (IO.FS.readFile s!"/proc/{pid}/fdinfo/{fd}").toBaseIO).toOption
-    | return none
-  return (info.splitOn "\n").findSome? fun line =>
-      (line.dropPrefix? "tty-index:").bind (·.toString.trimAscii.toString.toNat?)
-
-/-- Each descriptor of the process `pid` that holds a pseudo-terminal's master, with the index of
-its terminal (`masterIndex`): `none` when its descriptors cannot be listed (`descriptors`). -/
-def masters (pid : UInt32) : IO (Option (List (Nat × Nat))) := do
-  let some held ← descriptors pid | return none
-  let mut found := []
-  for (fd, _) in held do
-    if let some index← masterIndex pid fd then
-      found := (fd, index) :: found
-  return some found
-
-/-- The inode of the socket the descriptor `fd` of the process `pid` holds, by its link under
-`/proc/<pid>/fd`: `none` for a descriptor that holds no socket, one that has closed, a process that
-has ended or one this user may not trace, and on a host without `/proc`. -/
-def socketOf (pid : UInt32) (fd : Nat) : IO (Option Nat) := do
-  discard <| checkPid "socketOf" pid
-  return (← (readLink s!"/proc/{pid}/fd/{fd}").toBaseIO).toOption.join.bind Os.Listen.socketInode
-
-/-- Each descriptor of the process `pid` that holds a Unix stream or sequenced-packet socket that
-listens at `path`, with the socket's inode, by the socket table of the process's network namespace,
-`/proc/<pid>/net/unix`, which names a socket by the path it was bound to as it was given
-(`Os.Listen.unixRows`): `none` when its descriptors cannot be listed (`descriptors`). -/
-def listenersAt (pid : UInt32) (path : String) : IO (Option (List (Nat × Nat))) := do
-  let some held ← descriptors pid | return none
-  let table ← (procFile s!"/proc/{pid}/net/unix").toBaseIO
-  let rows := Os.Listen.unixRows (table.toOption.getD ByteArray.empty)
-  let listening := (rows.filter (·.endpoint == some (.unix path true))).map (·.inode)
-  let listener (fd : Nat) (link : String) : Option (Nat × Nat) :=
-    (Os.Listen.socketInode link).bind fun inode =>
-      if listening.contains inode then some (fd, inode) else none
-  return some (held.filterMap fun (fd, link) => listener fd link)
-
-/-- Why the system gave no descriptor of another process or of what one holds. -/
+/-- Why the system gave no pidfd. -/
 inductive Withheld where
-  /-- The process has ended, or the file asked for is gone. -/
-  | gone
-  /-- This system has no such call, as Linux before 5.3, for a pidfd, or 5.6, for a descriptor
-  another process holds, and macOS. -/
+  /-- This system has no such call, as Linux before 5.3 and macOS. -/
   | unsupported
-  /-- This process may not ask it, as of another user's process, or of a process that is not its
-  descendant where Yama's ptrace scope is 1 or more. -/
-  | denied
-  /-- The process holds no such descriptor. -/
-  | missing
-  /-- Any other failure, in the system's words. -/
+  /-- Any other failure, as of a process that has ended, in the system's words. -/
   | failed (words : String)
   deriving Repr, DecidableEq
-
-/-- Why the shim gave nothing, by the kind its C side tells and the system's words. -/
-private def withheldOf (kind : UInt8) (words : String) : Withheld :=
-  match kind with
-  | 0 => .gone
-  | 1 => .unsupported
-  | 2 => .denied
-  | 3 => .missing
-  | _ => .failed words
-
-/-- A descriptor the shim returned, or why there is none, by the kind its C side tells. -/
-private def withheld : Except (UInt8 × String) UInt32 → Except Withheld UInt32
-  | .ok fd => .ok fd
-  | .error (kind, words) => .error (withheldOf kind words)
 
 /-- A pidfd: a descriptor of this process that refers to one process alone, for as long as it is
 open (`pidfdOpen`). -/
@@ -1953,12 +1818,15 @@ structure Pidfd where
 
 /-- A pidfd of the process `pid`, pidfd_open(2), which closes on exec: a signal through it
 (`Pidfd.signal`) reaches that process alone, or none once it has ended, whatever process holds its
-id then, and it polls readable once the process has ended (`Pidfd.ended`). While it reports its
-process not yet reaped (`Pidfd.alive`), no other process holds the id, so what `/proc/<pid>` told
-before that report was of this process. Linux before 5.3 and macOS have none (`unsupported`). -/
+id then. While it reports its process not yet reaped (`Pidfd.alive`), no other process holds the id,
+so what `/proc/<pid>` told before that report was of this process. Linux before 5.3 and macOS have
+none (`unsupported`). -/
 def pidfdOpen (pid : UInt32) : IO (Except Withheld Pidfd) := do
   let ⟨valid⟩ ← checkPid "pidfdOpen" pid
-  return (withheld (← Boundary.pidfdOpen pid valid)).map fun fd => { pid, fd }
+  return match ← Boundary.pidfdOpen pid valid with
+    | .ok fd => .ok { pid, fd }
+    | .error (1, _) => .error .unsupported
+    | .error (_, words) => .error (.failed words)
 
 /-- Send `sig` to the pidfd's process, pidfd_send_signal(2): `true` once sent, `false` once that
 process has ended and been reaped, which no signal reaches; other failures throw, as for a process
@@ -1968,28 +1836,6 @@ def Pidfd.signal (p : Pidfd) (sig : UInt32) : IO Bool := Boundary.pidfdSignal p.
 /-- Whether the pidfd's process has not been reaped yet, signal 0 through the pidfd: while it has
 not, no other process holds its id, even once it has ended. -/
 def Pidfd.alive (p : Pidfd) : IO Bool := p.signal 0
-
-/-- Whether the pidfd's process has ended, every thread of it: whether the pidfd polls readable. -/
-def Pidfd.ended (p : Pidfd) : IO Bool := do
-  return (← poll #[p.fd] #[POLLIN] 0).any (· &&& POLLIN != 0)
-
-/-- Wait until the pidfd's process has ended (`Pidfd.ended`) or the monotonic clock passes
-`deadline`, and say whether it ended. -/
-def Pidfd.endsBy (p : Pidfd) (deadline : Nat) : IO Bool := do
-  repeat
-    if ← p.ended then
-      return true
-    unless ← nap deadline 10 do
-      return ← p.ended
-  return false
-
-/-- A descriptor in this process of the open file that the descriptor `fd` of the pidfd's process
-holds, pidfd_getfd(2), which closes on exec: the same open file, whose offset, status flags and
-`flock(2)` lock the two descriptors share, and which stays open while either holds it. The system
-gives one only of a process this one may trace, of this user, and, where Yama's ptrace scope is 1
-or more, a descendant (`denied`); Linux before 5.6 and macOS have none (`unsupported`). -/
-def Pidfd.takeFd (p : Pidfd) (fd : UInt32) : IO (Except Withheld UInt32) := do
-  return withheld (← Boundary.pidfdGetfd p.fd fd)
 
 /-- Close the pidfd. -/
 def Pidfd.close (p : Pidfd) : IO Unit := Os.Shell.close p.fd

@@ -597,12 +597,11 @@ is what breaks the claim — and only a reader can see that, which is why the li
 and not in a `Prop`.
 
 **What the door establishes.** It checks the dimensions before it lays a record out (`Vt.fit`),
-which bounds the history and lays every row out; `Vt.decodedOk` decides the rest of `Good`'s
-content but REP's character, which the door keeps only when REP may repeat it
-(`Vt.repeatable`), and the title, which it cuts to one a run sets (`Vt.titleFit`); and
-`Vt.decodedRenderable` decides what of `Renderable` the fit leaves, each row's width, plus the
-ruler's length, so a decoded checkpoint is `Good`, `Renderable` and `TabsOk` —
-`Linger/Session/Proofs/Resume.lean`'s
+which bounds the history and lays every row out, and that the title is one a run sets (`Vt.titled`);
+`Vt.decodedOk` decides the rest of `Good`'s content but REP's character, which the door keeps only
+when REP may repeat it (`Vt.repeatable`); and `Vt.decodedRenderable` decides what of `Renderable`
+the fit leaves, each row's width, plus the ruler's length, so a decoded checkpoint is `Good`,
+`Renderable` and `TabsOk` — `Linger/Session/Proofs/Resume.lean`'s
 `resume_grid`/`resume_sb`/`resume_tabs` are reachable from an arbitrary byte string
 (`resume_grid_of_load` and its two siblings) and not only stated. The shape-half section
 below says what a check that never saw the grid would let through.
@@ -770,22 +769,6 @@ def Vt.savedCursor (v : Vt) : Ref.Saved := v.saved.ref
 /-- While the alternate screen is shown, what DECSC saved for the main one, as the reference holds
 it, and `none` while the main screen is shown. -/
 def Vt.stashedCursor (v : Vt) : Option Ref.Saved := v.altGrid.map (·.2.ref)
-
-/-! ## Three field updates -/
-
-/-- The terminal with the cursor's shape `k`. -/
-def Vt.withShape (v : Vt) (k : Fin 7) : Vt := { v with modes := { v.modes with cursorShape := k } }
-
-/-- The terminal with both saved cursors, the DECSC slot's and the stashed main screen's, keeping
-only their position, hold, deferred wrap and pen, with origin mode `origin` and ASCII in G0 and G1,
-G0 shifted in. -/
-def Vt.withSavedOrigin (v : Vt) (origin : Bool) : Vt :=
-  { v with
-    saved := { cur := v.saved.cur, pen := v.saved.pen, origin },
-    altGrid := v.altGrid.map fun gs => (gs.1, { cur := gs.2.cur, pen := gs.2.pen, origin }) }
-
-/-- The terminal with the window title `title`, as it stands, uncut. -/
-def Vt.withTitle (v : Vt) (title : String) : Vt := { v with title }
 
 /-! ## The decoder's door
 
@@ -1068,10 +1051,10 @@ gate, since a fit's work grows with the rows and columns a state claims, which a
 may claim past any screen's. -/
 private def Vt.fitWithin (v : Vt) (_ : Vt.dimsOk v.cols v.rows = true) : Vt := v.fit
 
-/-- The title `t` as a run sets one (`Ref.Titled`): without the characters that end or cancel an
-OSC (`Ref.titleStop`), and cut between glyphs to `Ref.titleCap` bytes (`Cut.glyphs`). -/
-private def Vt.titleFit (t : String) : String :=
-  String.ofList (Cut.glyphs Char.utf8Size Ref.titleCap (t.toList.filter fun c => !Ref.titleStop c))
+/-- Whether `t` is a title a run sets (`Ref.Titled`): at most `Ref.titleCap` bytes, and none of its
+characters one that ends or cancels an OSC (`Ref.titleStop`). -/
+private def Vt.titled (t : String) : Bool :=
+  decide (t.utf8ByteSize ≤ Ref.titleCap) && t.toList.all fun c => !Ref.titleStop c
 
 /-- The state with the cursor on the scroll region's nearest row when origin mode (DECOM) holds and
 no slot keeps it where it stands (`Vt.originRow`), and else as it is, and each cursor, saved or
@@ -1090,26 +1073,25 @@ private def Vt.confine (v : Vt) : Vt :=
     altGrid := v.altGrid.map fun gs => (gs.1, { gs.2 with cur := gs.2.cur.settled }) }
 
 /-- The decoder's door itself: the record laid out at these widths (`Vt.fit`) once its dimensions
-are ones linger keeps (`Vt.dimsOk`, through the gate `Vt.fitWithin`), then `Good`'s decidable
-content **and** `Renderable`'s checked of what that makes, with REP's character kept only when REP
-may repeat it (`Vt.repeatable`), the title cut to one a run sets (`Vt.titleFit`), the cursor
+are ones linger keeps (`Vt.dimsOk`, through the gate `Vt.fitWithin`), then its title checked to be
+one a run sets (`Vt.titled`) and `Good`'s decidable content **and** `Renderable`'s checked of what
+that makes, with REP's character kept only when REP may repeat it (`Vt.repeatable`), the cursor
 confined to the scroll region under origin mode where no slot keeps it outside and each cursor
 waiting to wrap only where it holds (`Vt.confine`), which are `Good`'s clauses the door establishes
-rather than checks: a record that holds another character, which only an older width table or a
-damaged file writes, loads with none, as a fresh terminal holds, one whose title holds CAN or SUB,
-which a linger kept before they cancelled an OSC, loads without them, and one whose cursor stands
-outside the region where no slot keeps it, which a fit at other widths leaves when it moves the
-slots, loads with the cursor on the region's nearest row, and one whose cursor waits to wrap where
-it does not hold, which no linger writes, loads without that wrap, rather than being refused. The
-fit keeps the dimensions, holds the history to `sbCap` rows and each screen to `rows`, and lays
-every row out as these widths lay glyphs out, so the door checks only what it leaves. Three of
-`Good`'s clauses need no check because this constructor *fixes* the fields they are about —
-`pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0` forces `u8Le`. Parser state is
-deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk to validate. How the rows
-end is read as written, an array of ends of any length reading every row past it as ending hard
-(`endOf`, `Ring.endsArr`), so none is refused, and loads as the fit leaves it: a padded end keeps
-its pad only before a glyph of two columns, and a soft or padded one between rows of two widths
-loads hard (`Ref.loadedEnds`). The history's counts load as written.
+rather than checks: a record that holds another character, which only another width table or a
+damaged file writes, loads with none, as a fresh terminal holds, one whose cursor stands outside the
+region where no slot keeps it, which a fit at other widths leaves when it moves the slots, loads
+with the cursor on the region's nearest row, and one whose cursor waits to wrap where it does not
+hold, which no linger writes, loads without that wrap, rather than being refused. The fit keeps the
+dimensions, holds the history to `sbCap` rows and each screen to `rows`, and lays every row out as
+these widths lay glyphs out, so the door checks only what it leaves. Three of `Good`'s clauses need
+no check because this constructor *fixes* the fields they are about — `pstate := .ground` forces
+`csiLe`/`oscLe` and `u8need := 0` forces `u8Le`. Parser state is deliberately not persisted
+(`Checkpoint.wVt`), so there is nothing on disk to validate. How the rows end is read as written, an
+array of ends of any length reading every row past it as ending hard (`endOf`, `Ring.endsArr`), so
+none is refused, and loads as the fit leaves it: a padded end keeps its pad only before a glyph of
+two columns, and a soft or padded one between rows of two widths loads hard (`Ref.loadedEnds`). The
+history's counts load as written.
 
 Claimed by `Vt.ofDecoded_good` and `Vt.ofDecoded_renderable`/`Vt.ofDecoded_tabsOk`
 (nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected),
@@ -1125,15 +1107,16 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
   if h : Vt.dimsOk cols rows = true then
     let v :=
       (Vt.fitWithin
-          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-            title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-            last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken, erased }
+          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title, g0Line,
+            g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept, altSaved,
+            pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken,
+            erased }
           h).confine
     if
-        Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
-            v.slots &&
-          Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept then
+        Vt.titled title &&
+          (Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
+              v.slots &&
+            Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept) then
       some v
     else none
   else none

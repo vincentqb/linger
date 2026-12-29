@@ -106,10 +106,10 @@ have not seen, as `1∙`, the way a prompt shows them ([recipes](recipes/README.
 attached to a session shows the same counts in its title, once a second. A session's
 daemon writes what it saw to its end record, which the count reads while the socket the session's
 program notifies is open, which shows that the session has not ended. The daemon of a session that
-just ended, that has no such socket, as one linger took over, or whose record does not say, is
-asked, and `ls --summary` waits up to 10 s for it, all such daemons together, since it has no
-unknown count to show: a stopped or hung daemon makes it take that long. A title gives them a
-second, and counts a session whose daemon has not answered as it last did.
+just ended, that has no such socket, or whose record does not say, is asked, and `ls --summary`
+waits up to 10 s for it, all such daemons together, since it has no unknown count to show: a stopped
+or hung daemon makes it take that long. A title gives them a second, and counts a session whose
+daemon has not answered as it last did.
 
 ## Waiting
 
@@ -137,13 +137,13 @@ keeps nothing, a kill finds no session and exits 127.
 
 Only the system saying that no file is there (`ENOENT`) means that a name keeps nothing; a file
 linger cannot load is never taken for none, and stays as it is. A checkpoint whose bytes do not
-decode, or that a newer linger wrote, which the message names, is refused by `resume`, `start`,
-`attach` and `capture`, which start nothing and exit 1; one that could not be read is refused
-alike, in the system's words, with 125. So is a name whose entry in the state directory's
-`names/` holds no session ID, exit 1, or could not be read, 125, by every command that names it.
-`linger ls` says, a line each on standard error, which entries it could not read, lists no row
-for them and then removes nothing, and which sessions it keeps whole though no name leads to
-them; its exit status stays as the listing has it.
+decode, or whose format this linger does not read, which the message names with whether an older
+linger or a newer one wrote it, is refused by `resume`, `start`, `attach` and `capture`, which start
+nothing and exit 1; one that could not be read is refused alike, in the system's words, with 125. So
+is a name whose entry in the state directory's `names/` holds no session ID, exit 1, or could not be
+read, 125, by every command that names it. `linger ls` says, a line each on standard error, which
+entries it could not read, lists no row for them and then removes nothing, and which sessions it
+keeps whole though no name leads to them; its exit status stays as the listing has it.
 
 Everyone waiting hears how a session ended as soon as its program does, and from then on no listing
 shows it running, however slow the disk is. linger ends no program by itself, however long one
@@ -230,16 +230,16 @@ until that screen is on disk, so a capture shows it from the ending until the ne
 name, by a start or a rename, or a kill discards it. A kill leaves none, so a capture after a kill
 finds no session. A capture that meets a daemon as it ends, one that goes before it answers, is
 answered as if it came after the ending: it looks at the name again while the ending holds it. A
-name held for 45 s with no daemon answering gets the answer `wait` gives one, no answer, with status
+name held for 30 s with no daemon answering gets the answer `wait` gives one, no answer, with status
 125. An attach, or a `serve-table`, that meets a daemon as it ends, one that hangs up before it says
 what it is or closes the attach before it lets it in, looks at the name in the same way, then shows
 the screen the program left and says how it ended, as one that came after the ending does; a name
-held for 45 s with no daemon saying what it is refuses the attach, saying why.
+held for 30 s with no daemon saying what it is refuses the attach, saying why.
 
 Another linger reading a session's files holds its name while it reads, which a loaded host
 slows. A command that reads them waits for it: `ls --resurrect` and `ls --summary` up to 10 s, and
 `ls NAME`, an attach, a kill of a saved session, a rename onto the name, and the resume or kill of
-a saved tmux pane up to 45 s. A plain `ls` waits as long as it waits for daemons, 2 s, and then
+a saved tmux pane up to 30 s. A plain `ls` waits as long as it waits for daemons, 2 s, and then
 lists the session as live with its status `?`.
 
 ## Sending
@@ -257,10 +257,9 @@ program, as `exit` ends its shell, was given to it, so its send exits 0, a `send
 ends, or 1 at a byte more, which nothing is left to read. A send exits 125 only when the holder is
 killed under it, `lost session 'NAME': what was sent may or may not have reached it`.
 
-A session that a daemon of build 606 or earlier keeps has no keyboard. A send first moves it onto
-this linger, as an attach does (see Upgrades), and exits 1, typing nothing and saying why, when it
-cannot, or when that leaves the session no keyboard, as one that builds 607 to 609 started.
-`session/send` answers as `send` exits, with what it said.
+A session whose daemon could not make its keyboard has none: a send there exits 1, typing nothing
+and saying so, as does an attach that is not read-only. `session/send` answers as `send` exits, with
+what it said.
 
 ## A Lean library
 
@@ -354,9 +353,7 @@ each flag, such as `running`, a JSON boolean, each count, such as `pid` or `wire
 protocol level the session's daemon speaks, a JSON integer, every other field a string, and each
 key and string clean text, printable, so it holds no character ExactJSON escapes but `"`, `\`,
 U+2028 and U+2029; linger's own chooser reads them, each line as any JSON text, as `serve` reads a
-request. A daemon a linger before step 242 started
-names its wire level `protocol`, which linger reads as `wire`: its record holds `wire` and no
-`protocol`, and an attach or a watch checks that level as any other. A live session's record holds
+request. A live session's record holds
 `started_by`, the name its starter gave, written once when it started and never changed: an
 attach, a detach, an upgrade and a resume of its checkpoint keep it, and a session saved or ended
 lists by its end record, which holds none. A `name@host` session reaches its
@@ -437,11 +434,7 @@ A `name@host` attach's controls go to its host's `serve`, and each is answered a
 it, whichever the host answers first, or -32803, `no answer from linger serve on 'host'`, when
 the host's `serve` gives none, or writes, while a control awaits it, a line that is neither a
 JSON-RPC 2.0 response nor a notification, or a response to a request it was not asked, which ends
-the attach or table as a lost connection does, `linger serve on the host answered out of turn`; but
-a host's `serve` of a build before 398 answers keys `done`
-whatever its session's daemon dropped, so a `session/input` it answered so is answered -32803,
-`HOST runs build N of linger, whose serve does not tell what its session's daemon drops, so these
-keys may or may not have reached the session; upgrade it`, and a `session/resize` as it answered.
+the attach or table as a lost connection does, `linger serve on the host answered out of turn`.
 A read-only attach refuses all three with -32001, `read-only: input refused`, and its session
 receives nothing of them, as does any attach once its session ended. When the session ends, the last
 update carries
@@ -452,10 +445,7 @@ line that says how the session ended, which `ending` gives. Every session `linge
 ending nobody saw streams the repaint of the screen its program left, then `closed` with how its
 program ended, and stays saved, as an attach through `serve` discards nothing; a read-only attach
 of a saved one shows its screen until the client detaches, and keeps it saved; and a `name@host`
-session streams from its host's `session/attach`. A writable attach or table of a `name@host`
-session whose host's `serve` is of a build before 335, which answers a control once it wrote it, is
-refused, `HOST runs build N of linger, whose serve answers a key before its session's daemon takes
-it; upgrade it, or attach read-only`; a read-only one opens as before. A client that stops reading
+session streams from its host's `session/attach`. A client that stops reading
 falls behind as an attached terminal does, and is never cut off:
 `serve` stops reading the daemon while 64 KiB wait for the client, the daemon then drops the output
 it owes the attach as it does a terminal's, and once the client reads again the stream carries a
@@ -492,8 +482,8 @@ take a new size once the session's next output confirms it, as `session/screen`'
 goes on when its session's worker ends, as an attach does, and so do its looks at the session's
 screen: once those lost the session, the table ends as an attach that lost it does, `refused`,
 saying `connection lost for 'NAME'`, so that no table stays open on a screen nothing looks at. A
-`name@host` table whose host sends a frame serve-table 2 does not admit, as a host whose `serve`
-speaks serve-table 1 does, ends, saying `the host sent a frame serve-table 2 does not admit`.
+`name@host` table whose host sends a frame serve-table 2 does not admit ends, saying `the host sent
+a frame serve-table 2 does not admit`.
 `session/input`, `session/keys`, `session/resize` and `session/detach` work on a table as on an
 attach, the first three answered as an attach's are: a table not answered yet refuses them with
 -32602, `no such subscription`, and a read-only table, or one whose session ended, with -32001. When
@@ -537,33 +527,26 @@ saved; and a `name@host` session, through its host's `serve`.
 
 ## Upgrades
 
+linger works with the sessions, the saves and the hosts of build 619 and later. What an older linger
+wrote or runs in a form this one does not read it refuses, saying so, and leaves as it is.
+
 A command that must speak a session's wire, an attach in either mode, a rename and, at a session
 with no keyboard, a send, first moves the session onto the linger that runs it, saying nothing, when
-the session's daemon was built at an earlier step, as `ls --porcelain NAME` reports in `build`, or
-reports no build, and can hand
-its session over: the daemon's worker replaces its own image with that binary, keeping its process
-and every connection, while the holder keeps the program and its terminal, so the program and
-attached clients see nothing happen. `linger attach NAME`, read-only or not, `linger serve-table
+the session's daemon was built at an earlier step, as `ls --porcelain NAME` reports in `build`, and
+can hand its session over: the daemon's worker replaces its own image with that binary, keeping its
+process and every connection, while the holder keeps the program and its terminal, so the program
+and attached clients see nothing happen. `linger attach NAME`, read-only or not, `linger serve-table
 NAME`, `linger rename` and `serve`'s `session/attach`, `session/table`, `session/screen`,
 `session/history` and `session/rename` hand it to the linger that runs them, as such a send does,
 and a command on a `name@host` session to the linger its host's `serve` runs. A daemon
 that refuses keeps running, and the command says why on one line among what it says. `ls`, the
-chooser, `capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A command that
-must speak a session's wire takes the session over instead from a daemon an older linger started
-that cannot hand it over: a daemon of this linger checks that the old one is the session's, this
-user's, the parent of the session's program and the holder of its terminal, neither stopped nor
-traced, stops it, takes its terminal, its socket and its locks, ends it with SIGKILL and serves the
-session, whose program goes on as before. The screen starts as the old daemon last saved it, or
-blank, up to that daemon's checkpoint interval old, until the program redraws or the terminal is
-resized, and a client attached to the old daemon loses its connection. A takeover that fails
-continues the daemon it stopped. A daemon whose wire this linger does not speak, as one it could not
-take over, or one a newer linger started, is refused by every command that must speak its wire, exit
-1, and by `serve`, in the same words: which linger started it, at which wire level, and to use that
-linger or end the session with `linger kill NAME`. Its record's `reach` is `older` or `newer`, and
-its row in `ls` says `(older linger)` or `(newer linger)`. A daemon this linger speaks to has
-`reach` `this`, and one that a command would move first `handover`. A takeover needs Linux 5.6 or
-later, with Yama's `ptrace_scope` at 0 where the kernel has Yama; on macOS it is unsupported, and
-the command is refused.
+chooser, `capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A daemon whose
+wire this linger does not speak, an older linger's that cannot hand its session over or a newer
+linger's, is refused by every command that must speak its wire, exit 1, and by `serve`, in the same
+words: which linger started it, at which wire level, and to use that linger or end the session with
+`linger kill NAME`. Its record's `reach` is `older` or `newer`, and its row in `ls` says `(older
+linger)` or `(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one that a
+command would move first `handover`.
 
 Before a worker replaces its image, it asks that binary which forms of a session it reads, and on
 anything but an answer within ten seconds that names its own it keeps running and says why. The
@@ -575,14 +558,10 @@ client's repaint waits for the program to end a string, when the worker keeps ru
 binary that ends before it served costs the connections alone, since the holder then starts a worker
 of the binary before it. The binary answers in a process group of its own, and its answer is
 complete only once it has ended and nothing it left in that group still holds its output open; one
-that has not answered within the ten seconds is killed with its group. A linger that predates the
-question never gives such an answer, so no session moves onto one. A command gives a daemon that
-said what it is a minute to answer the handover, and a takeover a minute, so a daemon a loaded host
-slows still moves; one that does not answer in time keeps running, and the command says why. The
-holder stays what it was, and a newer linger's takes over once the session is started again, as
-after a shutdown; until then a session that builds 607 to 609 started has no keyboard: an attach to
-it that is not read-only exits 1, saying so, as a send does. A daemon of build 606 or earlier is one
-process, which hands its session over by its own means and becomes the holder.
+that has not answered within the ten seconds is killed with its group. A command gives a daemon that
+said what it is 30 s to answer the handover, so a daemon a loaded host slows still moves; one that
+does not answer in time keeps running, and the command says why. The holder stays what it was, and a
+newer linger's takes over once the session is started again, as after a shutdown.
 
 ## Names
 
@@ -607,9 +586,7 @@ session that is not there, as a start that crashed before its first writes leave
 file of its ID.
 
 A name holds no control character and no bidirectional control (U+061C, U+200E, U+200F, U+202A to
-U+202E and U+2066 to U+2069), which would reorder the text after it. The next command renames a
-session an older linger named with one to its name with `_` for each, or, when another session
-has that name, to the first of its `-2`, `-3`, … that none has.
+U+202E and U+2066 to U+2069), which would reorder the text after it.
 
 ## tmux-resurrect saves
 
@@ -650,36 +627,30 @@ Past that, linger takes the link as lost: it ends the command's transport, with 
 transport shares the terminal, says each line the transport wrote on standard error, prefixed with
 the host, then `no answer from linger serve on 'HOST' within 300 s, so linger ended its transport:
 it changed nothing there`, or `it cannot tell what was done there` once it wrote some of a request
-that changes something, and exits 124. While a command waits for its answer, a host of build 587 or
-later writes every 30 s that it still works on it, and at the first such notice the command says
+that changes something, and exits 124. While a command waits for its answer, the host
+writes every 30 s that it still works on it, and at the first such notice the command says
 what it waits for, but for a `wait`, whose name says it, and a `send -`. A `wait` or a `kill` that
 hears nothing from the host for 5 minutes takes the link as lost in the
 same way: it ends the transport, says each line the transport wrote on standard error, prefixed with
 the host, then `linger serve on 'HOST' wrote nothing for 300 s, so linger ended its transport: it
-changed nothing there`, or, for a kill, `it cannot tell what was done there`, and exits 124; on a
-build before 587, which writes no such notice, both wait for the answer alone. A host
-of a build before 396
-answers a send `done` whatever its session's daemon dropped, so a send there that the host
-answered 0 or 1 exits 125, saying `HOST runs build N of linger, whose send does not tell what its
-session's daemon drops, so what was sent may or may not have reached the session; upgrade it`.
+changed nothing there`, or, for a kill, `it cannot tell what was done there`, and exits 124.
+A host whose linger speaks no `serve`, or is older than those this one works with (see Upgrades), is
+refused before it is asked for anything, exit 1, `HOST runs no linger this one can talk to; install
+the same linger on both`.
 An attach is linger's own attach client, conversing with the host's `session/attach`: the detach
 key, the title, the synchronized repaint and the handback are the same as for a local session,
-and the far end needs no terminal. It sends its keys and its size to a host of build 335 or later
-as notifications, which await no answer, so that none is refused while the session's daemon has
-yet to confirm those before it, and to an older host as requests, which its `serve` answers once
-it wrote them. Both wait until the host let the attach in: what you typed by then goes first, in
+and the far end needs no terminal. It sends its keys and its size as notifications, which await no
+answer, so that none is refused while the session's daemon has yet to confirm those before it. Both
+wait until the host let the attach in: what you typed by then goes first, in
 order, and then the size. `ls -r` calls
 `sessions/list` of each host and lists the records it returns, each named `name@host`, and exits 1
 when a host lists nothing, which has no row: of a host that does not answer within 3 s it says each
 line the host's command wrote on standard error, prefixed with the host, then `no answer from
-linger serve on 'HOST'`, and a host whose linger does not speak `serve` it refuses, `HOST runs a
-linger without serve; install a current linger there`. The chooser shows what the other hosts
+linger serve on 'HOST'`, and one that runs no linger this one works with it refuses as any command
+does. The chooser shows what the other hosts
 listed. Linger reads each line a host's `serve` writes as any JSON text, as `serve` reads a
 request, and as a JSON-RPC 2.0 message, a request's answer the first response to it and an update a
-notification, and every host since build 242 writes it so; it refuses one whose welcome it does
-not read, as another build's, one from before `serverInfo` held `build` among them, `HOST runs
-another build of linger, whose serve's welcome this one does not read; run the same build on
-both`. A command on `name@host` gives the
+notification. A command on `name@host` gives the
 host's `serve` its starter's name as `clientInfo`, so a session it starts there records the same
 `started_by` a start here would: `cli`, or the name a client of this linger's `serve` gave. The
 chooser lists remote hosts when it opens and when you press Ctrl-L, which also redraws the screen,

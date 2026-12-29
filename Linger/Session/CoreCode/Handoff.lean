@@ -19,19 +19,16 @@ handoff: the session's whole state and the descriptors and connections the worke
 goes through the checkpoint codec, which keeps every field the emulator keeps but its partial parser
 state, and that state, what it holds of a sequence or a character begun and not ended (`Vt.begun`),
 goes after it (`wTerminal`); every other field is written here, the mediator's scanner within a
-sequence too, and the round trip is exact
-(`decode_encode`), so a session goes over between any two events. A handoff begins with its format
-(`Handoff.header`): a binary decodes the formats it lists (`Handoff.formats`) and refuses any other
-(`decode_unknown`). A daemon packs only through `save`, which refuses an ended session, whose
-effects its holder's notes hold; and the handoff lies in no file, but in the holder's memory.
-A state holds no part of a frame: each connection's framer holds it in front
-of the session, and a worker starts no upgrade while one holds any, so the handoff writes each
-connection's decoder empty. The next one resumes only from a session a daemon hands over (`load`):
-one within the bounds every state keeps, unended, and holding its connections as a boot's trace
-holds them, none partway through a frame. A worker hands its session only to a binary whose probe
-lists the format it packs in (`Upgrade.proceeds`); the daemon of an older linger, which wrote its
-handoff to a file, also asked the binary whether it takes that one, its own `load` resuming a
-session from it (`Upgrade.takes`). -/
+sequence too, and the round trip is exact (`decode_encode`), so a session goes over between any two
+events. A handoff begins with its format (`Handoff.header`): a binary decodes the one it writes and
+refuses any other (`decode_unknown`). A daemon packs only through `save`, which refuses an ended
+session, whose effects its holder's notes hold; and the handoff lies in no file, but in the holder's
+memory. A state holds no part of a frame: each connection's framer holds it in front of the session,
+and a worker starts no upgrade while one holds any, so the handoff writes each connection's decoder
+empty. The next one resumes only from a session a daemon hands over (`load`): one within the bounds
+every state keeps, unended, and holding its connections as a boot's trace holds them, none partway
+through a frame. A worker hands its session only to a binary whose probe lists the format it packs
+in (`Upgrade.proceeds`). -/
 
 namespace Linger.Session.Handoff
 
@@ -132,12 +129,10 @@ def wClient (c : Peer) : List UInt8 :=
     wBool c.joined ++
     wStr ""
 
-/-- Inverse of `wClient` in a handoff of format `v`: the byte before the decoder is read as a flag
-and dropped, whatever it says, as a daemon of an earlier build wrote it, as are the count and the
-text around `Peer.joined`, which a record holds from format 5 and from format 16 on, and a decoder
-that holds part of a frame or failed is refused, as no daemon hands one over. A record of a format
-before 16 is not marked as attached during a string, as no daemon then handed such a one over. -/
-def rClient (v : Nat) : R Peer := fun l => do
+/-- Inverse of `wClient`: the byte before the decoder and the count and the text around
+`Peer.joined` are read and dropped, whatever they say, and a decoder that holds part of a frame or
+failed is refused, as no daemon hands one over. -/
+def rClient : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
   let (rows, l) ← rU32 l
@@ -147,21 +142,9 @@ def rClient (v : Nat) : R Peer := fun l => do
   let (waiting, l) ← rBool l
   let (_, l) ← rBool l
   let (decoder, l) ← rDecoder l
-  let (_, l) ←
-    if v < 5 then
-      some (0, l)
-    else
-      rNat l
-  let (joined, l) ←
-    if v < 16 then
-      some (false, l)
-    else
-      rBool l
-  let (_, l) ←
-    if v < 16 then
-      some ("", l)
-    else
-      rStr l
+  let (_, l) ← rNat l
+  let (joined, l) ← rBool l
+  let (_, l) ← rStr l
   if decoder.buf.isEmpty && !decoder.errored then
     some ({ id, cols, rows, attached, mode, seq, waiting, joined }, l)
   else
@@ -182,8 +165,8 @@ def rHeld : R Mediation.Held := fun l =>
   | 2 :: rest => some (.control, rest)
   | _ => none
 
-/-- The mediator's scanner, as its kind and what it holds. The kinds an older linger wrote for a
-state this scanner has not, or has with more to it, are read and never written (`rScan`). -/
+/-- The mediator's scanner, as its kind and what it holds. No state has the kinds 3, 5 to 7 and 9
+to 11. -/
 def wScan : Mediation.Scan → List UInt8
   | .ground => [0]
   | .esc => [1]
@@ -206,36 +189,20 @@ def wScan : Mediation.Scan → List UInt8
   | .strDrop sos escSeen cancels rang =>
     24 :: (wBool sos ++ wBool escSeen ++ wBool cancels ++ wBool rang)
 
-/-- Inverse of `wScan`, which also reads the kinds older lingers wrote for a scanner within a
-sequence, each as the state of this scanner that holds what that one held: a DCS's head (6, 7), held
-as it was; and a sequence or a string an older linger released to clients as it came, a control
-sequence (3), an OSC (5), an escape sequence's intermediate bytes (10) and a DCS, SOS, PM or APC
-string (9, 11), as one this scanner withholds the rest of, owing clients the CAN that ends it
-(`Mediation.Scan.cancels`). A string of format 6 (9) told no SOS apart and owed no bell. -/
+/-- Inverse of `wScan`; an unknown kind fails. -/
 def rScan : R Mediation.Scan := fun l =>
   match l with
   | 0 :: rest => some (.ground, rest)
   | 1 :: rest => some (.esc, rest)
   | 2 :: rest => (rBytes rest).map fun (rev, rest) => (.csi rev, rest)
-  | 3 :: rest => some (.csiDrop true, rest)
   | 4 :: rest => do
     let (rev, rest) ← rBytes rest
     let (escSeen, rest) ← rBool rest
     some (.osc rev escSeen, rest)
-  | 5 :: rest => (rBool rest).map fun (escSeen, rest) => (.oscDrop escSeen true, rest)
-  | 6 :: rest => some (.dcsHead [0x50, Mediation.ESC], rest)
-  | 7 :: kind :: rest => some (.dcsHead [kind, 0x50, Mediation.ESC], rest)
   | 8 :: kind :: rest => do
     let (payloadRev, rest) ← rBytes rest
     let (escSeen, rest) ← rBool rest
     some (.dcs kind payloadRev escSeen, rest)
-  | 9 :: rest => (rBool rest).map fun (escSeen, rest) => (.strDrop false escSeen true false, rest)
-  | 10 :: rest => some (.escDrop true, rest)
-  | 11 :: rest => do
-    let (sos, rest) ← rBool rest
-    let (escSeen, rest) ← rBool rest
-    let (rang, rest) ← rBool rest
-    some (.strDrop sos escSeen true rang, rest)
   | 12 :: rest => (rScan rest).map fun (inner, rest) => (.c1 inner, rest)
   | 13 :: rest => (rBytes rest).map fun (rev, rest) => (.lead rev, rest)
   | 14 :: first :: rest => some (.escInter first, rest)
@@ -316,17 +283,13 @@ def wObservation (o : Observation) : List UInt8 :=
   wNat o.nowMs ++ wNat o.wallS ++ wBool o.login ++ wOpt wForeground o.foreground ++
     wOpt wBool o.echo
 
-/-- Inverse of `wObservation` in a handoff of format `v`: one of format 1 holds no echo. -/
-def rObservation (v : Nat) : R Observation := fun l => do
+/-- Inverse of `wObservation`. -/
+def rObservation : R Observation := fun l => do
   let (nowMs, l) ← rNat l
   let (wallS, l) ← rNat l
   let (login, l) ← rBool l
   let (foreground, l) ← rOpt rForeground l
-  let (echo, l) ←
-    if v < 2 then
-      some (none, l)
-    else
-      rOpt rBool l
+  let (echo, l) ← rOpt rBool l
   some ({ nowMs, wallS, login, foreground, echo }, l)
 
 /-- The record's fields or the metadata of a session, as a checkpoint writes its fields. -/
@@ -397,17 +360,12 @@ holds of a sequence or a character begun (`Vt.begun`). -/
 def wTerminal (vt : Vt.Vt) : List UInt8 :=
   wBytes (Checkpoint.saveBytes { vt, cwd := "", fields := [] }).data.toList ++ wBegun vt.begun
 
-/-- Inverse of `wTerminal` in a handoff of format `v` (`rTerminal_wTerminal`): one of a format
-before 16 holds nothing of a sequence begun, since no daemon then handed a session over within one,
-and what no terminal holds of one (`Vt.recall`) is refused. -/
-def rTerminal (v : Nat) : R Vt.Vt := fun l => do
+/-- Inverse of `wTerminal` (`rTerminal_wTerminal`): what no terminal holds of a sequence begun
+(`Vt.recall`) is refused. -/
+def rTerminal : R Vt.Vt := fun l => do
   let (blob, l) ← rBytes l
   let c ← Checkpoint.loadBytes ⟨blob.toArray⟩
-  let (begun, l) ←
-    if v < 16 then
-      some ({}, l)
-    else
-      rBegun l
+  let (begun, l) ← rBegun l
   let vt ← c.vt.recall begun
   some (vt, l)
 
@@ -447,14 +405,10 @@ def wRest (s : State) : List UInt8 :=
 /-- The session's state: its terminal, then the rest. -/
 def wState (s : State) : List UInt8 := wTerminal s.vt ++ wRest s
 
-/-- Inverse of `wRest` in a handoff of format `v`, of the terminal `vt`. A handoff of a format
-before 4 holds whether output was recent, which no status reads now, after `tickOutSeq`, and neither
-lines in the history nor a declared progress: nothing then recorded either, so the session starts
-with none. One of a format before 15 holds nothing of the session's saves, which its daemon told
-nobody: the session tells none until one ends. -/
-def rRest (v : Nat) (vt : Vt.Vt) : R State := fun l => do
+/-- Inverse of `wRest`, of the terminal `vt`. -/
+def rRest (vt : Vt.Vt) : R State := fun l => do
   let (scan, l) ← rScan l
-  let (clients, l) ← rList (rClient v) l
+  let (clients, l) ← rList rClient l
   let (fields, l) ← rFields l
   let (metaKv, l) ← rFields l
   let (ended, l) ← rOpt (rPair rEnding rBool) l
@@ -468,25 +422,23 @@ def rRest (v : Nat) (vt : Vt.Vt) : R State := fun l => do
   let (running, l) ← rOpt rCmdline l
   let (finished, l) ← rOpt rFinished l
   let (tickOutSeq, l) ← rNat l
-  let l ← if v < 4 then (rBool l).map (·.2) else some l
   let (lastOutMs, l) ← rOpt rNat l
-  let (observed, l) ← rOpt (rObservation v) l
-  -- a handoff of format 1 or 2 holds no notification
-  let (ready, l) ← if v < 3 then some (false, l) else rBool l
-  let (status, l) ← if v < 3 then some (none, l) else rOpt rBytes l
-  let (unseenLines, l) ← if v < 4 then some (false, l) else rBool l
-  let (progress, l) ← if v < 4 then some (none, l) else rOpt rProgress l
-  let (told, l) ← if v < 15 then some ({}, l) else rSaves l
+  let (observed, l) ← rOpt rObservation l
+  let (ready, l) ← rBool l
+  let (status, l) ← rOpt rBytes l
+  let (unseenLines, l) ← rBool l
+  let (progress, l) ← rOpt rProgress l
+  let (told, l) ← rSaves l
   some
     ({ vt, scan, clients, fields, metaKv, ended, dirty, lastCkptMs, attachSeq, outSeq, lookSeq,
         asking, notice, running, finished, tickOutSeq, lastOutMs, observed, ready, status,
         unseenLines, progress, told },
       l)
 
-/-- Inverse of `wState` in a handoff of format `v`. -/
-def rState (v : Nat) : R State := fun l => do
-  let (vt, l) ← rTerminal v l
-  rRest v vt l
+/-- Inverse of `wState`. -/
+def rState : R State := fun l => do
+  let (vt, l) ← rTerminal l
+  rRest vt l
 
 /-- One connection a daemon hands over. -/
 def wConn (c : Conn) : List UInt8 := wNat c.fd ++ wBytes c.owed ++ wOpt wNat c.closeBy
@@ -498,7 +450,8 @@ def rConn : R Conn := fun l => do
   let (closeBy, l) ← rOpt rNat l
   some ({ fd, owed, closeBy }, l)
 
-/-- What the daemon hands over beside the state, field by field. -/
+/-- What the daemon hands over beside the state, field by field, and after them a byte that once
+said whether the program's pidfd followed, written false, since a holder keeps its program. -/
 def wWorld (w : World) : List UInt8 :=
   wNat w.listenFd ++ wNat w.ptyFd ++ wNat w.childPid ++ wPair wNat wNat w.signals ++
     wList wNat w.locks ++
@@ -506,11 +459,11 @@ def wWorld (w : World) : List UInt8 :=
     wBytes w.ptyIn ++
     wBool w.login ++
     wNat w.asker ++
-    wOpt wNat w.programFd
+    wBool false
 
-/-- Inverse of `wWorld`, in a handoff of format `v`. A handoff of a format before 8 holds no
-program's pidfd: its program is its daemon's child. -/
-def rWorld (v : Nat) : R World := fun l => do
+/-- Inverse of `wWorld`: the byte after the last field is read and dropped, and a pidfd after it is
+refused, as every byte past a handoff's end is (`decode`). -/
+def rWorld : R World := fun l => do
   let (listenFd, l) ← rNat l
   let (ptyFd, l) ← rNat l
   let (childPid, l) ← rNat l
@@ -520,31 +473,23 @@ def rWorld (v : Nat) : R World := fun l => do
   let (ptyIn, l) ← rBytes l
   let (login, l) ← rBool l
   let (asker, l) ← rNat l
-  let (programFd, l) ←
-    if v < 8 then
-      some (none, l)
-    else
-      rOpt rNat l
-  some ({ listenFd, ptyFd, childPid, programFd, signals, locks, conns, ptyIn, login, asker }, l)
+  let (_, l) ← rBool l
+  some ({ listenFd, ptyFd, childPid, signals, locks, conns, ptyIn, login, asker }, l)
 
 /-- The handoff of a session: the header of the format this version writes, the state, then what
 the daemon kept for it. -/
 def encode (s : State) (w : World) : List UInt8 := header version ++ wState s ++ wWorld w
 
-/-- The format a handoff names, when it begins with `magic` and names one this version reads,
-and what follows its header. -/
-def stripHeader (l : List UInt8) : Option (Nat × List UInt8) :=
-  match l with
-  | a :: b :: c :: d :: v :: rest =>
-    if [a, b, c, d] = magic ∧ formats.contains v.toNat then some (v.toNat, rest) else none
-  | _ => none
+/-- What follows a handoff's header, when it begins with the header of the format this version
+writes. -/
+def stripHeader (l : List UInt8) : Option (List UInt8) := (header version).isPrefixOf? l
 
-/-- The session and what the daemon kept for it, from a handoff of a format this version reads:
+/-- The session and what the daemon kept for it, from a handoff of the format this version writes:
 `none` for one of another format, one cut short, or one with bytes after its end. -/
 def decode (l : List UInt8) : Option (State × World) := do
-  let (v, l) ← stripHeader l
-  let (s, l) ← rState v l
-  let (w, l) ← rWorld v l
+  let l ← stripHeader l
+  let (s, l) ← rState l
+  let (w, l) ← rWorld l
   if l.isEmpty then
     some (s, w)
   else
@@ -589,11 +534,10 @@ state some boot's trace holds (`load_valid`), and every handoff a daemon writes 
 def load (l : List UInt8) : Option (State × World) := (decode l).filter fun r => valid r.1
 
 /-- The descriptors an upgrade's exec keeps open for the new image: the listening socket, the pty,
-both ends of the signal pipe, the locks, every connection and the program's pidfd, if any, each
-one the handoff names (`upgrade_continues`). -/
+both ends of the signal pipe, the locks and every connection, each one the handoff names
+(`upgrade_continues`). -/
 def kept (w : World) : List Nat :=
-  [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd) ++
-    w.programFd.toList
+  [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd)
 
 /-- The handoff of a session `s`, with what its daemon keeps for it (`w`), between any two bytes its
 program wrote: of an unended session, and none of one that ended. A state holds no part of a frame:
@@ -622,20 +566,16 @@ def pack (s : State) (w : World) : Option ByteArray :=
 
 /-- `load`, from a byte array (`unpack_eq`). -/
 def unpack (b : ByteArray) : Option (State × World) := do
-  let (v, l) ← stripHeader (b.extract 0 (magic.length + 1)).data.toList
+  let l ← stripHeader (b.extract 0 (magic.length + 1)).data.toList
   guard l.isEmpty
   let (size, i) ← rNatB b (magic.length + 1)
   guard (i + size ≤ b.size)
   let c ← Checkpoint.loadBytes (b.extract i (i + size))
   let l := (b.extract (i + size) b.size).data.toList
-  let (begun, l) ←
-    if v < 16 then
-      some ({}, l)
-    else
-      rBegun l
+  let (begun, l) ← rBegun l
   let vt ← c.vt.recall begun
-  let (s, l) ← rRest v vt l
-  let (w, l) ← rWorld v l
+  let (s, l) ← rRest vt l
+  let (w, l) ← rWorld l
   if l.isEmpty && valid s then
     some (s, w)
   else
@@ -644,11 +584,6 @@ def unpack (b : ByteArray) : Option (State × World) := do
 end Linger.Session.Handoff
 
 namespace Linger.Session.Upgrade
-
-/-- Whether this binary takes the handoff `bytes` over: whether its load resumes a session from them
-(`Handoff.load`), as it answers the daemon of an older linger, which asks it before the exec
-(`takesLine`). -/
-def takes (bytes : List UInt8) : Bool := (Handoff.load bytes).isSome
 
 /-- Whether a daemon hands its session to a binary whose probe answered `reported`, the formats it
 reads, `none` when it gave no such answer: exactly when it reads the format this version packs a

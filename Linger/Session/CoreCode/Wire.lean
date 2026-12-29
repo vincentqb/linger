@@ -20,8 +20,7 @@ What the codec keeps:
 * The decoder bound — a decoder never holds more than `4 + maxPayload` bytes; an
   oversize frame flips it into a sticky error state instead of growing.
 * Protocol levels — a client attaches only to a daemon that reports this version's protocol
-  level, which a daemon an earlier linger started names `protocol` and this one reads as `wire`
-  (`formats_round_trip`).
+  level (`formats_round_trip`).
 -/
 
 namespace Linger.Session.Wire
@@ -42,21 +41,17 @@ private def readU32 (l : List UInt8) : UInt32 :=
 
 /-! ## Tag assignment (frozen; new tags append, old values never reused)
 
-Tag 3 was the attach of levels 1 and 2, which carried only a size and made a client that gave
-none read-only. It is retired, so this version reads it as a message it does not know, and
-refuses it, as an older daemon refuses tag 18, the attach that carries a mode. Tags 11 to 13 set,
-removed and cleared labels before the session record had fields of its own, tag 21 described the
-session before its name said what it is, and tags 22, which counted the bytes of a connection's
-input the daemon dropped, and 23, which carried key events, were said while what a person types
-went over this wire; they are retired too. Tag 0 carried typed bytes then, and now none: with a
-payload it reads as a message this version does not know. Tag 24, of protocol level 7, tells a
-connection that fell behind what it missed of the history, tag 25, of protocol level 8, tells a
-connection the size of the terminal the repaint after it shows, tag 26, of protocol level 9, tells
-an attached client whether the session's last save failed and whether the one that runs is late,
-tag 27, of protocol level 10, tells it that a command detached it, and tag 28, of protocol level
-11, offers it the line of the command that ran before a resume. -/
+Tags 3, 9, 11 to 13 and 21 to 23 are retired: each meant something at an earlier protocol level, so
+none gets another meaning, and this version reads one as a message it does not know, which a daemon
+refuses and a client passes over. A daemon of level 10 still says the status of its program's ending
+under tag 9, after `ended`. Tag 0 carries nothing: with a payload it reads as a message this version
+does not know. Tag 24 tells a connection that fell behind what it missed of the history, tag 25
+tells a connection the size of the terminal the repaint after it shows, tag 26 tells an attached
+client whether the session's last save failed and whether the one that runs is late, tag 27 tells it
+that a command detached it, and tag 28, of protocol level 11, offers it the line of the command that
+ran before a resume. -/
 
-/-- A message's frame tag: 0 to 20 and 24 to 28 for the assigned messages, but 3 and 11 to 13,
+/-- A message's frame tag: 0 to 20 and 24 to 28 for the assigned messages, but 3, 9 and 11 to 13,
 which are retired, and an `unknown` message's own tag. -/
 private def Msg.tag : Msg → UInt8
   | .typed => 0
@@ -68,7 +63,6 @@ private def Msg.tag : Msg → UInt8
   | .info => 6
   | .infoReply _ => 7
   | .history => 8
-  | .exited _ => 9
   | .wait => 10
   | .done => 14
   | .err _ => 15
@@ -85,7 +79,7 @@ private def Msg.tag : Msg → UInt8
 
 /-- Tags with an assigned meaning in this version. -/
 private def knownTag (t : UInt8) : Bool :=
-  (t ≤ 20 || 24 ≤ t && t ≤ 28) && t != 3 && (t < 11 || 13 < t)
+  (t ≤ 20 || 24 ≤ t && t ≤ 28) && t != 3 && t != 9 && (t < 11 || 13 < t)
 
 /-- A mode as one byte: 0 writable, 1 read-only. `readMode` inverts it (`readMode_modeByte`). -/
 def modeByte : Mode → UInt8
@@ -132,15 +126,14 @@ private def flagByte (b : Bool) : UInt8 := if b then 1 else 0
 as `readU32` reads a missing byte as zero, so that a short payload is read rather than refused. -/
 private def readFlag (l : List UInt8) : Bool := l.headD 0 != 0
 
-/-- A message's frame payload: the raw bytes it carries, its sizes or exit status through
-`writeU32`, after an attach's mode byte, an ending's two bytes, a signal's number, the two counts
-of a `missed` message (`natBytes`), a `saving` message's two flags (`flagByte`), or nothing.
-`decodeMsg` recovers a well-formed message from its tag and payload (`decodeMsg_roundtrip`). -/
+/-- A message's frame payload: the raw bytes it carries, its sizes through `writeU32`, after an
+attach's mode byte, an ending's two bytes, a signal's number, the two counts of a `missed` message
+(`natBytes`), a `saving` message's two flags (`flagByte`), or nothing. `decodeMsg` recovers a
+well-formed message from its tag and payload (`decodeMsg_roundtrip`). -/
 private def Msg.payload : Msg → List UInt8
   | .output b | .infoReply b | .err b | .upgrade b | .offer b => b
   | .resize c r | .sized c r => writeU32 c ++ writeU32 r
   | .attach m c r => modeByte m :: (writeU32 c ++ writeU32 r)
-  | .exited s => writeU32 s
   | .ended o => outcomeBytes o
   | .saved signal => [signal]
   | .missed entered kept => natBytes entered ++ natBytes kept
@@ -168,11 +161,11 @@ private def decodeMissed (p : List UInt8) : Msg :=
   | none => .unknown 24 p
 
 /-- Interpret one frame. Total: every (tag, payload) is some `Msg`; `typed` carries no payload, so
-bytes under its tag, as versions that typed on this wire sent them, are a message this one does not
-know; a saved session's payload reads its first byte as the signal, 0 when there is none, and a
-`saving` message's its first two as its flags (`readFlag`), a missing one false and any more
-ignored, as a size's. An if-chain rather than a literal match so fall-through to `unknown` is
-provable by `t ≠ 0, …, t ≠ 19` instead of match-compilation facts. -/
+bytes under its tag are a message this version does not know; a saved session's payload reads its
+first byte as the signal, 0 when there is none, and a `saving` message's its first two as its flags
+(`readFlag`), a missing one false and any more ignored, as a size's. An if-chain rather than a
+literal match so fall-through to `unknown` is provable by `t ≠ 0, …, t ≠ 19` instead of
+match-compilation facts. -/
 private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
   if tag = 0 then if p.isEmpty then .typed else .unknown 0 p
   else
@@ -190,32 +183,30 @@ private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
               else
                 if tag = 8 then .history
                 else
-                  if tag = 9 then .exited (readU32 p)
+                  if tag = 10 then .wait
                   else
-                    if tag = 10 then .wait
+                    if tag = 14 then .done
                     else
-                      if tag = 14 then .done
+                      if tag = 15 then .err p
                       else
-                        if tag = 15 then .err p
+                        if tag = 16 then .screen
                         else
-                          if tag = 16 then .screen
+                          if tag = 17 then .ended (readOutcome p)
                           else
-                            if tag = 17 then .ended (readOutcome p)
+                            if tag = 18 then decodeAttach p
                             else
-                              if tag = 18 then decodeAttach p
+                              if tag = 19 then .saved (p.headD 0)
                               else
-                                if tag = 19 then .saved (p.headD 0)
+                                if tag = 20 then .upgrade p
                                 else
-                                  if tag = 20 then .upgrade p
+                                  if tag = 24 then decodeMissed p
                                   else
-                                    if tag = 24 then decodeMissed p
+                                    if tag = 25 then .sized (readU32 p) (readU32 (p.drop 4))
                                     else
-                                      if tag = 25 then .sized (readU32 p) (readU32 (p.drop 4))
+                                      if tag = 26 then .saving (readFlag p) (readFlag (p.drop 1))
                                       else
-                                        if tag = 26 then .saving (readFlag p) (readFlag (p.drop 1))
-                                        else
-                                          if tag = 27 then .detached
-                                          else if tag = 28 then .offer p else .unknown tag p
+                                        if tag = 27 then .detached
+                                        else if tag = 28 then .offer p else .unknown tag p
 
 /-- A message the encoder may legally emit: payload within `maxPayload`, and `unknown` only for
 what decodes as one, a genuinely unassigned tag or bytes under `typed`'s, which carries none (an
@@ -300,26 +291,15 @@ decreasing_by simp only [List.length_drop, List.length_cons, inputChunk]; omega
 
 /-! ## Protocol levels
 
-A daemon's `info` answer reports the protocol level it speaks. An attach goes only to a daemon
-at this version's level, and refuses one of any earlier level: a daemon of level 1 or 2 refuses
-this version's attach as a message it does not know, one of level 3 never says that a signal
-stopped it, and one from before the level was reported drops the attach without a reply, so an
-attach sent without asking would end in a bare refusal, a lost connection or a wait for the
-detach key. -/
+A daemon's `info` answer reports the protocol level it speaks. An attach goes only to a daemon at
+this version's level, and refuses one of any other: such a daemon may refuse the attach, or serve it
+without what this version's client asks of it, so an attach sent without asking could end in a bare
+refusal. -/
 
 /-- Whether a client attaches to a daemon whose `info` answer reports protocol `level`, `none`
 for an answer that reports no level, or for no answer: exactly when `level` is this version's,
 `protocol` (`admits_iff`). -/
 def admits (level : Option Nat) : Bool := level == some protocol
-
-/-- A daemon's `info` answer as this linger reads it: its protocol level under `wire`. A daemon an
-earlier linger started names that level `protocol`, which reads as its `wire`, so that this
-linger gives the older field the meaning it had; no field `protocol` is left, and every other
-field is as the daemon gave it (`formats_round_trip`). -/
-def named (fields : List (String × String)) : List (String × String) :=
-  match fields.lookup "wire" with
-  | some _ => fields.filter (·.1 != "protocol")
-  | none => fields.map fun field => if field.1 == "protocol" then ("wire", field.2) else field
 
 end Linger.Session.Wire
 
@@ -327,8 +307,8 @@ namespace Linger.Session
 
 /-- **linger's codec**, which every client and daemon frames and reads its messages with: a frame
 of `Wire.encode`, read back by `Wire.Decoder.feed` from the empty decoder, which fails as it errs
-(`Wire.Decoder.errored`), an attach only to a daemon of this version's protocol level
-(`Wire.admits`), and an `info` answer read under this version's names (`Wire.named`). -/
+(`Wire.Decoder.errored`), and an attach only to a daemon of this version's protocol level
+(`Wire.admits`). -/
 @[expose]
 def wire : Wire.Codec where
   encode := Wire.encode
@@ -337,7 +317,6 @@ def wire : Wire.Codec where
   failed := Wire.Decoder.errored
   feed := Wire.Decoder.feed
   admits := Wire.admits
-  named := Wire.named
 
 /-- **A connection's framer**, in front of the driver, the state of linger's framing (`framer`):
 linger's codec's decoder (`wire`), which holds the part of a frame the connection's reads have

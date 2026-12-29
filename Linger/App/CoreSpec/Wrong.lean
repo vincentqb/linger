@@ -90,38 +90,6 @@ def handsListing (act : Api.Act) (b : Nat) (fields : List (String × String)) : 
     .handOver
   else .keep
 
-/-- A wrong plan, which a kill names: hand an older daemon over when it can, and otherwise keep it,
-as linger did before it took a session over, so that a command refuses a daemon that hands nothing
-over and the session stays unreachable. -/
-@[expose]
-def strands (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
-  if
-      act.needsWire = true ∧
-        (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then
-    .handOver
-  else .keep
-
-/-- A wrong plan, which a kill names: take the session over before a listing too, so that `ls`
-would end a daemon. -/
-@[expose]
-def takesListing (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
-  if
-      act.needsWire = true ∧
-        (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then
-    .handOver
-  else
-    if (act.needsWire || act matches .list _) = true ∧ Reach.of b fields = .older then .takeOver
-    else .keep
-
-/-- A wrong plan, which a kill names: take the session over from every daemon that speaks an older
-wire, or none, one that could hand its session over included, whose handoff carries what a
-takeover loses: its screen as it is, its clients and its program's end. -/
-@[expose]
-def takesHanding (act : Api.Act) (b : Nat) (fields : List (String × String)) : Plan :=
-  if act.needsWire = true ∧ (Reach.of b fields = .older ∨ Reach.of b fields = .handover) then
-    .takeOver
-  else .keep
-
 end Linger.App.Handover
 
 namespace Linger.App
@@ -150,10 +118,10 @@ def Client.waitsOnSaved {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | heard => K.wait deadline heldSince now heard }
 
 /-- A wrong client: one whose `wait` decides as `K`'s does only on an ending, from the daemon or
-the end record, and on a held name, and looks again at everything else, a refusal, an older
-daemon's status, a name no session took and silence past its deadline, so that a wait on a name
-no session took looks for ever, where linger's answers that no session has it. The headline that
-what linger says of an ending is what happened rejects it. -/
+the end record, and on a held name, and looks again at everything else, a refusal, a name no
+session took and silence past its deadline, so that a wait on a name no session took looks for
+ever, where linger's answers that no session has it. The headline that what linger says of an
+ending is what happened rejects it. -/
 @[expose]
 def Client.looksOn {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with
@@ -397,23 +365,6 @@ def Client.unreaching {V : Type} (K : Client.Policy V) : Client.Policy V :=
 def Client.mute {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with refusal := fun _ _ => "" }
 
-/-- A wrong client: one that never takes a session over (`Handover.strands`). -/
-@[expose]
-def Client.strands {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with handover := Handover.strands }
-
-/-- A wrong client: one that takes a session over before a listing too (`Handover.takesListing`).
--/
-@[expose]
-def Client.takesListing {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with handover := Handover.takesListing }
-
-/-- A wrong client: one that takes a session over from a daemon that could hand it over
-(`Handover.takesHanding`). -/
-@[expose]
-def Client.takesHanding {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with handover := Handover.takesHanding }
-
 /-- A wrong client: one that takes a checkpoint that does not load, as `store` reads it, for no
 checkpoint, and so starts a new session over it when it may. -/
 @[expose]
@@ -447,8 +398,9 @@ def Client.suggestsKill {V : Type} (K : Client.Policy V) : Client.Policy V :=
       s!"session '{name}': its {file.noun} {path} is damaged and does not decode, so it stays as \
         it is; linger kill {name} discards it" }
 
-/-- A wrong client: one that says of bytes a newer linger wrote what it says of damaged ones, so
-that a person is not told that the linger that wrote them reads them. -/
+/-- A wrong client: one that says of bytes another linger wrote, in a format this one does not
+read, what it says of damaged ones, so that a person is not told that the linger that wrote them
+reads them. -/
 @[expose]
 def Client.newerAsDamaged {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with
@@ -771,10 +723,10 @@ def Client.editsListed {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | .listed row => .lists (row.filter (·.1 != "attention"))
       | heard => K.named name heard }
 
-/-- A wrong client: one that reads a name whose end record says that a signal to its daemon saved
-a session whose checkpoint is gone, as a kill of an older linger left it, as that save, so that
-`wait` says that `resume` runs it again where `resume` finds no session; it otherwise reads as
-`K`'s does. The headline that every command reads what a name keeps alike rejects it. -/
+/-- A wrong client: one that reads a name whose end record says that a signal to its daemon saved a
+session whose checkpoint is gone, as a kill cut short leaves it, as that save, so that `wait` says
+that `resume` runs it again where `resume` finds no session; it otherwise reads as `K`'s does. The
+headline that every command reads what a name keeps alike rejects it. -/
 @[expose]
 def Client.savedOutlivesSave {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with

@@ -1,7 +1,9 @@
 # Contributing to linger
 
-Terminal session attachment, recovery and selection in Lean 4. The executable,
-namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v13, and v1 to v12 still load.
+Terminal session attachment, recovery and selection in Lean 4. The executable, namespaces and
+source tree use `linger` / `Linger`; checkpoints use `LNGR` v13, the one format that loads. Build
+619 is the oldest linger this one works with: what an older one wrote or runs is refused and left as
+it is.
 
 ## Build and verify
 
@@ -86,37 +88,34 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   the notes of what a round did,
   the holder's machine and a worker's start (`Hold`), four bundles, `Linger.Session.talk`,
   `Linger.Session.eventNotes`, `Linger.Session.holder` and `Linger.Session.worker`, the `Names` that
-  lead to sessions' IDs, the `Claim`s of their locks and the plan that moves an older linger's
-  sessions into this one's state (`Migrate`), whose directory is one bundle, `Linger.Session.names`,
-  the `Sockets` a daemon listens on, and how a daemon runs its program and itself, its `Start`, its
-  ending, its polls, its off-loop writes and its upgrade, one bundle, `Linger.Session.process`
-  (`CoreCode/`); `WorldCode/` holds the daemon, its start, its adoption by a new image and its
-  worker's start (`WorldCode/Daemon.lean`), the loop of its holder (`Daemon/Hold.lean`), of its
-  worker (`Daemon/Loop.lean`) and the threads both hand calls to (`Daemon/Writers.lean`), the one
-  loop of a session's client, which does what its machine says for whoever attached, `Client.run`,
-  and the attach that runs it on this process's terminal, `Client.attach` (`WorldCode/Client.lean`),
-  checkpoint files, state paths, keyed by ID, the names directory and the move of an older linger's
-  sessions out of `/tmp` (`WorldCode/Migrate.lean`). `CoreSpec/Attach.lean`, which `CoreSpec.lean`
-  imports, holds the ledger of what becomes of an attach and what its client does at each event of
-  it, which `attach_goes_on` states. `CoreSpec/Hold.lean`, over `CoreSpec.lean`, holds what a
-  session's holder and its worker tell each other and what each does about it, with the other six
-  headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts. `CoreSpec/Laws.lean`, over
-  `CoreSpec/Hold.lean`, holds the four laws a session keeps to from end to end, in the order in
+  lead to sessions' IDs and the `Claim`s of their locks, whose directory is one bundle,
+  `Linger.Session.names`, the `Sockets` a daemon listens on, and how a daemon runs its program and
+  itself, its `Start`, its ending, its polls, its off-loop writes and its upgrade, one bundle,
+  `Linger.Session.process` (`CoreCode/`); `WorldCode/` holds the daemon, its start and its worker's
+  start (`WorldCode/Daemon.lean`), the loop of its holder (`Daemon/Hold.lean`), of its worker
+  (`Daemon/Loop.lean`) and the threads both hand calls to (`Daemon/Writers.lean`), the one loop of a
+  session's client, which does what its machine says for whoever attached, `Client.run`, and the
+  attach that runs it on this process's terminal, `Client.attach` (`WorldCode/Client.lean`),
+  checkpoint files, state paths, keyed by ID, and the names directory. `CoreSpec/Attach.lean`, which
+  `CoreSpec.lean` imports, holds the ledger of what becomes of an attach and what its client does at
+  each event of it, which `attach_goes_on` states. `CoreSpec/Hold.lean`, over `CoreSpec.lean`, holds
+  what a session's holder and its worker tell each other and what each does about it, with the other
+  six headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts. `CoreSpec/Laws.lean`,
+  over `CoreSpec/Hold.lean`, holds the four laws a session keeps to from end to end, in the order in
   which linger gives way: its program is untouched, what is typed arrives, what is shown is true
   and nothing waits for anything less important; `Theorems/Laws.lean` proves them.
-  `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what a move reads of the old place
-  and the target and the plan it makes, which `state_moves_whole` states. `CoreSpec/Names.lean`,
-  which `CoreSpec.lean` imports, holds how daemons and offline readers claim a session's locks and
-  the names that lead to sessions' IDs, with the names directory. `CoreSpec/Values.lean`, which
-  `CoreSpec.lean` imports, holds the values a session exchanges, a start's answer, how its processes
-  end, the wire and the end record's bytes. `CoreSpec/Formats.lean`, over `CoreSpec.lean`, states
-  that every format linger writes reads back, and reads what older lingers wrote.
-  `CoreSpec/Frozen.lean` holds what older lingers wrote, byte for byte, which `formats_round_trip`
-  and `names_one_to_one` state read as each meant; a new format adds its frozen reference there,
-  from the build that writes it, and raises its kind's `version`. A note of what a round did is
-  frozen there too, and `CoreSpec/Hold.lean` spells the words a holder and its worker talk in byte
-  for byte, as `talk_frozen` states: a holder keeps to its first version while its program runs, so
-  a later linger's worker reads and says those words to it.
+  `CoreSpec/Names.lean`, which `CoreSpec.lean` imports, holds how daemons and offline readers claim
+  a session's locks and the names that lead to sessions' IDs, with the names directory.
+  `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values a session exchanges, a
+  start's answer, how its processes end, the wire and the end record's bytes.
+  `CoreSpec/Formats.lean`, over `CoreSpec.lean`, states that every format linger writes reads back,
+  and reads what earlier builds wrote in it. `CoreSpec/Frozen.lean` holds what earlier builds wrote,
+  byte for byte, which `formats_round_trip` and `names_one_to_one` state read as each meant; a new
+  format adds its frozen reference there, from the build that writes it, and raises its kind's
+  `version`. A note of what a round did is frozen there too, and `CoreSpec/Hold.lean` spells the
+  words a holder and its worker talk in byte for byte, as `talk_frozen` states: a holder keeps to
+  its first version while its program runs, so a later linger's worker reads and says those words to
+  it.
 - `Linger/Selector/`: interactive selection: `Key` bindings of the `input` package's keys and
   the `Picker`, which ranks names with the `fuzzy` package, one bundle, `Linger.Selector.impl`, of
   the spec's `Machine` (`CoreCode/Picker.lean`); `WorldCode.lean` runs the picker on a terminal.

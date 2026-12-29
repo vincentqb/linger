@@ -26,19 +26,17 @@ what the command that asked answers, whether the daemon keeps the records of a r
 did not run, the program, environment, reset, metadata, record fields and failure status a start
 gives, what one of whose first writes failed answers, and how a command hands its environment to the
 daemon it begins and how much of it, and how, the daemon reads, and what it reads there of SHELL and
-HOME (`Start`); the descriptors an upgrade's exec keeps, whether a binary takes a handoff and
-whether an upgrade proceeds, what a binary's probes print and how a daemon reads the formats one
-reads, and how much of a probe's answer it reads and holds (`Handoff.kept`, `Upgrade`); what a
-session's daemon listens on (`listens`), and which of its files' times it refreshes, and when
-(`Refresh`); how long a daemon waits for its name's locks, for an upgrade's probe and for each part
-of the environment a command hands it, and a look that others wait for for a daemon's answer
-(`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`), and whether a command asks a daemon again, of
-what a look at it heard; what a daemon that takes a session over from one that hands nothing over
-does next (`Takeover.next`); what each of its fences decides of how its off-loop writes stand, which
-of them it waits for, which saves it flushes before it decides and which a refusal puts back, and
-when it tells a save late (`Disk`); and the threads a daemon starts as its image starts, the thread
-its loop hands each call to and how it waits for it, the lines it holds for its log, and how it
-offers and takes them (`Loop`). -/
+HOME (`Start`); the descriptors an upgrade's exec keeps, whether an upgrade proceeds, what a
+binary's probe prints and how a daemon reads the formats one reads, and how much of a probe's answer
+it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on (`listens`), and
+which of its files' times it refreshes, and when (`Refresh`); how long a daemon waits for its name's
+locks, for an upgrade's probe and for each part of the environment a command hands it, and a look
+that others wait for for a daemon's answer (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`),
+and whether a command asks a daemon again, of what a look at it heard; what each of its fences
+decides of how its off-loop writes stand, which of them it waits for, which saves it flushes before
+it decides and which a refusal puts back, and when it tells a save late (`Disk`); and the threads a
+daemon starts as its image starts, the thread its loop hands each call to and how it waits for it,
+the lines it holds for its log, and how it offers and takes them (`Loop`). -/
 
 namespace Linger.Session
 
@@ -94,11 +92,9 @@ def process : Process where
   metadata := Start.metadata
   started := Start.started
   kept := Handoff.kept
-  takes := Upgrade.takes
   proceeds := Upgrade.proceeds
   formatsText := Upgrade.formatsText
   readFormats := Upgrade.readFormats
-  takesLine := Upgrade.takesLine
   answerCap := Upgrade.answerCap
   room := Upgrade.room
   gather := Upgrade.gather
@@ -112,7 +108,6 @@ def process : Process where
   again := Start.asksAgain
   admits held := maxClients - held
   lets := Peer.excess
-  takeover := Takeover.next
   lateMs := Disk.lateMs
   fenceDecides := Disk.decides
   putsBack := Disk.putsBack

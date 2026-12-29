@@ -125,7 +125,7 @@ private opaque fchmod (fd mode : UInt32) : IO Unit
 private opaque renameNew (src dst : @& String) : IO Bool
 
 @[extern "linger_set_times"]
-private opaque setTimes (path : @& String) (now : Bool) (seconds : UInt64) : IO Bool
+private opaque setTimes (path : @& String) (now : Bool) (seconds : Int64) : IO Bool
 
 @[extern "linger_names_held"]
 private opaque namesHeld (fd : UInt32) (path : @& String) : IO Bool
@@ -144,7 +144,7 @@ private opaque waitpidNohang (pid : UInt32) (keep : Bool) (valid : 0 < pid ∧ p
     IO Int64
 
 @[extern "linger_signal_pipe"]
-private opaque signalPipe (adoptRead adoptWrite : UInt32) : IO UInt64
+private opaque signalPipe : IO UInt64
 
 @[extern "linger_signal_read"]
 private opaque signalRead (fd : UInt32) : IO ByteArray
@@ -191,8 +191,8 @@ private opaque accountHome : IO ByteArray
 @[extern "linger_sockets_of"]
 private opaque socketsOf (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO (Array String)
 
-@[extern "linger_peer_cred"]
-private opaque peerCred (fd : UInt32) : IO (UInt32 × UInt32)
+@[extern "linger_peer_pid"]
+private opaque peerPid (fd : UInt32) : IO UInt32
 
 @[extern "linger_pidfd_open"]
 private opaque pidfdOpen (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) :
@@ -200,9 +200,6 @@ private opaque pidfdOpen (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF)
 
 @[extern "linger_pidfd_signal"]
 private opaque pidfdSignal (pidfd sig : UInt32) : IO Bool
-
-@[extern "linger_pidfd_getfd"]
-private opaque pidfdGetfd (pidfd fd : UInt32) : IO (Except (UInt8 × String) UInt32)
 
 end Os.Boundary
 
@@ -350,26 +347,24 @@ def Group (member reaches : Nat → Nat → Bool) : Prop :=
 
 /-- The signal pipe tells each kind of signal that came. `reads held came` is what the reads of a
 process's signal pipe (`Os.Shell.signalPipe`, `Os.Shell.signalRead`) hold, in order, each kind by
-its byte in `kinds`, over a run that has drained the pipe: of the kinds `held`, that came before an
-image an upgrade's exec started adopted the pipe (`Os.Shell.adoptSignalPipe`) and that the old
-image did not read, bytes in the pipe it handed over or signals the kernel holds pending, and of
-those that came after the adopt, `came`, with `held` empty for a process that adopted no pipe.
-Each read holds no kind twice, however many of it came, since a handler writes a kind's byte only
-while the pipe holds none and an adopt keeps one byte of each kind the pipe held. The reads
-together hold only kinds that were held or came, since only a handler and an adopt, which puts
-back bytes the pipe held, write to the pipe; every kind that came; and every held kind too, once
-any kind came after the adopt. That last is all macOS gives. The exec leaves every thread of the
-new image blocking the pipe's signals until the adopt unblocks them, and XNU adds a signal that
-every thread blocks to the `uu_siglist` of the process's first thread, which waits in the join of
-the thread Lean runs `main` on (`lean_run_main`) and runs no Lean code; the unblock, process-wide
-on XNU, where `sigprocmask` walks every thread, sets an AST on the caller alone and wakes no
-thread, so a held kind waits for the next signal the process takes, whose wake runs the first
-thread's handlers one after another, and a read between two of them may come before the held
+its byte in `kinds`, over a run that has drained the pipe: of the kinds `held`, that came while an
+image an exec started (`Os.Shell.execImage`) still blocked them, before it made its pipe, which the
+kernel holds pending, and of those that came after, `came`, with `held` empty for a process no such
+exec started. Each read holds no kind twice, however many of it came, since a handler writes a
+kind's byte only while the pipe holds none. The reads together hold only kinds that were held or
+came, since only a handler writes to the pipe; every kind that came; and every held kind too, once
+any kind came after the pipe was made. That last is all macOS gives. The exec leaves every thread of
+the new image blocking the pipe's signals until it makes its pipe and unblocks them, and XNU adds a
+signal that every thread blocks to the `uu_siglist` of the process's first thread, which waits in
+the join of the thread Lean runs `main` on (`lean_run_main`) and runs no Lean code; the unblock,
+process-wide on XNU, where `sigprocmask` walks every thread, sets an AST on the caller alone and
+wakes no thread, so a held kind waits for the next signal the process takes, whose wake runs the
+first thread's handlers one after another, and a read between two of them may come before the held
 kind's byte, so the next signal's read need not hold it. Linux hands every held kind to the
 unblocking thread before the unblock returns. Completeness speaks of a drained run alone: a prefix
 whose last byte is still unread holds less. A read that holds a kind twice, or one that neither
 was held nor came, a kind that came and no read holds, or a held kind no read holds although a
-kind came after the adopt, falsifies it. -/
+kind came after the pipe was made, falsifies it. -/
 @[expose, reducible]
 def Piped (reads : List UInt8 → List UInt8 → List (List UInt8)) : Prop :=
   ∀ held came,

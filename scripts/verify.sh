@@ -309,7 +309,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program, the one of what `awaitHanded` gives where nothing was handed and the
 # one of the flags of a terminal opened again do not run
-if [ -d /proc/self ]; then shim_want=159; else shim_want=152; fi
+if [ -d /proc/self ]; then shim_want=161; else shim_want=154; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -334,17 +334,12 @@ LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger ls --porcelain "$sentinel_na
 # A suite changes only the directories it creates, never one a plain `linger` here uses, which
 # holds the user's own sessions, whose lock files only their holder removes. linger names those
 # directories itself, with LINGER_DIR unset and with every variable they follow unset, as a
-# check of the defaults runs, and the state an older linger kept below the sockets of a run with
-# every variable unset, `state/<host>`, out of which this one moves its sessions: each one's
-# listing, or its absence, must be the same after the live suites as before. A session the user
-# starts or ends meanwhile, or another checkout's suites, change them too.
+# check of the defaults runs: each one's listing, or its absence, must be the same after the live
+# suites as before. A session the user starts or ends meanwhile, or another checkout's suites,
+# change them too.
 default_dirs() {
   { env -u LINGER_DIR ./.lake/build/bin/linger --version
-    env -u LINGER_DIR -u XDG_RUNTIME_DIR -u XDG_STATE_HOME -u HOME ./.lake/build/bin/linger --version \
-      | awk '{ print }
-          /^sockets: / { sockets = substr($0, 10) }
-          /^state: / { host = substr($0, 10); sub(/.*\//, "", host) }
-          END { if (sockets != "" && host != "") print "state: " sockets "/state/" host }'
+    env -u LINGER_DIR -u XDG_RUNTIME_DIR -u XDG_STATE_HOME -u HOME ./.lake/build/bin/linger --version
   } | sed -n 's/^sockets: //p; s/^state: *//p' | sort -u
 }
 default_listing() {
@@ -408,26 +403,14 @@ remote_skips=$((remote_skips + thp_skips))
 if [ "$(uname -s)" = Darwin ]; then
   robust_skips=$((robust_skips + 6))
 fi
-# A takeover takes descriptors from a daemon that is not its own descendant, which Yama's
-# ptrace_scope of 1 or more forbids, as Ubuntu's default does, and a system without pidfds, as
-# macOS, has no takeover: the takeover suite skips its checks of a session taken over there, of a
-# takeover that fails as it readies itself and of one whose command is killed as it waits, and
-# without pidfds those of a takeover that fails.
-if [ ! -d /proc/self ]; then
-  takeover_skips=8
-elif [ "$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo 0)" = 0 ]; then
-  takeover_skips=0
-else
-  takeover_skips=6
-fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:174 delivery:93:$delivery_skips attach:165:$attach_skips agent:93:$agent_skips \
-  resume:103:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:87:$robust_skips \
-  interop:78:$interop_skips recipes:35 status:60 terminal:41 overview:80:$overview_skips \
-  remote:111:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:43:$crash_skips keyboard:31 rename:24 \
-  api:13 serve:100:$serve_skips table:53 takeover:9:$takeover_skips \
+  resume:109:$resume_skips watch:56 title:19:$title_skips graphics:9 robust:87:$robust_skips \
+  interop:75:$interop_skips recipes:35 status:60 terminal:41 overview:62:$overview_skips \
+  remote:106:$remote_skips shells:3 identity:82 \
+  quiet:7:$quiet_skips upgrade:56:$upgrade_skips crash:43:$crash_skips keyboard:31 rename:21 \
+  api:13 serve:97:$serve_skips table:53 \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

@@ -479,8 +479,8 @@ theorem step_folded {u : Vt} (hv : Conform.Folding u ∨ (∃ i, u.pstate = .esc
 
 /-- From ground, whatever character the terminal's decoder holds, the scanner's ground step
 keeps it abreast. -/
-theorem ground_low {u : Vt} {c : UInt8} {idle : Bool} (hg : u.pstate = .ground) :
-    Abreast (groundStep idle c).scan (u.step c) := by
+theorem ground_low {u : Vt} {c : UInt8} (hg : u.pstate = .ground) :
+    Abreast (groundStep c).scan (u.step c) := by
   unfold groundStep
   split
   · next h =>
@@ -490,8 +490,6 @@ theorem ground_low {u : Vt} {c : UInt8} {idle : Bool} (hg : u.pstate = .ground) 
   · exact ground_ps hg (by u8)
   split
   · exact ⟨ground_ps hg (by u8), ground_lead hg (by u8) (by u8)⟩
-  split
-  · exact ground_ps hg (by u8)
   · exact ground_ps hg (by u8)
 
 /-- A DCS's final byte leaves the scanner in a state that goes with the string it begins. -/

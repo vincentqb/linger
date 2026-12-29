@@ -2,7 +2,6 @@ module
 
 public import Linger.Display.Suites.Overview
 import Linger.Os.CoreCode.Env
-import Linger.Session.Suites.Migrate
 import Linger.Session.Suites.Sweep
 import Linger.Session.WorldCode.Paths
 import Linger.Target.CoreCode.Name
@@ -24,9 +23,8 @@ directory to judge, so neither judges it or starts linger there: each fails.
 linger also refuses a LINGER_DIR others may enter and one its owner may not write in, leaving each
 as it was, and reaches HOME's state through a link at `.local/state/linger`, but not at the
 `<host>` it chose below it. Where nothing names a directory for the state, its place is why linger
-refuses; an upgraded image works in the state its handoff is in; the move of an older linger's
-sessions runs between scratch places (`Linger.Session.Suites.Migrate`); and the sweep of the files
-no name leads to runs in one (`Linger.Session.Suites.Sweep`). -/
+refuses; an upgraded image works in the state its handoff is in; and the sweep of the files no name
+leads to runs in a scratch place (`Linger.Session.Suites.Sweep`). -/
 
 namespace Linger.Session.Suites.Paths
 
@@ -450,9 +448,7 @@ private def stateHome : IO Unit :=
 
 /-- Where nothing names a directory for the state, linger's place for it is why linger refuses,
 before it keeps anything (`Paths.Place.ofState`, `Env.stateRefusal`), and otherwise the directory
-the person named, or the host's below the base linger chose; and an upgraded image works in the
-state directory that holds the `logs` its handoff is in (`Paths.handedState`), as where an older
-build kept it, and in none of a handoff path of another shape. -/
+the person named, or the host's below the base linger chose. -/
 private def statePlaces : IO Unit := do
   let ofState := Linger.Session.Shell.Paths.Place.ofState
   let refused :=
@@ -470,13 +466,6 @@ private def statePlaces : IO Unit := do
   expect (refused && named && chosen)
       s!"where nothing names a directory for the state, linger refuses, saying why, before it \
         keeps anything (refused {refused}, named {named}, chosen {chosen})"
-  let handed := Linger.Session.Shell.Paths.handedState
-  expect
-      (handed "a1" "/old/state/host/logs/a1.handoff" == some "/old/state/host" &&
-        handed "a1" "/old/state/host/logs/b2.handoff" == none &&
-        handed "a1" "/old/state/host/a1.handoff" == none)
-      "an upgraded image works in the state directory whose logs hold its handoff, and in none of \
-        a handoff path of another shape"
 
 /-- The directory fallbacks' probes, which `e` runs in its home: every probe overrides the
 harness's LINGER_DIR, and no fixture directory is used. Without HOME, or with one that is empty or
@@ -558,7 +547,6 @@ def run : IO UInt32 := do
   refusedUnwritable
   stateHome
   statePlaces
-  Linger.Session.Suites.Migrate.run
   Linger.Session.Suites.Sweep.run
   -- The overview's verdict counts these checks' failures too.
   Linger.Display.Suites.Overview.run

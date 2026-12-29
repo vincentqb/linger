@@ -27,8 +27,6 @@ structure Received where
   decoder : Wire.Decoder := {}
   /-- Output bytes, in arrival order. -/
   bytes : ByteArray := .empty
-  /-- Each exit frame: the count of output bytes before it, and its status. -/
-  exits : List (Nat × UInt32) := []
   /-- Each ending frame: the count of output bytes before it, and the ending it reports. -/
   endings : List (Nat × Outcome) := []
   /-- Each error frame's message. -/
@@ -52,8 +50,8 @@ structure Received where
   and whether it says the last save failed and whether it says the one that runs is late. -/
   saving : List (Nat × Bool × Bool) := []
 
-/-- Decode the real wire stream, recording exit's position among output bytes: all that the peer's
-socket holds, or at most `most` bytes of it, as a client that reads slowly takes them. -/
+/-- Decode the real wire stream, recording the ending's position among output bytes: all that the
+peer's socket holds, or at most `most` bytes of it, as a client that reads slowly takes them. -/
 def receive (peer : UInt32) (r : Received) (most : Option Nat := none) : IO Received := do
   let mut r := r
   let mut left := most
@@ -74,8 +72,6 @@ def receive (peer : UInt32) (r : Received) (most : Option Nat := none) : IO Rece
             { r with
               bytes := r.bytes ++ ByteArray.mk bytes.toArray
               bounded := r.bounded && bytes.length ≤ Session.outputChunk }
-        | .exited status =>
-          r := { r with exits := r.exits ++ [(r.bytes.size, status)] }
         | .ended outcome =>
           r := { r with endings := r.endings ++ [(r.bytes.size, outcome)] }
         | .err bytes =>
@@ -320,8 +316,7 @@ private def exitTail (dir : String) : IO Unit :=
     let (_, got) ← collect rt peer expected.size true
     IO.println s!"delivery/exit: received {got.bytes.size} / {expected.size} output bytes"
     expect (got.bytes == expected) "delivery/exit/exact-tail"
-    expect (got.endings == [(expected.size, .signaled 9)] && got.exits == [(expected.size, 137)])
-        "delivery/exit/ending-follows-tail"
+    expect (got.endings == [(expected.size, .signaled 9)]) "delivery/exit/ending-follows-tail"
     expect (got.eof && !got.decoder.errored && got.decoder.buf.isEmpty) "delivery/exit/clean-eof"
 
 /-- An attach and a resize in one read: the framer releases the attach in one round and the
@@ -419,15 +414,16 @@ def prefixOrder (dir : String) : IO Unit := do
       expect (short && got.bytes == expected && !got.eof && !got.decoder.errored)
           "delivery/prefix/queued-reply-replay-live"
 
-/-- A title the door cuts between glyphs to `Vt.Ref.titleCap` bytes, with four-byte characters and
-a newline in it, fits one slice of replay, as a title a session holds does, and replay must
-sanitize it as the renderer does. The check also holds the fixture to a newline, which replay must
-sanitize, and a four-byte character, which it must encode, as the renderer does. The attach is told
-the session's saves once, after the repaint (`saves_shown`). -/
+/-- A title a program sets of more bytes than a terminal keeps, which it cuts between glyphs to
+`Vt.Ref.titleCap` bytes, with four-byte characters and a newline in it, fits one slice of replay,
+and replay must sanitize it as the renderer does. The check also holds the title kept to a newline,
+which replay must sanitize, and a four-byte character, which it must encode, as the renderer does.
+The attach is told the session's saves once, after the repaint (`saves_shown`). -/
 def titleChunks (dir : String) : IO Unit := do
-  let some vt := Linger.Session.Tests.Delivery.acceptedTitle
-    | throw (IO.userError "delivery title fixture was refused")
-  let kept := Linger.Session.Tests.Delivery.keepsNewlineAndFourByte vt
+  let set := String.ofList (List.replicate 5 '𝄞' ++ ['\n'] ++ List.replicate 4095 'α')
+  let vt := (Terminal.Vt.Vt.init 20 5).feed s!"\x1b]2;{set}\x07".toUTF8.toList
+  let title := vt.windowTitle.toList
+  let kept := title.contains '\n' && title.any (·.toNat > 0xFFFF)
   withPair dir "title" vt fun rt peer fd => do
       let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       let expected := ByteArray.mk (Render.synced vt).toArray
@@ -436,7 +432,7 @@ def titleChunks (dir : String) : IO Unit := do
           (kept && got.bytes == expected && !got.decoder.errored && got.bounded &&
             got.saving == [(expected.size, false, false)])
           (if kept then "delivery/title/exact-sanitized-chunks"
-          else "delivery/title: the fixture's loaded title lacks '\\n' or a four-byte character")
+          else "delivery/title: the title the terminal kept lacks '\\n' or a four-byte character")
 
 /-- A repaint weighs nothing against the cap, and live output past it restarts a client that does
 not read rather than cutting it: at the end of every round, its outbox owes at most `outbufCap`
@@ -1169,9 +1165,9 @@ private def serveTail (e : Env) : IO Unit := do
       repaint ++ ByteArray.mk (Array.replicate (tailChunks * Session.outputChunk) 0x51)
     expect (got.bytes == expected) "delivery/serve/exact-tail"
     expect
-        (got.exits == [(expected.size, 7)] && got.eof && !got.decoder.errored &&
+        (got.endings == [(expected.size, .exited 7)] && got.eof && !got.decoder.errored &&
           got.decoder.buf.isEmpty)
-        "delivery/serve/status-then-eof"
+        "delivery/serve/ending-then-eof"
     match daemon with
     | some daemon =>
       expect (← await "the served session's daemon to end" (return !(← daemon.alive)))
@@ -1624,9 +1620,8 @@ def endingBound (dir : String) : IO Unit :=
 
 /-- The holder's round that reads the end of its program's terminal asks after the program's end,
 though the signal pipe carried nothing: a program that alone held a terminal of its own, a shell
-that exits at once, ends, unreaped, as one does whose SIGCHLD an upgrade's exec held, and a
-descriptor that never carries a byte, an idle listener, stands in the signal pipe's place, as the
-pipe such a SIGCHLD leaves does; the rounds driven by hand, of a holder that has no worker, then
+that exits at once, ends, unreaped, and a descriptor that never carries a byte, an idle listener,
+stands in the signal pipe's place; the rounds driven by hand, of a holder that has no worker, then
 read the terminal's end, and the round that reads it finds how the program ended (`Session.asksOf`).
 -/
 def terminalClose (dir : String) : IO Unit := do
@@ -1641,7 +1636,7 @@ def terminalClose (dir : String) : IO Unit := do
             return (← peekNohang pid) != .running
       let mut h : Holding :=
         { id := "terminal-close", own := "/bin/false", kept := Session.holder.begin "" true .empty,
-          ptyFd := master, program := { pid }, signals := some silent, handed := #[] }
+          ptyFd := master, program := pid, signals := some silent, handed := #[] }
       let mut closing : Option Bool := none
       -- the program's end, or its terminal's, is there from the first round on, so none sleeps
       for _ in [:64] do
@@ -1743,8 +1738,8 @@ def failedRound (dir : String) : IO Unit := do
     setNonblock theirs
     let mut h : Holding :=
       { id := "failed-round", own := "/bin/false",
-        kept := Session.holder.begin "" true "base".toUTF8, ptyFd := term,
-        program := { pid := child.pid }, handed := #[], chan := some ours }
+        kept := Session.holder.begin "" true "base".toUTF8, ptyFd := term, program := child.pid,
+        handed := #[], chan := some ours }
     say (.here "worker")
     say (.round { input := typed })
     let mut words : List Session.Hold.Told := []
@@ -1805,8 +1800,8 @@ def failedWorkers (dir : String) : IO Unit := do
   try
     let mut h : Holding :=
       { id := "failed-workers", own := "/bin/false",
-        kept := Session.holder.begin "/bin/false" true .empty, ptyFd := term,
-        program := { pid := child.pid }, handed := #[], due := some (none, 0) }
+        kept := Session.holder.begin "/bin/false" true .empty, ptyFd := term, program := child.pid,
+        handed := #[], due := some (none, 0) }
     let mut starts : List Nat := []
     let deadline := (← IO.monoMsNow) + hangMs
     let mut over := false
@@ -1851,7 +1846,7 @@ def failedNap (dir : String) : IO Unit := do
     setNonblock keys
     let mut h : Holding :=
       { id := "failed-nap", own := "/bin/false", kept := Session.holder.begin "" true .empty,
-        ptyFd := term, program := { pid := child.pid }, handed := #[], keysFd := some keys }
+        ptyFd := term, program := child.pid, handed := #[], keysFd := some keys }
     -- how long the round after each round that failed took, while nothing was typed
     let mut naps : List Nat := []
     let mut failed := true
@@ -1959,8 +1954,8 @@ def stalledWorkers (dir : String) : IO Unit := do
       setNonblock fd
     let mut h : Holding :=
       { id := "stalled-workers", own := exe, kept := Session.holder.begin exe true .empty,
-        ptyFd := term, program := { pid := child.pid }, handed := #[],
-        childArgs := ["--stalled-worker", goes], due := some (none, 0) }
+        ptyFd := term, program := child.pid, handed := #[], childArgs := ["--stalled-worker", goes],
+        due := some (none, 0) }
     let writes : IO Unit := discard <| write program (ByteArray.mk #[46]) 0
     let deadline := (← monotonicMs) + 3 * hangMs
     -- each worker's pid, how long the holder's wait for it was, how many rounds it lasted, whether
@@ -2094,7 +2089,7 @@ def behindWorker : IO Unit := do
           setNonblock fd
         let mut h : Holding :=
           { id := "behind", own := "/bin/false", kept := Session.holder.begin "" true .empty,
-            ptyFd := term, program := { pid := child.pid }, handed := #[], chan := some ours }
+            ptyFd := term, program := child.pid, handed := #[], chan := some ours }
         let output := ByteArray.mk ((Array.range 65536).map fun i => UInt8.ofNat (i % 251))
         let mut written := ByteArray.empty
         -- for how many milliseconds the holder stopped reading, each time it did, and whether it

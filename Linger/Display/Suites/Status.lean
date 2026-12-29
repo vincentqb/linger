@@ -614,9 +614,9 @@ private def unnotified (e : Env) (sub : String) (id : String → IO (Option Stri
     discard release
 
 /-- A summary reads a session's end record only on proof that the session has not ended, its
-notification socket open, and asks its daemon otherwise: of a session that has no such socket, as
-one that a linger took over, and of one whose name leaves its path no room, it counts what the
-daemon answers, a result nobody saw, and not the ask its end record still says. -/
+notification socket open, and asks its daemon otherwise: of a session that has no such socket, and
+of one whose name leaves its path no room, it counts what the daemon answers, a result nobody saw,
+and not the ask its end record still says. -/
 def checkUnnotified (e : Env) : IO Unit := do
   let asked := Linger.Display.Status.summary [.unread] ++ "\n"
   let short ← unnotified e "none" fun _ => pure (some "s")

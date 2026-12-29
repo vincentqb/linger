@@ -68,12 +68,6 @@ def Terminal.Vt.Vt.savedCursor : Vt.Vt → Vt.Ref.Saved := sorry
 
 def Terminal.Vt.Vt.stashedCursor : Vt.Vt → Option Vt.Ref.Saved := sorry
 
-def Terminal.Vt.Vt.withShape : Vt.Vt → Fin 7 → Vt.Vt := sorry
-
-def Terminal.Vt.Vt.withSavedOrigin : Vt.Vt → Bool → Vt.Vt := sorry
-
-def Terminal.Vt.Vt.withTitle : Vt.Vt → String → Vt.Vt := sorry
-
 def Terminal.Vt.sbCap : Nat := sorry
 
 def Terminal.Vt.Vt.repeatAtMost : Vt.Vt → (cap count : Nat) → (Vt.Vt → Vt.Vt) → Vt.Vt := sorry
@@ -7443,123 +7437,6 @@ theorem replay_cached_rejects_stopped :
 theorem replay_cached_rejects_cleared :
     ¬∀ (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan),
         Replay.nextWith cache budget p = Replay.clearingHistory Replay.next budget p := by
-  sorry
-
-theorem shape_sets (v : Vt.Vt) (k : Fin 7) :
-    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-        Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-        Vt.Vt.historyEnds Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
-        (v.withShape k) ∧
-      (v.withShape k).getModes = { v.getModes with cursorShape := k } ∧
-      (v.withShape k).savedCursor = v.savedCursor ∧
-      (v.withShape k).stashedCursor = v.stashedCursor := by
-  sorry
-
-@[kills shape_sets]
-theorem shape_sets_rejects_unset :
-    ¬∀ (v : Vt.Vt) (k : Fin 7),
-        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
-            (Vt.Ref.unset v k) ∧
-          (Vt.Ref.unset v k).getModes = { v.getModes with cursorShape := k } ∧
-          (Vt.Ref.unset v k).savedCursor = v.savedCursor ∧
-          (Vt.Ref.unset v k).stashedCursor = v.stashedCursor := by
-  sorry
-
-@[kills shape_sets]
-theorem shape_sets_rejects_reset :
-    ¬∀ (v : Vt.Vt) (k : Fin 7),
-        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
-            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k) ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k).getModes =
-            { v.getModes with cursorShape := k } ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k).savedCursor =
-            v.savedCursor ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k).stashedCursor =
-            v.stashedCursor := by
-  sorry
-
-theorem saved_origin_sets (v : Vt.Vt) (origin : Bool) :
-    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-        Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-        Vt.Vt.historyEnds Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
-        (v.withSavedOrigin origin) ∧
-      (v.withSavedOrigin origin).getModes = v.getModes ∧
-      (v.withSavedOrigin origin).savedCursor = Vt.Ref.Saved.plain origin v.savedCursor ∧
-      (v.withSavedOrigin origin).stashedCursor =
-        v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
-  sorry
-
-@[kills saved_origin_sets]
-theorem saved_origin_sets_rejects_unset :
-    ¬∀ (v : Vt.Vt) (origin : Bool),
-        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
-            (Vt.Ref.unset v origin) ∧
-          (Vt.Ref.unset v origin).getModes = v.getModes ∧
-          (Vt.Ref.unset v origin).savedCursor = Vt.Ref.Saved.plain origin v.savedCursor ∧
-          (Vt.Ref.unset v origin).stashedCursor =
-            v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
-  sorry
-
-@[kills saved_origin_sets]
-theorem saved_origin_sets_rejects_reset :
-    ¬∀ (v : Vt.Vt) (origin : Bool),
-        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
-            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v origin) ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v origin).getModes =
-            v.getModes ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v origin).savedCursor =
-            Vt.Ref.Saved.plain origin v.savedCursor ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v
-                origin).stashedCursor =
-            v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
-  sorry
-
-theorem title_sets (v : Vt.Vt) (title : String) :
-    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-        Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-        Vt.Vt.historyEnds Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v
-        (v.withTitle title) ∧
-      (v.withTitle title).windowTitle = title ∧
-      (v.withTitle title).getModes = v.getModes ∧
-      (v.withTitle title).savedCursor = v.savedCursor ∧
-      (v.withTitle title).stashedCursor = v.stashedCursor := by
-  sorry
-
-@[kills title_sets]
-theorem title_sets_rejects_unset :
-    ¬∀ (v : Vt.Vt) (title : String),
-        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v
-            (Vt.Ref.unset v title) ∧
-          (Vt.Ref.unset v title).windowTitle = title ∧
-          (Vt.Ref.unset v title).getModes = v.getModes ∧
-          (Vt.Ref.unset v title).savedCursor = v.savedCursor ∧
-          (Vt.Ref.unset v title).stashedCursor = v.stashedCursor := by
-  sorry
-
-@[kills title_sets]
-theorem title_sets_rejects_reset :
-    ¬∀ (v : Vt.Vt) (title : String),
-        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v
-            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title) ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).windowTitle = title ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).getModes =
-            v.getModes ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).savedCursor =
-            v.savedCursor ∧
-          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).stashedCursor =
-            v.stashedCursor := by
   sorry
 
 end Terminal

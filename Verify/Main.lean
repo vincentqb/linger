@@ -28,7 +28,6 @@ import Linger.Session.Suites.Quiet
 import Linger.Session.Suites.Upgrade
 import Linger.Session.Suites.Crash
 import Linger.Session.Suites.Rename
-import Linger.Session.Suites.Takeover
 import Linger.Session.Suites.Perf
 import Verify.Runner
 
@@ -61,11 +60,11 @@ def suites : List (String × IO UInt32) :=
     ("serve", Linger.App.Suites.Serve.run), ("interop", Linger.Import.Suites.Interop.run),
     ("status", Linger.Display.Suites.Status.run), ("table", Linger.App.Suites.Table.run),
     ("rename", Linger.Session.Suites.Rename.run), ("robust", Linger.Session.Suites.Robust.run),
-    ("takeover", Linger.Session.Suites.Takeover.run), ("title", Linger.Display.Suites.Title.run),
-    ("crash", Linger.Session.Suites.Crash.run), ("keyboard", Linger.Session.Suites.Keyboard.run),
-    ("hygiene", Verify.Hygiene.run), ("agent", Linger.Session.Suites.Agent.run),
-    ("delivery", Linger.Session.Suites.Delivery.run), ("quiet", Linger.Session.Suites.Quiet.run),
-    ("overview", Linger.Session.Suites.Paths.run), ("recipes", Linger.Import.Suites.Recipes.run),
+    ("title", Linger.Display.Suites.Title.run), ("crash", Linger.Session.Suites.Crash.run),
+    ("keyboard", Linger.Session.Suites.Keyboard.run), ("hygiene", Verify.Hygiene.run),
+    ("agent", Linger.Session.Suites.Agent.run), ("delivery", Linger.Session.Suites.Delivery.run),
+    ("quiet", Linger.Session.Suites.Quiet.run), ("overview", Linger.Session.Suites.Paths.run),
+    ("recipes", Linger.Import.Suites.Recipes.run),
     ("graphics", Linger.Terminal.Suites.Graphics.run),
     ("terminal", Linger.Terminal.Suites.Mediation.run), ("shells", Linger.Target.Suites.Shells.run),
     ("api", Linger.App.Suites.Api.run),
@@ -125,10 +124,6 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Robust.fillStdout
   | ["--restart-probe"] =>
     Linger.Session.Suites.Robust.restartProbe
-  | ["--ancient-daemon", socketPath, readyPath, socketLock, stateLock, mode] =>
-    Linger.Session.Suites.Takeover.ancientDaemon socketPath readyPath socketLock stateLock mode
-  | ["--handing-daemon", dir, id] =>
-    Linger.Session.Suites.Upgrade.handingDaemon dir id
   | "--keeping" :: kept :: next :: args =>
     Linger.Session.Suites.Upgrade.keepStart kept next args
   | "--brief-worker" :: exe :: args =>
@@ -145,8 +140,6 @@ def main (args : List String) : IO UInt32 := do
     Linger.App.Suites.Table.heldDaemon socketPath readyPath ckptPath mode
   | ["--watchless-daemon", socketPath, readyPath, mode] =>
     Linger.App.Suites.Table.watchlessDaemon socketPath readyPath mode
-  | ["--previous-daemon", socketPath, readyPath, stopPath] =>
-    Linger.App.Suites.Serve.previousDaemon socketPath readyPath stopPath
   | ["--notice-probe", dir, bin, ms] =>
     Linger.App.Suites.Serve.noticeProbe dir bin ms
   | "--discovery-ssh" :: root :: rest =>

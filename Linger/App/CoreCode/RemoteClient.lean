@@ -16,16 +16,14 @@ answer it reads (`Remote.unheard`), how long it waits for a host that notices it
 something and what it says of one that wrote nothing in that time (`Remote.deadMs`,
 `Remote.deadSays`), what `ls -r` lists of its hosts and what it finds (`Remote.listing`), how it
 relays the host's attach (`Remote.relay`) and writes the keys typed into it (`Remote.keys`), what
-it takes of the host's table (`Remote.tableRelay`), on which hosts it opens no writable attach or
-table (`Remote.refusing`), of which hosts it takes the answers of a send and of a control's keys as
-no confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`), and the lines it writes the
-host's `serve`, the spec's, each written by ExactJSON's `Value.render`: its handshake
-(`Remote.handshake`), a request's line (`Remote.request`), a call's lines (`Remote.lines`), an
-attach's, a table's and a forwarded control's lines (`Remote.up`, `Remote.noted`,
-`Remote.forwarded`), its leaving (`Remote.leave`) and a table's request (`Remote.tabling`), and how
-it reads the lines the host's `serve` writes (`Reader.feed`), as `serve` reads its own input, a line
-at a time up to `hostLineCap`. What it takes of the host's table and how it reads the host's lines
-are private to this module, so that the program reaches them only through the bundle. -/
+it takes of the host's table (`Remote.tableRelay`), and the lines it writes the host's `serve`, the
+spec's, each written by ExactJSON's `Value.render`: its handshake (`Remote.handshake`), a request's
+line (`Remote.request`), a call's lines (`Remote.lines`), an attach's, a table's and a forwarded
+control's lines (`Remote.up`, `Remote.noted`, `Remote.forwarded`), its leaving (`Remote.leave`) and
+a table's request (`Remote.tabling`), and how it reads the lines the host's `serve` writes
+(`Reader.feed`), as `serve` reads its own input, a line at a time up to `hostLineCap`. What it takes
+of the host's table and how it reads the host's lines are private to this module, so that the
+program reaches them only through the bundle. -/
 
 namespace Linger.App.Serve
 
@@ -100,13 +98,6 @@ bytes and a longer one as overlong. -/
 private def Reader.feed (cap : Nat) (r : Reader) (bytes : ByteArray) : Reader × Array HostLine :=
   Reader.feedAt cap bytes r 0 0 #[]
 
-/-- Whether what a control hands a host's session carries keys, whose answer a host's `serve`
-before `Serve.Remote.keyCountBuild` gives whatever its session's daemon dropped
-(`Serve.Remote.keysUncounted`): bytes to type or key events. -/
-def Remote.carriesKeys : Handed → Bool
-  | .type _ | .keys _ => true
-  | .size .. => false
-
 /-- What linger does as a remote host's client, the bundle `one_request`, `dead_links_found`,
 `older_hosts` and `subscriptions_exact` state: each field is the function of its name, which the
 pure code calls by that name and the `WorldCode` modules through the bundle, each writer of the
@@ -129,9 +120,6 @@ def remote : RemoteClient where
   relay := Remote.relay
   tableRelay := Remote.tableRelay
   keys := Remote.keys
-  refusing := Remote.refusing
-  sendUncounted := Remote.sendUncounted
-  keysUncounted := Remote.keysUncounted
   handshake := Remote.handshake ExactJSON.Value.render
   request := Remote.request ExactJSON.Value.render
   lines := Remote.lines ExactJSON.Value.render

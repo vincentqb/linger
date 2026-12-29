@@ -247,11 +247,12 @@ public meta def ungatedUses (main : Lean.Name := `Linger.App.WorldCode.Main)
   return found.qsort (·.1.toString < ·.1.toString)
 
 /-- The parts of the program's bundles that only statements read: what a state was told of its
-saves, its handoff, whether a checkpoint decodes to it, whether an outbox shows a repaint, and the
-messages a framer holds. -/
+saves, its handoff saved and loaded as a list of bytes, which the program packs and unpacks as an
+array, whether a checkpoint decodes to it, whether an outbox shows a repaint, and the messages a
+framer holds. -/
 public meta def statedOnly : List Lean.Name :=
-  [`Linger.Session.impl.saves, `Linger.Session.impl.save, `Linger.Session.store.within,
-    `Linger.Session.outbox.shows, `Linger.Session.framer.pending]
+  [`Linger.Session.impl.saves, `Linger.Session.impl.save, `Linger.Session.impl.load,
+    `Linger.Session.store.within, `Linger.Session.outbox.shows, `Linger.Session.framer.pending]
 
 /-- The parts of the program's bundles, the holes of `Challenge.lean`, that `main` does not reach:
 neither through the bundle, by the field's projection, nor by the name of the definition the bundle

@@ -72,19 +72,6 @@ theorem remote_tableRelay : remote.tableRelay = Remote.tableRelay := rfl
 @[simp]
 theorem remote_keys : remote.keys = Remote.keys := rfl
 
-/-- linger refuses an attach or a table on the hosts `Remote.refusing` names. -/
-@[simp]
-theorem remote_refusing : remote.refusing = Remote.refusing := rfl
-
-/-- linger takes a send's answer as no confirmation of the hosts `Remote.sendUncounted` names. -/
-@[simp]
-theorem remote_sendUncounted : remote.sendUncounted = Remote.sendUncounted := rfl
-
-/-- linger takes the answers of a control's keys as no confirmation of the hosts
-`Remote.keysUncounted` names. -/
-@[simp]
-theorem remote_keysUncounted : remote.keysUncounted = Remote.keysUncounted := rfl
-
 /-- linger writes a host's `serve` the handshake `Remote.handshake` writes, with `Value.render`. -/
 @[simp]
 theorem remote_handshake : remote.handshake = Remote.handshake ExactJSON.Value.render := rfl

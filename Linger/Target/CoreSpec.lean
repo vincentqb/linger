@@ -9,13 +9,11 @@ character, no bidirectional control (`bidiControl`), which would reorder what a 
 after it, and no `@`, which marks a host, does not start with `-`, which reads as an option, and
 takes at most `maxBytes` bytes. Spaces and any other printable Unicode are names' too, since a
 session's files are keyed by its ID, never by its name. A key, a name that can be its session's own
-ID as every name an older linger kept was, is nonempty, at most `maxLen` characters, made only of
-`okChar`s, and does not begin with a dot (`Valid`), so it cannot name a path outside the socket
-directory. A command takes a key, and clean text as linger 502 and older took it, which may hold
-bidirectional controls (`Kept`, `Accepted`), so every name an older linger kept stays reachable, on
-a host running one too, and the load that renames such a session (`Session.Names.migrate`) reads
-its entry; a new name, which `start`, an attach that creates a session and `rename` give, is clean
-text, so no new name starts with `-` or holds a bidirectional control.
+ID, is nonempty, at most `maxLen` characters, made only of `okChar`s, and does not begin with a dot
+(`Valid`), so it cannot name a path outside the socket directory. A command takes clean text and a
+key (`Accepted`), which may start with `-`, as the digits a sweep re-links a session under may; a
+new name, which `start`, an attach that creates a session and `rename` give, is clean text, so no
+new name starts with `-`.
 
 A remote command runs through a transport, a command that runs linger elsewhere: ssh, or a
 command such as `docker exec`. Every remote command runs `linger serve` there, through the host's
@@ -73,19 +71,10 @@ name that is no key in hexadecimal, stays within a file name's 255 bytes. -/
   s.toList.any (· != ' ') = true ∧
     s.toUTF8.size ≤ maxBytes ∧ (∀ c ∈ s.toList, textChar c = true) ∧ s.toList.head? ≠ some '-'
 
-/-- A name an older linger may have given a session: clean text as linger 502 and older took it,
-which is `Usable` but that it may hold bidirectional controls (`bidiControl`). A command takes it,
-so that a session such a linger named stays reachable, on a host that still runs one too, until a
-load renames it (`Session.Names.migrate`). -/
-@[expose] def Kept (s : String) : Prop :=
-  s.toList.any (· != ' ') = true ∧
-    s.toUTF8.size ≤ maxBytes ∧ (∀ c ∈ s.toList, (textChar c || bidiControl c) = true) ∧
-      s.toList.head? ≠ some '-'
-
-/-- A name a command takes: clean text as an older linger took it (`Kept`), or a key an older
-linger kept (`Valid`), which may start with `-` and so follows `--`, so that every session an older
-linger named stays reachable by its name. A new name is clean text (`Usable`). -/
-@[expose] def Accepted (s : String) : Prop := Kept s ∨ Valid s
+/-- A name a command takes: clean text (`Usable`), or a key (`Valid`), which may start with `-` and
+so follows `--`, so that every session is reachable by its name and by its key. A new name is clean
+text. -/
+@[expose] def Accepted (s : String) : Prop := Usable s ∨ Valid s
 
 /-- Whether a name is clean text (`Usable`) is decided by its characters and its size. -/
 instance Usable.decidable (s : String) : Decidable (Usable s) :=
@@ -94,15 +83,6 @@ instance Usable.decidable (s : String) : Decidable (Usable s) :=
       (s.toList.any (· != ' ') = true ∧
         s.toUTF8.size ≤ maxBytes ∧ (∀ c ∈ s.toList, textChar c = true) ∧ s.toList.head? ≠ some '-'))
 
-/-- Whether a name is clean text as an older linger took it (`Kept`) is decided by its characters
-and its size. -/
-instance Kept.decidable (s : String) : Decidable (Kept s) :=
-  inferInstanceAs
-    (Decidable
-      (s.toList.any (· != ' ') = true ∧
-        s.toUTF8.size ≤ maxBytes ∧ (∀ c ∈ s.toList, (textChar c || bidiControl c) = true) ∧
-          s.toList.head? ≠ some '-'))
-
 /-- Whether a name is a key (`Valid`) is decided by its characters and its length. -/
 instance Valid.decidable (s : String) : Decidable (Valid s) :=
   inferInstanceAs
@@ -110,9 +90,9 @@ instance Valid.decidable (s : String) : Decidable (Valid s) :=
       (s.toList.length > 0 ∧
         s.toList.length ≤ maxLen ∧ (∀ c ∈ s.toList, okChar c) ∧ s.toList.head? ≠ some '.'))
 
-/-- Whether a command takes a name (`Accepted`) is decided as older clean text and as a key are. -/
+/-- Whether a command takes a name (`Accepted`) is decided as clean text and as a key are. -/
 instance Accepted.decidable (s : String) : Decidable (Accepted s) :=
-  inferInstanceAs (Decidable (Kept s ∨ Valid s))
+  inferInstanceAs (Decidable (Usable s ∨ Valid s))
 
 /-- A name as a command takes it: itself when a command takes it (`Accepted`), and none
 otherwise. -/

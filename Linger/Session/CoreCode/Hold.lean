@@ -108,7 +108,7 @@ def eventOf (tag : UInt8) (b : ByteArray) : Option Session.Event :=
   | 6 => (wholeOf Handoff.rOutcome b).map .stopped
   | 7 => if h : b.size = 1 then some (.signal b[0]) else none
   | 8 => (natOf b).map .tick
-  | 9 => (wholeOf (Handoff.rObservation Handoff.version) b).map .observed
+  | 9 => (wholeOf Handoff.rObservation b).map .observed
   | 10 => some .checkpointFailed
   | 11 => (natOf b).map .checkpointSaved
   | 12 => some .checkpointLate

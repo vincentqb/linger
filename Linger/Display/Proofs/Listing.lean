@@ -82,20 +82,17 @@ theorem rowStatus_gone : rowStatus .broken = ⟨.none, .unknown⟩ := rfl
 
 /-- **A summary that reads records shows what asking would**: a row read from the name's end
 record has the status of any answer from its daemon that reports the same `progress`, `running`,
-`unseen` and `asks` and no ending, nor a save a signal to it made, from a daemon that reports
-`running`, as every daemon whose `unseen` means unread lines does. -/
+`unseen` and `asks` and no ending, nor a save a signal to it made. -/
 theorem rowStatus_published (progress : Option Terminal.Mediation.Progress)
     (running unseen asks : Bool) (info : List (String × String))
     (hans : info.any (fun kv => (kv.1 == "pid" || kv.1 == "cmd") && kv.2 != "") = true)
     (hexit : info.lookup "exit" = none) (hsaved : info.lookup "saved" = none)
     (hprogress : Status.progressOfName ((info.lookup "progress").getD "") = progress)
-    (hcurrent : (info.lookup "running").isSome = true)
     (hrunning : (info.lookup "running" == some "true") = running)
     (hunseen : (info.lookup "unseen" == some "true") = unseen)
     (hasks : (info.lookup "asks" == some "true") = asks) :
     rowStatus (.published progress running unseen asks) = rowStatus (.live info) := by
-  simp [rowStatus, answered, flag, hans, hexit, hsaved, hprogress, hcurrent, hrunning, hunseen,
-    hasks]
+  simp [rowStatus, answered, flag, hans, hexit, hsaved, hprogress, hrunning, hunseen, hasks]
 
 /-- An empty reply is not an answer, so a busy daemon lists as `unknown`
 rather than as a healthy idle session. This is row identity applied to
@@ -685,8 +682,8 @@ theorem rowText_sources (width : Option Nat) (layout : Layout) (info info' : Lis
   simp only [rowText, rowPiecesIn, hn, hs, ha, hc]
 
 /-- **The program's words over linger's over the operating system's**: a nonempty title is the
-caption; without one, the program's status text is; without either, a description an older linger
-saved is; and the foreground program shows only when the caption does not already name it. -/
+caption; without one, the program's status text is; without either, the description an import gave
+is; and the foreground program shows only when the caption does not already name it. -/
 theorem caption_precedence (info : List (String × String)) :
     ((info.lookup "title").getD "" ≠ "" → caption info = (info.lookup "title").getD "") ∧
       ((info.lookup "title").getD "" = "" →

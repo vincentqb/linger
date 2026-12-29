@@ -772,11 +772,6 @@ theorem recall_quiesce {v w : Vt} {b : Begun} (recalled : v.recall b = some w) :
     rfl
   · cases recalled
 
-/-- A terminal with its partial parser state forgotten that recalls none is as it was. -/
-theorem recall_none {v w : Vt} (recalled : v.quiesce.recall {} = some w) : w = v.quiesce := by
-  cases recalled
-  rfl
-
 /-- **What a terminal a session can hold recalls is a terminal a session can hold**: the decoder's
 door admits it, whatever sequence or character it recalls. -/
 theorem recall_live {v w : Vt} {b : Begun} (h : LiveReachableVt v)
@@ -788,19 +783,19 @@ theorem recall_live {v w : Vt} {b : Begun} (h : LiveReachableVt v)
     exact .ofDecoded ⟨(quiesce_decodable h).1, fits⟩
   · cases recalled
 
-/-- **The fit reads neither the title, REP's character nor the parser's state, and keeps them**:
-fitting a state with them replaced is fitting it, then replacing them. -/
-theorem fit_withParser (v : Vt) (t : String) (l : Option Char) (p : PState) (n a : Nat) :
+/-- **The fit reads neither REP's character nor the parser's state, and keeps them**: fitting a
+state with them replaced is fitting it, then replacing them. -/
+theorem fit_withParser (v : Vt) (l : Option Char) (p : PState) (n a : Nat) :
     Vt.fit
         { v with
-          title := t, last := l, pstate := p, u8need := n, u8acc := a } =
+          last := l, pstate := p, u8need := n, u8acc := a } =
       { v.fit with
-        title := t, last := l, pstate := p, u8need := n, u8acc := a } := by
+        last := l, pstate := p, u8need := n, u8acc := a } := by
   unfold Vt.fit
   have hl :
     Vt.laidOut
         { v with
-          title := t, last := l, pstate := p, u8need := n, u8acc := a } =
+          last := l, pstate := p, u8need := n, u8acc := a } =
       v.laidOut :=
     rfl
   rw [hl]
@@ -828,11 +823,9 @@ theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs
   have hq :
     Vt.fit
         { v.fit with
-          title := Vt.titleFit v.fit.title, last := v.fit.last.filter Vt.repeatable,
-          pstate := .ground, u8need := 0, u8acc := 0 } =
+          last := v.fit.last.filter Vt.repeatable, pstate := .ground, u8need := 0, u8acc := 0 } =
       { v.fit with
-        title := Vt.titleFit v.fit.title, last := v.fit.last.filter Vt.repeatable,
-        pstate := .ground, u8need := 0, u8acc := 0 } :=
+        last := v.fit.last.filter Vt.repeatable, pstate := .ground, u8need := 0, u8acc := 0 } :=
     Eq.trans (fit_of_laidOut (laidOut_fit v))
       (settleCursors_eq_self h.armHeld h.savArmHeld h.altArmHeld h.keptArmHeld)
   unfold Vt.ofDecoded Vt.fitWithin
@@ -848,25 +841,5 @@ theorem ofDecoded_fit_live {v : Vt} (h : LiveReachableVt v.fit) :
       some v.fit.quiesce :=
   ofDecoded_fit (good_of_liveReachable h) (renderable_of_liveReachable h)
     (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)
-
-/-- **The door reads a record's title alone**: a record of another title loads as the record does,
-with that title as the door cuts one (`Vt.titleFit`). -/
-theorem ofDecoded_retitle (v : Vt) (t : String) :
-    Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-        v.saved t v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved v.ends
-        v.stashEnds v.keptEnds v.pushed v.taken v.erased =
-      (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
-            v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-            v.ends v.stashEnds v.keptEnds v.pushed v.taken v.erased).map
-        fun w => { w with title := Vt.titleFit t } := by
-  unfold Vt.ofDecoded Vt.fitWithin
-  generalize Vt.titleFit t = s
-  generalize Vt.titleFit v.title = s'
-  by_cases hd : Vt.dimsOk v.cols v.rows = true
-  · simp only [hd, ↓reduceDIte]
-    rw [fit_withParser v s, fit_withParser v s', Option.map_ite]
-    generalize Vt.fit v = w
-    rfl
-  · rw [dite_eq_right hd, dite_eq_right hd, Option.map_none]
 
 end Terminal.Vt

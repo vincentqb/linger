@@ -626,7 +626,7 @@ end Writers
 /-- Writes a diagnostic line to the daemon's log, its standard error, raising nothing: a write
 failure must not turn recovery into session loss. Once the daemon's loop has begun, the line goes
 to the log's thread, which a log that takes no more holds up in place of the loop (`Writers.say`).
-The takeover's daemon reports through it too. -/
+-/
 def report (message : String) : IO Unit := Writers.say (.text message)
 
 /-- `report` the line `before`, the name that leads to the session ID `id`, which the log's thread

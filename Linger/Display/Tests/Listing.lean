@@ -117,8 +117,8 @@ example :
         "  ? w (older linger)  (save failed)" := by
   native_decide
 
--- The title outranks a description an older linger saved, which shows while the program sets
--- none, and the caption outranks the program it names: `vim` is in the title.
+-- The title outranks the description an import gave, which shows while the program sets none, and
+-- the caption outranks the program it names: `vim` is in the title.
 example :
     String.ofList (alone none (present ++ [("title", "notes.md - VIM - vim")])) =
         "  ⣀ work notes.md - VIM - vim  /home/u/src  6m  +1" ∧
@@ -228,16 +228,6 @@ example : summary (List.replicate 12 .unread) = "12∙" := by native_decide
 
 open Linger.Display.Status in
 example : attentionCounts [.unread, .none, .asked, .unread] = [(.asked, 1), (.unread, 2)] := by
-  native_decide
-
--- A daemon older than the field `running` meant by `unseen` any output since the look, so its
--- `unseen` shows no unread mark; a current daemon's `unseen` is unread lines.
-example :
-    (rowStatus (.live [("pid", "1"), ("cmd", "sh"), ("unseen", "true")])).attention = .none ∧
-      (rowStatus
-            (.live
-              [("pid", "1"), ("cmd", "sh"), ("running", "false"), ("unseen", "true")])).attention =
-        .unread := by
   native_decide
 
 -- A sample's rows carry when each one's ask began, as its end record dates it, and nothing for an

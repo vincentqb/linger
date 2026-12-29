@@ -453,8 +453,7 @@ def run : IO UInt32 :=
     -- read-only with a size of its own. On its own connection, bytes under the tag that what a
     -- person typed went over the wire in never reach the program, its requests to end the session
     -- or disconnect every client are refused, and the session keeps its program and its clients;
-    -- a request no daemon knows any more, as the description request of older versions, is
-    -- refused as any message it does not know.
+    -- a message no daemon knows is refused.
     let raw ← Os.Shell.unixConnect s!"{e.dir}/w.sock"
     expect (raw matches .ok _) "a raw watcher connects to the session"
     let watcherFd ← connectedOr "the raw watcher" raw
@@ -479,8 +478,6 @@ def run : IO UInt32 :=
     Linger.Session.Shell.Client.sendMsg watcherFd
         (.unknown 0 "echo rawmark-$((21+21))\r".toUTF8.toList)
     expect (← refused .detachAll) "a watcher's request to disconnect every client is refused"
-    expect (← refusedWith "unknown message" (.unknown 21 "owner watcher".toUTF8.toList))
-        "an older version's description request is refused as a message the daemon does not know"
     expect (← refused .kill) "a watcher's request to end the session is refused"
     expect (← refusedWith "unknown message" (.unknown 99 [1, 2, 3]))
         "a message the daemon does not know is refused"
@@ -493,10 +490,8 @@ def run : IO UInt32 :=
         (ranAfter && !has (← e.out #["capture", "--history", "w"]) "rawmark-42" &&
           (← e.info "w" "cols") == some "80")
         "a read-only attach with a size of its own can neither type nor size the session"
-    expect
-        ((← e.info "w" "clients") == some "3" && (← e.info "w" "description") == none &&
-          has (← e.out #["ls"]) "w")
-        "the session keeps its program, its clients and its description"
+    expect ((← e.info "w" "clients") == some "3" && has (← e.out #["ls"]) "w")
+        "the session keeps its program and its clients"
     Os.Shell.close watcherFd
     expect (← e.awaitClients "w" 2) "the raw watcher left"
     -- 7/8. a watcher is not the size owner, so `linger resize` still applies.

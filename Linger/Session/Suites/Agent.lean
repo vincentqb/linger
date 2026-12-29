@@ -144,7 +144,7 @@ private def infoConversation (fd : UInt32) (mode : String) : IO Bool := do
                 Linger.Session.Wire.writeU32
                   (UInt32.ofNat (Linger.Session.Wire.maxPayload + 1))).toArray)
     | "exited" =>
-      Linger.Session.Shell.Client.sendMsg fd (.exited 17)
+      Linger.Session.Shell.Client.sendMsg fd (.ended (.exited 17))
     | "utf8" =>
       Linger.Session.Shell.Client.sendMsg fd (.infoReply [0xFF])
       Linger.Session.Shell.Client.sendMsg fd .done

@@ -920,9 +920,8 @@ private def sourceIndependent (f : Fixture) : IO Bool := do
   let first ← f.exportFields "replaced" expected
   IO.FS.removeFile f.latest
   let second ← f.exportFields "removed" expected
-  let recorded ← (System.FilePath.mk f.env.dir / "tmux-import.json").pathExists
   let outs ← namesIn (f.root / "out")
-  return first && second && (← f.holds (!recorded) "the state directory holds tmux-import.json") &&
+  return first && second &&
       (← f.holds (outs == ["removed", "replaced"]) s!"the output directory holds {outs}")
 
 private def metadataOnlyImport (f : Fixture) : IO Bool := do
@@ -935,8 +934,7 @@ private def metadataOnlyImport (f : Fixture) : IO Bool := do
   let second ← f.exportFields "second" expected
   return importCode == 0 && before.isSome && (← f.pid "unknown_window_fields") == before && first &&
       second &&
-      (← readBytes (f.root / "out" / "first")) == (← readBytes (f.root / "out" / "second")) &&
-      !(← (System.FilePath.mk f.env.dir / "tmux-import.json").pathExists)
+      (← readBytes (f.root / "out" / "first")) == (← readBytes (f.root / "out" / "second"))
 
 private def failedImport (f : Fixture) : IO Bool := do
   setupRaw f
@@ -949,7 +947,6 @@ private def failedImport (f : Fixture) : IO Bool := do
       (←
         f.exportFields "previous"
             [("unknown_window_fields", (f.root / "pane 'quoted' $cash a b").toString)]) &&
-      !(← (System.FilePath.mk f.env.dir / "tmux-import.json").pathExists) &&
       !(← (System.FilePath.mk f.env.dir / "must-not-start-w0-p0.sock").pathExists)
 
 private def topologyChange (f : Fixture) (remove : Bool) : IO Bool := do
@@ -1067,49 +1064,6 @@ private def resumableCwd (f : Fixture) : IO Bool := do
   finally
     discard <| f.env.signalOwn shellPid 9
 
-/-- The row of session `name` in `ls`, from a listing in which its daemon answered (`readThrough`,
-`rowsLate`), empty when none lists it. -/
-private def Fixture.row (f : Fixture) (name : String) : IO String := do
-  let ((_, out, _), _) ← readThrough [name] (f.cli #["ls"]) (rowsLate [name] ·.2.1)
-  return ((out.splitOn "\n").find? fun line => rowName line == name).getD ""
-
-/-- A session an import made before a row had a description: its checkpoint, in the format a
-linger of then wrote, holds the import's provenance and no description. Resumed, its row shows the
-description today's import gives, the window's name, until a rename ends it, which a crash and a
-resume keep ended. -/
-private def olderImport (f : Fixture) : IO Bool := do
-  let dir := f.root / "home"
-  let pane : Linger.Import.Resurrect.Pane :=
-    { name := "older-w4-p0", dir := dir.toString, line := 1,
-      details :=
-        { session := "older", window := "4", index := "0", title := "pane title", command := "sh",
-          windowTitle := "Old window" } }
-  let today := Linger.Import.Resurrect.checkpoint pane none
-  -- the record of a linger older than descriptions, in format 3
-  let old : Ckpt Terminal.Vt.Vt :=
-    { today with fields := today.fields.filter (·.1 != "description") }
-  f.own "newer"
-  let checkpoint := System.FilePath.mk f.env.dir / s!"{pane.name}.ckpt"
-  IO.FS.writeBinFile checkpoint ⟨(saveV3 old).toArray⟩
-  unless ← f.resume pane.name do
-    throw (IO.userError "older import did not resume")
-  let described ← f.info pane.name "description"
-  let row ← f.row pane.name
-  let (renamed, _, _) ← f.cli #["rename", pane.name, "newer"]
-  let after ← f.info "newer" "description"
-  let some shellPid ← f.pid "newer" | throw (IO.userError "fixture shell pid is missing")
-  f.withDaemon shellPid fun daemon => do
-      unless ← signalEnds daemon 9 s!"the older import daemon {daemon.pid} to end" do
-        throw (IO.userError "older import daemon did not stop")
-  discard <| f.env.signalOwn shellPid 9
-  let resumed ← f.resume "newer"
-  let again ← f.info "newer" "description"
-  let window ← f.info "newer" "tmux.window-title"
-  return described == some "Old window" && has row "Old window" && renamed == 0 && after.isNone &&
-      resumed &&
-      again.isNone &&
-      window == some "Old window"
-
 private def corruptCheckpoint (f : Fixture) (unreadable : Bool) : IO Bool := do
   f.seed "valid" (f.root / "home").toString
   let checkpoint := System.FilePath.mk f.env.dir / "broken.ckpt"
@@ -1118,18 +1072,6 @@ private def corruptCheckpoint (f : Fixture) (unreadable : Bool) : IO Bool := do
   else
     IO.FS.writeBinFile checkpoint (ByteArray.mk (magic ++ [80, 24, 0xFF]).toArray)
   f.refused
-
-private def obsoleteProvenance (f : Fixture) (matching : Bool) : IO Bool := do
-  let cwd := (f.root / "home").toString
-  f.seed "valid" cwd
-  let text :=
-    if matching then
-      "{\"version\":1,\"source\":\"obsolete foreign source\",\"fields\":[[\"valid\",\"" ++ cwd ++
-        "\"]]}"
-    else "{not-json"
-  let path := System.FilePath.mk f.env.dir / "tmux-import.json"
-  IO.FS.writeFile path text
-  return (← f.exportFields "current" [("valid", cwd)]) && (← readBytes path) == some text.toUTF8
 
 private def incompleteSnapshot (f : Fixture) : IO Bool := do
   f.seed "valid" (f.root / "home").toString
@@ -1704,16 +1646,10 @@ def runWith (binary : String) : IO UInt32 := do
         ("export observes a live cwd change instead of its startup directory", liveCwd),
         ("native identities remain exact and preserve dot, plus and UTF8 cwd in a second state dir",
           nativeRoundtrip),
-        ("a session an older import saved without a description reads with the import's, until a rename ends it",
-          olderImport),
         ("export reads the changed checkpoint cwd after last detach and daemon crash",
           resumableCwd),
         ("a corrupt checkpoint refuses the entire export", fun f => corruptCheckpoint f false),
         ("an unreadable checkpoint refuses the entire export", fun f => corruptCheckpoint f true),
-        ("corrupt obsolete provenance cannot block export and stays untouched", fun f =>
-          obsoleteProvenance f false),
-        ("matching obsolete provenance cannot replace current fields and stays untouched", fun f =>
-          obsoleteProvenance f true),
         ("unrepresentable cwd fields are refused without a partial export", unrepresentableCwd),
         ("discarded saved commands are never executed after a shell completion barrier",
           discardedCommands),

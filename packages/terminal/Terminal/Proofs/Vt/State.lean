@@ -223,36 +223,11 @@ theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
 /-! ### Titles
 
 A run's title holds at most `Ref.titleCap` bytes of UTF-8, none of them one that ends or cancels
-an OSC. The door cuts a record's title to one (`Vt.titleFit`) and keeps one a run sets as it is. -/
+an OSC. The door refuses a record of any other title (`Vt.titled`). -/
 
-/-- What a record's title loads as is a title a run sets. -/
-theorem titleFit_titled (t : String) : Ref.Titled (Vt.titleFit t) := by
-  unfold Vt.titleFit Ref.Titled
-  refine ⟨?_, fun c hc => ?_⟩
-  · rw [Cut.utf8ByteSize_ofList]
-    exact Cut.glyphs_fits _ _ _
-  · rw [String.toList_ofList] at hc
-    simpa using (List.mem_filter.mp ((Cut.glyphs_prefix _ _ _).subset hc)).2
-
-/-- A title a run sets loads as itself. -/
-theorem titleFit_of_titled {t : String} (h : Ref.Titled t) : Vt.titleFit t = t := by
-  unfold Vt.titleFit
-  have hf : t.toList.filter (fun c => !Ref.titleStop c) = t.toList :=
-    List.filter_eq_self.mpr fun c hc => by simp [h.2 c hc]
-  have hs := Cut.utf8ByteSize_ofList t.toList
-  rw [String.ofList_toList] at hs
-  rw [hf,
-    Cut.glyphs_of_fits
-      (by
-        rw [← hs]; exact h.1),
-    String.ofList_toList]
-
-/-- The door cuts a record's title as a run cuts one: the characters of it but those that end or
-cancel an OSC, cut by the specification's `Ref.titleCut`. -/
-theorem titleFit_eq (t : String) :
-    Vt.titleFit t = String.ofList (Ref.titleCut (t.toList.filter fun c => !Ref.titleStop c)) := by
-  unfold Vt.titleFit Ref.titleCut
-  rw [Cut.glyphs_eq]
+/-- `Vt.titled` decides whether a title is one a run sets. -/
+theorem titled_iff {t : String} : Vt.titled t = true ↔ Ref.Titled t := by
+  simp [Vt.titled, Ref.Titled]
 
 /-! ### The decoder's door
 
@@ -372,12 +347,6 @@ theorem fit_pstate (v : Vt) : v.fit.pstate = v.pstate := by rw [frame_fit]
 theorem fit_u8need (v : Vt) : v.fit.u8need = v.u8need := by rw [frame_fit]
 
 theorem fit_u8acc (v : Vt) : v.fit.u8acc = v.u8acc := by rw [frame_fit]
-
-theorem fit_pushed (v : Vt) : v.fit.pushed = v.pushed := by rw [frame_fit]
-
-theorem fit_taken (v : Vt) : v.fit.taken = v.taken := by rw [frame_fit]
-
-theorem fit_erased (v : Vt) : v.fit.erased = v.erased := by rw [frame_fit]
 
 /-- A fit holds at most `sbCap` rows of history: a state laid out already does (`Vt.laidOut`), and
 a relayout keeps the newest `sbCap` (`Ref.mainKept`). -/
@@ -540,10 +509,9 @@ theorem settled_armed (c : Cursor) : c.settled.armed = (c.pending && (c.armed ||
 
 /-- **What comes out of the door is the record's fit**: the record's dimensions are ones linger
 keeps (`Vt.dimsOk`), what comes out is the fit of the record with REP's character kept only when
-REP may repeat it and the parser at rest, its cursor confined (`Vt.confine`), and the door's two
-checks hold of it. Every claim about
-the door's output reads it through this, as every claim about its check reads that through
-`decodedOk_iff`. -/
+REP may repeat it and the parser at rest, its cursor confined (`Vt.confine`), the door's two
+checks hold of it, and the record's title is one a run sets. Every claim about the door's output
+reads it through this, as every claim about its check reads that through `decodedOk_iff`. -/
 theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
@@ -556,14 +524,15 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     Vt.dimsOk cols rows = true ∧
       v =
         (Vt.fit
-            { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-              title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-              last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-              u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken, erased }).confine ∧
+            { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved, title,
+              g0Line, g1Line, shiftOut, bell, last := last.filter Vt.repeatable, slots, altKept,
+              altSaved, pstate := .ground, u8need := 0, u8acc := 0, ends, stashEnds, keptEnds,
+              pushed, taken, erased }).confine ∧
       (Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
             v.slots &&
           Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept) =
-        true := by
+        true ∧
+      Ref.Titled title := by
   unfold Vt.ofDecoded at h
   split at h
   · rename_i hd
@@ -571,7 +540,7 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     split at h
     · rename_i hg
       cases h
-      exact ⟨hd, rfl, hg⟩
+      exact ⟨hd, rfl, (Bool.and_eq_true_iff.mp hg).2, titled_iff.mp (Bool.and_eq_true_iff.mp hg).1⟩
     · exact absurd h (by simp)
   · exact absurd h (by simp)
 
@@ -593,7 +562,7 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     Good v := by
-  obtain ⟨hd, rfl, hg⟩ := ofDecoded_eq_some h
+  obtain ⟨hd, rfl, hg, ht⟩ := ofDecoded_eq_some h
   simp only [Bool.and_eq_true] at hg
   simp only [Vt.dimsOk, Bool.and_eq_true, decide_eq_true_eq] at hd
   obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hd
@@ -616,7 +585,7 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
   · rw [confine_last, fit_last] at e
     exact (Option.filter_eq_some_iff.mp e).2
   · rw [confine_title, fit_title]
-    exact titleFit_titled _
+    exact ht
 
 /-! **The other half of the door's claim — "nothing good is rejected" — is
 `ofDecoded_of_good`, and it is NOT here.** It lives in "The decoder's door, part two", in

@@ -889,9 +889,4 @@ run_cmd
     unless reached.contains ``Table.Pen.same && reached.contains ``Table.sameScalars do
       throwError m!"no compiled code of a table's comparisons: {reached.toList}"
 
--- an older host's answer to keys confirms nothing, and its answer to a size does
-#guard [Handed.type [0x61], .keys [.key (.char 'a') {}], .keys [.paste "c"]].all Remote.carriesKeys
-
-#guard !Remote.carriesKeys (.size 80 24)
-
 end Linger.App.Tests.Serve

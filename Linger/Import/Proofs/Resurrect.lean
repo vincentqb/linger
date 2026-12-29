@@ -7,6 +7,7 @@ import Linger.Target.Proofs.Name
 import all Terminal.Proofs.Vt
 import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Wire
+public import Linger.Session.CoreSpec
 
 /-! Kernel-checked importer contracts.
 
@@ -294,35 +295,6 @@ theorem checkpoint_roundtrip (pane : Pane) (contents : Option String) :
   rw [Linger.Session.Checkpoint.loadBytes_saveBytes_live _ (checkpoint_live pane contents)]
   simp only [checkpoint, Terminal.Vt.Vt.quiesce]
 
-/-- **An older import's record reads as today's import.** An import before a row had a
-description recorded the pane's labels and none, in format 3, which holds no counts of the
-terminal's history; that record of today's import reads as the checkpoint today's import writes,
-the description it gives included, with no counts. -/
-theorem older_checkpoint (pane : Pane) (contents : Option String) :
-    Linger.Session.Checkpoint.loadBytes
-        ⟨(Linger.Session.Checkpoint.saveV3
-              ⟨(checkpoint pane contents).vt, (checkpoint pane contents).cwd,
-                (checkpoint pane contents).fields.filter (·.1 != "description"), none⟩).toArray⟩ =
-      some
-        { checkpoint pane contents with
-          vt := Linger.Session.Checkpoint.uncounted (checkpoint pane contents).vt } := by
-  rw [Linger.Session.Checkpoint.loadBytes_saveV3_live
-      ⟨(checkpoint pane contents).vt, (checkpoint pane contents).cwd,
-        (checkpoint pane contents).fields.filter (·.1 != "description"), none⟩
-      (checkpoint_live pane contents)]
-  have window : (paneLabels pane contents).lookup "tmux.window-title" =
-      some pane.details.windowTitle := by
-    simp [paneLabels, List.lookup]
-  have kept :
-      (paneLabels pane contents ++
-            Linger.Session.Checkpoint.importDescription (paneLabels pane contents)).filter
-          (·.1 != "description") =
-        paneLabels pane contents := by
-    simp only [Linger.Session.Checkpoint.importDescription, window]
-    split <;> simp [paneLabels]
-  simp only [checkpoint, kept, Linger.Session.Checkpoint.readFields, Terminal.Vt.Vt.quiesce]
-  rfl
-
 /-- A pane whose window has a name has that name as its description. -/
 theorem checkpoint_described (pane : Pane) (contents : Option String)
     (named : pane.details.windowTitle ≠ "") :
@@ -333,13 +305,6 @@ theorem checkpoint_described (pane : Pane) (contents : Option String)
   simp only [checkpoint, Linger.Session.Checkpoint.importDescription, window,
     String.isEmpty_iff, named, ↓reduceIte]
   cases contents <;> simp [paneLabels, List.lookup]
-
-/-- Labels without the key `key` hold no value for it. -/
-theorem lookup_filter_key (key : String) (labels : List (String × String)) :
-    (labels.filter (·.1 != key)).lookup key = none := by
-  simp only [List.lookup_eq_none_iff, List.mem_filter, bne_iff_ne, ne_eq]
-  intro label kept same
-  exact kept.2 same.symm
 
 /-- Every checkpoint records the exact saved command and distinguishes missing
 captures from empty captures. Commands are data in labels. -/

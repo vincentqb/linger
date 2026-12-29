@@ -1,6 +1,6 @@
 module
 
-public import Os.WorldCode
+import Os.WorldCode
 import Os.CoreCode.Write
 public import Linger.Session.CoreCode.Outbox
 import Linger.Session.CoreCode.Driver
@@ -326,6 +326,9 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   replaces it, with the read end, and which a worker keeps open until its process exits: the
   handlers write to it whenever a signal comes. -/
   signalWrite : Option UInt32 := none
+  /-- What the signal pipe of the image this one replaced still held, which its first round hears as
+  what its own carries. -/
+  stops : List UInt8 := []
   /-- The upgrades connections asked for, in order, each with the path of the binary it names
   (`Effect.upgrade`). The worker carries the first out after a round, once its probe answered, once
   no connection's framer holds a message, which its packed session would not carry, and once its log
@@ -1087,8 +1090,9 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     deadlines := now :: deadlines
   -- the round steps the events it holds without waiting: a quiet session's poll would hold them,
   -- and what they tell the session's clients, until some other event or the next refresh; and it
-  -- takes up at once an upgrade that waited for a write whose end, no event, it just collected
-  if !held.isEmpty || rt.items.size != 0 || replacing then
+  -- takes up at once an upgrade that waited for a write whose end, no event, it just collected, and
+  -- hears a stop the last image did not
+  if !held.isEmpty || rt.items.size != 0 || replacing || !rt.stops.isEmpty then
     deadlines := now :: deadlines
   deadlines := (rt.refreshedAt.getD now + P.refreshMs) :: deadlines
   let accepting := P.admits rt.conns.length != 0 && rt.acceptAfter.all (now ≥ ·) && !waiting
@@ -1185,10 +1189,11 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       rt := rt.setConn { current with framer }
       events := events ++ released
   -- the worker's own stop
-  let mut heard : List UInt8 := []
+  let mut heard := rt.stops
+  rt := { rt with stops := [] }
   if rt.signals.isSome && revs[2]! &&& ready != 0 then
     if let .ok bytes← (signalRead (rt.signals.getD closedFd)).toBaseIO then
-      heard := bytes.toList
+      heard := heard ++ bytes.toList
   -- the ending answers each open connection's fences first: those its framer holds ahead of any
   -- other message once it took one more read, which does not wait, of what its socket holds
   let (fenced, told) := P.endOfRound (P.stopOf heard) ended

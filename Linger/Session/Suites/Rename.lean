@@ -4,10 +4,8 @@ public import Verify.Harness
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
-import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Wire
 import Linger.Display.CoreCode.Status
-import Linger.Target.CoreSpec
 
 public section
 
@@ -16,13 +14,11 @@ public section
 A rename of a live, an attached, a saved and an ended session reaches each by its new name alone,
 with its program, terminal, clients and status as they were and every file where it was; the
 refusals change nothing; a rename and a start of one name at once leave one session with it; a
-session the old layout keyed by its name lists, is captured, attaches and is killed as before,
+session whose name is its ID lists, is captured, attaches and is killed with no entry of its name,
 and one whose daemon an older linger started is not renamed; `LINGER_SESSION` holds the ID,
 which the rename keeps, and a `wait` begun before a rename answers; an entry a person wrote
-with a newline after its ID leads to its session; a rename that waits on a stopped daemon holds
-up no rename of another session; and an entry an older linger left under a name
-with a bidirectional control moves on the next command to the name with `_` for it, or to the
-first of `-2`, `-3`, … after that which no session has, live or saved. -/
+with a newline after its ID leads to its session; and a rename that waits on a stopped daemon holds
+up no rename of another session. -/
 
 namespace Linger.Session.Suites.Rename
 
@@ -42,7 +38,7 @@ private def contents (path : String) : IO (Option String) := do
   return none
 
 /-- A daemon an older linger started, at `socket`: it answers each `info` with the fields of a
-level-4 daemon, which name no `renames`, until `stop` is set. -/
+level-4 daemon, until `stop` is set. -/
 private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
   let lfd ← unixListen socket
   try
@@ -53,7 +49,7 @@ private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
         discard <| poll #[fd] #[POLLIN] hangMs.toInt32
         if let some request← read fd 65536 then
           if !request.isEmpty then
-            let reply := "pid\t1\ncmd\tolder\nprotocol\t4\nversion\t0.1.0\nhandoff\t1\n"
+            let reply := "pid\t1\ncmd\tolder\nwire\t4\nversion\t0.1.0\nhandoff\t1\n"
             writeAll fd
                 (ByteArray.mk (Linger.Session.Wire.encode (.infoReply reply.toUTF8.toList)).toArray)
             writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .done).toArray)
@@ -149,8 +145,7 @@ private def refusalChecks (e : Env) : IO Unit := do
         (← contents s!"{e.dir}/names/d") == some "c")
       "rename refuses a new name a live, saved or ended session has, itself included, and \
         replaces nothing"
-  -- a daemon an older linger started keeps no name but its ID: asked to hand its session over to
-  -- this linger, it still speaks its older wire level
+  -- a daemon an older linger started, which writes no handoff this linger reads
   let stop ← IO.mkRef false
   let older ← IO.asTask (olderDaemon s!"{e.dir}/old.sock" stop) Task.Priority.dedicated
   let up ← await s!"{e.dir}/old.sock to exist" (System.FilePath.pathExists s!"{e.dir}/old.sock")
@@ -196,23 +191,23 @@ private def raceChecks (e : Env) : IO Unit := do
   expect one
       s!"a rename onto a name and a start of it at once leave exactly one session with it ({seen})"
 
-/-- The old layout keeps its meaning, and `LINGER_SESSION` and `wait` follow the ID. -/
+/-- A session whose name is its ID needs no entry, and `LINGER_SESSION` and `wait` follow the ID. -/
 private def layoutChecks (e : Env) : IO Unit := do
-  -- a checkpoint keyed by its name, as every linger before names could change saved one
-  let vt := (Terminal.Vt.Vt.init 30 3).feedBytes "old-layout screen".toUTF8
-  IO.FS.writeBinFile s!"{e.dir}/legacy.ckpt"
+  -- a checkpoint keyed by its session's name
+  let vt := (Terminal.Vt.Vt.init 30 3).feedBytes "keyed screen".toUTF8
+  IO.FS.writeBinFile s!"{e.dir}/keyed.ckpt"
       (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
   IO.FS.writeBinFile s!"{e.dir}/kept.ckpt"
       (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
   let names ← listed e
-  let status ← e.state "legacy"
-  let capture ← e.out #["capture", "legacy"]
-  let (killRc, _, _) ← e.cli #["kill", "legacy"]
+  let status ← e.state "keyed"
+  let capture ← e.out #["capture", "keyed"]
+  let (killRc, _, _) ← e.cli #["kill", "keyed"]
   expect
-      (names.contains "legacy" && status == .resumable && has capture "old-layout screen" &&
+      (names.contains "keyed" && status == .resumable && has capture "keyed screen" &&
         killRc == 0 &&
-        !(← System.FilePath.pathExists s!"{e.dir}/legacy.ckpt"))
-      s!"a saved session in the old layout lists, is captured and is killed as before ({names} \
+        !(← System.FilePath.pathExists s!"{e.dir}/keyed.ckpt"))
+      s!"a saved session whose name is its ID lists, is captured and is killed ({names} \
         {Linger.Display.Status.name status} {capture.trimAscii} {killRc})"
   let client ← e.spawn #["attach", "kept"]
   let resumed ← await "kept to count 1 client" (return (← e.info "kept" "clients") == some "1")
@@ -220,8 +215,7 @@ private def layoutChecks (e : Env) : IO Unit := do
   expect
       (resumed && (← System.FilePath.pathExists s!"{e.dir}/kept.sock") &&
         !(← System.FilePath.pathExists s!"{e.dir}/names/kept"))
-      "a saved session in the old layout attaches and resumes under its name for its ID, \
-        writing no entry"
+      "a saved session whose name is its ID attaches and resumes, writing no entry"
   -- LINGER_SESSION holds the ID, which a rename keeps; a name whose ID a renamed session holds
   -- gets a fresh one. Each program publishes its file by rename, so a file that exists is complete.
   let script := fun file =>
@@ -449,76 +443,6 @@ private def apartChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["stuck-a", "stuck-b", "free-a", "free-b"]
 
-/-- An entry an older linger left under a name with a bidirectional control, which no linger
-since gives a session, moves on the next command to the name `Names.migrate` gives it, with `_`
-for the control, as a rename moves one: an entry moved by hand to `a`, U+202E and `b`, the
-session it leads to then listing as `"a_b"`, its program as it was; one onto a name another
-session has, which moves to `"a_b-2"`, the other keeping its name; and a saved session's, in a
-directory of its own, which lists as `"a_b"`, resumable, and resumes under it. -/
-private def migrationChecks (e : Env) : IO Unit := do
-  let older := "a\u202Eb"
-  let entry (e : Env) (name : String) := s!"{e.dir}/names/{Linger.Session.Names.entryFile name}"
-  let apart ← e.apart "migrated"
-  try
-    -- a session an older linger named so: one started under a name with an entry, which is then
-    -- moved by hand to the older name's
-    let (oneRc, _, _) ← e.cli #["start", "bidi one", "/bin/cat"]
-    let onePid ← e.info "bidi one" "pid"
-    let oneId ← contents (entry e "bidi one")
-    IO.FS.rename (entry e "bidi one") (entry e older)
-    let names ← listed e
-    expect
-        (oneRc == 0 && onePid.isSome && oneId.isSome && names.contains "a_b" &&
-          !names.any (·.any Linger.Target.Name.bidiControl) &&
-          (← contents (entry e "a_b")) == oneId &&
-          !(← System.FilePath.pathExists (entry e older)) &&
-          (← e.info "a_b" "pid") == onePid)
-        s!"a session an older linger named with U+202E is renamed to a_b on the next command, \
-          its entry moved and its program as it was ({names.map escapedText})"
-    -- onto a name another session has
-    let (twoRc, _, _) ← e.cli #["start", "bidi two", "/bin/cat"]
-    let twoPid ← e.info "bidi two" "pid"
-    let twoId ← contents (entry e "bidi two")
-    IO.FS.rename (entry e "bidi two") (entry e older)
-    let after ← listed e
-    expect
-        (twoRc == 0 && twoPid.isSome && twoId.isSome && after.contains "a_b-2" &&
-          (← contents (entry e "a_b-2")) == twoId &&
-          (← contents (entry e "a_b")) == oneId &&
-          !(← System.FilePath.pathExists (entry e older)) &&
-          (← e.info "a_b-2" "pid") == twoPid &&
-          (← e.info "a_b" "pid") == onePid)
-        s!"a session an older linger named with U+202E onto a name another session has is \
-          renamed to a_b-2, and the other keeps its name ({after.map escapedText})"
-    -- a saved session's entry
-    let (savedRc, _, _) ←
-      apart.cli #["start", "bidi saved", "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
-    let shown ←
-      await "capture of bidi saved to show saved-42"
-          (return has (← apart.out #["capture", "bidi saved"]) "saved-42")
-    let saved ← save apart "bidi saved"
-    let savedId ← contents (entry apart "bidi saved")
-    IO.FS.rename (entry apart "bidi saved") (entry apart older)
-    let kept ← listed apart
-    let resumable := (← apart.state "a_b") == .resumable
-    let moved :=
-      (← contents (entry apart "a_b")) == savedId &&
-        !(← System.FilePath.pathExists (entry apart older))
-    let (resumeRc, _, resumeErr) ← apart.cli #["resume", "a_b"]
-    let live ← await "a_b to run again" (return (← apart.info "a_b" "state") == some "live")
-    expect
-        (savedRc == 0 && shown && saved && savedId.isSome && kept.contains "a_b" && resumable &&
-          moved &&
-          resumeRc == 0 &&
-          live &&
-          has (← apart.out #["capture", "a_b"]) "saved-42")
-        s!"a saved session an older linger named with U+202E lists as a_b, resumable, its entry \
-          moved, and resumes under it ({kept.map escapedText}, {resumeRc}: \
-          {escapedText resumeErr.trimAscii.toString})"
-  finally
-    e.killAll #["a_b", "a_b-2", "bidi one", "bidi two"]
-    apart.killAll #["a_b", "bidi saved"]
-
 /-- The rename suite. -/
 def run : IO UInt32 :=
   Env.suite "rename" fun e => do
@@ -531,7 +455,6 @@ def run : IO UInt32 :=
       textNameChecks e
       stoppedChecks e
       apartChecks e
-      migrationChecks e
     finally
       e.endSessions
 

@@ -16,7 +16,6 @@ import Linger.App.Suites.Serve
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
 import Linger.Session.Suites.Resume
-import Linger.Session.Suites.Upgrade
 
 import Terminal.CoreCode.Render
 import Terminal.CoreCode.Vt
@@ -46,13 +45,7 @@ private def evilHost : String := "evil"
 
 private def spelledHost : String := "spelled"
 
-private def unbuiltHost : String := "unbuilt"
-
 private def priorHost : String := "prior"
-
-private def uncountedHost : String := "uncounted"
-
-private def betweenHost : String := "between"
 
 private def userHost : String := s!"me@{devHost}"
 
@@ -63,8 +56,9 @@ private def hostileName : String := "../../etc/passwd\x01"
 /-- What linger runs after a host's command: `linger serve`, and nothing else. -/
 private def served : List String := ["linger", "serve"]
 
-/-- What a host whose linger does not speak `serve` is told, after its name. -/
-private def withoutServe : String := "runs a linger without serve; install a current linger there"
+/-- What linger says of the host `host`, whose linger is none it speaks with, as it refuses it
+(`Serve.Remote.refusal`). -/
+private def refused (host : String) : String := s!"linger: {Linger.App.Serve.Remote.refusal host}"
 
 /-- What the down host's transport writes on standard error before it exits 3, as ssh says a host
 refused it. -/
@@ -135,13 +129,10 @@ private def transportFor (host body : String) (log : Option String := none) : St
 
 /-- A fake ssh: it writes its words to `log`, then hands the command line after the host to
 `/bin/sh`, as sshd hands it to the login shell of the account; the dead host answers nothing and
-exits 255, the evil host's `serve` is `evil`'s lines, the spelled host's `spelled`'s and the
-unbuilt host's `unbuilt`'s, whatever it is asked, the prior host's `prior`'s, keeping what it
-is written in `priorInput`, and the uncounted host's `uncounted`'s, and the between host runs the
-command line through the transport `between`. A listing the suite holds, it holds for the host the
-hold names (`holdLines`). -/
-private def fakeSsh (log evil spelled unbuilt prior priorInput uncounted between : String) :
-    String :=
+exits 255, the evil host's `serve` is `evil`'s lines and the spelled host's `spelled`'s, whatever it
+is asked, and the prior host's `prior`'s, keeping what it is written in `priorInput`. A listing the
+suite holds, it holds for the host the hold names (`holdLines`). -/
+private def fakeSsh (log evil spelled prior priorInput : String) : String :=
   "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "while [ $# -gt 0 ]; do\n" ++
     "  case \"$1\" in\n" ++
     "    -o) shift 2 ;;\n" ++
@@ -158,14 +149,9 @@ private def fakeSsh (log evil spelled unbuilt prior priorInput uncounted between
     "  fi\n" ++
     s!"  if [ \"$host\" = \"{evilHost}\" ]; then exec cat {shellQuote evil}; fi\n" ++
     s!"  if [ \"$host\" = \"{spelledHost}\" ]; then exec cat {shellQuote spelled}; fi\n" ++
-    s!"  if [ \"$host\" = \"{unbuiltHost}\" ]; then exec cat {shellQuote unbuilt}; fi\n" ++
     s!"  if [ \"$host\" = \"{priorHost}\" ]; then\n" ++
     s!"    cat {shellQuote prior}; cat > {shellQuote priorInput}; exit 0\n" ++
     "  fi\n" ++
-    s!"  if [ \"$host\" = \"{uncountedHost}\" ]; then\n" ++
-    s!"    cat {shellQuote uncounted}; cat > /dev/null; exit 0\n" ++
-    "  fi\n" ++
-    s!"  if [ \"$host\" = \"{betweenHost}\" ]; then exec {shellQuote between} \"$@\"; fi\n" ++
     "  exec /bin/sh -c \"$*\"\n" ++
     "}\n" ++
     holdLines ++
@@ -242,58 +228,9 @@ private def spelledLines : String :=
                     .arr [.obj [("name", .str goodName), ("state", .str "live")]])])]).value ++
     "\n"
 
-/-- What a linger from before its build was in `serve`'s welcome, steps 239 to 241, writes as its
-`serve`: canonical JSON, its `serverInfo` its name and its version alone, then an empty listing. -/
-private def unbuiltLines : String :=
-  ExactJSON.Value.render
-      (.tableOf
-        [("id", .integer 1), ("jsonrpc", .string "2.0"),
-          ("result",
-            .tableOf
-              [("capabilities",
-                  .tableOf
-                    [("methods", .array #[.string "initialize", .string "sessions/list"]),
-                      ("notifications", .array #[])]),
-                ("protocolVersion", .string "1"),
-                ("serverInfo",
-                  .tableOf [("name", .string "linger"), ("version", .string "0.1.0")])])]) ++
-    "\n" ++
-    resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0), ("records", .arr [])])
-
-/-- What a host of a build from before `Serve.Remote.fencedBuild` writes as its `serve`, whatever it
-is asked: its welcome, the answer `done` of the attach, request 2, and an update of the attach's
-stream that carries `PRIOR-SCREEN`. -/
-private def priorLines : String :=
-  ExactJSON.Value.render
-      (.tableOf
-        [("id", .integer 1), ("jsonrpc", .string "2.0"),
-          ("result",
-            Linger.App.Serve.welcome "1" "0.1.0" (Linger.App.Serve.Remote.fencedBuild - 1))]) ++
-    "\n" ++
-    resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)]) ++
-    Json.render
-      (.obj
-        [("jsonrpc", .str "2.0"), ("method", .str "session/output"),
-          ("params",
-            .obj
-              [("data", .str (Linger.App.Serve.Base64.encode "PRIOR-SCREEN".toUTF8.toList)),
-                ("subscription", .int 2)])]) ++
-    "\n"
-
-/-- What a host of a build from before `Serve.Remote.sendCountBuild` writes as its `serve`,
-whatever it is asked: its welcome, and `answer` as its answer of request 2, as such a host's
-`send` answers done or not done whatever its session's daemon dropped. -/
-private def uncountedLines (answer : Linger.Os.Answer) : String :=
-  welcomeAt (Linger.App.Serve.Remote.sendCountBuild - 1) ++
-    resultLine 2
-      (.obj
-        [("answer", .str (Linger.App.Serve.answerName answer)),
-          ("code", .int answer.standard.toNat)])
-
-/-- What a host whose linger is another build, whose welcome this one does not read, is told,
-after its name. -/
-private def otherBuild : String :=
-  "runs another build of linger, whose serve's welcome this one does not read; run the same build on both"
+/-- What the `serve` of a host of the build before `Serve.Remote.floor` writes, whatever it is
+asked: its welcome, and the answer `done` of the call, request 2, showing no record. -/
+private def priorLines : String := welcomeAt (Linger.App.Serve.Remote.floor - 1) ++ listLine []
 
 /-- A transport for the checks: a script that writes the words it is given to `log`, then runs
 them, `linger` first, as this checkout's `linger` under `state`, the state directory of a far
@@ -957,10 +894,6 @@ private structure Hosts where
   olderLog : System.FilePath
   /-- What linger wrote the prior host's `serve`. -/
   priorInput : System.FilePath
-  /-- What the uncounted host's `serve` writes, whatever it is asked (`uncountedLines`). -/
-  uncounted : System.FilePath
-  /-- The between host's linger: its binary, which `countChecks` makes, and its namespace. -/
-  between : Env
   /-- The remotes file under `HOME`. -/
   remotes : System.FilePath
   /-- What the remotes file says between checks: the suite's hosts. -/
@@ -1159,8 +1092,8 @@ private def listingChecks (e : Env) (h : Hosts) : IO Unit := do
       (older.held && olderPorcelain.held && older.code == some 1 && olderPorcelain.code == some 1 &&
         !has older.out "@old" &&
         sessionsOnly opout &&
-        has older.err s!"linger: old {withoutServe}" &&
-        has olderPorcelain.err s!"linger: old {withoutServe}" &&
+        has older.err (refused "old") &&
+        has olderPorcelain.err (refused "old") &&
         (← readArgs h.olderLog) == served)
       s!"a host whose linger does not speak serve lists nothing, and ls -r says why and exits 1 ({older.code}, {olderPorcelain.code}){heldNote [older, olderPorcelain]}"
 
@@ -1637,55 +1570,6 @@ private def heldChecks (e : Env) (h : Hosts) : IO Unit := do
         c.bye (sendDetach := false)
         h.far.killAll #[name]
 
-/-- The controls among the lines linger wrote a host's `serve`, in `path`: its `session/input` and
-`session/resize` messages, in order. -/
-private def controlsIn (path : System.FilePath) : IO (List Json) := do
-  let text ←
-    (try
-        IO.FS.readFile path
-      catch _ =>
-        pure "")
-  return (text.splitOn "\n").filterMap fun line =>
-      match Json.parse line with
-      | .ok message =>
-        let method := (message.member? "method").bind Json.text?
-        if method == some "session/input" || method == some "session/resize" then some message
-        else none
-      | .error _ => none
-
-/-- The text the `session/input` messages among `controls` carry, in order. -/
-private def keysIn (controls : List Json) : String :=
-  String.join
-    (controls.filterMap fun message =>
-      if (message.member? "method").bind Json.text? == some "session/input" then
-        ((((message.member? "params").bind (·.member? "data")).bind Json.text?).bind
-              (Linger.App.Serve.Base64.decode ·.toList)).bind
-          fun bytes => String.fromUTF8? (ByteArray.mk bytes.toArray)
-      else none)
-
-/-- An attach on `name@host` to a host of a build from before `Serve.Remote.fencedBuild` writes its
-size and its keys there as requests, as linger did before that build: that `serve` answers a control
-once it wrote it, and before build 245 performs none that is a notification. The host is the prior
-host, whose `serve` writes its welcome, the attach's answer and its stream whatever it is asked,
-and keeps what linger writes it. -/
-private def priorChecks (e : Env) (h : Hosts) : IO Unit := do
-  IO.FS.writeFile h.priorInput ""
-  let c ← e.spawnEnv h.ptyPath #["attach", s!"x@{priorHost}"] 100 24
-  try
-    let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "PRIOR-SCREEN")
-    c.type "prior-keys"
-    let reached ←
-      await "the keys to reach the prior host"
-          (return keysIn (← controlsIn h.priorInput) == "prior-keys")
-    let sent ← controlsIn h.priorInput
-    let asked := sent.filter fun message => (message.member? "id").isSome
-    expect (painted && reached && sent.length ≥ 2 && asked.length == sent.length)
-        s!"an attach on name@host to a host of a build before {Linger.App.Serve.Remote.fencedBuild} writes its size and its keys there as requests ({asked.length} of {sent.length} controls)"
-    c.detach
-    discard <| c.awaitExit
-  finally
-    c.bye (sendDetach := false)
-
 /-- The methods of the messages written to the file at `path`, a message a line, in order. -/
 private def methodsIn (path : System.FilePath) : IO (List String) := do
   let text ←
@@ -1696,162 +1580,74 @@ private def methodsIn (path : System.FilePath) : IO (List String) := do
   return (text.splitOn "\n").filterMap fun line =>
       (Json.parse line).toOption.bind fun message => (message.member? "method").bind Json.text?
 
-/-- `serve` opens no writable attach or table of a session on a host whose `serve` is of a build
-before `Serve.Remote.fencedBuild`, which answers a control `done` once it wrote it, where `serve`
-would relay that `done` as its own: it refuses each, naming the host's build, and writes the host
-nothing past the handshake; a read-only attach there opens as before. The host is the prior host
-(`priorChecks`). -/
-private def staleChecks (e : Env) (h : Hosts) : IO Unit := do
-  let child0 ←
-    launch <|
-        spawnGuarded
-          { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
-            stdout := .piped, stderr := .null }
-  let (handle, child) ← child0.takeStdin
-  let input ← IO.mkRef (some handle)
-  let lines ← IO.mkRef (#[] : Array String)
-  let out := child.stdout
-  let reader ←
-    IO.asTask
-        (do
-          let mut reading := true
-          while reading do
-            let line ← out.getLine
-            if line.isEmpty then
-              reading := false
-            else
-              lines.modify (·.push (line.dropSuffix "\n").copy))
-        Task.Priority.dedicated
-  let say (line : String) : IO Unit := do
-    if let some handle← input.get then
-      handle.putStr (line ++ "\n")
-      handle.flush
-  -- the line that answers request `n`, once `serve` wrote it
-  let answer (n : Nat) : IO String := do
-    let id := s!"\"id\":{n},"
-    discard <| await s!"serve to answer request {n}" (return (← lines.get).any (has · id))
-    return ((← lines.get).find? (has · id)).getD ""
-  let fenced := Linger.App.Serve.Remote.fencedBuild
-  let refusal := Linger.App.Serve.Remote.staleRefusal priorHost (fenced - 1)
-  -- refused as a host that refused `serve` is (`Found.refused`), saying the one refusal
-  let refused (line : String) : Bool := has line "\"answer\":\"notDone\"" && has line refusal
-  let handshake := ["initialize", "initialized"]
+open Linger.App.Suites.Serve (Peer request notification named answerOf resultSaid) in
+/-- A host whose `serve` says that it is of the build before `Serve.Remote.floor` is refused with
+one message and left as it is. It is the prior host, whose `serve` answers `done` whatever it is
+asked and keeps what linger writes it: a command, a send of standard input as it comes and an
+attach, and an attach and a table of `serve`'s, write it the handshake and nothing after it, and
+`ls -r`, whose call changes nothing there, lists nothing of it, says the same and exits 1. -/
+private def floorChecks (e : Env) (h : Hosts) : IO Unit := do
+  let floor := Linger.App.Serve.Remote.floor
+  let target := s!"x@{priorHost}"
+  -- what `act` gives, and whether linger meanwhile wrote the host the handshake and nothing more
+  let greeted {α : Type} (act : IO α) : IO (α × Bool) := do
+    IO.FS.writeFile h.priorInput ""
+    let found ← act
+    return (found, (← methodsIn h.priorInput) == ["initialize", "initialized"])
+  let ((killRc, _, killErr), killAlone) ← greeted (e.cliEnv h.procPath #["kill", target])
+  let ((sendRc, _, sendErr), sendAlone) ← greeted (e.cliEnv h.procPath #["send", target, "-"])
+  let ((attachRc, shown), attachAlone) ←
+    greeted do
+        let a ← e.spawnEnv h.ptyPath #["attach", target] 100 24
+        try
+          let shown ← drain a.fd hangMs
+          return (← a.awaitExit, shown)
+        finally
+          a.bye (sendDetach := false)
+  let said := refused priorHost ++ "\n"
+  expect
+      (killRc == 1 && killErr == said && killAlone && sendRc == 1 && sendErr == said && sendAlone &&
+        attachRc == 1 &&
+        hasText shown (refused priorHost) &&
+        attachAlone)
+      s!"a kill, a send of standard input and an attach on a host of a build before {floor} are refused, each with one message, and write the host nothing past the handshake ({killRc}, {killErr}, {killAlone}, {sendRc}, {sendErr}, {sendAlone}, {attachRc}, {attachAlone})"
+  let p ← launch (Peer.start e #["serve"] h.procPath)
   try
-    say
-        "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"remote-suite\"},\"protocolVersion\":\"1\"}}"
-    say "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"
-    IO.FS.writeFile h.priorInput ""
-    say
-        s!"\{\"id\":2,\"jsonrpc\":\"2.0\",\"method\":\"session/attach\",\"params\":\{\"name\":\"x@{priorHost}\"}}"
-    let attached ← answer 2
-    let attachWrote ← methodsIn h.priorInput
-    IO.FS.writeFile h.priorInput ""
-    say
-        s!"\{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"session/table\",\"params\":\{\"name\":\"x@{priorHost}\"}}"
-    let tabled ← answer 3
-    let tableWrote ← methodsIn h.priorInput
-    expect
-        (refused attached && refused tabled && attachWrote == handshake && tableWrote == handshake)
-        s!"serve refuses a writable attach and a writable table of a session on a host of a build before {fenced}, naming its build, and writes that host nothing past the handshake ({attachWrote}, {tableWrote})"
-    say
-        s!"\{\"id\":4,\"jsonrpc\":\"2.0\",\"method\":\"session/attach\",\"params\":\{\"name\":\"x@{priorHost}\",\"readOnly\":true}}"
-    let shown ←
-      await "the read-only attach to show the prior host's screen"
-          (return hasText (outputOf (← lines.get)) "PRIOR-SCREEN")
-    say
-        "{\"id\":5,\"jsonrpc\":\"2.0\",\"method\":\"session/detach\",\"params\":{\"subscription\":4}}"
-    let detached ←
-      await "serve to answer request 5, session/detach, done" do
-          return (← lines.get).any fun line => has line "\"id\":5" && has line "\"done\""
-    input.set none
-    let exited ← awaitProcess child "serve to end once its input has"
-    expect (shown && detached && exited == some 0)
-        s!"serve's read-only attach of a session on a host of a build before {fenced} opens and shows its screen, as before ({exited})"
+    p.say
+        (request 1 "initialize"
+          (.obj
+            [("clientInfo", .obj [("name", .str "remote-suite")]), ("protocolVersion", .str "1")]))
+    p.say (notification "initialized")
+    let ask (id : Nat) (method : String) : IO (Option Json × Bool) :=
+      greeted do
+        p.say (request id method (named target))
+        p.answer id
+    let (attached, attachAlone) ← ask 2 "session/attach"
+    let (tabled, tableAlone) ← ask 3 "session/table"
+    let exited ← p.close
+    let isRefused (answer : Option Json) : Bool :=
+      answerOf answer == some ("notDone", "1") &&
+        resultSaid answer == [Linger.App.Serve.Remote.refusal priorHost]
+    expect (isRefused attached && attachAlone && isRefused tabled && tableAlone && exited == some 0)
+        s!"serve refuses an attach and a table of a session on a host of a build before {floor}, each with one message, and writes the host nothing past the handshake ({attached.map Json.render}, {attachAlone}, {tabled.map Json.render}, {tableAlone}, {exited})"
   finally
-    input.set none
-    -- a child the check already reaped counts as finished
-    reapOrKill child hangMs
-    discard <| IO.wait reader
+    p.input.set none
+    -- a peer the check already reaped counts as finished
+    reapOrKill p.child hangMs
+  let listed ←
+    h.naming [priorHost]
+        (heldListing e h.procPath #["ls", "-r", "--porcelain"] priorHost [] "prior")
+  expect
+      (listed.held && listed.code == some 1 && listed.err == said && !has listed.out priorHost &&
+        sessionsOnly listed.out)
+      s!"ls -r lists nothing of a host of a build before {floor}, says once that it is refused and exits 1 ({listed.code}, {listed.err}){heldNote [listed]}"
 
 open Linger.App.Suites.Serve (Peer request notification named onAttach answerOf errorOf textAt?) in
-/-- A host whose `send` or whose `serve` answers `done` whatever its session's daemon dropped, as
-one of a build from before the count does, leaves what it was given unconfirmed, and linger says so
-and that the host is to be upgraded. A send on the uncounted host, of a build before
-`Serve.Remote.sendCountBuild`, that the host answered done or not done exits 125, as a send that
-cannot tell what reached its session does (`Found.unknown`). The between host's linger is this
-checkout's binary as the build before `Serve.Remote.keyCountBuild` (`copyAsBuild`): `serve`
-answers a `session/input` of an attach there that the host answered `done` -32803, though the keys
-reached the session, and a `session/resize` there as the host answered it; and a send there exits
-as the host answered it. -/
-private def countChecks (e : Env) (h : Hosts) : IO Unit := do
-  let sendBuild := Linger.App.Serve.Remote.sendCountBuild
-  let keyBuild := Linger.App.Serve.Remote.keyCountBuild
-  let unsent := Linger.App.Serve.Remote.sendUnconfirmed uncountedHost (sendBuild - 1)
-  IO.FS.writeFile h.uncounted (uncountedLines .done)
-  let (doneRc, _, doneErr) ← e.cliEnv h.procPath #["send", s!"x@{uncountedHost}", "text"]
-  IO.FS.writeFile h.uncounted (uncountedLines .notDone)
-  let (notDoneRc, _, notDoneErr) ← e.cliEnv h.procPath #["send", s!"x@{uncountedHost}", "-"]
-  expect (doneRc == 125 && has doneErr unsent && notDoneRc == 125 && has notDoneErr unsent)
-      s!"a send on a host of a build before {sendBuild}, whose send answers done or not done whatever its session's daemon dropped, exits 125, saying that what was sent may or may not have reached the session and to upgrade the host ({doneRc}, {notDoneRc}, {doneErr}{notDoneErr})"
-  let stamped ← Linger.Session.Suites.Upgrade.copyAsBuild e.bin h.between.bin (keyBuild - 1)
-  let target := s!"typed@{betweenHost}"
-  let (startRc, _, _) ← e.cliEnv h.procPath #["start", target, "/bin/sh"]
-  try
-    let p ← launch (Peer.start e #["serve"] h.procPath)
-    try
-      p.say
-          (request 1 "initialize"
-            (.obj
-              [("clientInfo", .obj [("name", .str "remote-suite")]),
-                ("protocolVersion", .str "1")]))
-      p.say (notification "initialized")
-      p.say (request 2 "session/attach" (named target))
-      let attached ← p.answer 2
-      p.say (request 3 "session/resize" (onAttach 2 [("cols", .int 80), ("rows", .int 24)]))
-      let resized ← p.answer 3
-      let prompted ←
-        await "the between host's session to prompt" (return hasText (← p.stream 2) "$ ")
-      p.say
-          (request 4 "session/input"
-            (onAttach 2
-              [("data",
-                  .str (Linger.App.Serve.Base64.encode "echo BETWEEN-$((6*7))\r".toUTF8.toList))]))
-      let typed ← p.answer 4
-      let shown ←
-        await "the keys to reach the between host's session"
-            (return hasText (← p.stream 2) "BETWEEN-42")
-      p.say (request 5 "session/detach" (onAttach 2))
-      let detached ← p.answer 5
-      let exited ← p.close
-      let unconfirmed := Linger.App.Serve.Remote.keysUnconfirmed betweenHost (keyBuild - 1)
-      expect
-          (stamped && startRc == 0 && answerOf attached == some ("done", "0") &&
-            answerOf resized == some ("done", "0") &&
-            prompted &&
-            errorOf typed == some "-32803" &&
-            typed.bind (textAt? · ["error", "message"]) == some unconfirmed.message &&
-            shown &&
-            answerOf detached == some ("done", "0") &&
-            exited == some 0)
-          s!"serve answers a session/input on a host of a build before {keyBuild}, whose serve answers keys done whatever its session's daemon dropped, -32803, saying that the keys may or may not have reached the session and to upgrade the host, and a session/resize there as the host answered it ({stamped}, {startRc}, {answerOf attached}, {resized.map Json.render}, {typed.map Json.render}, {exited})"
-    finally
-      p.input.set none
-      -- a peer the check already reaped counts as finished
-      reapOrKill p.child hangMs
-    let (sentRc, _, sentErr) ← e.cliEnv h.procPath #["send", target, "true\r"]
-    expect (stamped && sentRc == 0)
-        s!"a send on a host of build {sendBuild} or later exits as the host answered it ({sentRc}, {sentErr})"
-  finally
-    if stamped then
-      h.between.killAll #["typed"]
-
 /-- What is refused before anything runs on a host, or by the host. -/
 private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.writeFile h.olderLog ""
   let (killRc, _, killErr) ← e.cliEnv h.procPath #["kill", "x@old"]
-  expect
-      (killRc == 1 && has killErr s!"linger: old {withoutServe}" &&
-        (← readArgs h.olderLog) == served)
+  expect (killRc == 1 && has killErr (refused "old") && (← readArgs h.olderLog) == served)
       s!"a command on a host whose linger does not speak serve is refused, saying so ({killRc})"
   let (spelledKillRc, _, spelledKillErr) ← e.cliEnv h.procPath #["kill", s!"x@{spelledHost}"]
   -- each listing held by its host's transport until the host has answered (`heldListing`)
@@ -1863,22 +1659,11 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
       (spelledKillRc == 0 && spelledList.held && spelledList.code == some 0 &&
         rowField spelledListed s!"{goodName}@{spelledHost}" "state" == some "live")
       s!"a host whose serve spells its JSON otherwise than canonical text is read as any JSON text is: a command on it is answered, and ls -r lists its session ({spelledKillRc}, {spelledKillErr}, {spelledList.code}, {spelledList.err}){heldNote [spelledList]}"
-  let (unbuiltRc, _, unbuiltErr) ← e.cliEnv h.procPath #["kill", s!"x@{unbuiltHost}"]
-  let unbuiltList ←
-    h.naming [unbuiltHost]
-        (heldListing e h.procPath #["ls", "-r", "--porcelain"] unbuiltHost [] "unbuilt")
-  expect
-      (unbuiltRc == 1 && has unbuiltErr s!"linger: {unbuiltHost} {otherBuild}" &&
-        unbuiltList.held &&
-        unbuiltList.code == some 1 &&
-        has unbuiltList.err s!"linger: {unbuiltHost} {otherBuild}" &&
-        sessionsOnly unbuiltList.out)
-      s!"a host whose serve welcomes as another build does, one from before its build was in the welcome, is refused with one message, for a command and by ls -r, which lists nothing of it and exits 1 ({unbuiltRc}, {unbuiltList.code}){heldNote [unbuiltList]}"
   let a ← e.spawnEnv h.ptyPath #["attach", "x@old"] 100 24
   let reply ← drain a.fd hangMs
   let attachRc ← a.awaitExit
   a.bye (sendDetach := false)
-  expect (attachRc == 1 && hasText reply withoutServe)
+  expect (attachRc == 1 && hasText reply (refused "old"))
       s!"an attach on a host whose linger does not speak serve is refused, saying so ({attachRc})"
   for name in
     ["work@", hostileName ++ "@" ++ devHost, "work\x01;printf REMOTE-INJECTED@" ++ devHost,
@@ -2246,8 +2031,8 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
       s!"a transport starts with the opt-out of transparent huge pages linger holds cleared: \
         THP_enabled 1 ({hugePagesSaid unshown s!"{opted}"})"
 
-/-- A transport that refuses `serve`, exiting 2 as a linger without it does, once it has written
-1 MiB to each of its outputs after its input ended, as a host's shell that greets at length can: a
+/-- A transport that refuses `serve`, exiting 2 as a linger without it does, once it has read the
+handshake and written 1 MiB to each of its outputs, as a host's shell that greets at length can: a
 transport starts with SIGPIPE at its default, so that it would end by that signal, its refusal
 unheard, had linger closed either output before it ended. Linger reads both to their end first,
 and hears the refusal, for a command and for `ls -r`. -/
@@ -2257,7 +2042,7 @@ private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
   let loud := root / "loud"
   writeProgram loud
       (transportFor "loud"
-        ("  cat > /dev/null\n" ++ s!"  kib={"".pushn 'x' 1023}\n" ++ "  i=0\n" ++
+        ("  read -r hello\n" ++ s!"  kib={"".pushn 'x' 1023}\n" ++ "  i=0\n" ++
           "  while [ \"$i\" -lt 1024 ]; do\n" ++
           "    printf '%s\\n' \"$kib\"\n" ++
           "    printf '%s\\n' \"$kib\" >&2\n" ++
@@ -2265,7 +2050,7 @@ private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
           "  done\n" ++
           "  exit 2\n"))
   let (killRc, _, killErr) ← h.naming [s!"loud {loud}"] (e.cliEnv h.procPath #["kill", "x@loud"])
-  expect (killRc == 1 && has killErr s!"linger: loud {withoutServe}")
+  expect (killRc == 1 && has killErr (refused "loud"))
       s!"a transport that refuses serve once it has written 1 MiB to each of its outputs is refused, saying so: linger reads both to their end before its status ({killRc}, {killErr.length} bytes said)"
   -- a listing whose deadline came before the host had written all it writes, as a loaded host can
   -- make it, says only that the host gave no answer, and another runs
@@ -2274,11 +2059,11 @@ private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
         let deadline := (← Os.Shell.monotonicMs) + hangMs
         let mut run ← e.cliEnv h.procPath #["ls", "-r", "--porcelain"]
         let mut runs := 1
-        while !has run.2.2 s!"linger: loud {withoutServe}" && (← Os.Shell.monotonicMs) < deadline do
+        while !has run.2.2 (refused "loud") && (← Os.Shell.monotonicMs) < deadline do
           run ← e.cliEnv h.procPath #["ls", "-r", "--porcelain"]
           runs := runs + 1
         return (run.1, run.2.2, runs)
-  let refused := has said s!"linger: loud {withoutServe}"
+  let refused := has said (refused "loud")
   expect (listRc == 1 && refused)
       s!"a transport that refuses serve once it has written 1 MiB to each of its outputs is refused by ls -r, saying so: the listing reads both to their end before its status ({listRc}, {refused}, {listings} listings)"
 
@@ -2415,14 +2200,15 @@ private def timed (act : IO Linger.App.Remote.Asked) : IO (Linger.App.Remote.Ask
 
 /-- What a command does of a host whose `serve` gives no answer within the wait for it, each call
 here waiting two seconds (`Linger.App.Remote.ask`, `Linger.App.Remote.stream`): a kill on a host
-that reads its call and answers nothing gives up once its wait passed, having written its call,
-tells the transport's last words and ends it, well within the bound on a transport's end
-(`Linger.App.Remote.endMs`); a send whose call is longer than a pipe holds, on a host that never
-reads, gives up writing it at the deadline, having written some of it; a streamed send gives up on
-a host that shook hands and never answered its send, having written it, and on one that never
-answered the handshake, having written no send; and a transport that shares this process's
-terminal is sent SIGTERM before it is killed, so that it puts its terminal back. Each transport
-records its id as it starts, so that the check sees it ended. -/
+that shook hands, reads its call and answers nothing gives up once its wait passed, having written
+its call, tells the transport's last words and ends it, well within the bound on a transport's end
+(`Linger.App.Remote.endMs`); a send whose call is longer than a pipe holds, on a host that shook
+hands and then never reads, gives up writing it at the deadline, having written some of it; a
+streamed send gives up on a host that shook hands and never answered its send, having written it;
+one on a host that never answered the handshake, and a kill there, give up having written nothing of
+their call; and a transport that shares this process's terminal is sent SIGTERM before it is killed,
+so that it puts its terminal back. Each transport records its id as it starts, so that the check
+sees it ended. -/
 private def overdueChecks (e : Env) : IO Unit := do
   let root := System.FilePath.mk e.dir
   let script := scripted root
@@ -2433,8 +2219,10 @@ private def overdueChecks (e : Env) : IO Unit := do
   let dead := Linger.App.Serve.remote.deadMs
   let welcome := root / "welcome"
   IO.FS.writeFile welcome welcomeLine
-  let mute ← script "mute" "echo MUTE-LAST-WORDS >&2\ncat > /dev/null\nexec sleep 600\n"
-  let deaf ← script "deaf" "exec sleep 600\n"
+  let mute ←
+    script "mute"
+        s!"cat {shellQuote welcome.toString}\necho MUTE-LAST-WORDS >&2\ncat > /dev/null\nexec sleep 600\n"
+  let deaf ← script "deaf" s!"cat {shellQuote welcome.toString}\nexec sleep 600\n"
   let unshaking ← script "unshaking" "exec sleep 600\n"
   let welcomer ←
     script "welcomer" s!"cat {shellQuote welcome.toString}\ncat > /dev/null\nexec sleep 600\n"
@@ -2453,7 +2241,7 @@ private def overdueChecks (e : Env) : IO Unit := do
         waitMs ≤ killMs &&
         killMs < waitMs + Linger.App.Remote.endMs &&
         muteEnded)
-      s!"a kill on a host that reads its call and answers nothing gives up once its wait passed, having written its call, tells the transport's last words and ends it ({killed.overdue}, {killed.errors}, {killMs} ms, ended {muteEnded})"
+      s!"a kill on a host that shook hands, reads its call and answers nothing gives up once its wait passed, having written its call, tells the transport's last words and ends it ({killed.overdue}, {killed.errors}, {killMs} ms, ended {muteEnded})"
   let big : ExactJSON.Value :=
     .tableOf [("data", .string ("".pushn 'a' 262144)), ("name", .string "x")]
   let (sent, sendMs) ← timed (Linger.App.Remote.ask deaf false "suite" "session/send" big wait dead)
@@ -2462,7 +2250,7 @@ private def overdueChecks (e : Env) : IO Unit := do
       (sent.overdue == some ("session/send", true) && waitMs ≤ sendMs &&
         sendMs < waitMs + Linger.App.Remote.endMs &&
         deafEnded)
-      s!"a send whose call is longer than a pipe holds, on a host that never reads, gives up writing it at the deadline, having written some of it, and ends the transport ({sent.overdue}, {sendMs} ms, ended {deafEnded})"
+      s!"a send whose call is longer than a pipe holds, on a host that shook hands and then never reads, gives up writing it at the deadline, having written some of it, and ends the transport ({sent.overdue}, {sendMs} ms, ended {deafEnded})"
   let typed ← IO.mkRef [some "typed".toUTF8]
   let read : IO (Option ByteArray) :=
     typed.modifyGet fun
@@ -2473,39 +2261,41 @@ private def overdueChecks (e : Env) : IO Unit := do
   let (unshaken, unshakenMs) ←
     timed (Linger.App.Remote.stream unshaking false "suite" "x" (pure none) wait)
   let unshakingEnded ← ended "unshaking"
+  let (unasked, unaskedMs) ←
+    timed (Linger.App.Remote.ask unshaking false "suite" "session/kill" params wait dead)
   expect
       (streamed.overdue == some ("session/send", true) && waitMs ≤ streamMs && welcomerEnded &&
         unshaken.overdue == some ("session/send", false) &&
         waitMs ≤ unshakenMs &&
-        unshakingEnded)
-      s!"a streamed send gives up on a host that shook hands and never answered its send, having written it, and on one that never answered the handshake, having written no send ({streamed.overdue}, {streamMs} ms, {unshaken.overdue}, {unshakenMs} ms, ended {welcomerEnded} {unshakingEnded})"
+        unshakingEnded &&
+        unasked.overdue == some ("session/kill", false) &&
+        waitMs ≤ unaskedMs)
+      s!"a streamed send gives up on a host that shook hands and never answered its send, having written it, and it and a kill on one that never answered the handshake, having written nothing of their call ({streamed.overdue}, {streamMs} ms, {unshaken.overdue}, {unshakenMs} ms, {unasked.overdue}, {unaskedMs} ms, ended {welcomerEnded} {unshakingEnded})"
   let (listed, listMs) ←
     timed (Linger.App.Remote.ask shared true "suite" "sessions/list" params wait dead)
   let sharedEnded ← ended "shared"
   let termed := (← readText marked) == "termed"
   expect
-      (listed.overdue == some ("sessions/list", true) && termed && sharedEnded &&
+      (listed.overdue == some ("sessions/list", false) && termed && sharedEnded &&
         listMs < waitMs + Linger.App.Remote.endGraceMs + Linger.App.Remote.endMs)
       s!"a transport that shares linger's terminal and gave no answer in time is sent SIGTERM before it is killed, so that it puts its terminal back ({listed.overdue}, termed {termed}, ended {sharedEnded}, {listMs} ms)"
 
 /-- What a `wait` does of a host whose link goes quiet as it waits for its answer
 (`Serve.remote.deadMs`), each wait here taking a host's silence of `silenceMs`, rather than
-`Patience.remoteWaitMs`, for a lost link: on a host of `Serve.Remote.noticeBuild` or a later build
-that shook hands and then wrote nothing, it gives up once the host was silent that long, tells the
-transport's last words and that the host wrote nothing, ends the transport, and finds the wait
-late, which exits 124, and a kill given up on so says that it cannot tell what was done there; on
-one that writes that it still works on the wait (`Effect.pending`) more
-often than that, it is never cut, however long it waits for the answer; on one of a build before
-`Serve.Remote.noticeBuild`, which writes no such notice, it waits for the answer alone; and lines
-the host wrote before linger looks keep the link, even once the silence passed. Each transport
+`Patience.remoteWaitMs`, for a lost link: on a host that shook hands and then wrote nothing, it
+gives up once the host was silent that long, tells the transport's last words and that the host
+wrote nothing, ends the transport, and finds the wait late, which exits 124, and a kill given up on
+so says that it cannot tell what was done there; on one that writes that it still works on the wait
+(`Effect.pending`) more often than that, it is never cut, however long it waits for the answer; and
+lines the host wrote before linger looks keep the link, even once the silence passed. Each transport
 records its id as it starts, so that the check sees it ended. -/
 private def deadChecks (e : Env) : IO Unit := do
   let root := System.FilePath.mk e.dir
   let script := scripted root
   let ended := scriptEnded root
   let silenceMs := 4000
-  let dead (ms : Nat) : List ExactJSON.Value → String → Option Nat := fun messages method =>
-    (Linger.App.Serve.remote.deadMs messages method).map fun _ => ms
+  let dead (ms : Nat) : String → Option Nat := fun method =>
+    (Linger.App.Serve.remote.deadMs method).map fun _ => ms
   let answerMs := Linger.App.Serve.remote.answerMs
   let file (name text : String) : IO String := do
     let path := root / name
@@ -2518,7 +2308,6 @@ private def deadChecks (e : Env) : IO Unit := do
   let welcomed ← file "welcome" welcomeLine
   let noticed ← file "notice" notice
   let answered ← file "answer" answer
-  let olderWelcomed ← file "older-welcome" (welcomeAt (Linger.App.Serve.Remote.noticeBuild - 1))
   -- the welcome, a notice and the answer, written at once, before linger looks for the notice
   let atOnce ← file "at-once" (welcomeLine ++ notice ++ answer)
   let params : ExactJSON.Value := .tableOf [("name", .string "x")]
@@ -2563,10 +2352,6 @@ private def deadChecks (e : Env) : IO Unit := do
   let (kept, keptMs) ← ask noticing silenceMs
   expect (isDone kept && silenceMs ≤ keptMs)
       s!"a wait on a host that writes that it still works on the wait more often than its silence is never cut, however long it waits for the answer ({kept.dead}, {kept.overdue}, {keptMs} ms)"
-  let older ← script "older" s!"cat {olderWelcomed}\ncat > /dev/null\nsleep 6\ncat {answered}\n"
-  let (unfenced, unfencedMs) ← ask older silenceMs
-  expect (isDone unfenced && silenceMs ≤ unfencedMs)
-      s!"a wait on a host of a build before the one that notices waits for its answer alone ({unfenced.dead}, {unfenced.overdue}, {unfencedMs} ms)"
   let ready ← script "ready" s!"cat {atOnce}\ncat > /dev/null\n"
   let (read, _) ← ask ready 0
   expect (isDone read)
@@ -2592,22 +2377,13 @@ private def hostChecks (e : Env) : IO Unit := do
   IO.FS.writeFile evil evilLines
   let spelledFile := root / "spelled.json"
   IO.FS.writeFile spelledFile spelledLines
-  let unbuilt := root / "unbuilt.json"
-  IO.FS.writeFile unbuilt unbuiltLines
   let prior := root / "prior.json"
   IO.FS.writeFile prior priorLines
   let priorInput := root / "prior.in"
-  let uncounted := root / "uncounted.json"
-  let betweenDir := (root / "between").toString
-  makeClosed betweenDir
-  let between ← Env.at (root / "linger-between").toString betweenDir s!"{betweenDir}/home"
-  let betweenVia ←
-    script (transport / "between")
-        (fakeTransport between.bin (transport / "between.log").toString between.dir)
   discard <|
       script (fakebin / "ssh")
-        (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString prior.toString
-          priorInput.toString uncounted.toString betweenVia)
+        (fakeSsh sshLog.toString evil.toString spelledFile.toString prior.toString
+          priorInput.toString)
   discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
   let queryLog := transport / "query.log"
   let olderLog := transport / "older.log"
@@ -2629,7 +2405,7 @@ private def hostChecks (e : Env) : IO Unit := do
   let hosts : Hosts :=
     { far, procPath := #[("PATH", some newPath), ("HOME", some home.toString)],
       ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput,
-      uncounted, between, remotes, configured, older }
+      remotes, configured, older }
   e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
   let (alphaRc, _, _) ← far.cli #["start", "alpha", "sleep", "600"]
   try
@@ -2641,9 +2417,7 @@ private def hostChecks (e : Env) : IO Unit := do
     serveChecks e hosts
     burstChecks e hosts
     heldChecks e hosts
-    priorChecks e hosts
-    staleChecks e hosts
-    countChecks e hosts
+    floorChecks e hosts
     refusalChecks e hosts
     boundChecks e hosts
     waitingChecks e hosts

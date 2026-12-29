@@ -186,7 +186,7 @@ def captureBytes (contents : String) : List UInt8 := captureInput captureLimit c
 
 /-- Seed screen and scrollback through the terminal's public parser, and retain
 exact commands and source identity in provenance fields, with the description the import gives them, the
-window's name (`Checkpoint.importDescription`), which an older import's record also reads with.
+window's name (`Checkpoint.importDescription`).
 Quiesce captured controls before appending the informational command notice. -/
 def checkpoint (pane : Pane) (contents : Option String) :
     Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
