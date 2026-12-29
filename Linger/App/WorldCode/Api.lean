@@ -1531,19 +1531,18 @@ private def unshown (_ : ByteArray) : IO Unit := pure ()
 /-- Ask the daemon on `fd`, which answered `info` there, to replace its image with this binary,
 `Env.exe`, which carries the session over (`Msg.upgrade`), waiting for its answer, its probe of the
 new binary, its saves and the new image's start, which a loaded host slows, at most the client's
-`upgradeWaitMs`, past the hang bound (`patient`): `none` once the new image answers, or why the
-daemon kept its own image. -/
+`upgradeWaitMs`, past the hang bound (`patient`): `none` once the new image answers, or the daemon
+tells how its session ended, which leaves nothing to hand over, and otherwise why the daemon kept
+its own image. -/
 private def handOver (env : Env) (fd : UInt32) : IO (Option String) := do
   let waiting ← Client.Waiting.quietly (some ((← monotonicMs) + Linger.App.client.upgradeWaitMs))
   match ← Client.oneShotOn fd (.upgrade env.exe.toUTF8.toList) unshown waiting with
-  | .done =>
+  | .done | .exited _ =>
     return none
   | .refused why =>
     return some why
   | .lost why =>
     return some why
-  | .exited ending =>
-    return some s!"the session ended ({ending.describe})"
   | .silent =>
     return some "it did not answer"
 
@@ -1552,12 +1551,13 @@ private inductive Reached where
   /-- The daemon said, in an `info` answer with these fields on `fd`, that it speaks this linger's
   wire level; the caller closes `fd`. -/
   | spoken (fd : UInt32) (fields : List (String × String))
-  /-- The daemon answered, in an `info` answer with these fields, at another level, or none, and
-  was not handed over to this binary. -/
+  /-- The daemon answered, in an `info` answer with these fields, at another level, or none, that
+  its session runs, and was not handed over to this binary. -/
   | refused (fields : List (String × String))
   /-- The daemon answered `info` with what is no answer this linger reads, as `why` says. -/
   | unheard (why : String)
-  /-- No daemon answers for the session, as none does once it ended. -/
+  /-- No daemon answers for the session, as none does once it ended, or one at another level
+  answered that it ended. -/
   | gone
   /-- Whoever asked has left before the daemon answered (`Env.left`). -/
   | left
@@ -1568,12 +1568,14 @@ def noKeyboard (name : String) : String :=
   s!"session '{name}' has no keyboard: nothing can be typed there; attach --read-only shows it"
 
 /-- The daemon whose `info` answer on `fd` gave `fields`, once any handover is over: spoken to when
-it says that it speaks this version's wire level, and otherwise refused, `fd` closed. -/
+it says that it speaks this version's wire level, and otherwise, `fd` closed, refused while its
+session runs, and gone once it says that its session ended (`endedIn`), since it then holds the name
+only until its last writes are over. -/
 private def spokenOn (fd : UInt32) (fields : List (String × String)) : IO Reached := do
   if Linger.Session.wire.admits ((fields.lookup "wire").bind String.toNat?) then
     return .spoken fd fields
   close fd
-  return .refused fields
+  return if endedIn fields then .gone else .refused fields
 
 /-- Meet the daemon of `s` (`meet`), waiting for it as `waiting` waits, and go on with its answer as
 `k` does, given the connection and the answer's fields. -/
@@ -1594,10 +1596,11 @@ daemon's `info` answer, the one place a command decides whether it speaks a daem
 daemon, waiting for it as `waiting` waits (`whenMet`); hand it over to this binary first when
 `Handover.plan` says so, as it says of a transition that must speak the session's wire to a daemon
 of an older build that can hand its session over (`upgrade_continues`), asking it on the connection
-on which it answered, saying on one line why when the daemon keeps its own image, and meet the
-daemon that answers then on a new connection; then go on over the connection only when the daemon
-says that it speaks this version's wire level (`Wire.admits`), as linger's client reaches it
-(`Handover.Reach.of`), and otherwise refuse it (`spokenOn`). -/
+on which it answered, and meet the daemon that answers then on a new connection, saying on one line
+why the older one kept its own image, unless its session ended, which left nothing to hand over;
+then go on over the connection only when the daemon says that it speaks this version's wire level
+(`Wire.admits`), as linger's client reaches it (`Handover.Reach.of`), and otherwise refuse it while
+its session runs (`spokenOn`). -/
 private def reachOn (env : Env) (s : Names.Ref) (act : Act) (waiting : Client.Waiting) :
     IO Reached :=
   whenMet s waiting fun fd fields => do
@@ -1608,9 +1611,11 @@ private def reachOn (env : Env) (s : Names.Ref) (act : Act) (waiting : Client.Wa
           handOver env fd
         finally
           close fd
-      if let some why := kept then
-        say env s!"kept the older daemon: {why}"
-      whenMet s waiting spokenOn
+      whenMet s waiting fun fd fields => do
+          if let some why := kept then
+            unless endedIn fields do
+              say env s!"kept the older daemon: {why}"
+          spokenOn fd fields
     | .keep =>
       spokenOn fd fields
 
@@ -1836,8 +1841,9 @@ attach in while it holds the name, showing it the last screen and how the sessio
 that closes the attach before it lets it in (`Attach.End.unanswered`), as an ending one closes the
 connections it has not let attach, gives why, and the attach looks at the name again (`cmdAttach`);
 an attach that lost its session as the session ended ends as that did (`endedMeanwhile`). None when
-no daemon answers for the session, so that the attach goes on with what the name keeps, and a detach
-once whoever asked has left. -/
+no daemon answers for the session, or one at another level answered that it ended, so that the
+attach goes on with what the name keeps once it is free, and a detach once whoever asked has left.
+-/
 private def attachReached (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
     (attached : UInt32 → IO Went) : Reached → IO (Option (Except String (Except Found Went)))
   | .spoken fd _ => do
@@ -2167,9 +2173,9 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
             | .error result =>
               pure (.ok result)
     -- a daemon that closed the attach before it let it in, as one whose session ended may, or a
-    -- name another process holds with no daemon answering, as an offline reader holds it while it
-    -- reads: the name is looked at again once a daemon answers or it is free, as an ending daemon
-    -- holds it until it has gone
+    -- name another process holds with no daemon to attach to, as an offline reader holds it while
+    -- it reads and a daemon at another wire level once its session ended: the name is looked at
+    -- again once a daemon answers or it is free, as an ending daemon holds it until it has gone
     match attached with
     | .ok result =>
       return ← attachEnded env s.name result
@@ -2220,13 +2226,13 @@ before it says what it is, as one whose program cannot start does, is asked agai
 (`connectUpsert`, `starts_once`). A daemon whose session ended lets the attach in while it holds the
 name, showing it the last screen and how the session ended (`attachReached`). The name of one that
 closes the attach before it lets it in, as an ending one closes the connections it has not let
-attach, and a name another process holds while no daemon answers, as an offline reader holds it
-while it reads, is looked at again once a daemon answers for the name or the name is free, for at
-most `Wait.heldNameMs`, so that an attach that came as its session ended, or as another process read
-it, shows the screen the program left and tells how it ended; past that, the attach is refused,
-saying why, and at once when a daemon that answers elsewhere holds the name (`heldWaits`), as one of
-another runtime directory does for its life. Live titles sample `attentionSample` in this process.
--/
+attach, that of one at another wire level whose session ended, and a name another process holds
+while no daemon answers, as an offline reader holds it while it reads, is looked at again once a
+daemon answers for the name or the name is free, for at most `Wait.heldNameMs`, so that an attach
+that came as its session ended, or as another process read it, shows the screen the program left and
+tells how it ended; past that, the attach is refused, saying why, and at once when a daemon that
+answers elsewhere holds the name (`heldWaits`), as one of another runtime directory does for its
+life. Live titles sample `attentionSample` in this process. -/
 private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String) :
     IO Found := do
   let began ← IO.mkRef (none : Option (UInt32 × String × Option UInt32))
@@ -3225,8 +3231,8 @@ private def held (id : String) (waiting : Client.Waiting) : IO Bool := do
 once `reachOn` reached the daemon for the rename, handing it over first to this binary when
 `Handover.plan` says so: the refusal linger's client words (`Handover.Refusal.says`) of a daemon
 this linger does not reach, as one an older linger or a newer one started; `none` for a session with
-no daemon, as a saved one, and for one whose daemon speaks this linger's wire level. A daemon whose
-answer is none this linger reads throws. -/
+no daemon, as a saved one, for one whose daemon says that it ended, and for one whose daemon speaks
+this linger's wire level. A daemon whose answer is none this linger reads throws. -/
 private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option String) := do
   match ← reachOn env s (.rename new) (← env.waits s.id s.name) with
   | .spoken fd _ =>

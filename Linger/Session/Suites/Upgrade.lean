@@ -59,7 +59,10 @@ daemon that refuses, here because a connection has sent it part of a request, se
 while the attach says why on one line and attaches. A daemon whose `info` names an older wire level
 and no handoff format is refused by every command that must speak its wire, each saying so on one
 line (`Handover.Refusal.says`) and asking it nothing but what it is; a listing says that this linger
-does not reach it (`Handover.Reach`); and a kill ends it. -/
+does not reach it (`Handover.Reach`); and a kill ends it. An attach that meets a daemon of an older
+wire level as its session ends, asks it to hand the session over and hears that it ended says
+nothing of the daemon: it waits until the daemon has given the name up, and shows how the session
+ended. -/
 
 namespace Linger.Session.Suites.Upgrade
 
@@ -156,13 +159,14 @@ def askUpgrade (socket target : String) (ms : Nat := hangMs) : IO (Option String
     close fd
 
 /-- One connection to a daemon an older linger started, as far as a command asks it: each `info`
-is answered with the fields of a level-4 daemon, which name no handoff format, and every other
-message, as an upgrade request would be, is recorded in `asked` and answered with nothing, until
-the client leaves, a kill ends the connection, as it ends a daemon, or the hang guard expires. -/
-private def olderConnection (fd : UInt32) (asked : IO.Ref (List Linger.Session.Wire.Msg)) :
-    IO Unit := do
+is answered with the fields `info`, and every other message, as an upgrade request would be, is
+recorded in `asked` and answered with nothing, until the client leaves, a kill ends the connection,
+as it ends a daemon, or the hang guard expires. Where there is an `ending`, the session ends as the
+first upgrade is asked: `ending` answers it and each one after, and each `info` from then on says as
+well that the program exited, with status 3, and is recorded too. -/
+private def olderConnection (fd : UInt32) (asked : IO.Ref (List Linger.Session.Wire.Msg))
+    (info : String) (ending : List Linger.Session.Wire.Msg) : IO Unit := do
   try
-    let reply := "pid\t1\nwire\t4\nversion\t0.1\n".toUTF8.toList
     let deadline := (← monotonicMs) + hangMs
     let mut decoder : Linger.Session.Wire.Decoder := {}
     while (← monotonicMs) < deadline do
@@ -179,18 +183,22 @@ private def olderConnection (fd : UInt32) (asked : IO.Ref (List Linger.Session.W
       let (next, msgs) := decoder.feed bytes.toList
       decoder := next
       for m in msgs do
-        match m with
-        | .info =>
-          -- a client that has its answer may close before the last write
-          try
-            writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.infoReply reply)).toArray)
-            writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .done).toArray)
-          catch _ =>
-            pure ()
-        | other =>
-          asked.modify (· ++ [other])
-          if other == .kill then
-            return
+        let ended := !ending.isEmpty && (← asked.get).any (· matches .upgrade _)
+        if m != .info || ended then
+          asked.modify (· ++ [m])
+        let replies : List Linger.Session.Wire.Msg :=
+          match m with
+          | .info => [.infoReply (info ++ if ended then "exit\t3\n" else "").toUTF8.toList, .done]
+          | .upgrade _ => ending
+          | _ => []
+        -- a client that has its answer may close before the last write
+        try
+          for reply in replies do
+            writeAll fd (ByteArray.mk (Linger.Session.Wire.encode reply).toArray)
+        catch _ =>
+          pure ()
+        if m == .kill then
+          return
   finally
     close fd
 
@@ -199,15 +207,18 @@ patience, `outlastMs`, runs out: it serves every connection as `olderConnection`
 thread of its own, as a daemon serves every client that connects. Every connection is served,
 since another client may look first: an attached client samples every session's attention,
 `old`'s too, and a fixture that served one connection was once taken by that look and left the
-command it was there for with no daemon to ask. -/
+command it was there for with no daemon to ask. Unless it is given others, its `info` has the fields
+of a level-4 daemon, which name no handoff format, and its session does not end. -/
 private def olderDaemon (lfd : UInt32) (stop : IO.Ref Bool)
-    (asked : IO.Ref (List Linger.Session.Wire.Msg)) : IO Unit := do
+    (asked : IO.Ref (List Linger.Session.Wire.Msg)) (info := "pid\t1\nwire\t4\nversion\t0.1\n")
+    (ending : List Linger.Session.Wire.Msg := []) : IO Unit := do
   let deadline := (← monotonicMs) + outlastMs
   let mut served : List (Task (Except IO.Error Unit)) := []
   while !(← stop.get) && (← monotonicMs) < deadline do
     match ← acceptWithin lfd 100 with
     | some fd =>
-      served := (← IO.asTask (olderConnection fd asked) Task.Priority.dedicated) :: served
+      served :=
+        (← IO.asTask (olderConnection fd asked info ending) Task.Priority.dedicated) :: served
     | none =>
       pure ()
   for task in served do
@@ -861,6 +872,65 @@ private def handoverChecks (e : Env) : IO Unit := do
       s!"`ls`, `capture`, `detach` and `kill` by a higher build ask no daemon to hand over: of one \
           that refuses, none says why ({quietRcs})"
   e.killAll #["a", "w", "m"]
+
+/-- What an attach to the session `name` with `options` came to that met a daemon an older linger
+started as the session ended: its exit code and what it showed. The session's own daemon ran a
+program that said `last-words` and exited with status 3, and it has gone, leaving what a daemon
+leaves. In its place a daemon of the wire level and the build before this one's (`olderDaemon`),
+which could hand its session over, says `ending` when it is asked to; and once the attach has asked
+it again what it is, it gives up the name, whose locks this holds until then (`nameHold`), and the
+session's keyboard, on which nothing is typed. -/
+private def metEnding (e : Env) (name : String) (options : Array String)
+    (ending : List Linger.Session.Wire.Msg) : IO (Int64 × String) := do
+  discard <| e.cli #["start", name, "/bin/sh", "-c", "echo last-words; exit 3"]
+  let (hold, release) ← nameHold e.dir name
+  discard hold
+  let socket := s!"{e.dir}/{name}.sock"
+  let listener ← unixListen socket
+  setNonblock listener
+  let keys := s!"{e.dir}/{name}.keys"
+  let keyboard ← unixListen keys
+  let stop ← IO.mkRef false
+  let asked ← IO.mkRef ([] : List Linger.Session.Wire.Msg)
+  let info :=
+    s!"pid\t1\nwire\t{Linger.Session.Wire.protocol - 1}\nversion\t0.1\n\
+      build\t{Linger.Session.Build.number - 1}\nhandoff\t{Linger.Session.Handoff.version}\n"
+  let older ← IO.asTask (olderDaemon listener stop asked info ending) Task.Priority.dedicated
+  let attach ← e.spawn (#["attach"] ++ options ++ #[name])
+  try
+    discard <|
+        await s!"the attach of {name} to ask again what its daemon is"
+          (return (← asked.get).contains .info)
+    stop.set true
+    discard <| IO.wait older
+    for (fd, path) in [(listener, socket), (keyboard, keys)] do
+      closeEverywhere fd
+      IO.FS.removeFile path
+    discard release
+    -- the session is shown until its viewer leaves
+    let shown ← IO.mkRef ByteArray.empty
+    discard <| attach.awaitText shown (hasText · "last-words")
+    attach.detach
+    let rest ← drain attach.fd hangMs
+    let code ← attach.awaitExit s!"the attach of {name} to exit"
+    return (code, (String.fromUTF8? ((← shown.get) ++ rest)).getD "")
+  finally
+    attach.bye (sendDetach := false)
+
+/-- **An attach that meets a daemon an older linger started as its session ends finds the end**, in
+either mode: it shows the last screen, tells how the program ended and exits as it did, and says
+nothing of the daemon, neither that it was kept nor which linger started it. A daemon asked to hand
+over a session that ended tells how it did, and one whose session ends as it makes ready to hand it
+over refuses, saying so. -/
+private def endedHandover (e : Env) : IO Unit := do
+  let typed ← metEnding e "ended" #[] [.ended (.exited 3)]
+  let watched ← metEnding e "ending" #["--read-only"] [.err "the session is ending".toUTF8.toList]
+  expect
+      ([typed, watched].all fun (code, told) =>
+        code == 3 && has told "last-words" && has told "ended (status 3)" && !has told "older")
+      s!"an attach that meets a daemon an older linger started as its session ends shows the last \
+        screen, tells how the program ended and exits as it did, and says nothing of the daemon \
+        ({typed.1}: {typed.2.trimAscii}; {watched.1}: {watched.2.trimAscii})"
 
 /-- What the program of `cutUpgrade` writes, a part at a time: each part but the last begins with a
 mark, `m1` to `m4`, and ends within a control sequence, a character, a title or a string that goes
@@ -1675,12 +1745,12 @@ def run : IO UInt32 :=
     discard <| IO.Process.output { cmd := "cp", args := #[e.bin, next] }
     together
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
-          stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
-          failedImage (← e.apart "failed") next, cutUpgrade (← e.apart "cut") next,
-          repaintUpgrade (← e.apart "string") next, keptChecks (← e.apart "kept") next,
-          refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next,
-          probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next,
-          unsavedUpgrade (← e.apart "unsaved") next,
+          stoppedHandover (← e.apart "stopped"), endedHandover (← e.apart "ended"),
+          unpipedUpgrade (← e.apart "unpiped") next, failedImage (← e.apart "failed") next,
+          cutUpgrade (← e.apart "cut") next, repaintUpgrade (← e.apart "string") next,
+          keptChecks (← e.apart "kept") next, refreshChecks (← e.apart "refresh") next,
+          unreadUpgrade (← e.apart "unread") next, probedEnd (← e.apart "probed"),
+          savesShown (← e.apart "saves") next, unsavedUpgrade (← e.apart "unsaved") next,
           unrecordedUpgrade (← e.apart "unrecorded") next, killedChecks (← e.apart "killed") next]
 
 end Linger.Session.Suites.Upgrade

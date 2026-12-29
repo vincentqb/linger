@@ -548,15 +548,16 @@ process and every connection, while the holder keeps the program and its termina
 and attached clients see nothing happen. `linger attach NAME`, read-only or not, `linger serve-table
 NAME`, `linger rename` and `serve`'s `session/attach`, `session/table`, `session/screen`,
 `session/history` and `session/rename` hand it to the linger that runs them, as such a send does,
-and a command on a `name@host` session to the linger its host's `serve` runs. A daemon
-that refuses keeps running, and the command says why on one line among what it says. `ls`, the
-chooser, `capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A daemon whose
-wire this linger does not speak, an older linger's that cannot hand its session over or a newer
-linger's, is refused by every command that must speak its wire, exit 1, and by `serve`, in the same
-words: which linger started it, at which wire level, and to use that linger or end the session with
-`linger kill NAME`. Its record's `reach` is `older` or `newer`, and its row in `ls` says `(older
-linger)` or `(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one that a
-command would move first `handover`.
+and a command on a `name@host` session to the linger its host's `serve` runs. A daemon that refuses
+keeps running, and the command says why on one line among what it says. One whose session ended has
+nothing to hand over: the command says nothing of it and finds the end, an attach once the daemon
+has given the name up. `ls`, the chooser, `capture`, `detach`, `resize`, `wait` and `kill` never
+hand a daemon over. A daemon whose wire this linger does not speak, an older linger's that cannot
+hand its session over or a newer linger's, is refused by every command that must speak its wire,
+exit 1, and by `serve`, in the same words: which linger started it, at which wire level, and to use
+that linger or end the session with `linger kill NAME`. Its record's `reach` is `older` or `newer`,
+and its row in `ls` says `(older linger)` or `(newer linger)`. A daemon this linger speaks to has
+`reach` `this`, and one that a command would move first `handover`.
 
 Before a worker replaces its image, it asks that binary which forms of a session it reads, and on
 anything but an answer within ten seconds that names its own it keeps running and says why. The
