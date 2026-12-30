@@ -1374,7 +1374,7 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
   for (env, name) in ← owned.get do
     let cleanup := { f with env }
     try
-      let _ ← cleanup.cli #["kill", name]
+      discard <| env.endByForce name cleanup.procEnv
       let _ ← cleanup.cli #["ls"]
       let gone ←
         await s!"{name} to be removed" do

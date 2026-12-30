@@ -267,17 +267,17 @@ def recordsWith (message : Json) (key value : String) : List String :=
   | _ => []
 
 private def table (e : Env) (p : Peer) : IO Unit := do
-  let lockOf := fun (id : String) => s!"{e.dir}/.locks/.00000000000000{id}.lock"
-  let strays := fun (id : String) =>
-    await s!"a listing a client asks for to remove the lock file of no session {id}"
-      (return !(← System.FilePath.pathExists (lockOf id)))
+  let (early, late) := (s!"{e.dir}/stray.lock", s!"{e.dir}/.locks/.00000000000000b2.lock")
+  let strays := fun (path : String) =>
+    await s!"a listing a client asks for to remove {path}, the lock file of no session"
+      (return !(← System.FilePath.pathExists path))
   IO.FS.createDirAll s!"{e.dir}/.locks"
-  IO.FS.writeFile (lockOf "b1") ""
+  IO.FS.writeFile early ""
   p.say (notification "initialized")
   p.say (request 20 "sessions/subscribe" (.obj []))
   let opened ← p.answer 20
-  let tidied ← strays "b1"
-  IO.FS.writeFile (lockOf "b2") ""
+  let tidied ← strays early
+  IO.FS.writeFile late ""
   expect (answerOf opened == some ("done", "0") && !(namesOf opened).contains "watched")
       s!"sessions/subscribe answers done with the sessions' records ({answerOf opened})"
   p.say
@@ -322,10 +322,10 @@ private def table (e : Env) (p : Peer) : IO Unit := do
               (recordsWith message "title" title).contains "ticker"
     marked := marked && answerOf sent == some ("done", "0") && shown
   let listingsMs := (← Os.Shell.monotonicMs) - began
-  let left ← System.FilePath.pathExists (lockOf "b2")
+  let left ← System.FilePath.pathExists late
   p.say (request 290 "sessions/list" (.obj []))
   let listed ← p.answer 290
-  let swept ← strays "b2"
+  let swept ← strays late
   expect (tidied && marked && left && answerOf listed == some ("done", "0") && swept)
       s!"a subscription's listings leave the state directory as it is, which each listing a client asks for tidies ({tidied}, {marked}, {left}, {answerOf listed}, {swept})"
   let since := (← p.changes).drop before
