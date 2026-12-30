@@ -9,7 +9,7 @@ pre-commit validate-config
 if command -v actionlint > /dev/null; then
   actionlint -shellcheck="" -pyflakes=""
 else
-  printf 'actionlint absent; workflow validation runs in CI\n'
+  printf 'actionlint absent; the workflow file is not checked\n'
 fi
 
 if command -v lean-fmt > /dev/null; then

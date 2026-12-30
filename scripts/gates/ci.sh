@@ -48,5 +48,5 @@ awk '/^say "[0-9]+[.] live suites / { live=1 }
   live && /^[.]\/[.]lake\/build\/bin\/suites --suites[[:space:]]/ { found=1 }
   END { exit !found }' scripts/verify.sh \
   || fail "scripts/verify.sh: run live suites through the tested --suites entry point"
-grep -qxF 'on: {}' "$ci_yml" \
-  || fail "$ci_yml: CI is disabled (on: {}) — no trigger should run it"
+grep -qxF 'on: workflow_dispatch' "$ci_yml" \
+  || fail "$ci_yml: only a person may start CI — no push, pull request or schedule runs it"
