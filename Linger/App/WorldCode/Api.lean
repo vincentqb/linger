@@ -139,7 +139,7 @@ private def listens (s : Names.Ref) : IO Bool := do
 
 private def paneLine (name : String) : String :=
   s!"no session '{name}': the latest tmux-resurrect save has a pane of that name, which `linger \
-    resume {name}` runs"
+    resume {name}` opens"
 
 private def endedIn (info : List (String × String)) : Bool :=
   Linger.Session.process.heard (.answered info) == some .ended
@@ -1840,7 +1840,7 @@ private def endingLine (name : String) : Linger.Session.Ending → Option String
   | .saved signal =>
     some
       s!"session '{name}' was saved when signal {signal} stopped its daemon; `linger resume \
-          {name}` runs it again"
+          {name}` reopens it"
 
 private def sayEnding (env : Env) (name : String) (ending : Linger.Session.Ending) : IO Unit := do
   if let some line := endingLine name ending then
@@ -1848,7 +1848,7 @@ private def sayEnding (env : Env) (name : String) (ending : Linger.Session.Endin
 
 private def keptLine (name : String) : Linger.App.Kept → Option String
   | .save none =>
-    some s!"session '{name}' ended (outcome unknown); `linger resume {name}` runs it again"
+    some s!"session '{name}' ended (outcome unknown); `linger resume {name}` reopens it"
   | .pane => some (paneLine name)
   | .nothing false => some s!"no session '{name}'"
   | kept => kept.answer.bind (endingLine name)

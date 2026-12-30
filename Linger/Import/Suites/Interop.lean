@@ -566,7 +566,7 @@ private def killDismisses (f : Fixture) : IO Bool := do
   let before ← namesIn (System.FilePath.mk f.env.dir)
   let pane :=
     "no session 'dismissed-w0-p0': the latest tmux-resurrect save has a pane of that name, which \
-      `linger resume dismissed-w0-p0` runs"
+      `linger resume dismissed-w0-p0` opens"
   let (waitBefore, _, waitBeforeErr) ← f.cli #["wait", "dismissed-w0-p0"]
   let (captureBefore, captured, captureBeforeErr) ← f.cli #["capture", "dismissed-w0-p0"]
   let (rc, _, err) ← f.cli #["kill", "dismissed-w0-p0"]
@@ -1454,7 +1454,7 @@ def runWith (binary : String) : IO UInt32 := do
           adoptUnreadable),
         ("a resume of a saved pane whose directory is gone runs it in the account's home when HOME is unset, empty or relative",
           adoptHomeless),
-        ("wait and capture of a saved pane say that linger resume NAME runs it, and a kill of it leaves only an end record that says a kill discarded what it kept, and hides it for good",
+        ("wait and capture of a saved pane say that linger resume NAME opens it, and a kill of it leaves only an end record that says a kill discarded what it kept, and hides it for good",
           killDismisses),
         ("tmux is an unknown word, refused as any other", retiredSpellings),
         ("a configured directory with no last lists no pane, without falling back or scanning history",

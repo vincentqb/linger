@@ -419,8 +419,9 @@ theorem read_spaced_one :
   simp [Rfc8259.numberOf, Rfc8259.digitsValue_eq, Nat.ofDigitChars_cons, Nat.ofDigitChars_nil]
 
 theorem write_one : ExactJSON.write (.integer 1) = "1" := by
-  rw [ExactJSON.write, Int.toString_eq_repr, Int.repr_eq_ite, ite_eq_left (by decide),
-    Nat.repr_of_lt (by decide), Nat.digitChar_eq_one.mpr (show Int.toNat 1 = 1 by decide)]
+  rw [ExactJSON.write, ExactJSON.writeWith, Int.toString_eq_repr, Int.repr_eq_ite,
+    ite_eq_left (by decide), Nat.repr_of_lt (by decide),
+    Nat.digitChar_eq_one.mpr (show Int.toNat 1 = 1 by decide)]
   rfl
 
 theorem init_phase : State.init.phase = .fresh := rfl

@@ -13,7 +13,7 @@ require software_challenge from git
   "https://github.com/vincentqb/lean-software-challenge"@"d9dfdba6c0760c386707e153e37e44ef2fc8f05d"
 
 require exactjson from git
-  "https://github.com/vincentqb/exact-json"@"9a45e95767d97e8570cd6f98830504ce96c2ac10"
+  "https://github.com/vincentqb/exact-json"@"dbd5a9ed6140e48479681baa08b7e425857e3d43"
 
 require fuzzy from "packages/fuzzy"
 

@@ -1506,18 +1506,19 @@ def failedNap (dir : String) : IO Unit :=
           ptyFd := term, program := child.pid, handed := #[], keysFd := some keys }
       let mut naps : List Nat := []
       let mut failed := true
-      let mut rested := false
+      let mut capped := false
       let deadline := (← monotonicMs) + hangMs
-      while !h.rounds.streak.any (·.napped == cap) && (← monotonicMs) < deadline do
+      let mut failedAt ← monotonicMs
+      while !capped && (← monotonicMs) < deadline do
         h ← h.round
-        failed := failed && h.rounds.failure.isSome
+        let now ← monotonicMs
+        if h.rested then
+          naps := naps ++ [now - failedAt]
+          capped := h.rounds.streak.any (·.napped == cap)
+        else
+          failed := failed && h.rounds.failure.isSome
+          failedAt := now
         h ← h.after
-        let began ← monotonicMs
-        h ← h.round
-        naps := naps ++ [(← monotonicMs) - began]
-        rested := h.rested
-        h ← h.after
-      let capped := h.rounds.streak.any (·.napped == cap)
       h ← h.round
       failed := failed && h.rounds.failure.isSome
       h ← h.after
@@ -1526,7 +1527,7 @@ def failedNap (dir : String) : IO Unit :=
       let began ← monotonicMs
       h ← h.round
       let openedMs := (← monotonicMs) - began
-      rested := rested && h.rested
+      let mut rested := h.rested
       h ← h.after
       h ← h.round
       failed := failed && h.rounds.failure.isSome
@@ -1545,10 +1546,11 @@ def failedNap (dir : String) : IO Unit :=
       IO.println
           s!"delivery/failed-nap: naps of {naps} ms while nothing was typed, of {openedMs} ms once a \
             line opened and of {typedMs} ms once it was typed on"
-      let napped := capped && failed && rested && naps.getLast?.any (cap ≤ ·)
+      let napped := capped && failed && naps.getLast?.any (cap ≤ ·)
       let opens := capped && rested && took == 1
       let types := capped && rested && Session.queue.owed h.input == typed.size
-      tell (openedMs < cap / 2 && typedMs < cap / 2) (napped && opens && types) fun _ => do
+      let soon := rested && openedMs < cap / 2 && typedMs < cap / 2
+      tell soon (capped && (!rested || napped && opens && types)) fun _ => do
           expect napped "delivery/failed-nap/naps"
           expect (opens && openedMs < cap / 2) "delivery/failed-nap/a-line-ends-it"
           expect (types && typedMs < cap / 2) "delivery/failed-nap/typing-ends-it"

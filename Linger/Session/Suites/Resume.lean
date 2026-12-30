@@ -2279,10 +2279,9 @@ private def keptChecks (e : Env) : IO Unit := do
     let (rc, _, err) ← a.cli #["wait", name]
     expect
         (rc == Linger.Os.Answer.code .failed &&
-          has err
-            s!"session '{name}' ended (outcome unknown); `linger resume {name}` runs it again")
+          has err s!"session '{name}' ended (outcome unknown); `linger resume {name}` reopens it")
         s!"wait of a checkpoint whose end record does not say how its session ended answers 125, \
-          that linger did not see it end, and that `linger resume NAME` runs it again \
+          that linger did not see it end, and that `linger resume NAME` reopens it \
           ({name}: rc={rc}: {err.trimAscii})"
   IO.FS.writeBinFile s!"{a.dir}/final.final" ckpt
   IO.FS.writeBinFile s!"{a.dir}/final.end" (record (.saved 15))
@@ -2399,7 +2398,7 @@ private def silentChecks (e : Env) : IO Unit := do
   let running ← await s!"{name} to run again" (return (← s.info name "pid").isSome)
   expect (landed && crashed && state == .resumable && resumedRc == 0 && running)
       s!"a session whose program never writes is saved, so a crash leaves it resumable and \
-        resume runs it again ({Linger.Display.Status.name state}, rc={resumedRc})"
+        resume reopens it ({Linger.Display.Status.name state}, rc={resumedRc})"
   s.endSessions
 
 private def processlessChecks (e : Env) : IO Unit := do

@@ -76,7 +76,7 @@ theorem jsonLines_eq (records : List Record) :
       String.join (records.map fun record => ExactJSON.write (toValue record) ++ "\n") := by
   suffices kept :
     ∀ (out : String) (records : List Record),
-      records.foldl (fun out record => (ExactJSON.Value.renderTo out (toValue record)).push '\n')
+      records.foldl (fun out record => (out ++ ExactJSON.Value.render (toValue record)).push '\n')
           out =
         out ++ String.join (records.map fun record => ExactJSON.write (toValue record) ++ "\n")
     by simpa [jsonLines] using kept "" records
@@ -86,7 +86,7 @@ theorem jsonLines_eq (records : List Record) :
   | cons record rest ih =>
     rw [List.foldl_cons, ih, List.map_cons, String.join_cons]
     apply String.toList_inj.mp
-    simp [String.toList_append, String.toList_push, ExactJSON.Value.renderTo_toList]
+    simp [String.toList_append, String.toList_push, ExactJSON.Value.render_eq_write]
 
 theorem lookup_of_mem {β : Type} :
     ∀ (l : List (String × β)),

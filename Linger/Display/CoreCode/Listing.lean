@@ -164,7 +164,7 @@ def records (rows : List (List (String × String))) : List Record :=
 
 def jsonLines (records : List Record) : String :=
   records.foldl
-    (fun out record => (ExactJSON.Value.renderTo out (ExactJSON.toValue record)).push '\n') ""
+    (fun out record => (out ++ ExactJSON.Value.render (ExactJSON.toValue record)).push '\n') ""
 
 def porcelain (rows : List (List (String × String))) : String := jsonLines (records rows)
 
