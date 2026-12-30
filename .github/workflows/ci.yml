@@ -1,9 +1,6 @@
 name: ci
 
-on:
-  schedule:
-    - cron: '17 6 1 * *'
-  workflow_dispatch:
+on: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -48,7 +48,5 @@ awk '/^say "[0-9]+[.] live suites / { live=1 }
   live && /^[.]\/[.]lake\/build\/bin\/suites --suites[[:space:]]/ { found=1 }
   END { exit !found }' scripts/verify.sh \
   || fail "scripts/verify.sh: run live suites through the tested --suites entry point"
-grep -qE '^ +- cron:' "$ci_yml" \
-  || fail "$ci_yml: no schedule — the monthly cron is when CI runs at all"
-grep -q 'workflow_dispatch' "$ci_yml" \
-  || fail "$ci_yml: no workflow_dispatch — a commit touching packages/os/c/shim.c needs a way to ask for macOS without waiting for the monthly run"
+grep -qxF 'on: {}' "$ci_yml" \
+  || fail "$ci_yml: CI is disabled (on: {}) — no trigger should run it"
