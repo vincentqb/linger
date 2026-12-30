@@ -128,48 +128,11 @@ say "2c. verifier regression tests (CI policy, caches and suite isolation)"
 ./.lake/build/bin/suites --suites ci:82 hygiene:81 \
   || fail "verifier regression checks (see $logs/linger-ci.out and linger-hygiene.out)"
 
-say "2d. headline theorems (Challenge.lean against Theorems/Solution.lean)"
-./lake script run software_challenge/lint > "$logs/challenge-lint.log" 2>&1 \
-  || { grep -v '^[✔⣿]' "$logs/challenge-lint.log" | tail -20; fail "the challenge library's lint refused linger (see $logs/challenge-lint.log)"; }
-./lake comparator --inadvisably-no-sandbox > "$logs/comparator.log" 2>&1 \
-  || { grep -v '^Exporting' "$logs/comparator.log" | tail -20; fail "lake comparator rejected the headline theorems (see $logs/comparator.log)"; }
-[ "$(tail -1 "$logs/comparator.log")" = 'Your solution is okay!' ] \
-  || fail "lake comparator did not accept the headline theorems (see $logs/comparator.log)"
-if grep '^warning' "$logs/comparator.log"; then
-  fail "Challenge.lean has warnings (see $logs/comparator.log)"
-fi
+say "2d. headline theorems, and each package's build, statement, imports and lint, side by side"
+{ printf '.\n'; ls -rd packages/*/ | sed 's#/$##'; } | xargs -P 3 -I '{}' sh scripts/judge.sh '{}' "$logs" \
+  || fail "headline theorems or a package (see $logs)"
 
-say "2e. packages (each package's build, statement, imports, lint and headline theorems, on its own)"
-for pkg in packages/*/; do
-  pkg="${pkg%/}"
-  name="$(basename "$pkg")"
-  (cd "$pkg" && ../../lake --rehash --wfail build) > "$logs/$name-build.log" 2>&1 \
-    || { tail -30 "$logs/$name-build.log"; fail "$pkg does not build (see $logs/$name-build.log)"; }
-  if grep -qE '^(warning|error)' "$logs/$name-build.log"; then
-    grep -E '^(warning|error)' "$logs/$name-build.log"
-    fail "$pkg is not warning-clean"
-  fi
-  pkg_modules="$(cd "$pkg" && {
-    awk '/^[[:space:]]*roots :=/ { on = 1 } on { print; if (/\]/) exit }' lakefile.lean \
-      | grep -o '`[[:alnum:]_.]*' | tr -d '`' | grep -Ev '[.]Tests([.]|$)|[.]WorldCode[.]Checks$'
-    git ls-files -- '*/Proofs.lean' '*/Proofs/*.lean' '*/Theorems/*.lean' | sed 's/[.]lean$//; s#/#.#g'
-  })"
-  printf '%s\n' "$pkg_modules" | grep -qx '[[:alnum:]]*[.]Solution' \
-    || fail "$pkg's library names no solution among the roots shake reads"
-  (cd "$pkg" && ../../lake shake --keep-implied $pkg_modules) \
-    > "$logs/$name-shake.log" 2> "$logs/$name-shake-build.log" \
-    && [ ! -s "$logs/$name-shake.log" ] \
-    || { cat "$logs/$name-shake.log" "$logs/$name-shake-build.log"; fail "lake shake suggests import changes in $pkg"; }
-  (cd "$pkg" && ../../lake script run software_challenge/lint) > "$logs/$name-lint.log" 2>&1 \
-    || { grep -v '^[✔⣿]' "$logs/$name-lint.log" | tail -20; fail "the challenge library's lint refused $pkg (see $logs/$name-lint.log)"; }
-  (cd "$pkg" && ../../lake comparator --inadvisably-no-sandbox) > "$logs/$name-comparator.log" 2>&1 \
-    || { grep -v '^Exporting' "$logs/$name-comparator.log" | tail -20; fail "lake comparator rejected $pkg's headline theorems"; }
-  [ "$(tail -1 "$logs/$name-comparator.log")" = 'Your solution is okay!' ] \
-    || fail "lake comparator did not accept $pkg's headline theorems (see $logs/$name-comparator.log)"
-  printf '  %s: build, statement, imports, lint and headline theorems OK\n' "$pkg"
-done
-
-say "2f. world claims (every check, linger's and each package's)"
+say "2e. world claims (every check, linger's and each package's)"
 run_checks() {
   rc_name="$1"; rc_dir="$2"; rc_want="$3"; shift 3
   (cd "$rc_dir" && "$@") > "$logs/checks-$rc_name.log" 2>&1 \
@@ -258,12 +221,12 @@ if [ "$(uname -s)" = Darwin ]; then
   robust_skips=$((robust_skips + 6))
 fi
 ./.lake/build/bin/suites --suites \
-  manager:174 delivery:95:$delivery_skips attach:166:$attach_skips agent:93:$agent_skips \
-  resume:109:$resume_skips watch:60 title:21:$title_skips graphics:9 robust:88:$robust_skips \
-  interop:75:$interop_skips recipes:35 status:62 terminal:41 overview:63:$overview_skips \
-  remote:111:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:55:$upgrade_skips crash:55:$crash_skips keyboard:31 rename:22 \
-  api:13 serve:99:$serve_skips table:56 \
+  robust:88:$robust_skips resume:109:$resume_skips watch:60 serve:99:$serve_skips \
+  attach:166:$attach_skips manager:174 table:56 identity:82 agent:93:$agent_skips \
+  crash:55:$crash_skips remote:111:$remote_skips delivery:95:$delivery_skips \
+  interop:75:$interop_skips status:62 rename:22 upgrade:55:$upgrade_skips title:21:$title_skips \
+  keyboard:31 quiet:7:$quiet_skips overview:63:$overview_skips graphics:9 terminal:41 recipes:35 \
+  shells:3 api:13 \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

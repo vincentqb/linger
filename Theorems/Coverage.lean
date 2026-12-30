@@ -114,7 +114,7 @@ public meta def sourceDefNames (stx : Syntax) : Except String (Array Lean.Name) 
   return names
 
 public meta def pureDefNames (env : Environment) : IO (Array Lean.Name) := do
-  let mut names : Array Lean.Name := #[]
+  let mut names : NameHashSet := {}
   let files := (← sourceModules pureModule).map (·.1)
   for f in files do
     let found ←
@@ -123,10 +123,8 @@ public meta def pureDefNames (env : Environment) : IO (Array Lean.Name) := do
         pure found
       | .error why =>
         throw (IO.userError s!"{f}: {why}")
-    for name in found do
-      if !names.contains name then
-        names := names.push name
-  return names.qsort (·.toString < ·.toString)
+    names := names.insertMany found
+  return names.toArray.qsort (·.toString < ·.toString)
 
 meta def moduleConsts (env : Environment) (keep : Lean.Name → Bool) :
     Array (Lean.Name × ConstantInfo) :=
@@ -146,6 +144,7 @@ public meta def runtimeEmitters (defs : Array Lean.Name)
     (main : Lean.Name := `Linger.App.WorldCode.Main) (arts : NameMap ImportArtifacts := {}) :
     IO (Array String) := do
   let env ← importModules #[{ module := main }] {} (arts := arts)
+  let defs := Std.HashSet.ofArray defs
   let mut refs : NameHashSet := {}
   let program (mod : Lean.Name) :=
     mod == main || (`Linger).isPrefixOf mod || (`Terminal).isPrefixOf mod
@@ -158,13 +157,14 @@ public meta def runtimeEmitters (defs : Array Lean.Name)
     for target in value.getUsedConstants do
       let some targetIdx := env.getModuleIdxFor? target | continue
       let targetMod := env.header.modules[targetIdx.toNat]!.module
+      if mod == targetMod then
+        continue
       let logical := privateToUserName target
       if
-          defs.contains logical && mod != targetMod &&
-            [(`Terminal.Render, `Terminal.CoreCode.Render),
+          [(`Terminal.Render, `Terminal.CoreCode.Render),
                   (`Terminal.Replay, `Terminal.CoreCode.Replay)].any
-              (fun (family, module) =>
-                family.isPrefixOf logical && module.isPrefixOf targetMod) then
+              (fun (family, module) => module.isPrefixOf targetMod && family.isPrefixOf logical) &&
+            defs.contains logical then
         refs := refs.insert logical
   return (refs.toList.map (fun n => (n.replacePrefix `Terminal .anonymous).toString)).toArray.qsort
       (· < ·)
@@ -266,17 +266,19 @@ public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
             | .global e => some (idx, e)
             | .scoped .. => none)
       []
-  for (idx, e) in csimps do
-    unless (`Linger).isPrefixOf e.toDeclName do
-      continue
+  let replaced := csimps.filter fun (_, e) => (`Linger).isPrefixOf e.toDeclName
+  for (idx, e) in replaced do
     unless env.getModuleIdxFor? e.fromDeclName == some idx do
       throwError m!"coverage: `{e.thmName}` replaces `{e.fromDeclName}` outside its module, \
         so callers there run the specification"
-    for (n, ci) in code do
-      let some v := ci.value? (allowOpaque := true) | continue
-      if ci.isTheorem || e.toDeclName.isPrefixOf n || e.fromDeclName.isPrefixOf n then
+  for (n, ci) in code do
+    let some v := ci.value? (allowOpaque := true) | continue
+    if ci.isTheorem then
+      continue
+    let used := v.getUsedConstants
+    for (_, e) in replaced do
+      if e.toDeclName.isPrefixOf n || e.fromDeclName.isPrefixOf n then
         continue
-      let used := v.getUsedConstants
       if used.contains e.toDeclName then
         throwError m!"coverage: `{n}` names the csimp replacement `{e.toDeclName}`"
       if

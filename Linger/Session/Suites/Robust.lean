@@ -2261,20 +2261,22 @@ private def claimed (e : Env) (name : String) (extra : Array (String × Option S
             cwd := some e.home, env := e.procEnv ++ extra, stdin := .null, stdout := .null,
             stderr := .null }
   try
-    let told ←
-      await s!"the daemon a start of {name} began to report" (System.FilePath.pathExists report)
-    let took := (← Os.Shell.monotonicMs) - began
-    let said ←
-      if told then
-        let bytes ← IO.FS.readBinFile report
-        IO.FS.removeFile report
-        pure (Linger.Session.Start.Report.decode bytes.toList)
-      else
-        pure none
+    let (said, took) ←
+      try
+        let told ←
+          await s!"the daemon a start of {name} began to report" (System.FilePath.pathExists report)
+        let took := (← Os.Shell.monotonicMs) - began
+        if told then
+          let bytes ← IO.FS.readBinFile report
+          IO.FS.removeFile report
+          pure (Linger.Session.Start.Report.decode bytes.toList, took)
+        else
+          pure (none, took)
+      finally
+        closeEverywhere waiting
     discard <| awaitProcess daemon s!"the daemon a start of {name} began to end"
     return (said, took)
   finally
-    closeEverywhere waiting
     reapOrKill daemon 0
 
 private def reported : Option Linger.Session.Start.Report → Option UInt32 × String

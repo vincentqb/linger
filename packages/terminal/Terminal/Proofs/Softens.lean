@@ -1252,8 +1252,7 @@ theorem seq_il (v : Vt) (st : Start v) (y n : Nat) (ht : v.top ≤ y) (hb : y �
   refine sSoft_ground ?_
   rw [dispatch_il _ t hi hpv]
   exact
-    sSoft_insertLines' { { v.moveTo 0 y with last := none } with pstate := p } y _
-      (moveTo_y v 0 y st.absolute hy) (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) ha1
+    sSoft_insertLines' _ y _ (moveTo_y v 0 y st.absolute hy) (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) ha1
       ⟨ht, hb⟩ st.botLt
 
 theorem seq_dl (v : Vt) (st : Start v) (y n : Nat) (ht : v.top ≤ y) (hb : y ≤ v.bot)
@@ -1269,8 +1268,7 @@ theorem seq_dl (v : Vt) (st : Start v) (y n : Nat) (ht : v.top ≤ y) (hb : y �
   refine sOk_ground ?_
   rw [dispatch_dl _ t hi hpv]
   exact
-    sOk_deleteLines' { { v.moveTo 0 y with last := none } with pstate := p } y _
-      (moveTo_y v 0 y st.absolute hy) (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) ha1
+    sOk_deleteLines' _ y _ (moveTo_y v 0 y st.absolute hy) (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) ha1
       ⟨ht, hb⟩ st.botLt
 
 theorem seq_clear (v : Vt) (st : Start v) (h : SPre v 0) :
@@ -1339,10 +1337,8 @@ theorem seq_ind_top (v : Vt) (st : Start v) (ht : v.top ≠ 0) (h : SPre v v.top
   rw [feed_append,
     cup_feed1 v v.bot st.ground st.quiet (by have := st.botLt; have := st.rowsLe; omega),
     ind_feed { v.moveTo 0 v.bot with last := none } st.ground st.quiet]
-  exact
-    sOk_ground
-      (lineFeed_top { { v.moveTo 0 v.bot with last := none } with pstate := .esc }
-        (moveTo_y v 0 v.bot st.absolute st.botLt) ht st.topLe st.botLt h)
+  refine sOk_ground ?_
+  exact lineFeed_top _ (moveTo_y v 0 v.bot st.absolute st.botLt) ht st.topLe st.botLt h
 
 theorem seq_ind_below (v : Vt) (st : Start v) (htb : v.top < v.bot)
     (h : v.rowEnd v.bot ≠ .hard) :
@@ -1382,10 +1378,8 @@ theorem seq_nel_top (v : Vt) (st : Start v) (ht : v.top ≠ 0) (h : SPre v v.top
   rw [feed_append,
     cup_feed1 v v.bot st.ground st.quiet (by have := st.botLt; have := st.rowsLe; omega),
     nel_feed { v.moveTo 0 v.bot with last := none } st.ground st.quiet]
-  exact
-    sOk_ground
-      (lineFeed_cr_top { { v.moveTo 0 v.bot with last := none } with pstate := .esc }
-        (moveTo_y v 0 v.bot st.absolute st.botLt) ht st.topLe st.botLt h)
+  refine sOk_ground ?_
+  exact lineFeed_cr_top _ (moveTo_y v 0 v.bot st.absolute st.botLt) ht st.topLe st.botLt h
 
 theorem seq_nel_below (v : Vt) (st : Start v) (htb : v.top < v.bot)
     (h : v.rowEnd v.bot ≠ .hard) :
@@ -1403,10 +1397,10 @@ theorem seq_ri (v : Vt) (st : Start v) (h : SPre v v.top) :
   have htr : v.top < v.rows := by have := st.topLe; have := st.botLt; omega
   rw [feed_append, cup_feed1 v v.top st.ground st.quiet (by have := st.rowsLe; omega),
     ri_feed { v.moveTo 0 v.top with last := none } st.ground st.quiet]
-  exact
-    sOk_ground
-      (ri_top { { v.moveTo 0 v.top with last := none } with pstate := .esc }
-          (moveTo_y v 0 v.top st.absolute htr) st.botLt h).ok
+  have top :=
+    (ri_top { { v.moveTo 0 v.top with last := none } with pstate := .esc }
+        (moveTo_y v 0 v.top st.absolute htr) st.botLt h).ok
+  exact sOk_ground top
 
 theorem unpadded_of_sOk (k : Ref.Unpad) (v u : Vt) (hr : k.rise = 0)
     (h : SOk u (k.next (stick v))) :

@@ -2104,7 +2104,6 @@ theorem types_init_x {s : Ref.Screen} {c : Char}
       (screen_not_joins hw hx
         (by
           rw [hb]; decide))]
-  show (s.place _).x = _
   rw [hu, screen_lay_x, hux, hucols, hcols]
   show (if 8 ≤ 0 + Ref.width c then 8 - 1 else 0 + Ref.width c) = Ref.width c
   rw [Nat.zero_add]
@@ -2135,27 +2134,21 @@ theorem types_flag_x {s : Ref.Screen}
         rw [hux, hucols, hcols]; decide)
   rw [hux, Nat.zero_add] at hcell
   refine screen_type_joins_x ?_ ?_ ?_ ?_ ?_ ?_ ?_ (by decide +kernel)
-  · show (((u.lay _).so && (u.lay _).g1) || (!(u.lay _).so && (u.lay _).g0)) = false
-    rw [screen_lay_so, screen_lay_g0, screen_lay_g1, huso, hug0, hug1]
+  · rw [screen_lay_so, screen_lay_g0, screen_lay_g1, huso, hug0, hug1]
     exact hd
   · exact
       screen_lay_pending
         (by
           rw [hux, hucols, hcols]; show ¬8 ≤ 0 + 2; decide)
-  · show (u.lay _).x = 2
-    rw [screen_lay_x, hux, hucols, hcols]
+  · rw [screen_lay_x, hux, hucols, hcols]
     rfl
-  · show ((u.lay _).cell 1 (u.lay _).y).width = 0
-    rw [screen_lay_y, hcell.2]
+  · rw [screen_lay_y, hcell.2]
     rfl
-  · show Ref.regional ((u.lay _).cell 0 (u.lay _).y).base = true
-    rw [screen_lay_y, hcell.1]
+  · rw [screen_lay_y, hcell.1]
     show Ref.regional (Char.ofNat 0x1F1EB) = true
     decide +kernel
-  · show ((u.lay _).cell 0 (u.lay _).y).marks = []
-    rw [screen_lay_y, hcell.1]
-  · show ((u.lay _).cell 0 (u.lay _).y).width ≠ 1
-    rw [screen_lay_y, hcell.1]
+  · rw [screen_lay_y, hcell.1]
+  · rw [screen_lay_y, hcell.1]
     show (2 : Nat) ≠ 1
     decide
 
@@ -2184,26 +2177,20 @@ theorem types_vs16_x {s : Ref.Screen}
         rw [hux, hucols, hcols]; decide)
   rw [hux] at hcell
   refine screen_type_widens_x ?_ ?_ ?_ (by decide +kernel) ?_ ?_ ?_ ?_
-  · show (((u.lay _).so && (u.lay _).g1) || (!(u.lay _).so && (u.lay _).g0)) = false
-    rw [screen_lay_so, screen_lay_g0, screen_lay_g1, huso, hug0, hug1]
+  · rw [screen_lay_so, screen_lay_g0, screen_lay_g1, huso, hug0, hug1]
     exact hd
   · exact
       screen_lay_pending
         (by
           rw [hux, hucols, hcols]; show ¬8 ≤ 0 + 1; decide)
-  · show (u.lay _).x = 1
-    rw [screen_lay_x, hux, hucols, hcols]
+  · rw [screen_lay_x, hux, hucols, hcols]
     rfl
-  · show ((u.lay _).cell 0 (u.lay _).y).width = 1
-    rw [screen_lay_y, hcell]
-  · show ((u.lay _).cell 0 (u.lay _).y).marks = []
-    rw [screen_lay_y, hcell]
-  · show Ref.glyphWidth ((u.lay _).cell 0 (u.lay _).y).base [Char.ofNat 0xFE0F] = 2
-    rw [screen_lay_y, hcell]
+  · rw [screen_lay_y, hcell]
+  · rw [screen_lay_y, hcell]
+  · rw [screen_lay_y, hcell]
     show Ref.glyphWidth (Char.ofNat 0x2764) [Char.ofNat 0xFE0F] = 2
     decide +kernel
-  · show 2 < (u.lay _).cols
-    rw [screen_lay_cols, hucols, hcols]
+  · rw [screen_lay_cols, hucols, hcols]
     decide
 
 end Terminal.Vt.Conform

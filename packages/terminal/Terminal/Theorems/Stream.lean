@@ -383,32 +383,28 @@ theorem clips_exact_rejects_unheld_untold :
                           ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips =
                       []) := by
   intro h
-  have plain :
-    ∀ b ∈ (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 0x61 : List UInt8),
-      b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+  obtain ⟨tail, size, same⟩ : ∃ l : List UInt8, l.length = 65533 ∧ ∀ b ∈ l, b = 0x61 :=
+    ⟨List.replicate 65533 0x61, List.length_replicate, fun _ => List.eq_of_mem_replicate⟩
+  have plain : ∀ b ∈ 0x35 :: 0x32 :: 0x3B :: tail, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
     intro b hb
-    simp only [List.mem_cons, List.mem_replicate] at hb
-    rcases hb with rfl | rfl | rfl | ⟨-, rfl⟩ <;> decide
-  have hl : (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 (0x61 : UInt8)).length = 65536 := by
-    simp only [List.length_cons, List.length_replicate]
-  have hb :
-    Mediation.clipBegins (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 (0x61 : UInt8)) = true := by
+    simp only [List.mem_cons] at hb
+    rcases hb with rfl | rfl | rfl | hb
+    any_goals decide
+    rw [same b hb]; decide
+  have begun : Mediation.clipBegins (0x35 :: 0x32 :: 0x3B :: tail) = true := by
     simp only [Mediation.clipBegins, List.all_eq_true]
     intro b hb
-    rw [List.eq_of_mem_replicate hb]
-    decide
-  have long :
-    (Stream.Token.osc (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 0x61) false).clip =
-      some none := by
+    rw [same b hb]; decide
+  have long : (Stream.Token.osc (0x35 :: 0x32 :: 0x3B :: tail) false).clip = some none := by
     rw [Stream.Token.clip,
       Mediation.Clips.clipOf_long
         (by
-          rw [hl]; decide),
-      ite_eq_left (Mediation.Whole.clipBegins_take hb)]
+          simp only [List.length_cons, size]; decide),
+      ite_eq_left (Mediation.Whole.clipBegins_take begun)]
   have told := ((h (Vt.Vt.init 1 1) [] (by simp)).2.1 _ false plain).1
   have whole := (Mediation.Clips.osc_clips (Vt.Vt.init 1 1) _ false plain).1
   rw [Stream.unheldUntold, whole, long] at told
-  exact absurd told (by decide)
+  cases told
 
 theorem progress_source (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (p : Option Mediation.Progress) :

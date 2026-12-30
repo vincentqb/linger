@@ -156,6 +156,7 @@ def hung (what : String) (ms : Nat := hangMs) : IO Unit := do
   let note := s!"{what}, not within {ms} ms"
   bear fun bears => { bears with hangs := note :: bears.hangs }
   printLine s!"hang guard expired: {note}"
+  recordFailure
 
 def failed (what : String) : IO Unit := do
   bear fun bears => { bears with failures := what :: bears.failures }
@@ -1130,7 +1131,6 @@ def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array
     return (code, ← IO.ofExcept (← IO.wait out), ← IO.ofExcept (← IO.wait err))
   | none =>
     hung s!"linger {" ".intercalate args.toList} to end" commandMs
-    recordFailure
     return (137, "", "")
 
 def Env.cli (e : Env) (args : Array String) : IO (UInt32 × String × String) := e.cliEnv #[] args

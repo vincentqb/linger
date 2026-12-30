@@ -1670,6 +1670,9 @@ theorem PadsOk.printMark {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable 
   rw [printMark_eq]
   exact h.mark hg hr _ ch
 
+theorem PadsOk.withLast {v : Vt} (h : PadsOk v) (l : Option Char) : PadsOk { v with last := l } :=
+  h.of_view rfl
+
 theorem PadsOk.print {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (ch : Char) :
     PadsOk (v.print ch) := by
   have hm :
@@ -1683,7 +1686,7 @@ theorem PadsOk.print {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (
   dsimp only
   split
   · split
-    · exact hm.of_view rfl
+    · exact hm.withLast _
     · exact hm
   · rename_i hw0
     have hw : 0 < charWidth (v.printChar ch) := by
@@ -1697,8 +1700,8 @@ theorem PadsOk.print {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (
     have h2 := (h.printWrap hg hr).printWideWrap_but g1 r1 (charWidth (v.printChar ch))
     exact
       (h2.printStages (Good.printWideWrap _ g1) (renderable_printWideWrap r1 _) (v.printChar ch)
-            hw).of_view
-        rfl
+            hw).withLast
+        _
 
 theorem endOf_setEndAt_ne (es : Array End) (rows y i : Nat) (e : End) (hi : i ≠ y) :
     endOf (setEndAt es y e) rows i = endOf es rows i := by

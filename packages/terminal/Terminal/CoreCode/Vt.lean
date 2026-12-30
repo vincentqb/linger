@@ -5,6 +5,8 @@ import Terminal.CoreCode.Cut
 
 public section
 
+attribute [instance low] UInt8.instDecidableForall
+
 namespace Terminal.Vt
 
 private def Cell.erased (p : Pen) : Cell :=
@@ -94,9 +96,27 @@ private theorem within_eq (t : List (Nat × Nat)) (ht : Ordered t) (c : Nat) :
     exact
       ⟨i, by simpa using hi, Nat.zero_le _, by simpa using hi, by simpa using h1, by simpa using h2⟩
 
-private theorem zeroWidth_ordered : Ordered Ref.zeroWidth := by decide +kernel
+private def climbs (lo : Nat) : List (Nat × Nat) → Bool
+  | [] => true
+  | p :: t => lo.ble p.1 && p.1.ble p.2 && climbs (p.2 + 1) t
 
-private theorem wide_ordered : Ordered Ref.wide := by decide +kernel
+private theorem climbs_ordered :
+    ∀ {t : List (Nat × Nat)} {lo : Nat}, climbs lo t = true → (∀ p ∈ t, lo ≤ p.1) ∧ Ordered t
+  | [], _, _ => ⟨nofun, .nil, nofun⟩
+  | p :: t, lo, h => by
+    simp only [climbs, Bool.and_eq_true, Nat.ble_eq] at h
+    obtain ⟨⟨first, fits⟩, rest⟩ := h
+    obtain ⟨above, apart, whole⟩ := climbs_ordered rest
+    exact
+      ⟨List.forall_mem_cons.mpr
+          ⟨first, fun q hq => by
+            have := above q hq; omega⟩,
+        List.pairwise_cons.mpr ⟨above, apart⟩, List.forall_mem_cons.mpr ⟨fits, whole⟩⟩
+
+private theorem zeroWidth_ordered : Ordered Ref.zeroWidth :=
+  (climbs_ordered (lo := 0) (by decide +kernel)).2
+
+private theorem wide_ordered : Ordered Ref.wide := (climbs_ordered (lo := 0) (by decide +kernel)).2
 
 @[csimp]
 theorem charWidth_eq_charWidthFast : @charWidth = @charWidthFast := by

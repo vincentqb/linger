@@ -948,6 +948,18 @@ theorem admittedWith_over (v : String) (long : Wire.infoCap ≤ v.toList.length)
   simp only [Info.line, List.length_append, List.length_cons, List.length_map]
   omega
 
+theorem infoWhole_refuses {V S W Plan : Type}
+    {boot : V → List (String × String) → List (String × String) → S}
+    {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+    {client? : S → Nat → Option Peer} {record : S → List (String × String)}
+    {infoText : S → List UInt8} (h : InfoWhole boot load step client? record infoText)
+    {o : Origin V} {pre : List Event} {id : Nat} {s : S}
+    (reached : reach boot load step o pre = some s) (there : (client? s id).isSome = true)
+    (over : Wire.infoCap < (infoText s).length) :
+    (step s (.msg id .info)).2 = [Effect.send id (.err Wire.infoRefusal)] := by
+  have said := h.1 o pre id s reached there
+  rwa [ite_eq_right (Nat.not_le.mpr over)] at said
+
 theorem info_whole_rejects_cut_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬InfoWhole State.boot load (infoCut infoText step) State.client? infoFields infoText := by
   intro h
@@ -961,14 +973,14 @@ theorem info_whole_rejects_cut_holds {W : Type} (load : List UInt8 → Option (S
         [.connected 1] =
       some (admittedWith v) :=
     rfl
-  have refused := h.1 _ _ 1 _ reached (congrArg Option.isSome found)
   have over := admittedWith_over v long
+  have refused := infoWhole_refuses h reached (congrArg Option.isSome found) over
   have answer :
     (infoCut infoText step (admittedWith v) (.msg 1 .info)).2 =
       (infoMsgs 1 (infoText (admittedWith v))).dropLast ++
         [.send 1 (.infoReply ((infoText (admittedWith v)).take Wire.infoCap)), .send 1 .done] := by
     simp only [infoCut, over, ↓reduceIte, step, found, onMsg_info]
-  rw [ite_eq_right (Nat.not_le.mpr over), answer, infoMsgs_refused 1 _ over] at refused
+  rw [answer, infoMsgs_refused 1 _ over] at refused
   generalize (infoText (admittedWith v)).take Wire.infoCap = bs at refused
   simp at refused
 
@@ -2255,12 +2267,19 @@ theorem evenly_splits {s : State} {c : Peer} (alone : s.peers = [c]) (attached :
       (evenly chunk).map fun frame => Effect.send c.id (.output frame) := by
     simp only [cutsEvenly, alone, List.filter_cons_of_pos attached, List.filter_nil,
       List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    rw [sentTo, List.filter_append, List.filter_filter]
-    have keep : ∀ l : List (List UInt8), l.filter (fun _ => true) = l := fun _ =>
-      List.filter_eq_self.mpr fun _ _ => rfl
-    have drop : ∀ l : List (Effect Plan), l.filter (fun _ => false) = [] := fun _ =>
-      List.filter_eq_nil_iff.mpr fun _ _ => Bool.false_ne_true
-    simp [Effect.isOutput, List.filter_map, Function.comp_def, keep, drop]
+    have drop : ∀ l : List (Effect Plan), l.filter (fun e => e.isOutput && !e.isOutput) = [] :=
+      fun _ =>
+      List.filter_eq_nil_iff.mpr fun e _ => by
+        rw [Bool.and_not_self]; decide
+    have keep :
+      ∀ l : List (List UInt8),
+        (l.map fun frame => Effect.send (Plan := Plan) c.id (.output frame)).filter
+            Effect.isOutput =
+          l.map fun frame => Effect.send c.id (.output frame) :=
+      fun _ =>
+      List.filter_eq_self.mpr fun _ sent => by
+        obtain ⟨_, -, rfl⟩ := List.mem_map.mp sent; rfl
+    rw [sentTo, List.filter_append, List.filter_filter, drop, keep, List.nil_append]
   rw [wrong, alone, List.filter_cons_of_pos attached, List.filter_nil, List.flatMap_cons,
     List.flatMap_nil, List.append_nil, inside, ite_eq_right Bool.false_ne_true] at effects
   have same : evenly chunk = frames' :=

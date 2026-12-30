@@ -1391,7 +1391,7 @@ theorem nextTick_saves (s : State) :
   cases hd : s.dirty
   · rw [(nextTick_eq_none s).mpr hd]
     rfl
-  · rw [nextTick_save s hd]
+  · rw [nextTick_save s hd, Option.any_some]
     cases he : s.ended <;> simp [step, hd, he, Effect.saves]
 
 theorem dropWhile_unwritten {l : List (Effect Plan)} (h : ∀ e ∈ l, e.pty? = none) :

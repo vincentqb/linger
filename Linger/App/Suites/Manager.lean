@@ -65,11 +65,14 @@ private def appendText (path : System.FilePath) (text : String) : IO Unit := do
 private def numberFile (path : System.FilePath) (fallback : Nat := 0) : IO Nat := do
   return (← readText path).trimAscii.toString.toNat? |>.getD fallback
 
+private def writeWhole (path : System.FilePath) (text : String) : IO Unit := do
+  let next : System.FilePath := s!"{path}-next"
+  IO.FS.writeFile next text
+  IO.FS.rename next path
+
 private def writeListing (root : System.FilePath) (text : String) (rc : Nat) : IO Unit := do
-  IO.FS.writeFile (root / "listing-rc-next") (toString rc)
-  IO.FS.rename (root / "listing-rc-next") (root / "listing-rc")
-  IO.FS.writeFile (root / "listing-next") text
-  IO.FS.rename (root / "listing-next") (root / "listing")
+  writeWhole (root / "listing-rc") (toString rc)
+  writeWhole (root / "listing") text
 
 private def snapshot (root : System.FilePath) : IO String := do
   let some stty ←
@@ -110,7 +113,7 @@ private def recordCommand (root : System.FilePath) (args : List String) : IO UIn
   let count ← numberFile (root / "command-count")
   if count ≥ commandCeiling then
     throw (IO.userError s!"manager probe ran {count} commands, a picker that does not pause")
-  IO.FS.writeFile (root / "command-count") (toString (count + 1))
+  writeWhole (root / "command-count") (toString (count + 1))
   appendText (root / "calls") (call args)
   IO.FS.writeFile (root / s!"termios-{count + 1}") (← snapshot root)
   let ttyIn ← (← IO.getStdin).isTty
@@ -123,7 +126,7 @@ private def recordCommand (root : System.FilePath) (args : List String) : IO UIn
     let own := root / s!"listing-{serial}"
     let text ← readText (if ← own.pathExists then own else root / "listing")
     let rc ← numberFile (root / "listing-rc")
-    IO.FS.writeFile (root / "list-count") (toString serial)
+    writeWhole (root / "list-count") (toString serial)
     appendText (root / "list-starts") s!"{serial}\t{pid}\t{started}\n"
     let overlap ←
       try
@@ -138,7 +141,7 @@ private def recordCommand (root : System.FilePath) (args : List String) : IO UIn
       if holdFrom > 0 && serial ≥ holdFrom then
         output.putStr (← readText (root / "listing-prefix"))
         output.flush
-        IO.FS.writeFile (root / s!"list-started-{serial}") (toString pid)
+        writeWhole (root / s!"list-started-{serial}") (toString pid)
         let released ←
           waitFor outlastMs do
               return (← (root / s!"release-listing-{serial}").pathExists) ||
@@ -146,19 +149,19 @@ private def recordCommand (root : System.FilePath) (args : List String) : IO UIn
         unless released do
           return 96
       else
-        IO.FS.writeFile (root / s!"list-started-{serial}") (toString pid)
+        writeWhole (root / s!"list-started-{serial}") (toString pid)
       output.putStr text
       output.flush
-      IO.FS.writeFile (root / s!"list-completed-{serial}") (toString (← monotonicMs))
+      writeWhole (root / s!"list-completed-{serial}") (toString (← monotonicMs))
       return UInt32.ofNat rc
     finally
-      IO.FS.writeFile (root / s!"list-ended-{pid}") (toString (← monotonicMs))
+      writeWhole (root / s!"list-ended-{pid}") (toString (← monotonicMs))
       unless overlap do
         IO.FS.removeDir (root / "listing-active")
   match args with
   | ["attach", _] | ["attach", "--", _] =>
     let count ← numberFile (root / "attach-count")
-    IO.FS.writeFile (root / "attach-count") (toString (count + 1))
+    writeWhole (root / "attach-count") (toString (count + 1))
     IO.FS.writeFile (root / s!"attach-termios-{count + 1}") (← snapshot root)
     IO.FS.writeFile (root / s!"attach-ttys-{count + 1}") s!"{ttyIn},{ttyOut}"
     if ← (root / "after-attach-listing").pathExists then
@@ -208,7 +211,7 @@ private def launch (root : System.FilePath) (manager mode : String) (args : List
               #[("LINGER_SESSION", session), ("LINGER_NO_DETACH_KEY", none), ("NO_COLOR", noColor),
                 ("TERM", term)],
             stdin := if mode == "stdout-only" then .null else .inherit }
-  IO.FS.writeFile (root / "manager-pid") (toString child.pid)
+  writeWhole (root / "manager-pid") (toString child.pid)
   let rc ← waitChild child conversationMs
   IO.FS.writeFile (root / "after") (← snapshot root)
   IO.FS.writeFile (root / "result") (toString rc)
@@ -216,7 +219,7 @@ private def launch (root : System.FilePath) (manager mode : String) (args : List
   return rc
 
 private def sessionProgram (root : System.FilePath) : IO UInt32 := do
-  IO.FS.writeFile (root / "session-program-pid") (toString (← getpid))
+  writeWhole (root / "session-program-pid") (toString (← getpid))
   writeAll stdoutFd "MANAGER-PROGRAM-READY\n".toUTF8
   let input ← IO.getStdin
   while true do
@@ -328,8 +331,7 @@ private def Fixture.listing (f : Fixture) (text : String) (rc : Nat := 0) : IO U
   writeListing f.root text rc
 
 private def Fixture.listingFor (f : Fixture) (serial : Nat) (text : String) : IO Unit := do
-  IO.FS.writeFile (f.root / s!"listing-{serial}-next") text
-  IO.FS.rename (f.root / s!"listing-{serial}-next") (f.root / s!"listing-{serial}")
+  writeWhole (f.root / s!"listing-{serial}") text
 
 private def Fixture.colorEnv (f : Fixture) (noColor term : Option String) : IO Unit := do
   for (file, value) in [("no-color", noColor), ("term", term)] do

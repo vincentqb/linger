@@ -315,15 +315,12 @@ theorem shown_fills :
     ∃ bytes shown,
       said wire [] bytes = [.output shown] ∧
         showCap ≤ shown.length ∧ wire.failed (wire.feed wire.start bytes).1 = false := by
-  have fits : (Msg.output (List.replicate showCap 0)).WF := by
-    refine ⟨?_, trivial⟩
-    show (List.replicate showCap (0 : UInt8)).length ≤ Wire.maxPayload
-    rewrite [List.length_replicate]
-    decide
+  obtain ⟨shown, long⟩ : ∃ shown : List UInt8, shown.length = showCap :=
+    ⟨List.replicate showCap 0, List.length_replicate⟩
+  have fits : (Msg.output shown).WF := ⟨Nat.le_trans (Nat.le_of_eq long) (by decide), trivial⟩
   have frame := Wire.takeFrames_encode_prefix _ fits []
   rewrite [List.append_nil, Wire.takeFrames_nil] at frame
-  refine
-    ⟨wire.encode (.output (List.replicate showCap 0)), List.replicate showCap 0, ?_, by simp, ?_⟩
+  refine ⟨wire.encode (.output shown), shown, ?_, Nat.le_of_eq long.symm, ?_⟩
   · simp [said, Wire.feedAll, wire, Wire.Decoder.feed, frame]
   · simp [wire, Wire.Decoder.feed, frame]
 

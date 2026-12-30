@@ -3445,7 +3445,18 @@ theorem restore_placed_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w
   have he := hc.2.2.trans (hf.2.2.1.trans hgrid)
   simpa only [restoreBody, u, feed_append] using he
 
-theorem restore_cons (v : Vt) : restore v = 0x1B :: (restore v).tail := rfl
+theorem restore_cons (v : Vt) : restore v = 0x1B :: (restore v).tail := by
+  have h : (restore v).head? = some 0x1B := by
+    unfold restore
+    rfl
+  cases e : restore v with
+  | nil =>
+    rw [e] at h
+    cases h
+  | cons b l =>
+    rw [e] at h
+    cases h
+    rfl
 
 theorem feed_restore_aborted (v w : Vt) (hw : U8Ground w) :
     w.feed (restore v) = (w.abortUtf8 0x1B).feed (restore v) := by

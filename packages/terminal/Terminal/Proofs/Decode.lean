@@ -91,7 +91,8 @@ theorem fits_bounds {Q : Vt} {d : Ref.Decoding} (hd : DecInv d) (hn : d.need ≠
   unfold DecInv at hd
   simp only [UInt8.le_iff_toNat_le]
   dsimp only at h
-  omega
+  generalize x.toNat = b at h ⊢
+  rcases hd with hd | hd <;> omega
 
 theorem step_abort {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q.u8acc = 0)
     {n a : Nat} (hn : n ≠ 0) {x : UInt8}
@@ -191,7 +192,7 @@ theorem lead_step {Q : Vt} (hg : Q.pstate = .ground) (hu : Q.u8need = 0) (ha : Q
       rw [hl]
       refine ⟨rfl, h, ?_⟩
       simp only [DecInv, UInt8.reduceToNat, true_and, and_true]
-      omega
+      exact .inr (.inl (by omega))
     by_cases h3 : x.toNat < 0xF0
     · have hl :
         Ref.Decoding.lead x =
