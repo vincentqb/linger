@@ -431,11 +431,7 @@ def run : IO UInt32 :=
     let owner ← e.spawn #["attach", "resumable-w1-p0"]
     let shown := "CHECKPOINTED-42"
     owner.type "echo CHECKPOINTED-$((40+2))\n"
-    let echoed ←
-      await s!"a capture of resumable-w1-p0 to show {shown}" do
-          if !(← System.FilePath.pathExists s!"{e.dir}/resumable-w1-p0.sock") then
-            return false
-          return has (← e.out #["capture", "resumable-w1-p0"]) shown
+    let echoed ← owner.awaitNeedle shown
     owner.bye
     let checkpointed ←
       await s!"the last detach of resumable-w1-p0 to checkpoint it showing {shown}"
