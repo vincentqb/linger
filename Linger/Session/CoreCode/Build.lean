@@ -5,7 +5,7 @@ public section
 namespace Linger.Session.Build
 
 @[noinline]
-def stamp : String := "linger-build:663"
+def stamp : String := "linger-build:664"
 
 def decimal (bytes : List UInt8) : Option Nat :=
   if bytes.isEmpty || !bytes.all (fun b => 0x30 ≤ b && b ≤ 0x39) then none

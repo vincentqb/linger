@@ -2295,7 +2295,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let beforePath := s!"{e.dir}/raw-cleanup.before"
   let modesPath := s!"{e.dir}/raw-cleanup.modes"
   let cleanupScript :=
-    s!"tty > {rawTty}; before=$(stty -g); \
+    s!"stty quit undef; tty > {rawTty}; before=$(stty -g); \
        printf '%s\\n' \"$before\" > {beforePath}.tmp && mv {beforePath}.tmp {beforePath}; \
        {e.bin} attach raw-cleanup >{← text outTty} 2>/dev/null; rc=$?; after=$(stty -g); \
        printf '%s\\n%s\\n%s\\n' \"$before\" \"$after\" \"$rc\" > {modesPath}.tmp && \
