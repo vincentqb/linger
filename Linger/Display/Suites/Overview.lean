@@ -357,7 +357,7 @@ def keepsMany (e : Env) : IO Unit := do
 
 def run : IO UInt32 :=
   Env.suite "overview" fun e => do
-    let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+    let host := Linger.Target.Name.sanitize (← Os.Shell.machine)
     let (vrc, vout, _) ← e.cliEnv #[("LINGER_DIR", none), ("XDG_STATE_HOME", none)] #["--version"]
     expect (vrc == 0 && has vout s!"state:   {e.home}/.local/state/linger/{host}\n")
         "the state without LINGER_DIR or XDG_STATE_HOME is the home's, namespaced by host"

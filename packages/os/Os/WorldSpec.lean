@@ -156,6 +156,9 @@ private opaque readLink (path : @& String) : IO String
 @[extern "linger_account_home"]
 private opaque accountHome : IO ByteArray
 
+@[extern "linger_machine"]
+private opaque machine : IO String
+
 @[extern "linger_sockets_of"]
 private opaque socketsOf (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO (Array String)
 

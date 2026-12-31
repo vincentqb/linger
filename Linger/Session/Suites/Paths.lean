@@ -322,7 +322,7 @@ private def refusedUnwritable : IO Unit :=
 
 private def stateHome : IO Unit :=
   IO.FS.withTempDir fun root => do
-    let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+    let host := Linger.Target.Name.sanitize (← Os.Shell.machine)
     let bin := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString
     let ls (home : System.FilePath) : IO (UInt32 × String × String) := do
       let real ← Env.at bin root.toString home.toString
@@ -378,7 +378,7 @@ private def statePlaces : IO Unit := do
 
 private def probes (e : Env) : IO Unit := do
   let uid ← Os.Shell.getuid
-  let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+  let host := Linger.Target.Name.sanitize (← Os.Shell.machine)
   let sockets := s!"/tmp/linger-{uid}"
   let account ← Os.Shell.accountHome
   let state :=

@@ -1053,7 +1053,7 @@ private def relativeEnvironment (f : Fixture) : IO Bool := do
   let xdg :=
     #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some (f.root / "runtime").toString),
       ("XDG_STATE_HOME", some "../persistent")]
-  let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+  let host := Linger.Target.Name.sanitize (← Os.Shell.machine)
   try
     let (code, _, err) ← f.cli #["resume", "relative-w0-p0"] xdg (some origin)
     let homeState := f.root / "home/.local/state/linger" / host / "relative-w0-p0.ckpt"

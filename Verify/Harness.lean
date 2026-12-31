@@ -637,7 +637,7 @@ def printfBytes (format : String) : List UInt8 :=
 
 def placesOf (cwd : String) (entries : List (List UInt8)) : IO (Except String (String × String)) :=
   do
-  let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+  let host := Linger.Target.Name.sanitize (← Os.Shell.machine)
   let account ← Os.Shell.accountHome
   let uid ← Os.Shell.getuid
   let read (policy : Option (List UInt8) → Linger.Os.Env.PathRead) (name : String) :

@@ -103,7 +103,7 @@ private def statePlace : IO Place := do
       pure none
     else
       home
-  let host := sanitize (← Os.Shell.gethostname)
+  let host := sanitize (← Os.Shell.machine)
   IO.ofExcept (Place.ofState (Linger.Os.Env.stateDir dir stateHome reached host))
 
 def stateDir : IO String := do

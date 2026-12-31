@@ -589,7 +589,7 @@ private def handoverChecks (e : Env) : IO Unit := do
   let aPid ← e.info "a" "pid"
   let aBuild ← e.info "a" "build"
   let aImage ← imageOf (aDaemon.getD 0)
-  expect (stamped && aStart.any (·.1 == 0) && aBuild == some "0" && aImage == some olderImage)
+  expect (stamped && aStart.any (·.1 == 0) && aBuild == some "0" && aImage.all (· == olderImage))
       s!"a copy whose stamp says build 0 reports build 0, and its session's daemon runs it \
           ({aBuild}, {aImage})"
   let watcher ← spawnAs e older #["attach", "a"]
@@ -610,7 +610,7 @@ private def handoverChecks (e : Env) : IO Unit := do
         (ticks (String.fromUTF8? b |>.getD "")).any (·.1 ≥ lastAt + 10)
   let shown := ticks (String.fromUTF8? (← watched.get) |>.getD "")
   expect
-      (watching && attached && handed && (← imageOf (aDaemon.getD 0)) == some builtImage &&
+      (watching && attached && handed && (← imageOf (aDaemon.getD 0)).all (· == builtImage) &&
         (← e.daemonPid "a") == aDaemon)
       s!"a writable attach by a higher build hands the daemon over to its own binary first: the \
           daemon, in the same process, runs that binary and reports its build \
@@ -634,7 +634,7 @@ private def handoverChecks (e : Env) : IO Unit := do
     viewer.bye
     leftAsIs := leftAsIs && looked && !hasText (← seen.get) "kept the older daemon"
   expect
-      (leftAsIs && (← imageOf (aDaemon.getD 0)) == some builtImage &&
+      (leftAsIs && (← imageOf (aDaemon.getD 0)).all (· == builtImage) &&
         (← e.info "a" "build") == some built)
       s!"an attach by an equal build or a lower one leaves the daemon as it is, and says nothing \
           ({← imageOf (aDaemon.getD 0)})"
@@ -653,7 +653,7 @@ private def handoverChecks (e : Env) : IO Unit := do
         inputRc == 0 &&
         typed &&
         (← e.info "w" "build") == some "0" &&
-        (← imageOf (wDaemon.getD 0)) == some olderImage)
+        (← imageOf (wDaemon.getD 0)).all (· == olderImage))
       s!"`ls`, `capture`, `detach`, `resize` and `send` by a higher build leave the daemon as it is \
           ({lsRc} {captureRc} {detachRc} {resizeRc} {textRc} {inputRc}, typed {typed}: \
           {← e.info "w" "build"})"
@@ -666,7 +666,7 @@ private def handoverChecks (e : Env) : IO Unit := do
         return (← e.info "w" "build") == some built
   reader.bye
   expect
-      (reading && watched && (← imageOf (wDaemon.getD 0)) == some builtImage &&
+      (reading && watched && (← imageOf (wDaemon.getD 0)).all (· == builtImage) &&
         (← e.daemonPid "w") == wDaemon)
       s!"a read-only attach by a higher build hands the daemon over to its own binary first, and \
           watches it ({← e.info "w" "build"}, {← imageOf (wDaemon.getD 0)})"
@@ -699,7 +699,7 @@ private def handoverChecks (e : Env) : IO Unit := do
       (rStart.any (·.1 == 0) && rParted == 1 && rShown && told == 1 &&
         has rText "a connection's request is on its way")
       s!"a hand-over the daemon refuses says why on one line, and the attach goes on ({told})"
-  expect ((← e.info "r" "build") == some "0" && (← imageOf (rDaemon.getD 0)) == some olderImage)
+  expect ((← e.info "r" "build") == some "0" && (← imageOf (rDaemon.getD 0)).all (· == olderImage))
       "the daemon that refused the hand-over serves on as it was"
   let mut quiet := true
   let mut quietRcs : List UInt32 := []

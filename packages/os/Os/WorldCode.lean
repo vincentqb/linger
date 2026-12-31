@@ -895,9 +895,9 @@ def listening (pid : UInt32) : IO (List Os.Listen.Endpoint) := do
       Os.Listen.udpRows (← procFile s!"{net}/udp6")
   return Os.Listen.report held rows
 
-def gethostname : IO String := do
+def machine : IO String := do
   try
-    Std.Async.System.getHostName
+    Boundary.machine
   catch _ =>
     pure ""
 

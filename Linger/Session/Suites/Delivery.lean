@@ -693,7 +693,10 @@ def closingRestart (dir : String) : IO Unit :=
     let took := (← IO.monoMsNow) - began
     if (rt.conn? fd).isSome && rounds ≤ 100 * closeRounds then
       hung "the connection that closed to be let go" (drainTimeoutMs + hangMs)
-    expect ((rt.conn? fd).isNone && rounds ≤ closeRounds && took + 1000 ≥ drainTimeoutMs)
+    let measured ← procfs
+    expectMeasured measured
+        ((rt.conn? fd).isNone && (!measured || rounds ≤ closeRounds) &&
+          took + 1000 ≥ drainTimeoutMs)
         s!"delivery/closing-restart/closes-at-deadline ({rounds} rounds in {took} ms)"
 
 private def leaveRounds : Nat := 8

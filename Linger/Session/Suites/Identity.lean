@@ -598,7 +598,7 @@ private def targetChecks (e : Env) : IO Unit := do
   ownedChecks e "saved" s!"{e.dir}/saved.lock"
 
 private def runtimeChecks (e : Env) : IO Unit := do
-  let host := Linger.Target.Name.sanitize (← gethostname)
+  let host := Linger.Target.Name.sanitize (← machine)
   let stateDir := s!"{e.dir}/state/linger/{host}"
   let checkpoint := s!"{stateDir}/work.ckpt"
   let daemonLock := s!"{stateDir}/.locks/work.daemon"
@@ -690,7 +690,7 @@ def waitProbe (args : List String) : IO UInt32 := do
 
 private def elsewhereChecks (e : Env) : IO Unit := do
   let d ← e.apart "elsewhere"
-  let host := Linger.Target.Name.sanitize (← gethostname)
+  let host := Linger.Target.Name.sanitize (← machine)
   let (startRc, _, _) ← d.typeInStatus (splitEnv d 1) "far" #["true"]
   let waiter ←
     launch <|

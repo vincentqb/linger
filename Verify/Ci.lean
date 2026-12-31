@@ -16,7 +16,7 @@ def guardsPlaces : IO Unit :=
   IO.FS.withTempDir fun temp => do
     let scratch := (← IO.FS.realPath temp).toString
     let fallback := (Linger.Session.Shell.Paths.Place.ofSockets none none (← Os.Shell.getuid)).path
-    let host := Linger.Target.Name.sanitize (← Os.Shell.gethostname)
+    let host := Linger.Target.Name.sanitize (← Os.Shell.machine)
     let accountState :=
       (Linger.Os.Env.homeDir none (some (← Os.Shell.accountHome))).map fun home =>
         normalPath "/" s!"{home}/.local/state/linger/{host}"

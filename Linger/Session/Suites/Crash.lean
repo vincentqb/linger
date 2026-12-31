@@ -197,7 +197,7 @@ private def removedBinary (e : Env) : IO Unit := do
       if outlives then
         e.awaitLog name "its worker could not start: execve: "
       else
-        pure false
+        pure true
     expectMeasured outlives told
         "the log of a session whose binary's file is gone says why it gave no worker"
   finally

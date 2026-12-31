@@ -31,6 +31,7 @@
 #ifdef __APPLE__
 #include <libproc.h>
 #include <netinet/in.h>
+#include <uuid/uuid.h>
 #else
 #include <sys/syscall.h>
 #ifndef SYS_pidfd_open
@@ -169,6 +170,18 @@ static int fd_limit(void) {
 }
 
 static void close_from_3(int keep, int limit) {
+#ifdef __APPLE__
+    struct proc_fdinfo held[256];
+    int size, shut;
+    do {
+        size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, held, sizeof held);
+        shut = 0;
+        for (int i = 0; i < size / (int)sizeof held[0]; i++)
+            if (held[i].proc_fd > 2 && held[i].proc_fd != keep && close(held[i].proc_fd) == 0)
+                shut = 1;
+    } while (shut);
+    if (size > 0) return;
+#endif
 #ifdef SYS_close_range
     unsigned low = 3;
     int ok = 1;
@@ -1345,6 +1358,21 @@ LEAN_EXPORT lean_obj_res linger_account_home(void) {
         free(buf);
         return lean_io_result_mk_ok(home);
     }
+}
+
+LEAN_EXPORT lean_obj_res linger_machine(void) {
+    char name[256];
+#ifdef __APPLE__
+    const struct timespec wait = { 1, 0 };
+    uuid_t id;
+    if (gethostuuid(id, &wait) == 0) {
+        uuid_unparse_upper(id, name);
+        return lean_io_result_mk_ok(lean_mk_string(name));
+    }
+#endif
+    if (gethostname(name, sizeof name) < 0) return io_err("gethostname");
+    name[sizeof name - 1] = '\0';
+    return lean_io_result_mk_ok(lean_mk_string(name));
 }
 
 LEAN_EXPORT lean_obj_res linger_tcgetpgrp(uint32_t fd) {

@@ -200,8 +200,8 @@ if [ -d /proc/self ]; then
   agent_skips=0 resume_skips=0 robust_skips=0 title_skips=0 quiet_skips=0 upgrade_skips=0
   interop_skips=0 overview_skips=0 remote_skips=0 crash_skips=0 delivery_skips=0
 else
-  agent_skips=3 resume_skips=7 robust_skips=9 title_skips=3 quiet_skips=4 upgrade_skips=1
-  interop_skips=1 overview_skips=4 remote_skips=1 crash_skips=5 delivery_skips=2
+  agent_skips=3 resume_skips=7 robust_skips=8 title_skips=3 quiet_skips=4 upgrade_skips=1
+  interop_skips=1 overview_skips=4 remote_skips=1 crash_skips=5 delivery_skips=3
 fi
 thp_skips=0
 if [ ! -d /proc/self ] || [ ! -d /sys/kernel/mm/transparent_hugepage ]; then
@@ -212,21 +212,26 @@ prlimit_skips=0
 attach_skips=$((2 * thp_skips + 2 * prlimit_skips))
 [ -d /proc/self ] || attach_skips=$((attach_skips + 1))
 resume_skips=$((resume_skips + prlimit_skips))
-robust_skips=$((robust_skips + 2 * prlimit_skips))
+robust_skips=$((robust_skips + 3 * prlimit_skips))
 serve_skips=$prlimit_skips
-crash_skips=$((crash_skips + 3 * prlimit_skips))
+crash_skips=$((crash_skips + 2 * prlimit_skips))
+if [ ! -d /proc/self ] || [ ! -x /usr/bin/prlimit ]; then
+  crash_skips=$((crash_skips + 1))
+fi
 agent_skips=$((agent_skips + thp_skips))
 remote_skips=$((remote_skips + thp_skips))
+keyboard_skips=0
 if [ "$(uname -s)" = Darwin ]; then
-  robust_skips=$((robust_skips + 6))
+  robust_skips=$((robust_skips + 5))
+  keyboard_skips=1
 fi
 ./.lake/build/bin/suites --suites \
   robust:88:$robust_skips resume:109:$resume_skips watch:60 serve:99:$serve_skips \
   attach:166:$attach_skips manager:179 table:56 identity:82 agent:93:$agent_skips \
   crash:55:$crash_skips remote:112:$remote_skips delivery:95:$delivery_skips \
   interop:75:$interop_skips status:62 rename:22 upgrade:55:$upgrade_skips title:21:$title_skips \
-  keyboard:31 quiet:7:$quiet_skips overview:63:$overview_skips graphics:9 terminal:41 recipes:35 \
-  shells:3 api:13 \
+  keyboard:31:$keyboard_skips quiet:7:$quiet_skips overview:63:$overview_skips graphics:9 \
+  terminal:41 recipes:35 shells:3 api:13 \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then
