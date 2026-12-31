@@ -1,6 +1,7 @@
 module
 
 public import Verify.Harness
+import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Process
@@ -307,18 +308,20 @@ private def sentUntold (e : Env) : IO Unit := do
   let record := s!"{e.dir}/{name}.end"
   let keys := s!"{e.dir}/{name}.keys"
   let keyboard ← unixListen keys
+  let waits := Linger.App.cli.render { text := Linger.App.client.waitingSays name true }
   let sent (left : Linger.Session.Record) (heard : Linger.App.Send.Heard) :
     IO (Bool × Option UInt32 × String) := do
     IO.FS.writeBinFile record (ByteArray.mk (Linger.Session.Record.encode left).toArray)
     let send ← e.beside #["send", name, "late"]
     discard <|
-        await s!"the send to {name} to open a line" do
-          let some line ← Shell.Daemon.takeConn keyboard | return false
-          close line
-          return true
+        await s!"the send to {name} to end, each of its lines closed" do
+          repeat
+            let some line ← Shell.Daemon.takeConn keyboard | break
+            close line
+          send.ended
     let (code, said) := sendAnswer name 4 heard
     let ended ← send.finish s!"the send to {name} to end"
-    return (ended == (some code, said), ended)
+    return ([said, waits ++ said].any fun said => ended == (some code, said), ended)
   try
     setNonblock keyboard
     let (gone, over) ← sent (.ended (.exited 0)) .gone

@@ -1715,7 +1715,7 @@ def heardFirst (_ : String) : IO Unit := do
     retireKept child
 
 def behindWorker : IO Unit := do
-  let waits := [300, 300, 300, 300]
+  let ahead := Session.Hold.lateAhead / 4
   let child ← startKept "sleep" #["300"] true
   let (term, program) ← socketPair
   let (ours, theirs) ← socketPair
@@ -1728,16 +1728,19 @@ def behindWorker : IO Unit := do
     let say (word : Session.Hold.Said) : IO Unit := do
       for chunk in Session.talk.say word do
         writeAll theirs chunk
+    let take (items : Nat) : IO Unit := do
+      said.modify (· + 1)
+      behind.set 0
+      took.set (← told.get).size
+      say (.round { took := items })
     say (.here "worker")
-    let mut waits := waits
+    let mut naps := 4
     let mut items := 0
     let mut part := ByteArray.empty
     repeat
       if (← poll #[theirs] #[POLLIN] 20)[0]! == 0 then
         if (← takes.get) && items != 0 then
-          behind.set 0
-          took.set (← told.get).size
-          say (.round { took := items })
+          take items
           items := 0
         continue
       let some bytes ← read theirs 65536 | return
@@ -1751,63 +1754,79 @@ def behindWorker : IO Unit := do
           for event in (Session.eventNotes.events note).getD [] do
             if let .ptyOut output := event then
               told.modify (· ++ ByteArray.mk output.toArray)
-      if Session.Hold.readAhead ≤ (← behind.get) then
-        if let ms :: later := waits then
-          discard <| nap ((← monotonicMs) + ms) ms
-          said.modify (· + 1)
-          behind.set 0
-          took.set (← told.get).size
-          say (.round { took := items })
-          items := 0
-          waits := later
+      if naps != 0 && Session.Hold.readAhead ≤ (← behind.get) then
+        discard <| nap ((← monotonicMs) + 300) 300
+        take items
+        items := 0
+        naps := naps - 1
+        takes.set (naps == 0)
+  let since ← IO.mkRef (none : Option Nat)
+  let holds ← IO.mkRef ([] : List Nat)
+  let sooner ← IO.mkRef false
+  let round (h : Holding) : IO Holding := do
+    if (← since.get).isNone && !Session.holder.reads h.kept then
+      since.set (some (← monotonicMs))
+    let h ← h.round
+    if let some began := ← since.get then
+      if Session.holder.reads h.kept then
+        since.set none
+        holds.modify (· ++ [(← monotonicMs) - began])
+        if (← said.get) < ((← holds.get).filter (· < Session.holder.patience)).length then
+          sooner.set true
+    return h
+  let output := ByteArray.mk ((Array.range 65536).map fun i => UInt8.ofNat (i % 251))
+  let print (written : ByteArray) (upTo : Nat) : IO ByteArray := do
+    if written.size < upTo then
+      if let .wrote n← write program output 0 then
+        return written ++ output.extract 0 n
+    return written
   try
     let hears ← IO.asTask worker .dedicated
-    let (written, holds, sooner, on, untold, whole) ←
+    let (written, napped, on, untold, whole) ←
       try
         for fd in [term, program, ours] do
           setNonblock fd
         let mut h : Holding :=
           { id := "behind", own := "/bin/false", kept := Session.holder.begin "" true .empty,
             ptyFd := term, program := child.pid, handed := #[], chan := some ours }
-        let output := ByteArray.mk ((Array.range 65536).map fun i => UInt8.ofNat (i % 251))
         let mut written := ByteArray.empty
-        let mut holds : List Nat := []
-        let mut since : Option Nat := none
-        let mut sooner := false
-        let mut on := false
         let deadline := (← monotonicMs) + hangMs
-        while !on && (← monotonicMs) < deadline do
-          if written.size < (← took.get) + Session.Hold.lateAhead / 4 then
-            if let .wrote n← write program output 0 then
-              written := written ++ output.extract 0 n
-          if since.isNone && !Session.holder.reads h.kept then
-            since := some (← monotonicMs)
-          h ← h.round
-          if let some began := since then
-            if Session.holder.reads h.kept then
-              holds := holds ++ [(← monotonicMs) - began]
-              since := none
-              sooner := sooner || (← said.get) < (holds.filter (· < Session.holder.patience)).length
-          on :=
-            (← said.get) == waits.length &&
-              (← took.get) + Session.Hold.lateAhead / 4 ≤ written.size &&
-              (← poll #[term] #[POLLIN] 0)[0]! == 0
+        let going : IO Bool := return (← monotonicMs) < deadline
+        while !(← takes.get) && (← going) do
+          written ← print written ((← took.get) + ahead)
+          h ← round h
+        while
+          ((Session.holder.awaits h.kept).isSome || (← poll #[term] #[POLLIN] 0)[0]! != 0) &&
+            (← going) do
+          h ← round h
+        let napped ← holds.swap []
+        takes.set false
+        said.set 0
+        let upTo := written.size + ahead
+        while
+          (written.size < upTo || !h.out.isEmpty ||
+              (← poll #[term, theirs] #[POLLIN, POLLIN] 0).any (· != 0)) &&
+            (← going) do
+          written ← print written upTo
+          h ← round h
+        let on ← going
         unless on do
           hung "the holder to read on past a worker that takes nothing"
         let untold := decide ((← behind.get) < 3 * Session.Hold.readAhead)
         takes.set true
-        while (← told.get).size < written.size && (← monotonicMs) < deadline do
+        while (← told.get).size < written.size && (← going) do
           h ← h.round
-        pure (written, holds, sooner, on, untold, (← told.get) == written)
+        pure (written, napped, on, untold, (← told.get) == written)
       finally
         close ours
     if let .error err← IO.wait hears then
       IO.println s!"delivery/behind: the worker read no more: {err}"
+    let held ← holds.get
     IO.println
         s!"delivery/behind: {written.size} bytes written, and the holder stopped reading for \
-          {holds} ms"
+          {napped} ms while the worker took it, and for {held} ms once it took nothing"
     expect on "delivery/behind/reads-on"
-    expect (!holds.isEmpty && !sooner) "delivery/behind/no-sooner"
+    expect (!napped.isEmpty && !held.isEmpty && !(← sooner.get)) "delivery/behind/no-sooner"
     expect untold "delivery/behind/untold"
     expect whole "delivery/behind/whole"
   finally
