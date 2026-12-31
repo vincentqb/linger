@@ -237,22 +237,6 @@ theorem headerParts_summary (labels : List String) (statuses : List Status)
     Status.summary (statuses.map (·.attention)) ∈ headerParts labels statuses := by
   simp [headerParts, h]
 
-theorem stemChars_prefix : ∀ (depth : Nat) (cs : List Char), stemChars depth cs <+: cs
-  | _, [] => by simp [stemChars]
-  | depth, c :: cs => by
-    unfold stemChars
-    split
-    · exact List.nil_prefix
-    · split
-      · split
-        · exact List.nil_prefix
-        · exact (List.prefix_cons_inj c).mpr (stemChars_prefix (depth - 1) cs)
-      · exact (List.prefix_cons_inj c).mpr (stemChars_prefix depth cs)
-
-theorem stem_prefix (depth : Nat) (target : String) :
-    (stem depth target).toList <+: target.toList := by
-  simpa [stem] using stemChars_prefix depth target.toList
-
 theorem stemChars_one :
     ∀ (cs : List Char) (c : Char), c ∈ stemChars 1 cs → separator c = false ∧ c ≠ '@'
   | [], c, h => by simp [stemChars] at h

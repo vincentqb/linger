@@ -9,6 +9,11 @@ public section
 namespace Linger.Selector.Picker
 
 @[expose]
+def Item.listed : Item → Bool
+  | .existing _ => true
+  | .create _ => false
+
+@[expose]
 def clamped (step : State → Key → Outcome) (s : State) : Key → Outcome
   | .up => .stay { s with cursor := s.cursor - 1 }
   | .down =>
@@ -45,7 +50,8 @@ def deaf (step : State → Key → Outcome) (s : State) : Key → Outcome
   | key => step s key
 
 @[expose]
-def readOnly (relist : State → Bool → List String → List (String × String) → State) (s : State)
+def readOnly (rows : State → List Item)
+    (relist : State → Bool → List String → List (String × String) → State) (s : State)
     (resort : Bool) (ordered : List String) (descriptions : List (String × String)) : State :=
   { relist s resort ordered descriptions with
     allowCreate := false
@@ -216,7 +222,8 @@ def relistsTop (Sel : Machine) : Machine :=
       { Sel.relist s resort ordered descriptions with cursor := 0 } }
 
 @[expose]
-def relistsReadOnly (Sel : Machine) : Machine := { Sel with relist := Picker.readOnly Sel.relist }
+def relistsReadOnly (Sel : Machine) : Machine :=
+  { Sel with relist := Picker.readOnly Sel.rows Sel.relist }
 
 @[expose]
 def listedOrder (Sel : Machine) : Machine :=
@@ -251,6 +258,29 @@ def entersReadOnly (Sel : Machine) : Machine :=
   { Sel with
     enter := fun s shown focus ordered descriptions =>
       { Sel.enter s shown focus ordered descriptions with allowCreate := false } }
+
+@[expose]
+def createsLast (Sel : Machine) : Machine :=
+  { Sel with
+    rows := fun s =>
+      let (listed, created) := (Sel.rows s).partition Picker.Item.listed
+      listed ++ created }
+
+@[expose]
+def exactOnly (Sel : Machine) : Machine :=
+  { Sel with
+    rows := fun s =>
+      let (matched, rest) := (Sel.rows s).splitAt (Sel.matchCount s)
+      matched ++ rest.filter (!·.listed) }
+
+@[expose]
+def listsUnranked (Sel : Machine) : Machine :=
+  { Sel with
+    rows := fun s =>
+      (s.candidates.map .existing).filter (Sel.rows s).contains ++ (Sel.rows s).filter (!·.listed) }
+
+@[expose]
+def describesNone (Sel : Machine) : Machine := { Sel with descriptions := fun _ => [] }
 
 @[expose]
 def repaintsAll (Sel : Machine) : Machine :=

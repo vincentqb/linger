@@ -2,7 +2,7 @@ module
 
 import Input.CoreCode
 public import Linger.Selector.CoreSpec
-import Fuzzy.CoreCode
+import Leeway.Solution
 import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Target.CoreCode.Remote
@@ -17,9 +17,6 @@ public import Linger.Selector.CoreCode.Fetch
 public section
 
 namespace Linger.Selector.Picker
-
-private def «matches» (query target : String) : Bool :=
-  (query.toList.map Char.toLower).isSublist (target.toList.map Char.toLower)
 
 def listingRows (text : String) : Except String (List (List (String × String))) :=
   match
@@ -60,8 +57,7 @@ def Snapshot.keepColumns (snapshot : Snapshot) (kept : Option Linger.Display.Lis
         | none => snapshot.laidOut) }
 
 def Snapshot.descriptions (snapshot : Snapshot) : List (String × String) :=
-  snapshot.candidates.filterMap fun target =>
-    ((rowOf snapshot target).lookup "description").map (target, ·)
+  Picker.descriptions Linger.Display.Listing.cells snapshot
 
 def Snapshot.atHome (home : String) (snapshot : Snapshot) : Snapshot :=
   { snapshot with
@@ -89,13 +85,19 @@ def hold (previous incoming : Snapshot) (status : String → Linger.Display.Stat
             rowOf previous target
           else record }
 
-private def found (descriptions : List (String × String)) (query target : String) : Bool :=
-  Linger.Selector.Picker.matches query target ||
-    Linger.Selector.Picker.matches query ((descriptions.lookup target).getD "")
+private def leeway : Search := fun query text => Leeway.search query text
 
-private def visible (candidates : List String) (query : String)
-    (descriptions : List (String × String) := []) : List String :=
-  candidates.filter (found descriptions query)
+private def ranks (s : State) : List (String × Nat) :=
+  if s.query.isEmpty then s.candidates.map fun target => (target, if target.isEmpty then 0 else 2)
+  else s.candidates.filterMap fun target => (rank leeway s target).map (target, ·)
+
+private def ofRank (ranks : List (String × Nat)) (r : Nat) : List String :=
+  (ranks.filter (·.2 == r)).map (·.1)
+
+private def listed (s : State) : List String × List String :=
+  let ranks := ranks s
+  let exact := ofRank ranks 0 ++ ofRank ranks 1 ++ ofRank ranks 2 ++ ofRank ranks 3
+  (exact, if exact.isEmpty then (ranks.map (·.2)).min?.elim [] (ofRank ranks) else [])
 
 private def presentation (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout) :
     Item → List Linger.Display.Listing.RowPiece
@@ -108,23 +110,26 @@ structure HighlightedChar where
   matched : Bool
   deriving BEq, Repr
 
-private def markPiece (marks : Array Bool) (piece : Linger.Display.Listing.RowPiece) :
-    List HighlightedChar :=
-  piece.text.zipIdx.map fun (char, index) =>
-    { char, style := piece.style,
-      matched :=
-        match piece.nameSpan with
-        | none => false
-        | some (start, count) =>
-          index ≥ start && index - start < count && marks[index - start]?.getD false }
+private def passages (query : String) (drawn : List Char) : List Leeway.Hit :=
+  ((query.toList.splitOn ' ').filter (!·.isEmpty)).filterMap fun word =>
+    found leeway (String.ofList word) (String.ofList drawn)
+
+private def markFrom (passages : List Leeway.Hit) :
+    Nat → List (Char × Option (List Nat)) → List HighlightedChar
+  | _, [] => []
+  | offset, (char, style) :: rest =>
+    { char, style, matched := passages.any fun hit => hit.start ≤ offset && offset < hit.stop } ::
+      markFrom passages (offset + char.utf8Size) rest
 
 def highlightedPresentation (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
     (query : String) (item : Item) : List HighlightedChar :=
-  let marks : List Bool :=
-    match item with
-    | .existing target => ((Fuzzy.align query target).map (·.marks)).getD []
-    | .create _ => []
-  (presentation snapshot layout item).flatMap (markPiece marks.toArray)
+  let drawn :=
+    (presentation snapshot layout item).flatMap fun piece => piece.text.map (·, piece.style)
+  markFrom
+    (match item with
+    | .existing _ => passages query (drawn.map (·.1))
+    | .create _ => [])
+    0 drawn
 
 def carryBack : List HighlightedChar → List Bool → List HighlightedChar
   | [], _ => []
@@ -138,27 +143,31 @@ def carryBack : List HighlightedChar → List Bool → List HighlightedChar
 def emphasizeCells (chars : List HighlightedChar) : List HighlightedChar :=
   carryBack chars (Terminal.Vt.Ref.Typing.start.begins (chars.map (·.char)))
 
-def items (candidates : List String) (query : String) (allowCreate : Bool := true)
-    (descriptions : List (String × String) := []) : List Item :=
-  let target := if query.isEmpty then Linger.Target.Name.defaultName else query
-  (visible candidates query descriptions).map Item.existing ++
-    if allowCreate && Linger.Target.Remote.targetValid target && !candidates.contains target then
+def items (s : State) : List Item :=
+  let target := if s.query.isEmpty then Linger.Target.Name.defaultName else s.query
+  let (exact, near) := listed s
+  exact.map .existing ++
+    (if
+        s.allowCreate && Linger.Target.Remote.targetValid target &&
+          !s.candidates.contains target then
       [.create target]
-    else []
+    else []) ++
+    near.map .existing
 
 def State.Valid (s : State) : Prop :=
-  s.cursor ≤ (items s.candidates s.query s.allowCreate s.descriptions).length - 1 ∧
-    s.query.length ≤ maxQueryLength
+  s.cursor ≤ (items s).length - 1 ∧ s.query.length ≤ maxQueryLength
 
 def init (candidates : List String) (allowCreate : Bool := true) : State :=
   { candidates, allowCreate }
 
-def selected (s : State) : Option Item :=
-  (items s.candidates s.query s.allowCreate s.descriptions)[s.cursor]?
+def selected (s : State) : Option Item := (items s)[s.cursor]?
 
 def refresh (s : State) (candidates : List String)
     (descriptions : List (String × String) := s.descriptions) : State :=
-  let choices := items candidates s.query s.allowCreate descriptions
+  let choices :=
+    items
+      { s with
+        candidates, descriptions }
   let target := (selected s).map Item.target
   let cursor :=
     (choices.findIdx? (fun item => some item.target == target)).getD
@@ -201,14 +210,13 @@ def step (s : State) (key : Linger.Selector.Key) : Outcome :=
       { s with
         query := "", cursor := 0 }
   | .up =>
-    let count := (items s.candidates s.query s.allowCreate s.descriptions).length
+    let count := (items s).length
     .stay (if count = 0 then s else { s with cursor := (s.cursor + count - 1) % count })
   | .down =>
-    let count := (items s.candidates s.query s.allowCreate s.descriptions).length
+    let count := (items s).length
     .stay (if count = 0 then s else { s with cursor := (s.cursor + 1) % count })
   | .first => .stay { s with cursor := 0 }
-  | .last =>
-    .stay { s with cursor := (items s.candidates s.query s.allowCreate s.descriptions).length - 1 }
+  | .last => .stay { s with cursor := (items s).length - 1 }
   | .accept =>
     match selected s with
     | some (.existing target) => .attach target
@@ -218,14 +226,14 @@ def step (s : State) (key : Linger.Selector.Key) : Outcome :=
   | .deleteCharEof => if s.query.isEmpty then .cancel else .stay s
   | .refresh => .stay s
 
-def matchCount (s : State) : Nat := (visible s.candidates s.query s.descriptions).length
+def matchCount (s : State) : Nat := (listed s).1.length
 
 def frameLines (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (rows : Nat) : List (List (String × List (List Nat))) :=
   let height := max 1 rows
-  let choices := items state.candidates state.query state.allowCreate state.descriptions
+  let choices := items state
   let layout := snapshot.layout.getD (snapshot.laidOut)
   let labels := if savedTmux then ["tmux save"] else if state.allowCreate then [] else ["read-only"]
   let title : List (List (String × List (List Nat))) :=
@@ -299,7 +307,7 @@ def frameLines (state : State) (snapshot : Snapshot)
       let action :=
         if !loaded then "  Type to search"
         else
-          match selected state with
+          match choices[state.cursor]? with
           | some (.existing _) =>
             if savedTmux then "  ↵ import / attach"
             else if state.allowCreate then "  ↵ attach" else "  ↵ view"
@@ -406,6 +414,7 @@ def impl : Machine where
   keyOf := Key.ofInput
   enter := Picker.enter
   relist := Picker.relist
+  rows := Picker.items
   matchCount := Picker.matchCount
   frame := Picker.frame
   frameRows := Picker.frameRows
@@ -415,6 +424,7 @@ def impl : Machine where
   exitAnsi := Picker.exitAnsi
   parseSnapshot := Picker.parseSnapshot
   row := Picker.rowOf
+  descriptions := Picker.Snapshot.descriptions
   hold := Picker.hold
   takes := Picker.takes
 

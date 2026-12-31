@@ -36,7 +36,7 @@ public import Terminal.CoreSpec.Keys
 public import Terminal.CoreCode.Title
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Ops
-public import Fuzzy.CoreCode
+public import Leeway.Solution
 public import Os.WorldSpec
 public import ExactJSON.Canonical
 public import ExactJSON.ReadSpec
@@ -7966,213 +7966,213 @@ theorem views_stable_rejects_saves_flagged :
   sorry
 
 theorem chooser_shows :
-    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing Fuzzy.align
-      Terminal.Render.rowAnsi := by
+    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
+      (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_bidi_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.bidiShown Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_ununderlined :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_underlines_all :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_shaped :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_titled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_cursor_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.notified Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unblinked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_synced :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_belled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_saved :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_underline_coloured :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_marked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_rows_overridden :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_marks_overflowed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_charsets_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.charsetsKept Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_region_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.regionKept Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_padded_paints :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_unsized :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unsized Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_leaves_alt :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.leavesAlt Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_cup_short :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cupShort Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_tall_update :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.tallUpdate Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_names_only :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.namesOnly Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 @[kills chooser_shows]
 theorem chooser_shows_rejects_summed :
     ¬Selector.Picker.Shows.on Terminal.ops
         (Selector.Machine.summed Display.listing.cells Selector.impl) Display.status Display.listing
-        Fuzzy.align Terminal.Render.rowAnsi := by
+        (Leeway.search · ·) Terminal.Render.rowAnsi := by
   sorry
 
 theorem listing_exact :
@@ -8598,127 +8598,182 @@ theorem kept_alike_rejects_waits_on_dismissed :
 theorem kept_alike_rejects_lists_dismissed :
     ¬App.KeptAlike (App.Client.listsDismissed App.client) Session.process := by sorry
 
-theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
+theorem chooser_explicit :
+    Selector.Picker.Explicit Selector.impl Display.listing (Leeway.search · ·) := by sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_fixed :
-    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_empty :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_any :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_eof :
-    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_cancel :
-    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_clamped :
-    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_length :
-    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_cursor_count :
-    ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_short :
-    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
+    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing)
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_cancel_accepts :
-    ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_folded :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_unmatched :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsUnmatched Selector.impl)
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.createsUnmatched Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_up_stops :
-    ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_inert :
-    ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_deaf :
-    ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_keeps_screen :
-    ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_draws_over :
-    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_zero_region :
-    ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_without_unlink :
-    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl)
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_without_margins :
-    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl)
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_unbound :
-    ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_ctrl_c_accepts :
-    ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_ctrl_d_cancels :
-    ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_fails_partial :
-    ¬Selector.Picker.Explicit (Selector.Machine.failsPartial Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.failsPartial Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_takes_any :
-    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing := by sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_creates_last :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsLast Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_exact_only :
+    ¬Selector.Picker.Explicit (Selector.Machine.exactOnly Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_unranked :
+    ¬Selector.Picker.Explicit (Selector.Machine.listsUnranked Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_describes_none :
+    ¬Selector.Picker.Explicit (Selector.Machine.describesNone Selector.impl) Display.listing
+        (Leeway.search · ·) := by
+  sorry
 
 theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by sorry
 

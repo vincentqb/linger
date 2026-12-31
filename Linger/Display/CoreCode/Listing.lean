@@ -52,7 +52,6 @@ open Terminal.Render (utf8s dropTrailingBlanks textChar)
 structure RowPiece where
   text : List Char
   style : Option (List Nat) := none
-  nameSpan : Option (Nat × Nat) := none
   deriving BEq, Repr
 
 def cells (info : List (String × String)) : List String :=
@@ -106,7 +105,7 @@ def piecesOf (width : Option Nat) (name attention status : String) (after : List
     | none => tail
   [{ text := [Status.mark a], style := Status.markStyle a }, { text := [' '] },
     { text := [Status.icon st], style := some (Status.style st) },
-    { text := (' ' :: name).map (drawnText textChar) ++ tail, nameSpan := some (1, name.length) }]
+    { text := (' ' :: name).map (drawnText textChar) ++ tail }]
 
 def rowPiecesIn (width : Option Nat) (layout : Layout) (info : List (String × String)) :
     List RowPiece :=

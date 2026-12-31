@@ -21,7 +21,7 @@ public import Terminal.CoreCode.Replay
 public import Terminal.CoreCode.Ops
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Keys
-public import Fuzzy.CoreCode
+public import Leeway.Solution
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Client
@@ -45,6 +45,7 @@ import all Linger.Display.Proofs.Status
 import all Linger.Display.Proofs.View
 import all Linger.Import.Proofs.Resurrect
 import all Linger.Selector.Proofs.Picker
+import all Linger.Selector.Proofs.Search
 import all Linger.Selector.Proofs.Fetch
 import all Linger.Display.Proofs.Title
 import all Terminal.CoreCode.Cut
@@ -70,7 +71,6 @@ import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
-import all Fuzzy.CoreCode
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History
@@ -96,6 +96,7 @@ import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Keys
 import all Linger.Selector.CoreCode.Picker
 import all Input.CoreCode
+import all Init.Data.List.SplitOn.Basic
 import Std.Data.String.ToNat
 import Theorems.Identity
 import Theorems.Accounting
@@ -699,7 +700,7 @@ theorem views_stable_rejects_focus_always :
         Display.listing := views_stable_rejects_focus_always_parts
 
 private theorem opening_created_lines :
-    Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
+    Selector.Picker.lines Display.status Display.listing Selector.impl.row (Leeway.search · ·)
         (Selector.Picker.opening true) {} (fun _ => default) true .attributes false none
         (Vt.Vt.init 2 1).rowCount =
       ["  ▸ + Create main".toList.map fun c => (c, [7])] := by
@@ -1249,15 +1250,15 @@ theorem views_stable_rejects_saves_flagged :
         (Display.Listings.savesFlagged Display.listing) := views_stable_rejects_saves_flagged_parts
 
 theorem chooser_shows :
-    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing Fuzzy.align
-      Terminal.Render.rowAnsi :=
+    Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing
+      (Leeway.search · ·) Terminal.Render.rowAnsi :=
   ⟨Selector.Picker.shows_holds, Selector.Picker.confined_holds, Selector.Picker.readies_holds,
     Selector.Picker.paints_holds, Selector.Picker.frames_holds, Selector.Picker.updates_holds,
     fun _ _ => rfl⟩
 
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1272,7 +1273,7 @@ theorem chooser_shows_rejects_blank :
 
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1295,7 +1296,7 @@ theorem chooser_shows_rejects_hidden_query :
 
 theorem chooser_shows_rejects_bidi_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.bidiShown Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1322,7 +1323,7 @@ theorem chooser_shows_rejects_bidi_shown :
 
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1340,12 +1341,13 @@ theorem chooser_shows_rejects_fixed_cursor :
         decide +kernel, by decide +kernel, by decide +kernel⟩
       5 (by decide +kernel)
   have same := wrong.symm.trans first
+  simp only [Selector.Picker.lines_seen] at same
   revert same
   decide +kernel
 
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1363,12 +1365,13 @@ theorem chooser_shows_rejects_always_colors :
         decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have same := wrong.symm.trans colored
+  simp only [Selector.Picker.lines_seen] at same
   revert same
   decide +kernel
 
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1386,12 +1389,13 @@ theorem chooser_shows_rejects_never_colors :
         decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have same := wrong.symm.trans plain
+  simp only [Selector.Picker.lines_seen] at same
   revert same
   decide +kernel
 
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1411,12 +1415,13 @@ theorem chooser_shows_rejects_faintless :
         decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
   have same := wrong.symm.trans plain
+  simp only [Selector.Picker.lines_seen] at same
   revert same
   decide +kernel
 
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1427,12 +1432,13 @@ theorem chooser_shows_rejects_unreversed :
       ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
+  rw [Selector.Picker.lines_seen] at shown
   revert shown
   decide +kernel
 
 theorem chooser_shows_rejects_ununderlined :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1443,12 +1449,14 @@ theorem chooser_shows_rejects_ununderlined :
       ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel⟩
       1 (by decide +kernel)
+  simp only [Selector.Machine.ununderlined, Selector.Picker.frames_holds,
+    Selector.Picker.lines_seen] at shown
   revert shown
   decide +kernel
 
 theorem chooser_shows_rejects_underlines_all :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1459,12 +1467,14 @@ theorem chooser_shows_rejects_underlines_all :
       ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
         decide +kernel, by decide +kernel, by decide +kernel⟩
       0 (by decide +kernel)
+  simp only [Selector.Machine.underlinesAll, Selector.Picker.frames_holds,
+    Selector.Picker.lines_seen] at shown
   revert shown
   decide +kernel
 
 theorem chooser_shows_rejects_shaped :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1481,7 +1491,7 @@ theorem chooser_shows_rejects_shaped :
 
 theorem chooser_shows_rejects_titled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1496,7 +1506,7 @@ theorem chooser_shows_rejects_titled :
 
 theorem chooser_shows_rejects_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1513,7 +1523,7 @@ theorem chooser_shows_rejects_unpasted :
 
 theorem chooser_shows_rejects_cursor_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1530,7 +1540,7 @@ theorem chooser_shows_rejects_cursor_shown :
 
 theorem chooser_shows_rejects_rows_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1548,7 +1558,7 @@ theorem chooser_shows_rejects_rows_unpasted :
 
 theorem chooser_shows_rejects_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.notified Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1561,7 +1571,7 @@ theorem chooser_shows_rejects_notified :
 
 theorem chooser_shows_rejects_unblinked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1574,7 +1584,7 @@ theorem chooser_shows_rejects_unblinked :
 
 theorem chooser_shows_rejects_synced :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1587,7 +1597,7 @@ theorem chooser_shows_rejects_synced :
 
 theorem chooser_shows_rejects_belled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1600,7 +1610,7 @@ theorem chooser_shows_rejects_belled :
 
 theorem chooser_shows_rejects_saved :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1613,7 +1623,7 @@ theorem chooser_shows_rejects_saved :
 
 theorem chooser_shows_rejects_rows_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1628,7 +1638,7 @@ theorem chooser_shows_rejects_rows_notified :
 
 theorem chooser_shows_rejects_underline_coloured :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1643,7 +1653,7 @@ theorem chooser_shows_rejects_underline_coloured :
 
 theorem chooser_shows_rejects_rows_marked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1658,7 +1668,7 @@ theorem chooser_shows_rejects_rows_marked :
 
 theorem chooser_shows_rejects_rows_overridden :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1673,7 +1683,7 @@ theorem chooser_shows_rejects_rows_overridden :
 
 theorem chooser_shows_rejects_marks_overflowed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1688,7 +1698,7 @@ theorem chooser_shows_rejects_marks_overflowed :
 
 theorem chooser_shows_rejects_charsets_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.charsetsKept Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1700,7 +1710,7 @@ theorem chooser_shows_rejects_charsets_kept :
 
 theorem chooser_shows_rejects_region_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.regionKept Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1714,7 +1724,7 @@ theorem chooser_shows_rejects_region_kept :
 
 theorem chooser_shows_rejects_padded_paints :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, -, h, -⟩
   have padded :=
     (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 2 1).trans
@@ -1732,7 +1742,7 @@ theorem chooser_shows_rejects_padded_paints :
 
 theorem chooser_shows_rejects_unsized :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unsized Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, -, -, h, -⟩
   have framed :=
     h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 1001 1
@@ -1748,7 +1758,7 @@ theorem chooser_shows_rejects_unsized :
 
 theorem chooser_shows_rejects_leaves_alt :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.leavesAlt Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, -, -, h, -⟩
   have framed :=
     (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 1001
@@ -1770,7 +1780,7 @@ theorem chooser_shows_rejects_leaves_alt :
 
 theorem chooser_shows_rejects_cup_short :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cupShort Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, -, -, -, h, -⟩
   have updated := h [] [[0x41]]
   have short : Terminal.Vt.Ref.csi [1] 0x48 = [27, 91, 49, 72] := by cbv
@@ -1783,7 +1793,7 @@ theorem chooser_shows_rejects_cup_short :
 
 theorem chooser_shows_rejects_tall_update :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.tallUpdate Selector.impl)
-        Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.status Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, -, -, -, h, -⟩
   have quiet :
     (Selector.Machine.tallUpdate Selector.impl).update [] ([0x41] :: List.replicate 1000 [0x41]) =
@@ -1798,7 +1808,7 @@ theorem chooser_shows_rejects_tall_update :
 
 theorem chooser_shows_rejects_names_only :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.namesOnly Selector.impl) Display.status
-        Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
+        Display.listing (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨-, -, -, -, -, -, h⟩
   have row :=
     h { candidates := ["a"], records := [[("name", "a"), ("status", "idle")]], layout := some {} }
@@ -1809,7 +1819,7 @@ theorem chooser_shows_rejects_names_only :
 theorem chooser_shows_rejects_summed :
     ¬Selector.Picker.Shows.on Terminal.ops
         (Selector.Machine.summed Display.listing.cells Selector.impl) Display.status Display.listing
-        Fuzzy.align Terminal.Render.rowAnsi := by
+        (Leeway.search · ·) Terminal.Render.rowAnsi := by
   rintro ⟨h, -⟩
   have rows :
     List.map
@@ -1916,7 +1926,7 @@ theorem chooser_shows_rejects_summed :
       0 (by decide +kernel)
   have same :
     Selector.Picker.lineRow (Terminal.ops.colCount (Vt.Vt.init 18 1))
-        ((Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
+        ((Selector.Picker.lines Display.status Display.listing Selector.impl.row (Leeway.search · ·)
               { candidates := ["a"], allowCreate := false }
               { candidates := ["a"],
                 records :=
@@ -1937,7 +1947,7 @@ theorem chooser_shows_rejects_summed :
               (Terminal.ops.rowCount (Vt.Vt.init 18 1))).getD
           0 []) =
       Selector.Picker.lineRow (Vt.Vt.colCount (Vt.Vt.init 18 1))
-        ((Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
+        ((Selector.Picker.lines Display.status Display.listing Selector.impl.row (Leeway.search · ·)
               { candidates := ["a"], allowCreate := false }
               { candidates := ["a"],
                 records :=
@@ -1959,6 +1969,7 @@ theorem chooser_shows_rejects_summed :
           0 []) :=
     wrong.symm.trans right
   rw [laid, summed] at same
+  simp only [Selector.Picker.lines_seen] at same
   revert same
   decide +kernel
 
@@ -2723,54 +2734,56 @@ theorem kept_alike_rejects_lists_dismissed :
     Session.Record.decode_encode] at named
 
 theorem chooser_explicit :
-    Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds
+    Selector.Picker.Explicit Selector.impl Display.listing (Leeway.search · ·) :=
+  Selector.Picker.explicit_holds
 
 theorem chooser_explicit_rejects_fixed :
-    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing
+        (Leeway.search · ·) := by
   intro h
   exact absurd ((h.1 true [] _ rfl).1 .accept "s" rfl) (by simp [Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_empty :
     ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl)
-        Display.listing := fun h =>
+        Display.listing (Leeway.search · ·) := fun h =>
   ((h.1 true [] _ rfl).2.1 .accept "" rfl).2.2.2.1 rfl
 
 theorem chooser_explicit_rejects_any :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing :=
-  Selector.Picker.createsAny_not_explicit Display.listing
+    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.createsAny_not_explicit Display.listing _
 
 theorem chooser_explicit_rejects_eof :
-    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing :=
-  Selector.Picker.eofCancels_not_explicit Display.listing
+    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.eofCancels_not_explicit Display.listing _
 
 theorem chooser_explicit_rejects_cancel :
-    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   have up := (h.1 true [] _ rfl).2.2.2.1 .up
   simp [Selector.Machine.cancelling] at up
 
 theorem chooser_explicit_rejects_clamped :
-    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing :=
-  Selector.Picker.clamped_not_explicit Display.listing
+    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.clamped_not_explicit Display.listing _
 
 theorem chooser_explicit_rejects_length :
-    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   exact
     absurd ((h.1 true [] _ rfl).2.2.2.2.2.1.2 'a')
       (by simp [Selector.Machine.queryLength, Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_cursor_count :
-    ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing :=
+    ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing (Leeway.search · ·) :=
   Selector.Picker.cursorCount_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_short :
-    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
+    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) (Leeway.search · ·) := by
   intro h
   exact absurd (h.2.1 []) (by simp [Display.Listings.shortHidden])
 
 theorem chooser_explicit_rejects_cancel_accepts :
-    ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   have created :
     (Selector.Machine.cancelAccepts Selector.impl).step (Selector.Picker.opening true) .cancel =
@@ -2779,24 +2792,12 @@ theorem chooser_explicit_rejects_cancel_accepts :
   exact absurd ((h.1 true [] _ rfl).2.1 .cancel "main" created).1 (by simp)
 
 theorem chooser_explicit_rejects_folded :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing := by
-  intro h
-  have reached :
-    Selector.Picker.visit (Selector.Machine.createsFolded Selector.impl).step Selector.Picker.enter
-        Selector.Picker.relist (Selector.Picker.opening true)
-        [.enter [] none ["a"] [], .key (.text 'A'), .key .down] =
-      .stay { candidates := ["a"], query := "A", cursor := 1, allowCreate := true } := by
-    cbv
-  have created :
-    (Selector.Machine.createsFolded Selector.impl).step
-        { candidates := ["a"], query := "A", cursor := 1, allowCreate := true } .accept =
-      .create "a" := by
-    cbv
-  exact ((h.1 true _ _ reached).2.1 .accept "a" created).2.2.1 (by simp)
+    ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.createsFolded_not_explicit Display.listing _
 
 theorem chooser_explicit_rejects_unmatched :
     ¬Selector.Picker.Explicit (Selector.Machine.createsUnmatched Selector.impl)
-        Display.listing := by
+        Display.listing (Leeway.search · ·) := by
   intro h
   have reached :
     Selector.Picker.visit (Selector.Machine.createsUnmatched Selector.impl).step
@@ -2817,10 +2818,11 @@ theorem chooser_explicit_rejects_unmatched :
   cases refused
 
 theorem chooser_explicit_rejects_up_stops :
-    ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
-  have two : (Selector.Picker.items ["a", "b"] "" false []).length = 2 := by
-    simp [Selector.Picker.items_disabled, Selector.Picker.visible_empty_query]
+  have two :
+    (Selector.Picker.items { candidates := ["a", "b"], allowCreate := false }).length = 2 := by
+    cbv
   have rows (i : Nat) :
     (∃ next,
         (Selector.Machine.upStops Selector.impl).step
@@ -2838,16 +2840,16 @@ theorem chooser_explicit_rejects_up_stops :
   simp [Selector.Machine.upStops, Selector.Picker.press] at up
 
 theorem chooser_explicit_rejects_inert :
-    ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   have cancel := (h.1 true [] _ rfl).2.2.2.2.2.2 .cancel
   simp [Selector.Machine.inert, Selector.Picker.inert, Selector.Picker.onKey] at cancel
 
 theorem chooser_explicit_rejects_deaf :
-    ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
-  have typed := (h.1 true [] _ rfl).2.2.2.2.2.2 (.text 'a')
-  rw [← Selector.Picker.step_onKey] at typed
+  have typed :=
+    ((h.1 true [] _ rfl).2.2.2.2.2.2 (.text 'a')).trans (Selector.Picker.step_onKey _ _).symm
   have read :
     Selector.Picker.step (Selector.Picker.opening true) (.text 'a') =
       .stay { Selector.Picker.opening true with query := "a" } := by
@@ -2858,51 +2860,67 @@ theorem chooser_explicit_rejects_deaf :
       (by decide)
 
 theorem chooser_explicit_rejects_keeps_screen :
-    ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing :=
+    ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing (Leeway.search · ·) :=
   fun h => absurd h.2.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_draws_over :
-    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing := fun h =>
+    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing (Leeway.search · ·) := fun h =>
   absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_zero_region :
-    ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing :=
+    ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing (Leeway.search · ·) :=
   fun h => absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_without_unlink :
-    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl) Display.listing :=
+    ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl) Display.listing (Leeway.search · ·) :=
   fun h => absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_without_margins :
     ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl)
-        Display.listing := fun h =>
+        Display.listing (Leeway.search · ·) := fun h =>
   absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_unbound :
-    ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   have pressed : (none : Option Selector.Key) = some .accept := congrFun h.2.2.2.2.1 .enter
   simp at pressed
 
 theorem chooser_explicit_rejects_ctrl_c_accepts :
-    ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   have pressed : some Selector.Key.accept = some .cancel := congrFun h.2.2.2.2.1 (.control 3)
   simp at pressed
 
 theorem chooser_explicit_rejects_ctrl_d_cancels :
-    ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing (Leeway.search · ·) := by
   intro h
   have pressed : some Selector.Key.cancel = some .deleteCharEof := congrFun h.2.2.2.2.1 (.control 4)
   simp at pressed
 
 theorem chooser_explicit_rejects_fails_partial :
-    ¬Selector.Picker.Explicit (Selector.Machine.failsPartial Selector.impl) Display.listing :=
-  fun h => absurd (h.2.2.2.2.2 true 1) (by decide +kernel)
+    ¬Selector.Picker.Explicit (Selector.Machine.failsPartial Selector.impl) Display.listing (Leeway.search · ·) :=
+  fun h => absurd (h.2.2.2.2.2.1 true 1) (by decide +kernel)
 
 theorem chooser_explicit_rejects_takes_any :
-    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing := fun h =>
-  absurd (h.2.2.2.2.2 false 125) (by decide +kernel)
+    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing (Leeway.search · ·) := fun h =>
+  absurd (h.2.2.2.2.2.1 false 125) (by decide +kernel)
+
+theorem chooser_explicit_rejects_creates_last :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsLast Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.createsLast_not_explicit Display.listing
+
+theorem chooser_explicit_rejects_exact_only :
+    ¬Selector.Picker.Explicit (Selector.Machine.exactOnly Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.exactOnly_not_explicit Display.listing
+
+theorem chooser_explicit_rejects_unranked :
+    ¬Selector.Picker.Explicit (Selector.Machine.listsUnranked Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.listsUnranked_not_explicit Display.listing
+
+theorem chooser_explicit_rejects_describes_none :
+    ¬Selector.Picker.Explicit (Selector.Machine.describesNone Selector.impl) Display.listing (Leeway.search · ·) :=
+  Selector.Picker.describesNone_not_explicit Display.listing _
 
 theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
   rw [Selector.Picker.explicit_holds.enterAnsi_takeover]

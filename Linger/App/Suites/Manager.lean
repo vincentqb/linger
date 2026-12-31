@@ -1119,11 +1119,12 @@ private def selectionChecks (e : Env) : IO Unit := do
             (← f.visits) == attachVisit ["Beta"]
 
 private def queryChecks (e : Env) : IO Unit := do
-  check e "subsequence" "picker probe filtering is case-insensitive, subsequence-based and stable"
+  check e "letters-apart"
+      "picker probe filtering ignores case, finds letters apart where a space is typed and is stable"
       fun f => do
       f.listing (namesListing ["Prefix", "Work", "weak"])
       withPrompt f.picker #[] fun s => do
-          unless ← s.typeQuery "WK" "WK" do
+          unless ← s.typeQuery "W K" "W K" do
             return false
           return (← acceptThenCancel s "\x0e\r") && (← f.visits) == attachVisit ["weak"]
   for (slug, erase) in [("del", "\x7f"), ("backspace", "\x08")] do
@@ -1250,28 +1251,32 @@ private def creationChecks (e : Env) : IO Unit := do
       ("blank-remote", "   @host"), ("empty-host", "work@"), ("empty-local", "@host"),
       ("overlong", overlong), ("overlong-remote", overlong ++ "@host")] do
     check e s!"invalid-create-{slug}"
-        s!"picker probe invalid creation has no row, ignores Enter and remains editable ({slug})"
-        fun f =>
+        s!"picker probe a query no session can be created from has no row for it, Enter does \
+          nothing where no session is listed, and it remains editable ({slug})"
+        fun f => do
+        if slug == "blank" then
+          f.listing ""
         withPrompt f.picker #[]
-          (fun s => do
-            unless ← s.typeQuery query query do
-              return false
-            s.text "\r"
-            unless ← s.typeQuery "x" (query ++ "x") do
-              return false
-            unless ← s.typeQuery "\x7f" query do
-              return false
-            unless ← s.idle do
-              return false
-            let vt := (Vt.init 80 12).feedBytes (← s.output.get)
-            let noChoice := !hasText (ByteArray.mk (screenText vt).toArray) "Create "
-            let waiting := !(← (f.root / "result").pathExists)
-            let noAttach := (← f.visits) == listed
-            unless ← s.typeQuery "\x15Beta" "Beta" do
-              return false
-            let clean ← acceptThenCancel s
-            return noChoice && waiting && noAttach && clean && (← f.visits) == attachVisit ["Beta"])
-          "both" (UInt32.ofNat (Linger.Target.Name.maxLen + 40)) 12
+            (fun s => do
+              unless ← s.typeQuery query query do
+                return false
+              s.text "\r"
+              unless ← s.typeQuery "x" (query ++ "x") do
+                return false
+              unless ← s.typeQuery "\x7f" query do
+                return false
+              unless ← s.idle do
+                return false
+              let vt := (Vt.init 80 12).feedBytes (← s.output.get)
+              let noChoice := !hasText (ByteArray.mk (screenText vt).toArray) "Create "
+              let waiting := !(← (f.root / "result").pathExists)
+              let noAttach := (← f.visits) == listed
+              unless ← s.typeQuery "\x15Beta" "Beta" do
+                return false
+              let clean ← acceptThenCancel s
+              return noChoice && waiting && noAttach && clean &&
+                  (← f.visits) == attachVisit ["Beta"])
+            "both" (UInt32.ofNat (Linger.Target.Name.maxLen + 40)) 12
 
 private def inputChecks (e : Env) : IO Unit := do
   for (slug, key) in [("ctrl-c", "\x03"), ("ctrl-d", "\x15\x04"), ("escape", "\x1b")] do
@@ -1538,9 +1543,63 @@ private def statusChecks (e : Env) : IO Unit := do
           s.text "\x03"
           return safe && (← restored s 130)
 
-private def fuzzyChecks (e : Env) : IO Unit := do
-  check e "fuzzy-optimal"
-      "picker highlights the best competing alignment only in the exact target and clears it with the query"
+private def nameAt (vt : Vt) (row : Nat) : String :=
+  String.ofList (((rowText vt row).toList.drop 8).takeWhile (· != ' '))
+
+private def searchChecks (e : Env) : IO Unit := do
+  check e "search-row"
+      "picker finds sessions by title, program and folder after those it finds by name, and underlines what it found"
+      fun f => do
+      f.listing
+          (jsonListing
+            [[("name", "alpha"), ("status", "idle"), ("description", "fix the parser"),
+                ("fg", "zsh")],
+              [("name", "beta"), ("status", "idle"), ("fg", "parsed"), ("fgdir", "/srv/web")],
+              [("name", "gamma"), ("status", "idle"), ("fg", "nvim"), ("fgdir", "/srv/parsers")],
+              [("name", "other"), ("status", "idle"), ("fg", "zsh")],
+              [("name", "parse"), ("status", "idle"), ("fg", "zsh")]])
+      withPrompt f.picker #[] fun s => do
+          unless ← s.typeQuery "PARS" "PARS" do
+            return false
+          let vt ← s.capture "search-row"
+          let rows := [4, 5, 6, 7]
+          let ordered :=
+            rowText vt 2 == "  › PARS 4" &&
+              rows.map (nameAt vt) == ["parse", "alpha", "beta", "gamma"] &&
+              rowText vt 8 == "    + Create PARS"
+          let marked :=
+            rows.all fun row =>
+              String.ofList ((underlined vt row).map fun col => (vt.getCell col row).base) == "pars"
+          unless ← s.typeQuery "\x15nvim srv" "nvim srv" do
+            return false
+          return ordered && marked && (← acceptThenCancel s) &&
+              (← f.visits) == attachVisit ["gamma"]
+  for (slug, keys, target) in [("create", "\r", "vera2"), ("attach", "\x0e\r", "vera")] do
+    check e s!"search-near-{slug}"
+        s!"picker shows the nearest sessions below the creation row when none holds the query ({slug})"
+        fun f => do
+        f.listing (namesListing ["vera", "loci"])
+        withPrompt f.picker #[] fun s => do
+            unless ← s.typeQuery "vera2" "vera2" do
+              return false
+            let vt ← s.capture "search-near"
+            let shown :=
+              rowText vt 2 == "  › vera2 0" && rowText vt 4 == "  ▸ + Create vera2" &&
+                rowText vt 5 == "      ? vera (busy)" &&
+                rowText vt 6 == ""
+            return shown && (← acceptThenCancel s keys) && (← f.visits) == attachVisit [target]
+  for (slug, query, target) in [("exact", "work", "work"), ("case", "WORK", "Work")] do
+    check e s!"search-{slug}-first"
+        s!"picker puts the session whose name is the query first ({slug})" fun f => do
+        f.listing (namesListing ["workshop", "homework", "Work", "work"])
+        withPrompt f.picker #[] fun s => do
+            unless ← s.typeQuery query query do
+              return false
+            let vt ← s.capture "search-exact-first"
+            let first := nameAt vt 4 == target && [6, 7].map (nameAt vt) == ["workshop", "homework"]
+            return first && (← acceptThenCancel s) && (← f.visits) == attachVisit [target]
+  check e "search-marks"
+      "picker underlines the first of the shortest finds in the exact target and clears it with the query"
       fun f => do
       let fields :=
         [("name", "axab"), ("status", "idle"), ("attention", "unread"), ("cmd", "ab"),
@@ -1570,14 +1629,14 @@ private def fuzzyChecks (e : Env) : IO Unit := do
               s!"exact-row-and-create-label={spelling}\nunderlined-columns={repr (underlined matched 4)}\nexpected-columns=[8, 9]\nonly-target-matches-underlined={positions}\nempty-query-cleared={empty}\n"
           s.text "\x03"
           return spelling && positions && empty && (← restored s 130)
-  check e "fuzzy-order"
-      "picker keeps listing order across different alignment scores and attaches the selected original target"
+  check e "search-order"
+      "picker keeps listing order among the names it finds and attaches the selected original target"
       fun f => do
       let targets := ["a---b", "axab", "ab-z"]
       let fields := targets.map fun target => [("name", target)]
       f.listing (namesListing targets)
       withPrompt f.picker #[] fun s => do
-          unless ← s.typeQuery "ab" "ab" do
+          unless ← s.typeQuery "a b" "a b" do
             return false
           let vt ← s.capture "original-order"
           let ordered :=
@@ -1594,7 +1653,7 @@ private def fuzzyChecks (e : Env) : IO Unit := do
             return false
           let clean ← acceptThenCancel s
           return ordered && clean && (← f.visits) == attachVisit ["axab"]
-  check e "fuzzy-unicode"
+  check e "search-unicode"
       "picker highlights accent-only and wide matches, clips whole cells, and attaches the untruncated target"
       fun f => do
       let target := "work@e\u0301界éZ"
@@ -2530,7 +2589,7 @@ private def defaultChecks (e : Env) : IO Unit := do
         let mut count := 0
         let mut normal := true
         for (target, query, rc, next) in
-          [("Beta", "B", 0, remote), (remote, "wrk", 7, shellText),
+          [("Beta", "B", 0, remote), (remote, "work", 7, shellText),
             (shellText, "host", 255, "Fresh")] do
           unless ← s.typeQuery query query do
             return false
@@ -3142,9 +3201,9 @@ def run : IO UInt32 :=
         ("refresh-keys", refreshKeyChecks), ("selection", selectionChecks), ("usage", usageChecks),
         ("default", defaultChecks), ("refresh-failure", refreshFailureChecks),
         ("input", inputChecks), ("failure", failureChecks), ("status", statusChecks),
-        ("saved", savedChecks), ("fuzzy", fuzzyChecks), ("color", colorChecks), ("real", realCheck),
-        ("display", displayChecks), ("program", programChecks), ("signal", signalChecks),
-        ("term", termChecks)]
+        ("saved", savedChecks), ("search", searchChecks), ("color", colorChecks),
+        ("real", realCheck), ("display", displayChecks), ("program", programChecks),
+        ("signal", signalChecks), ("term", termChecks)]
     let notes ← IO.mkRef (#[] : Array String)
     let timed (name : String) (checks : Env → IO Unit) : IO (String × Nat) := do
       let start ← monotonicMs

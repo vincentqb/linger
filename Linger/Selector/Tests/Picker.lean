@@ -8,32 +8,66 @@ import all Init.Data.Repr
 import all Terminal.CoreSpec
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
-import all Fuzzy.CoreCode
 import all Input.CoreCode
+import all Linger.Selector.Proofs.Search
+import all Init.Data.List.SplitOn.Basic
 import ExactJSON.Codec
 meta import ExactJSON.Codec
 
 namespace Linger.Selector.Picker.Tests
 
-#guard Linger.Selector.Picker.matches "WK@DV" "work@dev"
-
-#guard Linger.Selector.Picker.matches "abc" "a---b---c"
-
-#guard !Linger.Selector.Picker.matches "acb" "abc"
-
-#guard !Linger.Selector.Picker.matches "aa" "a"
-
-#guard Linger.Selector.Picker.matches "aa" "a-a"
-
-#guard !Linger.Selector.Picker.matches "longer" "long"
-
-#guard Linger.Selector.Picker.matches "é界" "café@世界"
-
-#guard !Linger.Selector.Picker.matches "É" "é" && Linger.Selector.Picker.matches "É" "É"
+def choices (candidates : List String) (query : String := "") (allowCreate : Bool := true)
+    (descriptions : List (String × String) := []) : List Item :=
+  items { candidates, query, allowCreate, descriptions }
 
 #guard
-  visible ["work", "wk", "a-w-k", "Work", "other", "work"] "WK" ==
-    ["work", "wk", "a-w-k", "Work", "work"]
+  [("WORK@D", "work@dev"), ("a b c", "a---b---c"), ("a a", "a-a"), ("é 界", "café@世界"),
+        ("É", "É")].all
+    fun (query, target) => choices [target] query false == [.existing target]
+
+#guard
+  [("abc", "a---b---c"), ("a c b", "abc"), ("aa", "a"), ("wk", "work"), ("é界", "café@世界"),
+        ("É", "é"), ("longer", "log")].all
+    fun (query, target) => choices [target] query false == []
+
+#guard
+  choices ["work", "wk", "a-w-k", "Work", "other", "work"] "W K" false ==
+    ["work", "wk", "Work", "work", "a-w-k"].map .existing
+
+#guard choices ["web", "w", "work"] "w" == [.existing "w", .existing "web", .existing "work"]
+
+#guard
+  ["WORK", "work ", " work"].all fun query =>
+    choices ["homework", "work", "work2"] query false == ["work", "homework", "work2"].map .existing
+
+#guard choices ["Work", "homework", "work"] "work" == ["work", "Work", "homework"].map .existing
+
+#guard
+  choices ["loci", "vera", "leavim", "vera2"] "vera" true
+      [("loci", "ask vera"), ("vera", "vera"), ("leavim", "vera  nvim  ~/leavcs")] ==
+    [.existing "vera", .existing "vera2", .existing "loci", .existing "leavim"]
+
+#guard
+  choices ["loci", "vera"] "leavcs" false [("loci", "ask  claude  ~/leavcs")] == [.existing "loci"]
+
+#guard choices ["loci", "vera"] "loci ask" false [("loci", "ask")] == [.existing "loci"]
+
+#guard choices ["vera", "other"] "vera2" == [.create "vera2", .existing "vera"]
+
+#guard
+  choices ["handof", "handoff", "hand"] "handoffs" == [.create "handoffs", .existing "handoff"] &&
+    choices ["handof", "handoff", "handoffs"] "handoffs" == [.existing "handoffs"]
+
+#guard
+  choices ["vera", "loci"] "veda" false [("loci", "vera")] ==
+      [.existing "vera", .existing "loci"] &&
+    matchCount
+        { candidates := ["vera", "loci"], query := "veda", descriptions := [("loci", "vera")] } ==
+      0
+
+#guard
+  step { candidates := ["vera"], query := "vera2" } .accept == .create "vera2" &&
+    step { candidates := ["vera"], query := "vera2", cursor := 1 } .accept == .attach "vera"
 
 def listing (records : List (List (String × String))) : String :=
   Linger.Display.Listing.jsonLines
@@ -201,9 +235,10 @@ def listed (text : String) : Option (List String) :=
     parseSnapshot
       (listing [[("name", "work"), ("description", "fixing the parser")], [("name", "other")]]) with
   | .ok snapshot =>
-    snapshot.descriptions == [("work", "fixing the parser")] &&
-      items snapshot.candidates "parser" false snapshot.descriptions == [.existing "work"] &&
-      items snapshot.candidates "oth" false snapshot.descriptions == [.existing "other"] &&
+    snapshot.descriptions ==
+        [("work", "(busy)  fixing the parser    "), ("other", "(busy)      ")] &&
+      choices snapshot.candidates "parser" false snapshot.descriptions == [.existing "work"] &&
+      choices snapshot.candidates "oth" false snapshot.descriptions == [.existing "other"] &&
       matchCount
           { (init snapshot.candidates false) with
             query := "fix", descriptions := snapshot.descriptions } ==
@@ -215,7 +250,7 @@ def listed (text : String) : Option (List String) :=
     (highlightedPresentation {} {} "" (.existing "work")).all (fun char => !char.matched)
 
 #guard
-  let chars := highlightedPresentation {} {} "é界" (.existing "café@世界")
+  let chars := highlightedPresentation {} {} "é 界" (.existing "café@世界")
   (chars.zipIdx.filterMap fun (char, index) => if char.matched then some index else none) == [7, 10]
 
 #guard
@@ -239,28 +274,28 @@ def listed (text : String) : Option (List String) :=
 
 #guard maxQueryLength == 256
 
-#guard items [] "" == [.create "main"]
+#guard choices [] == [.create "main"]
 
-#guard items ["main", "work"] "" == [.existing "main", .existing "work"]
+#guard choices ["main", "work"] == [.existing "main", .existing "work"]
 
-#guard items ["work", "other"] "w" == [.existing "work", .create "w"]
+#guard choices ["work", "other"] "w" == [.existing "work", .create "w"]
 
-#guard items ["work", "other"] "work" == [.existing "work"]
+#guard choices ["work", "other"] "work" == [.existing "work"]
 
-#guard items ["work", "other"] "WK" == [.existing "work", .create "WK"]
+#guard choices ["work", "other"] "WORK" == [.existing "work", .create "WORK"]
 
-#guard items ["work@host"] "work" == [.existing "work@host", .create "work"]
+#guard choices ["work@host"] "work" == [.existing "work@host", .create "work"]
 
 #guard
   ["work@host", "work@me@host", "work@世界", "two words", "世界", "+work"].all fun target =>
-    items [] target == [.create target] &&
+    choices [] target == [.create target] &&
       step { candidates := [], query := target } .accept == .create target
 
 #guard
   ["-a b", "   ", "@host", "work@", "a\tb", "work@\u009b",
         String.ofList (List.replicate 121 'a')].all
     fun query =>
-    items [] query == [] &&
+    choices [] query == [] &&
       step { candidates := [], query } .accept == .stay { candidates := [], query }
 
 #guard (init ["work", "other"]) == { candidates := ["work", "other"], query := "", cursor := 0 }
@@ -282,8 +317,7 @@ def listed (text : String) : Option (List String) :=
     some (.existing "w")
 
 #guard
-  selected
-      (refresh { candidates := ["web", "w", "work"], query := "w", cursor := 1 } ["web", "work"]) ==
+  selected (refresh { candidates := ["web", "w", "work"], query := "w" } ["web", "work"]) ==
     some (.create "w")
 
 #guard
@@ -441,11 +475,9 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
   step { candidates := ["a", "b", "a-b"], query := "b" } .last ==
     .stay { candidates := ["a", "b", "a-b"], query := "b", cursor := 1 }
 
-#guard items [] "" false == []
+#guard choices [] "" false == []
 
-#guard items ["work", "other"] "new-pane" false == []
-
-#guard items ["work@host", "wk", "other"] "WK" false == [.existing "work@host", .existing "wk"]
+#guard choices ["work", "other"] "new-pane" false == []
 
 #guard (init [] false).allowCreate == false && selected (init [] false) == none
 
@@ -462,7 +494,7 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
 
 #guard
   let state : State :=
-    { candidates := ["work@me@dev-a", "other"], query := "WK@DV", allowCreate := false }
+    { candidates := ["work@me@dev-a", "other"], query := "WORK D", allowCreate := false }
   step state .accept == .attach "work@me@dev-a"
 
 #guard
@@ -520,7 +552,7 @@ example :
               (fun _ => default) true .attributes false none 10 2)).getRow
         0 =
       lineRow 10
-        ((lines Display.status Display.listing rowOf Fuzzy.align
+        ((lines Display.status Display.listing rowOf (Leeway.search · ·)
               { candidates := [], query := "a\uFE0F", allowCreate := false } {} (fun _ => default)
               true .attributes false none 2).getD
           0 []) := by
@@ -532,9 +564,10 @@ example :
               false none 14 2)).getRow
         1 =
       lineRow 14
-        ((lines Display.status Display.listing rowOf Fuzzy.align { candidates := ["🇫🇷"] } {}
+        ((lines Display.status Display.listing rowOf (Leeway.search · ·) { candidates := ["🇫🇷"] } {}
               (fun _ => default) true .attributes false none 2).getD
           1 []) := by
+  rw [lines_seen]
   decide +kernel
 
 end Linger.Selector.Picker.Tests

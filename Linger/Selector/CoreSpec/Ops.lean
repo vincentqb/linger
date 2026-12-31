@@ -79,8 +79,8 @@ def Confined {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
 
 @[expose, reducible]
 def Paints (Sel : Machine) (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
-    (align : String → String → Option Fuzzy.Alignment)
-    (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) : Prop :=
+    (search : Search) (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) :
+    Prop :=
   (∀ (s : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
       (loaded : Bool) (paint : Linger.Display.Listing.Paint) (savedTmux : Bool)
       (remoteAge : Option Nat) (cols rows : Nat),
@@ -89,7 +89,7 @@ def Paints (Sel : Machine) (S : Linger.Display.Statuses) (L : Linger.Display.Lis
           Terminal.Vt.Ref.csi [0] 0x6D ++
             (rowAnsi
                 (lineRow cols
-                  ((lines S L Sel.row align s snapshot statusOf loaded paint savedTmux remoteAge
+                  ((lines S L Sel.row search s snapshot statusOf loaded paint savedTmux remoteAge
                         rows).getD
                     y []))
                 {}).1) ∧
@@ -101,7 +101,7 @@ def Paints (Sel : Machine) (S : Linger.Display.Statuses) (L : Linger.Display.Lis
           (((List.range (max 1 rows)).map fun y =>
                   (rowAnsi
                       (lineRow cols
-                        ((lines S L Sel.row align s snapshot statusOf loaded paint savedTmux
+                        ((lines S L Sel.row search s snapshot statusOf loaded paint savedTmux
                               remoteAge rows).getD
                           y []))
                       {}).1).intersperse
@@ -115,9 +115,9 @@ def Paints (Sel : Machine) (S : Linger.Display.Statuses) (L : Linger.Display.Lis
 
 @[expose, reducible]
 def Shows.on {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
-    (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment)
+    (L : Linger.Display.Listings) (search : Search)
     (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) : Prop :=
-  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L align ∧
-    Confined T Sel ∧ Readies T Sel ∧ Paints Sel S L align rowAnsi
+  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L search ∧
+    Confined T Sel ∧ Readies T Sel ∧ Paints Sel S L search rowAnsi
 
 end Linger.Selector.Picker

@@ -1476,12 +1476,10 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
             (Sel.relist s resort ordered descriptions).descriptions = descriptions ∧
             (Sel.relist s resort ordered descriptions).allowCreate = s.allowCreate ∧
             (Sel.relist s resort ordered descriptions).cursor =
-              ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).findIdx?
-                    fun item =>
+              ((Sel.rows (Sel.relist s resort ordered descriptions)).findIdx? fun item =>
                     some item.target ==
-                      ((Selector.Picker.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
-                (min s.cursor
-                  ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).length - 1))) ∧
+                      ((Sel.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
+                (min s.cursor ((Sel.rows (Sel.relist s resort ordered descriptions)).length - 1))) ∧
     Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
         ∀ shown focus ordered descriptions,

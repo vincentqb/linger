@@ -129,7 +129,8 @@ say "2c. verifier regression tests (CI policy, caches and suite isolation)"
   || fail "verifier regression checks (see $logs/linger-ci.out and linger-hygiene.out)"
 
 say "2d. headline theorems, and each package's build, statement, imports and lint, side by side"
-{ printf '.\n'; ls -rd packages/*/ | sed 's#/$##'; } | xargs -P 3 -I '{}' sh scripts/judge.sh '{}' "$logs" \
+checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | sed 's#/lakefile[.]lean$##' | sort -r)"
+printf '%s\n' . $checkout_packages | xargs -P 3 -I '{}' sh scripts/judge.sh '{}' "$logs" \
   || fail "headline theorems or a package (see $logs)"
 
 say "2e. world claims (every check, linger's and each package's)"
@@ -149,8 +150,7 @@ cleaner_skipped="$(grep -c '^SKIP Cleaner[.]Ages: ' "$logs/checks-linger.log" ||
 [ "$cleaner_skipped" -eq "$cleaner_skips" ] \
   || { grep '^SKIP Cleaner[.]Ages: ' "$logs/checks-linger.log" || true
        fail "the check of Cleaner.Ages skipped $cleaner_skipped times, not $cleaner_skips (see $logs/checks-linger.log)"; }
-for dir in packages/*/; do
-  dir="${dir%/}"
+for dir in $checkout_packages; do
   [ -n "$(git ls-files -- "$dir/*/WorldCode/Checks.lean")" ] || continue
   run_checks "$(basename "$dir")" "$dir" "$(marked "$dir"/*/WorldCode/Checks.lean)" ../../lake test
 done
@@ -222,7 +222,7 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 ./.lake/build/bin/suites --suites \
   robust:88:$robust_skips resume:109:$resume_skips watch:60 serve:99:$serve_skips \
-  attach:166:$attach_skips manager:174 table:56 identity:82 agent:93:$agent_skips \
+  attach:166:$attach_skips manager:179 table:56 identity:82 agent:93:$agent_skips \
   crash:55:$crash_skips remote:111:$remote_skips delivery:95:$delivery_skips \
   interop:75:$interop_skips status:62 rename:22 upgrade:55:$upgrade_skips title:21:$title_skips \
   keyboard:31 quiet:7:$quiet_skips overview:63:$overview_skips graphics:9 terminal:41 recipes:35 \

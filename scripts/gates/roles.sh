@@ -8,11 +8,11 @@ spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec
     if ($3 ~ /import[[:space:]]+all[[:space:]]/ \
         || (r != "CoreSpec" && r != "WorldSpec" && mod != "ExactJSON.Value" \
           && mod != "ExactJSON.Rfc8259" && mod != "ExactJSON.Canonical" \
-          && mod != "ExactJSON.RPC.Spec"))
+          && mod != "ExactJSON.RPC.Spec" && mod != "Leeway"))
       print "  " $0 }')"
 [ -z "$spec_imports_bad" ] || {
   printf '%s\n' "$spec_imports_bad" >&2
-  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value, ExactJSON.Rfc8259, ExactJSON.Canonical and ExactJSON.RPC.Spec"; }
+  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value, ExactJSON.Rfc8259, ExactJSON.Canonical, ExactJSON.RPC.Spec and Leeway"; }
 role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(name, sep,    n, i, part) {
@@ -23,8 +23,8 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
     return "" }
   { own = role($1, "/"); mod = import_mod($3); r = role(mod, ".")
     if (mod == "ExactJSON.Value" || mod == "ExactJSON.Rfc8259" || mod == "ExactJSON.Canonical" \
-        || mod == "ExactJSON.RPC.Spec") r = "CoreSpec"
-    else if (mod ~ /^ExactJSON([.]|$)/) r = "CoreCode"
+        || mod == "ExactJSON.RPC.Spec" || mod == "Leeway") r = "CoreSpec"
+    else if (mod ~ /^(ExactJSON|Leeway)([.]|$)/) r = "CoreCode"
     if (own == "CoreSpec" && r != "CoreSpec" \
         || own == "WorldSpec" && r != "CoreSpec" && r != "WorldSpec" \
         || own == "CoreCode" && r != "CoreSpec" && r != "CoreCode")

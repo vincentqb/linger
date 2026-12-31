@@ -1,5 +1,0 @@
-[format]
-declaration-body = "same-line"
-
-[lint]
-ignore = ["FMT005"]

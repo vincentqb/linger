@@ -51,11 +51,9 @@ theorem ViewsStable.relist_cursor
         .stay s)
     (resort : Bool) (ordered : List String) (descriptions : List (String × String)) :
     (Sel.relist s resort ordered descriptions).cursor =
-      ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).findIdx? fun item =>
-            some item.target ==
-              ((Selector.Picker.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
-        (min s.cursor
-          ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).length - 1)) :=
+      ((Sel.rows (Sel.relist s resort ordered descriptions)).findIdx? fun item =>
+            some item.target == ((Sel.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
+        (min s.cursor ((Sel.rows (Sel.relist s resort ordered descriptions)).length - 1)) :=
   (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2.2
 
 theorem ViewsStable.relist_allowCreate

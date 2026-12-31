@@ -5,9 +5,10 @@ public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Render
-public import Fuzzy.CoreCode
+public import Leeway.Solution
 import all Linger.Selector.CoreCode.Picker
 import all Linger.Selector.Proofs.Picker
+import Linger.Selector.Proofs.Search
 import all Linger.Selector.Proofs.Frame
 import all Linger.Selector.Proofs.Repaint
 import all Linger.Display.CoreCode.Listing
@@ -191,47 +192,78 @@ private theorem emphasize_carried (l : List HighlightedChar) :
           List.getElem?_map]
         cases l[j]? <;> rfl)]
 
+private theorem markFrom_charStyles (hits : List Leeway.Hit)
+    (drawn : List (Char × Option (List Nat))) (offset : Nat) :
+    (markFrom hits offset drawn).map (fun ch => (ch.char, ch.style)) = drawn := by
+  induction drawn generalizing offset with
+  | nil => rfl
+  | cons piece rest ih => simp only [markFrom, List.map_cons, ih]
+
+private theorem markFrom_marked (hits : List Leeway.Hit) (drawn : List (Char × Option (List Nat)))
+    (offset : Nat) :
+    (markFrom hits offset drawn).map (fun ch => (ch.char, ch.matched)) =
+      (drawn.map (·.1)).mapIdx fun i c =>
+        (c,
+          hits.any fun hit =>
+            hit.start ≤ offset + (((drawn.map (·.1)).take i).map Char.utf8Size).sum &&
+              offset + (((drawn.map (·.1)).take i).map Char.utf8Size).sum < hit.stop) := by
+  induction drawn generalizing offset with
+  | nil => rfl
+  | cons piece rest ih =>
+    simp only [markFrom, List.map_cons, List.mapIdx_cons, ih, List.take_succ_cons, List.sum_cons,
+      List.take_zero, List.map_nil, List.sum_nil, Nat.add_zero, Nat.add_assoc]
+
+private theorem passages_any (query : String) (drawn : List Char) (at' : Nat) :
+    ((passages query drawn).any fun hit => hit.start ≤ at' && at' < hit.stop) =
+      (query.toList.splitOn ' ').any fun word =>
+        (found (Leeway.search · ·) (String.ofList word) (String.ofList drawn)).any fun hit =>
+          hit.start ≤ at' && at' < hit.stop := by
+  unfold passages
+  rw [List.any_filterMap, List.any_filter]
+  congr 1
+  funext word
+  show (_ && _) = (found leeway (String.ofList word) (String.ofList drawn)).any _
+  cases first : found leeway (String.ofList word) (String.ofList drawn) with
+  | none => simp
+  | some hit =>
+    cases word with
+    | nil =>
+      have none := found_empty first
+      simp
+      omega
+    | cons => rfl
+
+private theorem presentation_text (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
+    (item : Item) :
+    ((presentation snapshot layout item).flatMap fun piece => piece.text.map (·, piece.style)).map
+        (·.1) =
+      itemText Linger.Display.listing rowOf snapshot layout item := by
+  rw [List.map_flatMap]
+  simp only [List.map_map, Function.comp_def, List.map_id']
+  cases item with
+  | existing target => rfl
+  | create target => exact List.append_nil _
+
 private theorem highlighted_charStyles (snapshot : Snapshot)
     (layout : Linger.Display.Listing.Layout) (query : String) (item : Item) :
     (highlightedPresentation snapshot layout query item).map (fun ch => (ch.char, ch.style)) =
-      (presentation snapshot layout item).flatMap fun p => p.text.map fun c => (c, p.style) := by
-  unfold highlightedPresentation
-  rw [List.map_flatMap]
-  congr 1
-  funext p
-  simp only [markPiece, List.map_map]
-  calc
-    _ = (p.text.zipIdx.map Prod.fst).map fun c => (c, p.style) := by
-      rw [List.map_map]
-      rfl
-    _ = p.text.map fun c => (c, p.style) := by rw [List.zipIdx_map_fst]
+      (presentation snapshot layout item).flatMap fun p => p.text.map fun c => (c, p.style) :=
+  markFrom_charStyles _ _ _
 
 private theorem highlighted_marked (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
     (query : String) (item : Item) :
     (highlightedPresentation snapshot layout query item).map (fun ch => (ch.char, ch.matched)) =
       (itemText Linger.Display.listing rowOf snapshot layout item).mapIdx fun i c =>
-        (c, itemMarked Fuzzy.align rowOf snapshot query item i) := by
+        (c,
+          itemMarked (Leeway.search · ·) query
+            (itemText Linger.Display.listing rowOf snapshot layout item) item i) := by
+  unfold highlightedPresentation
+  rw [markFrom_marked, presentation_text]
+  congr 1
+  funext i c
   cases item with
-  | existing
-    target =>
-    obtain ⟨text, h⟩ := Linger.Display.Listing.rowPieces_eq layout (rowOf snapshot target)
-    have shown :
-      itemText Linger.Display.listing rowOf snapshot layout (.existing target) =
-        (Linger.Display.Listing.rowPieces layout (rowOf snapshot target)).flatMap (·.text) :=
-      rfl
-    rw [shown]
-    simp only [highlightedPresentation, presentation, h, List.flatMap_cons, List.flatMap_nil,
-      List.append_nil, markPiece, List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil,
-      List.mapIdx_cons, List.map_map, Function.comp_def, List.cons_append, List.nil_append]
-    simp only [itemMarked, List.mapIdx_eq_zipIdx_map]
-    refine List.cons_eq_cons.mpr ⟨rfl, List.cons_eq_cons.mpr ⟨rfl, List.cons_eq_cons.mpr ⟨rfl, ?_⟩⟩⟩
-    refine List.map_congr_left fun ⟨c, i⟩ _ => ?_
-    simp only [List.getElem?_toArray, List.getD_eq_getElem?_getD]
-    congr 1
-  | create target =>
-    simp only [highlightedPresentation, presentation, itemText, itemMarked, List.flatMap_cons,
-      List.flatMap_nil, List.append_nil, markPiece, List.map_map, Function.comp_def,
-      List.mapIdx_eq_zipIdx_map]
+  | existing target => simp only [passages_any, itemMarked, Nat.zero_add]
+  | create target => rfl
 
 private theorem withStyles_nil (text : List Char) : withStyles [] text = inStyle [] text := by
   induction text with
@@ -285,7 +317,9 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
                   (itemText Linger.Display.listing rowOf snapshot layout item)).zip
               (carried
                 ((itemText Linger.Display.listing rowOf snapshot layout item).mapIdx fun i c =>
-                  (c, itemMarked Fuzzy.align rowOf snapshot query item i)))).map
+                  (c,
+                    itemMarked (Leeway.search · ·) query
+                      (itemText Linger.Display.listing rowOf snapshot layout item) item i)))).map
           fun p => (p.1.1, (if chosen then [7] else []) ++ p.1.2 ++ if p.2.2 then [4] else []) := by
   have selected :
     ((if chosen then [[7]] else []) : List (List Nat)).flatten = if chosen then [7] else [] := by
@@ -329,9 +363,10 @@ private theorem frameLines_styled (state : State) (snapshot : Snapshot)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (rows : Nat) :
     (frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows).map styled =
-      lines Linger.Display.status Linger.Display.listing rowOf Fuzzy.align state snapshot statusOf
-        loaded paint savedTmux remoteAge rows := by
-  have count : matchCount state = (matching state).length := rfl
+      lines Linger.Display.status Linger.Display.listing rowOf (Leeway.search · ·) state snapshot
+        statusOf loaded paint savedTmux remoteAge rows := by
+  have count : matchCount state = (matching (Leeway.search · ·) state).length :=
+    matchCount_rows state
   have header :
     ∀ (labels : List String) (statuses : List Linger.Display.Status.Status),
       Linger.Display.View.headerParts labels statuses =
@@ -339,9 +374,8 @@ private theorem frameLines_styled (state : State) (snapshot : Snapshot)
     fun _ _ => rfl
   have hidden : Linger.Display.listing.hidden = Linger.Display.View.hidden := rfl
   unfold frameLines lines
-  simp only [items_rows, selected_rows, count, List.map_take, List.map_append,
-    apply_ite (List.map styled), List.map_cons, List.map_nil, List.map_map, Function.comp_def,
-    header, laidOut_eq, hidden]
+  simp only [items_rows, count, List.map_take, List.map_append, apply_ite (List.map styled),
+    List.map_cons, List.map_nil, List.map_map, Function.comp_def, header, laidOut_eq, hidden]
   simp only [window_styled]
   simp only [styled_nil, styled_cons, faint_params, plain_params, List.length_map, apply_ite styled,
     List.append_nil, apply_ite List.length, List.length_append, List.length_cons, List.length_nil,
@@ -376,7 +410,7 @@ theorem shows_holds :
           (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
-      Linger.Display.status Linger.Display.listing Fuzzy.align := by
+      Linger.Display.status Linger.Display.listing (Leeway.search · ·) := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v
     ⟨⟨hv, replacing, wraps⟩, between, top, bottom, ascii0, ascii1⟩ y hy
   have good := Terminal.Vt.good_of_liveReachable hv
@@ -403,8 +437,8 @@ theorem shows_holds :
   show
     _ =
       lineRow v.colCount
-        ((lines Linger.Display.status Linger.Display.listing rowOf Fuzzy.align s snapshot statusOf
-              loaded paint savedTmux remoteAge v.rowCount).getD
+        ((lines Linger.Display.status Linger.Display.listing rowOf (Leeway.search · ·) s snapshot
+              statusOf loaded paint savedTmux remoteAge v.rowCount).getD
           y [])
   rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount,
     List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
@@ -420,7 +454,8 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
           (Terminal.Render.rowAnsi
               (lineRow cols
                 ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
-                      Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge rows).getD
+                      (Leeway.search · ·) s snapshot statusOf loaded paint savedTmux remoteAge
+                      rows).getD
                   y []))
               {}).1 := by
   show
@@ -440,8 +475,8 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
         Terminal.Vt.Ref.csi [0] 0x6D ++
           (Terminal.Render.rowAnsi
               (lineRow cols
-                ((lines Linger.Display.status Linger.Display.listing rowOf Fuzzy.align s snapshot
-                      statusOf loaded paint savedTmux remoteAge rows).getD
+                ((lines Linger.Display.status Linger.Display.listing rowOf (Leeway.search · ·) s
+                      snapshot statusOf loaded paint savedTmux remoteAge rows).getD
                   y []))
               {}).1
     rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge rows,
@@ -467,7 +502,7 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
                 (Terminal.Render.rowAnsi
                     (lineRow cols
                       ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
-                            Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge
+                            (Leeway.search · ·) s snapshot statusOf loaded paint savedTmux remoteAge
                             rows).getD
                         y []))
                     {}).1).intersperse
@@ -482,7 +517,8 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
             (Terminal.Render.rowAnsi
                 (lineRow cols
                   ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
-                        Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge rows).getD
+                        (Leeway.search · ·) s snapshot statusOf loaded paint savedTmux remoteAge
+                        rows).getD
                     y []))
                 {}).1).map
         (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) := by

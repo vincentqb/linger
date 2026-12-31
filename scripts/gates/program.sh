@@ -32,8 +32,8 @@ $follows"
     | grep -o 'catch _ => pure [.]unknown unfollow conn wake id number found' | wc -l)" -eq 2 ] \
   && [ "$(code_count 'unfollow conn wake id number found [(]' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   || fail "a follow of serve can end other than counted over (unfollow)"
-! code_grep '(^|[^A-Za-z0-9_.])Fuzzy[.]|Name[.]sanitize' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean Linger/Session/WorldCode/Client.lean \
-  || fail "noninteractive command lookup must not fuzzy-match or rewrite a name"
+! code_grep '(^|[^A-Za-z0-9_.])Leeway[.]|Name[.]sanitize' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean Linger/Session/WorldCode/Client.lean \
+  || fail "noninteractive command lookup must not search for or rewrite a name"
 ! code_grep '^[[:space:]]*[|] [[]?"[a-z][a-z-]*"' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a command word is matched outside the command table (Commands.lookup)"
 ! code_grep '"usage: linger' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \

@@ -6,32 +6,14 @@ import all Linger.Display.CoreCode.Listing
 import all Linger.Target.CoreCode.Remote
 import all Init.Data.String.Legacy
 import Linger.Target.Proofs.Name
-import Fuzzy.Proofs
+import all Linger.Selector.Proofs.Search
 import Linger.Target.Proofs.Remote
 import Input.Proofs
 import all Linger.Display.Proofs.View
 import all Linger.Display.Proofs.Listing
 public import Linger.Selector.CoreSpec
-public import Linger.Selector.CoreSpec.Wrong
 
 namespace Linger.Selector.Picker
-
-theorem matches_iff_sublist (query target : String) :
-    Linger.Selector.Picker.matches query target = true ↔
-      (query.toList.map Char.toLower).Sublist (target.toList.map Char.toLower) := by
-  exact List.isSublist_iff_sublist
-
-theorem align_isSome_iff_matches (query target : String) :
-    (Fuzzy.align query target).isSome = true ↔ Linger.Selector.Picker.matches query target = true :=
-  (Fuzzy.align_isSome_iff_sublist query target).trans (matches_iff_sublist query target).symm
-
-theorem matches_empty (target : String) : Linger.Selector.Picker.matches "" target = true := by
-  simp [Linger.Selector.Picker.matches]
-
-theorem matches_length_le (query target : String)
-    (h : Linger.Selector.Picker.matches query target = true) : query.length ≤ target.length := by
-  simpa only [List.length_map, String.length_toList] using
-    ((matches_iff_sublist query target).mp h).length_le
 
 theorem listingRows_error (text error : String) (h : listingRows text = .error error) :
     error = "a listing that is not the JSON Lines of session records" := by
@@ -165,15 +147,6 @@ theorem parseSnapshot_error_safe (text error : String)
       rcases targets_error [] records _ ht with rfl | rfl <;> decide
     | ok candidates => simp [ht, pure, Except.pure] at h
 
-theorem snapshot_row_name (snapshot : Snapshot) (target : String) :
-    (Linger.Selector.Picker.rowOf snapshot target).lookup "name" = some target := by
-  unfold rowOf
-  cases found : snapshot.records.find? (fun record => record.lookup "name" == some target) with
-  | none => simp
-  | some record =>
-    have := List.find?_some found
-    simpa using this
-
 theorem remoteTarget_check (name : String) (h : Linger.Target.Name.check name = some name) :
     remoteTarget name = false := by
   have hvalid := ((Linger.Target.Name.check_eq_some_iff name name).mp h).2
@@ -251,146 +224,6 @@ theorem withRemote_row_remote (latest full : Snapshot) (target : String)
       simp [remoteRecord_named record target named, hremote]]
   simp
 
-theorem presentation_existing (snapshot : Snapshot) (nameCol : Linger.Display.Listing.Layout)
-    (target : String) :
-    Linger.Selector.Picker.presentation snapshot nameCol (.existing target) =
-      Linger.Display.Listing.rowPieces nameCol (rowOf snapshot target) := by
-  simp [presentation]
-
-theorem presentation_existing_humanRow (snapshot : Snapshot)
-    (nameCol : Linger.Display.Listing.Layout) (target : String) :
-    Terminal.Render.utf8s
-        ((Linger.Selector.Picker.presentation snapshot nameCol (.existing target)).flatMap
-          (·.text)) =
-      Linger.Display.Listing.humanRow nameCol (rowOf snapshot target) := by
-  simp [presentation, Linger.Display.Listing.humanRow]
-
-theorem presentation_creation (snapshot : Snapshot) (nameCol : Linger.Display.Listing.Layout)
-    (target : String) :
-    Linger.Selector.Picker.presentation snapshot nameCol (.create target) =
-      [{ text := s!"+ Create {target}".toList }] := by
-  simp [presentation]
-
-theorem markPiece_projection (marks : Array Bool) (piece : Linger.Display.Listing.RowPiece) :
-    (markPiece marks piece).map (fun char => (char.char, char.style)) =
-      piece.text.map (fun char => (char, piece.style)) := by
-  simpa only [markPiece, List.map_map, Function.comp_def] using
-    congrArg (List.map (fun char => (char, piece.style))) (List.zipIdx_map_fst 0 piece.text)
-
-theorem markPiece_at (marks : Array Bool) (piece : Linger.Display.Listing.RowPiece) (index : Nat) :
-    (markPiece marks piece)[index]? =
-      piece.text[index]?.map fun char =>
-        { char, style := piece.style,
-          matched :=
-            match piece.nameSpan with
-            | none => false
-            | some (start, count) =>
-              index ≥ start && index - start < count && marks[index - start]?.getD false } := by
-  simp only [markPiece, ge_iff_le, List.getElem?_map, List.getElem?_zipIdx, Nat.zero_add,
-    Option.map_map, Function.comp_def]
-  rfl
-
-theorem markPiece_marked_iff (marks : Array Bool) (piece : Linger.Display.Listing.RowPiece)
-    (index : Nat) (char : HighlightedChar) (h : (markPiece marks piece)[index]? = some char) :
-    char.matched = true ↔
-      ∃ start count,
-        piece.nameSpan = some (start, count) ∧
-          start ≤ index ∧ index < start + count ∧ marks[index - start]? = some true := by
-  rw [markPiece_at] at h
-  obtain ⟨raw, _, rfl⟩ := Option.map_eq_some_iff.mp h
-  cases hs : piece.nameSpan with
-  | none => simp
-  | some span =>
-    obtain ⟨start, count⟩ := span
-    cases hm : marks[index - start]? with
-    | none => simp [hm]
-    | some
-      mark =>
-      cases mark <;>
-        simp_all only [ge_iff_le, Option.getD_some, Bool.and_false, Bool.and_true, Option.map_some,
-          Bool.false_eq_true, Bool.and_eq_true, decide_eq_true_eq, Option.some.injEq, Prod.mk.injEq,
-          false_iff, not_exists, not_and, and_imp, forall_apply_eq_imp_iff, forall_eq',
-          not_false_eq_true, implies_true]
-      constructor
-      · rintro ⟨lower, upper⟩
-        exact ⟨start, count, ⟨rfl, rfl⟩, lower, by omega, hm⟩
-      · rintro ⟨_, _, ⟨rfl, rfl⟩, lower, upper, _⟩
-        exact ⟨lower, by omega⟩
-
-theorem highlightedPresentation_projection (snapshot : Snapshot)
-    (nameCol : Linger.Display.Listing.Layout) (query : String) (item : Item) :
-    (highlightedPresentation snapshot nameCol query item).map
-        (fun char => (char.char, char.style)) =
-      (presentation snapshot nameCol item).flatMap fun piece =>
-        piece.text.map (fun char => (char, piece.style)) := by
-  simp [highlightedPresentation, List.map_flatMap, markPiece_projection]
-
-theorem highlightedPresentation_text (snapshot : Snapshot) (nameCol : Linger.Display.Listing.Layout)
-    (query : String) (item : Item) :
-    (highlightedPresentation snapshot nameCol query item).map (·.char) =
-      (presentation snapshot nameCol item).flatMap (·.text) := by
-  simpa [List.map_map, List.map_flatMap, Function.comp_def] using
-    congrArg (List.map Prod.fst) (highlightedPresentation_projection snapshot nameCol query item)
-
-theorem highlightedPresentation_existing_humanRow (snapshot : Snapshot)
-    (nameCol : Linger.Display.Listing.Layout) (query target : String) :
-    Terminal.Render.utf8s
-        ((highlightedPresentation snapshot nameCol query (.existing target)).map (·.char)) =
-      Linger.Display.Listing.humanRow nameCol (rowOf snapshot target) := by
-  rw [highlightedPresentation_text]
-  exact presentation_existing_humanRow snapshot nameCol target
-
-theorem highlightedPresentation_existing_marked_iff (snapshot : Snapshot)
-    (nameCol : Linger.Display.Listing.Layout) (query target : String) (index : Nat)
-    (char : HighlightedChar)
-    (h : (highlightedPresentation snapshot nameCol query (.existing target))[index]? = some char) :
-    char.matched = true ↔
-      ∃ alignment,
-        Fuzzy.align query target = some alignment ∧
-          4 ≤ index ∧ index < 4 + target.length ∧ alignment.marks[index - 4]? = some true := by
-  let marks := ((Fuzzy.align query target).map (·.marks)).getD []
-  obtain ⟨text, hrow⟩ := Linger.Display.Listing.rowPieces_eq nameCol (rowOf snapshot target)
-  let body :=
-    ((Linger.Display.Listing.rowPieces nameCol (rowOf snapshot target))[3]?).getD { text := [] }
-  have span : body.nameSpan = some (1, target.length) := by
-    simp [body, hrow, snapshot_row_name, String.length_toList]
-  match index, h with
-  | 0, h | 1, h | 2,
-    h =>
-    simp only [highlightedPresentation, presentation, hrow, List.flatMap_cons, List.flatMap_nil,
-      List.append_nil, markPiece, List.zipIdx_cons, List.zipIdx_nil, List.map_cons, List.map_nil,
-      List.cons_append, List.nil_append, List.getElem?_cons_zero, List.getElem?_cons_succ,
-      Option.some.injEq] at h
-    subst char
-    simp
-  | index + 3,
-    h =>
-    have row :
-      (highlightedPresentation snapshot nameCol query (.existing target))[index + 3]? =
-        (markPiece marks.toArray body)[index]? := by
-      simp [highlightedPresentation, presentation, body, hrow, markPiece, marks]
-    rw [row] at h
-    rw [markPiece_marked_iff marks.toArray body index char h]
-    simp only [span, Option.some.injEq, Prod.mk.injEq]
-    cases ha : Fuzzy.align query target with
-    | none => simp [marks, ha]
-    | some
-      a =>
-      simp only [ha, Option.map_some, Option.getD_some, List.getElem?_toArray, Option.some.injEq,
-        Nat.reduceLeDiff, Nat.reduceSubDiff, exists_eq_left', marks]
-      constructor
-      · rintro ⟨_, _, ⟨rfl, rfl⟩, lower, upper, marked⟩
-        exact ⟨lower, by omega, marked⟩
-      · rintro ⟨lower, upper, marked⟩
-        exact ⟨1, target.length, ⟨rfl, rfl⟩, lower, by omega, marked⟩
-
-theorem highlightedPresentation_creation (snapshot : Snapshot)
-    (nameCol : Linger.Display.Listing.Layout) (query target : String) :
-    (highlightedPresentation snapshot nameCol query (.create target)).all
-        (fun char => !char.matched && char.style.isNone) =
-      true := by
-  simp [highlightedPresentation, presentation, markPiece]
-
 theorem carryBack_projection (chars : List HighlightedChar) (begins : List Bool) :
     (carryBack chars begins).map (fun char => (char.char, char.style)) =
       chars.map (fun char => (char.char, char.style)) := by
@@ -402,76 +235,145 @@ theorem emphasizeCells_projection (chars : List HighlightedChar) :
     (emphasizeCells chars).map (fun char => (char.char, char.style)) =
       chars.map (fun char => (char.char, char.style)) := carryBack_projection chars _
 
-theorem mem_visible (candidates : List String) (query target : String)
-    (descriptions : List (String × String) := []) :
-    target ∈ visible candidates query descriptions ↔
-      target ∈ candidates ∧ found descriptions query target = true := by
-  simp [visible]
-
-theorem visible_order (candidates : List String) (query : String)
-    (descriptions : List (String × String) := []) :
-    (visible candidates query descriptions).Sublist candidates := List.filter_sublist
-
-theorem visible_empty_query (candidates : List String)
-    (descriptions : List (String × String) := []) :
-    visible candidates "" descriptions = candidates := by simp [visible, found, matches_empty]
-
-theorem items_existing_prefix (candidates : List String) (query : String)
-    (allowCreate : Bool := true) (descriptions : List (String × String) := []) :
-    ((visible candidates query descriptions).map Item.existing).IsPrefix
-      (items candidates query allowCreate descriptions) := by
-  unfold items
-  exact List.prefix_append _ _
-
-theorem mem_items_existing (candidates : List String) (query target : String)
-    (allowCreate : Bool := true) (descriptions : List (String × String) := []) :
-    Item.existing target ∈ items candidates query allowCreate descriptions ↔
-      target ∈ candidates ∧ found descriptions query target = true := by
-  unfold items
-  split <;> simp [mem_visible]
-
-theorem mem_items_create (candidates : List String) (query target : String)
-    (allowCreate : Bool := true) (descriptions : List (String × String) := []) :
-    Item.create target ∈ items candidates query allowCreate descriptions ↔
-      allowCreate = true ∧
-        target = (if query.isEmpty then Linger.Target.Name.defaultName else query) ∧
-        Linger.Target.Remote.targetValid target = true ∧ target ∉ candidates := by
-  unfold items
-  split <;>
-    simp_all only [String.isEmpty_iff, List.contains_eq_mem, Bool.and_eq_true,
-      Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_false_iff_not, List.mem_append, List.mem_map,
-      reduceCtorEq, and_false, exists_const, List.mem_ite_nil_right, List.mem_cons,
-      Item.create.injEq, List.not_mem_nil, or_false, false_or]
-  all_goals
-    constructor
-    · rintro ⟨⟨⟨enabled, valid⟩, absent⟩, rfl⟩
-      exact ⟨enabled, rfl, valid, absent⟩
-    · rintro ⟨enabled, rfl, valid, absent⟩
-      exact ⟨⟨⟨enabled, valid⟩, absent⟩, rfl⟩
-
-theorem items_disabled (candidates : List String) (query : String)
-    (descriptions : List (String × String) := []) :
-    items candidates query false descriptions =
-      (visible candidates query descriptions).map Item.existing := by
-  simp [items]
-
-theorem selected_mem (s : State) (target : String) (h : selected s = some (.existing target)) :
-    target ∈ s.candidates ∧ found s.descriptions s.query target = true :=
-  (mem_items_existing _ _ _ s.allowCreate s.descriptions).mp (List.mem_of_getElem? h)
-
-theorem selected_empty (s : State)
-    (h : items s.candidates s.query s.allowCreate s.descriptions = []) : selected s = none := by
-  simp [selected, h]
-
-theorem selected_no_create (s : State) (target : String) (disabled : s.allowCreate = false) :
-    selected s ≠ some (.create target) := by
-  intro h
-  have enabled :=
-    ((mem_items_create _ _ _ s.allowCreate s.descriptions).mp (List.mem_of_getElem? h)).1
-  simp [disabled] at enabled
-
 theorem item_target (target : String) :
     Item.target (.existing target) = target ∧ Item.target (.create target) = target := ⟨rfl, rfl⟩
+
+theorem holds_empty (text : String) : holds (Leeway.search · ·) "" text = true := by
+  rw [holds_iff]
+  exact ⟨⟨0, 0, 0, 0⟩, ⟨[], [], _, rfl, List.not_mem_nil, rfl, rfl, rfl, .none⟩, rfl⟩
+
+theorem ranks_eq (s : State) :
+    ranks s =
+      s.candidates.filterMap fun target => (rank (Leeway.search · ·) s target).map (target, ·) := by
+  unfold ranks
+  split
+  · rename_i empty
+    obtain ⟨candidates, query, cursor, allowCreate, descriptions⟩ := s
+    obtain rfl := String.isEmpty_iff.mp empty
+    unfold rank
+    simp only [holds_empty, ite_true, Option.map_some, List.filterMap_eq_map']
+    refine List.map_congr_left fun target _ => ?_
+    by_cases blank : target = ""
+    · simp [blank]
+    · have part : whole (Leeway.search · ·) "" target = false := by
+        refine Bool.eq_false_iff.mpr fun held => blank (String.utf8ByteSize_eq_zero_iff.mp ?_)
+        obtain ⟨hit, first, all⟩ := (Option.any_eq_true _ _).mp held
+        have empty := found_empty first
+        simp only [Bool.and_eq_true, beq_iff_eq] at all
+        omega
+      simp [blank, part, String.isEmpty_iff]
+  · rfl
+
+theorem ofRank_filterMap (rankOf : String → Option Nat) (targets : List String) (r : Nat) :
+    ofRank (targets.filterMap fun target => (rankOf target).map (target, ·)) r =
+      targets.filter (rankOf · == some r) := by
+  unfold ofRank
+  induction targets with
+  | nil => rfl
+  | cons target rest ih =>
+    cases ranked : rankOf target with
+    | none => simpa [ranked] using ih
+    | some other =>
+      by_cases same : other = r
+      · simpa [ranked, same] using ih
+      · simpa [ranked, same] using ih
+
+theorem listed_eq (s : State) :
+    listed s = (matching (Leeway.search · ·) s, nearest (Leeway.search · ·) s) := by
+  have ranked (r : Nat) : ofRank (ranks s) r = ranked (Leeway.search · ·) s r := by
+    rw [ranks_eq, ofRank_filterMap]
+    rfl
+  have all : (ranks s).map (·.2) = s.candidates.filterMap (rank (Leeway.search · ·) s) := by
+    rw [ranks_eq, List.map_filterMap]
+    simp [Function.comp_def]
+  have exact :
+    ofRank (ranks s) 0 ++ ofRank (ranks s) 1 ++ ofRank (ranks s) 2 ++ ofRank (ranks s) 3 =
+      matching (Leeway.search · ·) s := by
+    simp [ranked, matching, List.range, List.range.loop]
+  unfold listed nearest
+  simp only [exact, all]
+  rw [show ofRank (ranks s) = Picker.ranked (Leeway.search · ·) s from funext ranked]
+
+theorem items_rows (s : State) : items s = rows (Leeway.search · ·) s := by
+  unfold items rows created
+  simp only [listed_eq, Linger.Target.Remote.targetValid_eq]
+
+theorem matchCount_rows (s : State) : matchCount s = (matching (Leeway.search · ·) s).length := by
+  unfold matchCount
+  rw [listed_eq]
+
+theorem matchCount_push (s : State) (c : Char) :
+    matchCount { s with query := s.query.push c } ≤ matchCount s := by
+  rw [matchCount_rows, matchCount_rows]
+  exact matching_push s c
+
+theorem matching_mem {search : Search} {s : State} {target : String}
+    (listed : target ∈ matching search s) : target ∈ s.candidates := by
+  obtain ⟨_, -, member⟩ := List.mem_flatMap.mp listed
+  exact (List.mem_filter.mp member).1
+
+theorem nearest_mem {search : Search} {s : State} {target : String}
+    (listed : target ∈ nearest search s) : target ∈ s.candidates := by
+  unfold nearest at listed
+  split at listed
+  · cases least : (s.candidates.filterMap (rank search s)).min? with
+    | none =>
+      rw [least] at listed
+      cases listed
+    | some r =>
+      rw [least] at listed
+      exact (List.mem_filter.mp listed).1
+  · cases listed
+
+theorem rows_existing {search : Search} {s : State} {target : String}
+    (listed : .existing target ∈ rows search s) : target ∈ s.candidates := by
+  unfold rows at listed
+  rcases List.mem_append.mp listed with listed | listed
+  · rcases List.mem_append.mp listed with listed | listed
+    · obtain ⟨_, member, same⟩ := List.mem_map.mp listed
+      cases same
+      exact matching_mem member
+    · split at listed <;> simp at listed
+  · obtain ⟨_, member, same⟩ := List.mem_map.mp listed
+    cases same
+    exact nearest_mem member
+
+theorem rows_create {search : Search} {s : State} {i : Nat} {target : String}
+    (row : (rows search s)[i]? = some (.create target)) :
+    i = (matching search s).length ∧
+      target = created s ∧
+      s.allowCreate = true ∧
+      Linger.Target.Remote.validOf Linger.Target.Name.accepting target = true ∧
+      target ∉ s.candidates := by
+  unfold rows at row
+  have existing (targets : List String) (j : Nat) :
+    (targets.map Item.existing)[j]? ≠ some (.create target) := by
+    rw [List.getElem?_map]
+    cases targets[j]? <;> simp
+  rw [List.append_assoc, List.getElem?_append] at row
+  split at row
+  · exact absurd row (existing _ _)
+  · rename_i past
+    rw [List.length_map] at past row
+    split at row
+    · rename_i offered
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+        decide_eq_false_iff_not] at offered
+      cases at' : i - (matching search s).length with
+      | zero =>
+        rw [at'] at row
+        obtain rfl : created s = target := by simpa using row
+        exact ⟨by omega, rfl, offered.1.1, offered.1.2, offered.2⟩
+      | succ j =>
+        rw [at'] at row
+        exact absurd row (existing _ j)
+    · exact absurd row (existing _ _)
+
+theorem items_cursor (s : State) (cursor : Nat) : items { s with cursor } = items s := rfl
+
+theorem selected_rows (s : State) : selected s = (rows (Leeway.search · ·) s)[s.cursor]? := by
+  unfold selected
+  rw [items_rows]
 
 theorem refresh_query (s : State) (candidates : List String) :
     (refresh s candidates).query = s.query := by simp [refresh]
@@ -487,20 +389,18 @@ theorem refresh_valid (s : State) (candidates : List String)
   simp only [refresh, State.Valid]
   refine ⟨?_, hquery⟩
   cases hf :
-    (items candidates s.query s.allowCreate s.descriptions).findIdx?
+    (items { s with candidates }).findIdx?
       (fun item => some item.target == (selected s).map Item.target) with
   | none => exact Nat.min_le_right _ _
   | some index =>
     have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hf).1
-    simpa using
-      (show index ≤ (items candidates s.query s.allowCreate s.descriptions).length - 1 by omega)
+    exact show index ≤ (items { s with candidates }).length - 1 by omega
 
 theorem refresh_selected (s : State) (candidates : List String) (item : Item)
     (hselected : selected s = some item)
-    (hpresent :
-      ∃ next ∈ items candidates s.query s.allowCreate s.descriptions, next.target = item.target) :
+    (hpresent : ∃ next ∈ items { s with candidates }, next.target = item.target) :
     (selected (refresh s candidates)).map Item.target = some item.target := by
-  let choices := items candidates s.query s.allowCreate s.descriptions
+  let choices := items { s with candidates }
   let predicate := fun next : Item => some next.target == (selected s).map Item.target
   have found : ∃ next, next ∈ choices ∧ predicate next = true := by
     obtain ⟨next, member, target⟩ := hpresent
@@ -522,12 +422,10 @@ theorem refresh_selected (s : State) (candidates : List String) (item : Item)
 
 theorem refresh_missing (s : State) (candidates : List String)
     (hmissing :
-      ∀ item ∈ items candidates s.query s.allowCreate s.descriptions,
-        some item.target ≠ (selected s).map Item.target) :
-    (refresh s candidates).cursor =
-      min s.cursor ((items candidates s.query s.allowCreate s.descriptions).length - 1) := by
+      ∀ item ∈ items { s with candidates }, some item.target ≠ (selected s).map Item.target) :
+    (refresh s candidates).cursor = min s.cursor ((items { s with candidates }).length - 1) := by
   have hf :
-    (items candidates s.query s.allowCreate s.descriptions).findIdx?
+    (items { s with candidates }).findIdx?
         (fun item => some item.target == (selected s).map Item.target) =
       none :=
     List.findIdx?_eq_none_iff.mpr (by simpa using hmissing)
@@ -601,10 +499,9 @@ theorem init_allowCreate (candidates : List String) (allowCreate : Bool) :
     (init candidates allowCreate).allowCreate = allowCreate := by simp [init]
 
 theorem valid_cursor (s : State) (h : s.Valid) :
-    s.cursor < (items s.candidates s.query s.allowCreate s.descriptions).length ∨
-      (items s.candidates s.query s.allowCreate s.descriptions = [] ∧ s.cursor = 0) := by
+    s.cursor < (items s).length ∨ (items s = [] ∧ s.cursor = 0) := by
   obtain ⟨cursor, -⟩ := h
-  cases hs : items s.candidates s.query s.allowCreate s.descriptions with
+  cases hs : items s with
   | nil =>
     right
     simp only [hs, List.length_nil, Nat.zero_sub] at cursor
@@ -642,11 +539,9 @@ theorem step_stay_valid (s next : State) (key : Linger.Selector.Key) (hs : s.Val
     split
     · exact ⟨cursor, query⟩
     · rename_i rows
-      have :=
-        Nat.mod_lt (s.cursor + (items s.candidates s.query s.allowCreate s.descriptions).length - 1)
-          (Nat.pos_of_ne_zero rows)
+      have := Nat.mod_lt (s.cursor + (items s).length - 1) (Nat.pos_of_ne_zero rows)
       refine ⟨?_, query⟩
-      dsimp only
+      simp only [items_cursor]
       omega
   | down =>
     cases h
@@ -655,7 +550,7 @@ theorem step_stay_valid (s next : State) (key : Linger.Selector.Key) (hs : s.Val
     · rename_i rows
       have := Nat.mod_lt (s.cursor + 1) (Nat.pos_of_ne_zero rows)
       refine ⟨?_, query⟩
-      dsimp only
+      simp only [items_cursor]
       omega
   | first =>
     cases h
@@ -713,39 +608,37 @@ theorem step_create_iff (s : State) (key : Linger.Selector.Key) (target : String
 theorem step_no_create (s : State) (key : Linger.Selector.Key) (target : String)
     (disabled : s.allowCreate = false) : step s key ≠ .create target := by
   intro h
-  exact selected_no_create s target disabled ((step_create_iff s key target).mp h).2
-
-theorem step_accept_disabled (s : State) (disabled : s.allowCreate = false) :
-    step s .accept =
-      match (visible s.candidates s.query s.descriptions)[s.cursor]? with
-      | some target => .attach target
-      | none => .stay s := by
-  simp only [step, selected, disabled, items_disabled, List.getElem?_map]
-  cases (visible s.candidates s.query s.descriptions)[s.cursor]? <;> rfl
+  have row := ((step_create_iff s key target).mp h).2
+  rw [selected_rows] at row
+  exact Bool.false_ne_true (disabled.symm.trans (rows_create row).2.2.1)
 
 theorem step_attach_mem (s : State) (key : Linger.Selector.Key) (target : String)
-    (h : step s key = .attach target) :
-    target ∈ s.candidates ∧ found s.descriptions s.query target = true :=
-  selected_mem s target ((step_attach_iff s key target).mp h).2
+    (h : step s key = .attach target) : target ∈ s.candidates := by
+  have row := ((step_attach_iff s key target).mp h).2
+  rw [selected_rows] at row
+  exact rows_existing (List.mem_of_getElem? row)
 
 theorem step_create_valid (s : State) (key : Linger.Selector.Key) (target : String)
     (h : step s key = .create target) :
-    target = (if s.query.isEmpty then Linger.Target.Name.defaultName else s.query) ∧
+    s.cursor = matchCount s ∧
+      target = created s ∧
       target ∉ s.candidates ∧
       target ≠ "" ∧
       Linger.Target.Name.Accepted ((target.splitOn "@").headD "") ∧
       (∀ char ∈ target.toList, 32 ≤ char.toNat ∧ (char.toNat < 127 ∨ 160 ≤ char.toNat)) ∧
       ((target.splitOn "@").tail = [] ∨ String.intercalate "@" (target.splitOn "@").tail ≠ "") := by
-  have selected := ((step_create_iff s key target).mp h).2
-  obtain ⟨_, exactTarget, valid, absent⟩ :=
-    (mem_items_create _ _ _ s.allowCreate s.descriptions).mp (List.mem_of_getElem? selected)
+  have row := ((step_create_iff s key target).mp h).2
+  rw [selected_rows] at row
+  obtain ⟨last, exactTarget, -, valid, absent⟩ := rows_create row
+  rw [← Linger.Target.Remote.targetValid_eq] at valid
   obtain ⟨nonempty, nameValid, printable, suffix⟩ :=
     (Linger.Target.Remote.targetValid_iff target).mp valid
-  exact ⟨exactTarget, absent, nonempty, nameValid, printable, suffix⟩
+  exact
+    ⟨last.trans (matchCount_rows s).symm, exactTarget, absent, nonempty, nameValid, printable,
+      suffix⟩
 
-theorem step_empty_accept (s : State)
-    (h : items s.candidates s.query s.allowCreate s.descriptions = []) :
-    step s .accept = .stay s := by simp [step, selected_empty s h]
+theorem step_empty_accept (s : State) (h : items s = []) : step s .accept = .stay s := by
+  simp [step, selected, h]
 
 theorem step_init_empty : step (init []) .accept = .create Linger.Target.Name.defaultName := by cbv
 
@@ -756,10 +649,9 @@ theorem step_deleteCharEof (s : State) :
   simp [step, String.isEmpty_iff]
 
 theorem accept_stays_iff (s : State) (i : Nat) :
-    (∃ next, step { s with cursor := i } .accept = .stay next) ↔
-      (items s.candidates s.query s.allowCreate s.descriptions).length ≤ i := by
-  simp only [step, selected]
-  cases hi : (items s.candidates s.query s.allowCreate s.descriptions)[i]? with
+    (∃ next, step { s with cursor := i } .accept = .stay next) ↔ (items s).length ≤ i := by
+  simp only [step, selected, items_cursor]
+  cases hi : (items s)[i]? with
   | none => exact ⟨fun _ => List.getElem?_eq_none_iff.mp hi, fun _ => ⟨_, rfl⟩⟩
   | some item =>
     have bound := (List.getElem?_eq_some_iff.mp hi).1
@@ -771,7 +663,7 @@ theorem accept_stays_iff (s : State) (i : Nat) :
 
 theorem rows_eq (s : State) (n : Nat)
     (rows : ∀ i, (∃ next, step { s with cursor := i } .accept = .stay next) ↔ n ≤ i) :
-    n = (items s.candidates s.query s.allowCreate s.descriptions).length := by
+    n = (items s).length := by
   have past := (accept_stays_iff s n).mp ((rows n).mpr (Nat.le_refl n))
   have last := (rows _).mp ((accept_stays_iff s _).mpr (Nat.le_refl _))
   omega
@@ -779,38 +671,21 @@ theorem rows_eq (s : State) (n : Nat)
 theorem step_down (s : State) (cursor : Nat) :
     step { s with cursor } .down =
       .stay
-        (if (items s.candidates s.query s.allowCreate s.descriptions).length = 0 then
-          { s with cursor }
-        else
-          { s with
-            cursor :=
-              (cursor + 1) % (items s.candidates s.query s.allowCreate s.descriptions).length }) :=
-  rfl
+        (if (items s).length = 0 then { s with cursor }
+        else { s with cursor := (cursor + 1) % (items s).length }) := rfl
 
 theorem step_up (s : State) (cursor : Nat) :
     step { s with cursor } .up =
       .stay
-        (if (items s.candidates s.query s.allowCreate s.descriptions).length = 0 then
-          { s with cursor }
-        else
-          { s with
-            cursor :=
-              (cursor + (items s.candidates s.query s.allowCreate s.descriptions).length - 1) %
-                (items s.candidates s.query s.allowCreate s.descriptions).length }) := rfl
+        (if (items s).length = 0 then { s with cursor }
+        else { s with cursor := (cursor + (items s).length - 1) % (items s).length }) := rfl
 
 theorem press_down (s : State) (cursor k : Nat)
-    (row :
-      cursor < (items s.candidates s.query s.allowCreate s.descriptions).length ∨
-        (items s.candidates s.query s.allowCreate s.descriptions).length = 0) :
+    (row : cursor < (items s).length ∨ (items s).length = 0) :
     press step { s with cursor } (List.replicate k .down) =
       .stay
-        (if (items s.candidates s.query s.allowCreate s.descriptions).length = 0 then
-          { s with cursor }
-        else
-          { s with
-            cursor :=
-              (cursor + k) %
-                (items s.candidates s.query s.allowCreate s.descriptions).length }) := by
+        (if (items s).length = 0 then { s with cursor }
+        else { s with cursor := (cursor + k) % (items s).length }) := by
   induction k generalizing cursor with
   | zero =>
     simp only [List.replicate_zero, press, Nat.add_zero]
@@ -820,7 +695,7 @@ theorem press_down (s : State) (cursor k : Nat)
       rw [Nat.mod_eq_of_lt (row.resolve_right rows)]
   | succ k ih =>
     rw [List.replicate_succ, press, step_down]
-    by_cases rows : (items s.candidates s.query s.allowCreate s.descriptions).length = 0
+    by_cases rows : (items s).length = 0
     · rw [ite_eq_left rows, ite_eq_left rows]
       dsimp only
       rw [ih cursor row, ite_eq_left rows]
@@ -830,18 +705,11 @@ theorem press_down (s : State) (cursor k : Nat)
         Nat.mod_add_mod, show cursor + 1 + k = cursor + (k + 1) by omega]
 
 theorem press_up (s : State) (cursor k : Nat)
-    (row :
-      cursor < (items s.candidates s.query s.allowCreate s.descriptions).length ∨
-        (items s.candidates s.query s.allowCreate s.descriptions).length = 0) :
+    (row : cursor < (items s).length ∨ (items s).length = 0) :
     press step { s with cursor } (List.replicate k .up) =
       .stay
-        (if (items s.candidates s.query s.allowCreate s.descriptions).length = 0 then
-          { s with cursor }
-        else
-          { s with
-            cursor :=
-              ((cursor - k : Int) %
-                  (items s.candidates s.query s.allowCreate s.descriptions).length).toNat }) := by
+        (if (items s).length = 0 then { s with cursor }
+        else { s with cursor := ((cursor - k : Int) % (items s).length).toNat }) := by
   induction k generalizing cursor with
   | zero =>
     simp only [List.replicate_zero, press, Int.natCast_zero, Int.sub_zero]
@@ -852,7 +720,7 @@ theorem press_up (s : State) (cursor k : Nat)
       rw [Int.emod_eq_of_lt (by omega) (by omega), Int.toNat_natCast]
   | succ k ih =>
     rw [List.replicate_succ, press, step_up]
-    by_cases rows : (items s.candidates s.query s.allowCreate s.descriptions).length = 0
+    by_cases rows : (items s).length = 0
     · rw [ite_eq_left rows, ite_eq_left rows]
       dsimp only
       rw [ih cursor row, ite_eq_left rows]
@@ -863,11 +731,8 @@ theorem press_up (s : State) (cursor k : Nat)
       congr 3
       rw [Int.natCast_emod, Int.sub_emod, Int.emod_emod, ← Int.sub_emod]
       have shift :
-        ((cursor + (items s.candidates s.query s.allowCreate s.descriptions).length - 1 : Nat) :
-              Int) -
-            k =
-          (cursor - (k + 1 : Nat) : Int) +
-            (items s.candidates s.query s.allowCreate s.descriptions).length := by
+        ((cursor + (items s).length - 1 : Nat) : Int) - k =
+          (cursor - (k + 1 : Nat) : Int) + (items s).length := by
         omega
       rw [shift, Int.add_emod_right]
 
@@ -880,38 +745,6 @@ theorem moves_cycle (s : State) (n k : Nat)
         .stay (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) := by
   obtain rfl := rows_eq s n rows
   exact ⟨press_down s s.cursor k row, press_up s s.cursor k row⟩
-
-theorem clamped_not_cycle :
-    ¬∀ (s : State) (n k : Nat),
-        (∀ i, (∃ next, clamped step { s with cursor := i } .accept = .stay next) ↔ n ≤ i) →
-          s.cursor < n ∨ n = 0 →
-          press (clamped step) s (List.replicate k .down) =
-              .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-            press (clamped step) s (List.replicate k .up) =
-              .stay
-                (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) := by
-  intro h
-  have two : (items ["a", "b"] "" false []).length = 2 := by
-    simp [items_disabled, visible_empty_query]
-  have rows (i : Nat) :
-    (∃ next,
-        clamped step
-            { ({ candidates := ["a", "b"], cursor := 1, allowCreate := false } : State) with
-              cursor := i }
-            .accept =
-          .stay next) ↔
-      2 ≤ i := by
-    rw [← two]
-    exact accept_stays_iff { candidates := ["a", "b"], cursor := 1, allowCreate := false } i
-  have down :=
-    (h { candidates := ["a", "b"], cursor := 1, allowCreate := false } 2 1 rows
-        (Or.inl (by decide))).1
-  obtain ⟨next, past⟩ :=
-    (accept_stays_iff { candidates := ["a", "b"], cursor := 1, allowCreate := false } 2).mpr
-      (Nat.le_of_eq two)
-  simp only [List.replicate, press, clamped] at down
-  rw [past] at down
-  simp at down
 
 theorem step_control_ignored (s : State) (char : Char)
     (h : char.toNat < 32 ∨ (127 ≤ char.toNat ∧ char.toNat < 160)) :
@@ -927,57 +760,6 @@ theorem step_full_query (s : State) (char : Char) (h : maxQueryLength ≤ s.quer
     step s (.text char) = .stay s := by
   have hn : ¬s.query.length < maxQueryLength := by omega
   simp [step, hn]
-
-theorem matches_push (query target : String) (c : Char)
-    (h : Linger.Selector.Picker.matches (query.push c) target = true) :
-    Linger.Selector.Picker.matches query target = true := by
-  rw [matches_iff_sublist] at h ⊢
-  refine List.Sublist.trans ?_ h
-  simp only [String.toList_push, List.map_append]
-  exact List.sublist_append_left _ _
-
-theorem visible_push_sublist (candidates : List String) (query : String) (c : Char)
-    (descriptions : List (String × String) := []) :
-    (visible candidates (query.push c) descriptions).Sublist
-      (visible candidates query descriptions) := by
-  have heq :
-    visible candidates (query.push c) descriptions =
-      (visible candidates query descriptions).filter (found descriptions (query.push c)) := by
-    unfold visible
-    rw [List.filter_filter]
-    apply List.filter_congr
-    intro x _
-    cases h : found descriptions (query.push c) x
-    · simp
-    · simp only [found, Bool.or_eq_true] at h
-      simp only [found, Bool.true_and]
-      rcases h with h | h
-      · simp [matches_push _ _ c h]
-      · simp [matches_push _ _ c h]
-  rw [heq]
-  exact List.filter_sublist
-
-theorem matchCount_push (s : State) (c : Char) :
-    matchCount { s with query := s.query.push c } ≤ matchCount s :=
-  (visible_push_sublist s.candidates s.query c s.descriptions).length_le
-
-theorem stem_visible (candidates : List String) (target : String) (depth : Nat)
-    (h : target ∈ candidates) (descriptions : List (String × String) := []) :
-    target ∈ visible candidates (Linger.Display.View.stem depth target) descriptions := by
-  rw [mem_visible candidates _ target descriptions]
-  refine ⟨h, ?_⟩
-  simp only [found, Bool.or_eq_true]
-  left
-  rw [matches_iff_sublist]
-  exact (Linger.Display.View.stem_prefix depth target).sublist.map _
-
-theorem stem_items (candidates : List String) (target : String) (depth : Nat) (allowCreate : Bool)
-    (h : target ∈ candidates) (descriptions : List (String × String) := []) :
-    Item.existing target ∈
-      items candidates (Linger.Display.View.stem depth target) allowCreate descriptions :=
-  (mem_items_existing candidates _ target allowCreate descriptions).mpr
-    ((mem_visible candidates _ target descriptions).mp
-      (stem_visible candidates target depth h descriptions))
 
 theorem frameLines_length (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
@@ -1006,17 +788,7 @@ theorem printable_iff_Printable (c : Char) :
   unfold Linger.Display.Printable
   constructor <;> intro h <;> omega
 
-theorem items_rows (s : State) :
-    items s.candidates s.query s.allowCreate s.descriptions = rows s := by
-  unfold items rows created
-  simp only [Linger.Target.Remote.targetValid_eq]
-  rfl
-
-theorem selected_rows (s : State) : selected s = (rows s)[s.cursor]? := by
-  unfold selected
-  rw [items_rows]
-
-theorem step_onKey (s : State) (key : Linger.Selector.Key) : step s key = onKey s key := by
+theorem step_onKey (s : State) (key : Linger.Selector.Key) : step s key = onKey items s key := by
   cases key with
   | text c =>
     by_cases printable : Linger.Display.Printable c
@@ -1027,12 +799,10 @@ theorem step_onKey (s : State) (key : Linger.Selector.Key) : step s key = onKey 
         · rfl
         · exact absurd ((printable_iff_Printable c).mp taken) printable
       simp [step, onKey, decoded, printable]
-  | up => simp only [step, onKey, items_rows]
-  | down => simp only [step, onKey, items_rows]
-  | last => simp only [step, onKey, items_rows]
-  | accept =>
-    simp only [step, onKey, selected_rows]
-    rfl
+  | up
+  | down
+  | last
+  | accept => rfl
   | deleteCharEof => exact step_deleteCharEof s
   | backspace => rfl
   | clear => rfl
@@ -1043,11 +813,9 @@ theorem step_onKey (s : State) (key : Linger.Selector.Key) : step s key = onKey 
 theorem relist_cursor (s : State) (resort : Bool) (ordered : List String)
     (descriptions : List (String × String)) :
     (relist s resort ordered descriptions).cursor =
-      ((rows (relist s resort ordered descriptions)).findIdx? fun item =>
-            some item.target == ((rows s)[s.cursor]?).map Item.target).getD
-        (min s.cursor ((rows (relist s resort ordered descriptions)).length - 1)) := by
-  rw [← items_rows (relist s resort ordered descriptions), ← selected_rows]
-  rfl
+      ((items (relist s resort ordered descriptions)).findIdx? fun item =>
+            some item.target == ((items s)[s.cursor]?).map Item.target).getD
+        (min s.cursor ((items (relist s resort ordered descriptions)).length - 1)) := rfl
 
 end Linger.Selector.Picker
 
@@ -1060,6 +828,8 @@ theorem impl_keyOf : impl.keyOf = Key.ofInput := rfl
 theorem impl_enter : impl.enter = Picker.enter := rfl
 
 theorem impl_relist : impl.relist = Picker.relist := rfl
+
+theorem impl_rows : impl.rows = Picker.items := rfl
 
 theorem impl_matchCount : impl.matchCount = Picker.matchCount := rfl
 
@@ -1078,6 +848,8 @@ theorem impl_exitAnsi : impl.exitAnsi = Picker.exitAnsi := rfl
 theorem impl_parseSnapshot : impl.parseSnapshot = Picker.parseSnapshot := rfl
 
 theorem impl_row : impl.row = Picker.rowOf := rfl
+
+theorem impl_descriptions : impl.descriptions = Picker.Snapshot.descriptions := rfl
 
 theorem impl_hold : impl.hold = Picker.hold := rfl
 

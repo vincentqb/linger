@@ -407,10 +407,6 @@ theorem rowPieces_styles (layout : Layout) (info : List (String × String)) :
       [Status.markStyle (Status.ofAttentionName ((info.lookup "attention").getD "")), none,
         some (Status.style (Status.ofName ((info.lookup "status").getD ""))), none] := rfl
 
-theorem rowPieces_nameSpan (layout : Layout) (info : List (String × String)) :
-    (Linger.Display.Listing.rowPieces layout info).map (·.nameSpan) =
-      [none, none, none, some (1, ((info.lookup "name").getD "").toList.length)] := rfl
-
 theorem rowPieces_eq (layout : Layout) (info : List (String × String)) :
     ∃ text,
       Linger.Display.Listing.rowPieces layout info =
@@ -419,7 +415,7 @@ theorem rowPieces_eq (layout : Layout) (info : List (String × String)) :
           { text := [' '] },
           { text := [Status.icon (Status.ofName ((info.lookup "status").getD ""))],
             style := some (Status.style (Status.ofName ((info.lookup "status").getD ""))) },
-          { text, nameSpan := some (1, ((info.lookup "name").getD "").toList.length) }] := ⟨_, rfl⟩
+          { text }] := ⟨_, rfl⟩
 
 theorem rowPiecesIn_eq (width : Option Nat) (layout : Layout) (info : List (String × String)) :
     ∃ text,
@@ -429,7 +425,7 @@ theorem rowPiecesIn_eq (width : Option Nat) (layout : Layout) (info : List (Stri
           { text := [' '] },
           { text := [Status.icon (Status.ofName ((info.lookup "status").getD ""))],
             style := some (Status.style (Status.ofName ((info.lookup "status").getD ""))) },
-          { text, nameSpan := some (1, ((info.lookup "name").getD "").toList.length) }] := ⟨_, rfl⟩
+          { text }] := ⟨_, rfl⟩
 
 theorem filterMap_congr' {α β : Type} {f g : α → Option β} :
     ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g

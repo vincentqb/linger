@@ -165,11 +165,12 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
         let incomingStatuses := statusesOf incoming
         let ordered :=
           Linger.Display.listing.sort (incomingStatuses.getD · default) incoming.candidates
-        let next :=
-          if loaded then Linger.Selector.impl.relist state sorting ordered incoming.descriptions
-          else Linger.Selector.impl.enter state left focus ordered incoming.descriptions
         let atHome :=
           (incoming.atHome home).keepColumns (if loaded && !sorting then snapshot.layout else none)
+        let descriptions := Linger.Selector.impl.descriptions atHome
+        let next :=
+          if loaded then Linger.Selector.impl.relist state sorting ordered descriptions
+          else Linger.Selector.impl.enter state left focus ordered descriptions
         let now ← monotonicMs
         let age := fetched.map fun start => (now - start) / 1000
         dirty := dirty || !loaded || next != state || atHome != snapshot || age != remoteAge

@@ -15,7 +15,8 @@ require software_challenge from git
 require exactjson from git
   "https://github.com/vincentqb/exact-json"@"dbd5a9ed6140e48479681baa08b7e425857e3d43"
 
-require fuzzy from "packages/fuzzy"
+require leeway from git
+  "https://github.com/vincentqb/leeway"@"c6b7ad966f66f638fa345deb2e748b943f976792"
 
 require input from "packages/input"
 

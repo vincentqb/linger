@@ -1,10 +1,12 @@
 checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print $2 }' | sort -u)"
 [ -n "$checkout_packages" ] || fail "no package under packages/"
+git_packages='software_challenge:lean-software-challenge exactjson:exact-json leeway:leeway'
 [ "$(code_grep '^[[:space:]]*require ' 'lakefile.lean' | sed 's/^[^:]*:[0-9]*:[[:space:]]*//' | sort)" \
-    = "$( { printf 'require first from "first"\nrequire software_challenge from git\nrequire exactjson from git\n'
+    = "$( { printf 'require first from "first"\n'
+            for p in $git_packages; do printf 'require %s from git\n' "${p%%:*}"; done
             for p in $checkout_packages; do printf 'require %s from "packages/%s"\n' "$p" "$p"; done; } \
           | sort)" ] \
-  || fail "lakefile.lean may require only first, the challenge library and ExactJSON, from git, and each package under packages/, by path"
+  || fail "lakefile.lean may require only first, the challenge library, ExactJSON and leeway, from git, and each package under packages/, by path"
 [ "$(code_grep '^[[:space:]]*require ' 'lakefile.lean' | sed -n '1s/^[^:]*:[0-9]*:[[:space:]]*//p')" \
     = 'require first from "first"' ] \
   || fail "lakefile.lean must require first before anything else, so that linger's build comes first on its search path"
@@ -13,21 +15,18 @@ checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print 
   && [ -z "$(code_grep '^(@[[][^]]*[]][[:space:]]*)?(require|lean_lib|lean_exe|target|extern_lib|script)[[:space:]]' first/lakefile.lean)" ] \
   || fail "first/lakefile.lean must declare only a package whose build directory is linger's"
 lake_packages="$(tr -d ' \n' < lake-manifest.json | grep -o '"packages":\[[^]]*\]')"
-exactjson_rev="$(printf '%s' "$lake_packages" | grep -oE '[{][^{}]*"name":"exactjson"[^{}]*[}]' \
-  | grep -oE '"rev":"[0-9a-f]{40}"')"
-exactjson_pins="$(printf '%s' "$lake_packages" | grep -oE '[{][^{}]*"name":"exactjson[[:alnum:]_]*"[^{}]*[}]' \
-  | grep -oE '"(rev|subDir)":("[0-9a-z]*"|null)' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' ';')"
 [ "$(printf '%s' "$lake_packages" | grep -o '"name":"[^"]*"' | sort | tr '\n' ' ')" \
-    = "$( { printf '"name":"first"\n"name":"software_challenge"\n"name":"exactjson"\n'
+    = "$( { printf '"name":"first"\n'
+            for p in $git_packages; do printf '"name":"%s"\n' "${p%%:*}"; done
             for p in $checkout_packages; do printf '"name":"%s"\n' "$p"; done; } | sort | tr '\n' ' ')" ] \
-  && printf '%s' "$lake_packages" | grep -q '"url":"https://github.com/vincentqb/lean-software-challenge"' \
-  && printf '%s' "$lake_packages" | grep -q '"url":"https://github.com/vincentqb/exact-json"' \
-  && [ "$(printf '%s' "$lake_packages" | grep -oE '"inputRev":"[0-9a-f]{40}"' | wc -l)" -eq 2 ] \
-  && [ -n "$exactjson_rev" ] \
-  && [ "$exactjson_pins" = " 1 $exactjson_rev; 1 \"subDir\":null;" ] \
   && printf '%s' "$lake_packages" \
     | grep -qF '"type":"path","scope":"","name":"first","manifestFile":"lake-manifest.json","inherited":false,"dir":"first"' \
-  || fail "lake-manifest may list only first, by path, software_challenge and exactjson, from its repository's root, each pinned to a commit, and this checkout's packages"
+  || fail "lake-manifest.json may list only first, by path, what lakefile.lean takes from git, and this checkout's packages"
+for p in $git_packages; do
+  printf '%s' "$lake_packages" \
+    | grep -q '[{]"url":"https://github.com/vincentqb/'"${p#*:}"'","type":"git","subDir":null,"scope":"","rev":"\([0-9a-f]\{40\}\)","name":"'"${p%%:*}"'","manifestFile":"lake-manifest.json","inputRev":"\1",' \
+    || fail "lake-manifest.json must pin ${p%%:*} to a commit of its repository, taken from the repository's root"
+done
 for p in $checkout_packages; do
   printf '%s' "$lake_packages" \
     | grep -qF "\"type\":\"path\",\"scope\":\"\",\"name\":\"$p\",\"manifestFile\":\"lake-manifest.json\",\"inherited\":false,\"dir\":\"packages/$p\"" \

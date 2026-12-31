@@ -25,8 +25,6 @@ import all Linger.Display.Proofs.Status
 import all Linger.Display.Proofs.Title
 import all Linger.Display.Proofs.View
 import all Linger.Import.Proofs.Resurrect
-import all Fuzzy.Proofs
-import all Fuzzy.Solution
 import all Linger.Selector.Proofs.Picker
 import all Input.Proofs
 import all Input.Solution
