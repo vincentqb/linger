@@ -58,6 +58,9 @@ def exportMs : Nat := Os.hangMs
 @[expose]
 def commandMs : Nat := Os.hangMs
 
+@[expose]
+def listedMs : Nat := 1000
+
 end Linger.Import.Resurrect
 
 namespace Linger.Import
@@ -73,5 +76,6 @@ structure Importer (V : Type) where
   checkpoint : Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V
   exportMs : Nat
   commandMs : Nat
+  listedMs : Nat
 
 end Linger.Import

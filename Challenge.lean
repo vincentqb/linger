@@ -5624,6 +5624,12 @@ theorem patient_rejects_brief_command :
   sorry
 
 @[kills patient]
+theorem patient_rejects_brief_listing :
+    ¬App.Patient Session.process Session.names App.client (Import.Importer.listsBriefly Import.impl)
+        Display.listing := by
+  sorry
+
+@[kills patient]
 theorem patient_rejects_brief_drain :
     ¬App.Patient (Process.drainsBriefly Session.process) Session.names App.client Import.impl
         Display.listing := by
@@ -5741,6 +5747,12 @@ theorem patient_rejects_hour_export :
 theorem patient_rejects_hour_command :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.commandsForAnHour Import.impl) Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_slow_listing :
+    ¬App.Patient Session.process Session.names App.client (Import.Importer.listsSlowly Import.impl)
+        Display.listing := by
   sorry
 
 @[kills patient]

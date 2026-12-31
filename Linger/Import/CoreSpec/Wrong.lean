@@ -61,10 +61,16 @@ def Importer.exportsBriefly (I : Importer V) : Importer V := { I with exportMs :
 def Importer.commandsBriefly (I : Importer V) : Importer V := { I with commandMs := 1000 }
 
 @[expose]
+def Importer.listsBriefly (I : Importer V) : Importer V := { I with listedMs := 100 }
+
+@[expose]
 def Importer.exportsForAnHour (I : Importer V) : Importer V := { I with exportMs := 3600000 }
 
 @[expose]
 def Importer.commandsForAnHour (I : Importer V) : Importer V := { I with commandMs := 3600000 }
+
+@[expose]
+def Importer.listsSlowly (I : Importer V) : Importer V := { I with listedMs := Os.hangMs }
 
 @[expose]
 def Importer.blank (I : Importer V) (screen : V) : Importer V :=

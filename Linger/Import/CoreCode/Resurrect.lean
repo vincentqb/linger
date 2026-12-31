@@ -219,5 +219,6 @@ def impl : Importer Terminal.Vt.Vt where
   checkpoint := Resurrect.checkpoint
   exportMs := Resurrect.exportMs
   commandMs := Resurrect.commandMs
+  listedMs := Resurrect.listedMs
 
 end Linger.Import

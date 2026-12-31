@@ -65,29 +65,33 @@ def imageOf (pid : UInt32) : IO (Option String) := do
   catch _ =>
     return some ""
 
+def askUpgradeOn (fd : UInt32) (socket target : String) (ms : Nat := hangMs) : IO (Option String) :=
+  do
+  writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.upgrade target.toUTF8.toList)).toArray)
+  let deadline := (← monotonicMs) + ms
+  let mut decoder : Linger.Session.Wire.Decoder := {}
+  while (← monotonicMs) < deadline do
+    let revs ← poll #[fd] #[POLLIN] 100
+    if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
+      continue
+    let some bytes ← read fd 65536 | return some "the connection closed"
+    let (next, msgs) := decoder.feed bytes.toList
+    decoder := next
+    for m in msgs do
+      match m with
+      | .done =>
+        return none
+      | .err why =>
+        return some (String.fromUTF8? (ByteArray.mk why.toArray) |>.getD "?")
+      | _ =>
+        pure ()
+  hung s!"the daemon behind {socket} to answer the upgrade" ms
+  return some ""
+
 def askUpgrade (socket target : String) (ms : Nat := hangMs) : IO (Option String) := do
   let .ok fd ← unixConnect socket | return some "no daemon answers"
   try
-    writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.upgrade target.toUTF8.toList)).toArray)
-    let deadline := (← monotonicMs) + ms
-    let mut decoder : Linger.Session.Wire.Decoder := {}
-    while (← monotonicMs) < deadline do
-      let revs ← poll #[fd] #[POLLIN] 100
-      if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
-        continue
-      let some bytes ← read fd 65536 | return some "the connection closed"
-      let (next, msgs) := decoder.feed bytes.toList
-      decoder := next
-      for m in msgs do
-        match m with
-        | .done =>
-          return none
-        | .err why =>
-          return some (String.fromUTF8? (ByteArray.mk why.toArray) |>.getD "?")
-        | _ =>
-          pure ()
-    hung s!"the daemon behind {socket} to answer the upgrade" ms
-    return some ""
+    askUpgradeOn fd socket target ms
   finally
     close fd
 

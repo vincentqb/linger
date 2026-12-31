@@ -4,7 +4,7 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | grep -oE 'Os[.]hangMs ≤ [A-Z][.][[:alnum:]]*|[A-Z][.][[:alnum:]]*Ms = ' \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
-dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
+dl_windows='listingMs listedMs titleSampleMs remoteQueryTimeoutMs lookMs'
 dl_cadences='sampleMs askAgainMs waitAgainMs acceptRetryMs napMs napCapMs reapWaitMs knockMs sliceMs
   quietMs busyMs'
 dl_notices='lateMs tellMs'

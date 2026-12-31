@@ -186,8 +186,18 @@ def admissionPressure (e : Env) : IO Unit := do
             return count == limit && files.all held.contains
       else
         pure false
+    let lines (what : String) : IO Nat := do
+      return ((← IO.FS.readFile logPath).splitOn what).length - 1
+    let refusal := s!"did not upgrade: {Linger.Session.Shell.Daemon.notAbsolute "relative"}"
     let reports : IO Nat := do
-      return ((← IO.FS.readFile logPath).splitOn "client admission paused").length - 1
+      let refused ← lines refusal
+      discard <| Linger.Session.Suites.Upgrade.askUpgradeOn control socketPath "relative"
+      unless
+        ←
+          await "the pressure daemon's log to tell a refused upgrade"
+              (return refused < (← lines refusal)) do
+        throw (IO.userError "the descriptor-pressure daemon's log told no refused upgrade")
+      lines "client admission paused"
     let retried (since : Nat) : IO Nat := do
       let now ← Os.Shell.monotonicMs
       if now < since + Linger.Session.Shell.Daemon.acceptRetryMs then
@@ -197,7 +207,6 @@ def admissionPressure (e : Env) : IO Unit := do
     let counted ←
       try
         if exhausted then
-          let _ ← answered
           let once ← reports
           let _ ← retried (← Os.Shell.monotonicMs) >>= retried
           pure (some (once, ← reports))
@@ -2210,12 +2219,12 @@ private def lateResumeBegin (e : Env) : IO Unit := do
   let made ← plantFifo fifo
   try
     let resume ← cliTask e #["resume", name]
+    let writes := (← e.withBegun "__resume" name fun daemon => awaitOpen daemon.pid).getD false
     let locked ← await s!"the daemon of {name} to hold its locks" (nameLocked e name)
     let againBegan ← Os.Shell.monotonicMs
     let (againRc, _, againErr) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
     let againMs := (← Os.Shell.monotonicMs) - againBegan
     let waits := !(← IO.hasFinished resume)
-    let writes := (← e.withBegun "__resume" name fun daemon => awaitOpen daemon.pid).getD false
     let read ← readFifo fifo s!"{e.dir}/{name}.read"
     let ((resumeRc, _, resumeErr), _) ← IO.ofExcept (← IO.wait resume)
     let free ←

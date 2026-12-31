@@ -659,8 +659,13 @@ private def missingDiscovery (f : Fixture) (configured : Bool) : IO Bool := do
 private def discoveryTimeout (f : Fixture) : IO Bool := do
   f.writeSave (paneLine "fallback" "0" "0" (f.root / "home").toString "")
   f.seed "native" (f.root / "home").toString
+  let start ← Os.Shell.monotonicMs
   let (rc, out, err) ← f.cli #["ls", "--porcelain"] #[("LINGER_TMUX_WAIT", some "1")]
-  return rc == 0 && sourceNames out == [] && has out "\"name\":\"native\"" &&
+  let took := (← Os.Shell.monotonicMs) - start
+  let soon ←
+    f.holds (took < Linger.Import.impl.commandMs)
+        s!"ls waited {took} ms for a tmux that never answers"
+  return soon && rc == 0 && sourceNames out == [] && has out "\"name\":\"native\"" &&
       has err "tmux configuration query timed out" &&
       (← f.queries) == queryCall
 
@@ -682,11 +687,10 @@ private def Fixture.slowSave (f : Fixture) : IO (String × System.FilePath) := d
   return (text, first)
 
 private def slowListing (f : Fixture) : IO Bool := do
-  let (text, _) ← f.slowSave
+  discard f.slowSave
   let ((rc, out, err), took) ← f.slowCli #["ls", "--porcelain"]
-  let slow ← f.holds (took ≥ slowMs) s!"ls asked tmux and ended in {took} ms"
-  let listed ← f.holds (rc == 0 && err.isEmpty) s!"ls answered {rc}: {err}"
-  return slow && listed && f.rowsMatch text out ["Slow_window", "Slow_window-2"] &&
+  let left ← f.holds (sourceNames out == []) s!"ls waited {took} ms for tmux and listed {out}"
+  return left && rc == 0 && has err "tmux configuration query timed out" &&
       (← f.queries) == queryCall
 
 private def slowResume (f : Fixture) : IO Bool := do
@@ -1531,7 +1535,7 @@ def runWith (binary : String) : IO UInt32 := do
       ("a kill of a saved pane another process holds a while dismisses it once it is let go",
         heldDismiss),
       ("tmux discovery times out, and the listing still lists the sessions", discoveryTimeout),
-      ("ls lists a save's panes when tmux answers its query slowly", slowListing),
+      ("ls leaves a save's panes out when tmux answers its query slowly", slowListing),
       ("a resume of a saved pane runs it in its directory when tmux answers its query slowly",
         slowResume),
       ("an attach of a saved pane attaches to it in its directory when tmux answers its query slowly",

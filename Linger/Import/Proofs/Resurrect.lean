@@ -512,4 +512,7 @@ theorem impl_exportMs : impl.exportMs = Resurrect.exportMs := rfl
 @[simp]
 theorem impl_commandMs : impl.commandMs = Resurrect.commandMs := rfl
 
+@[simp]
+theorem impl_listedMs : impl.listedMs = Resurrect.listedMs := rfl
+
 end Linger.Import

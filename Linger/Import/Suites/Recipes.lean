@@ -279,7 +279,7 @@ def paneLine (session window pane dir command : String) : String :=
         ":" ++ command] ++
     "\n"
 
-def slowMs : Nat := 1500
+def slowMs : Nat := 3000
 
 def tmuxFixtureEnv (root : System.FilePath) : IO (Array (String × Option String)) := do
   let bin := root / "tmux-bin"

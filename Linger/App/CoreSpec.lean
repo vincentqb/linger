@@ -973,6 +973,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     K.heldNameMs = Patience.heldNameMs ∧
     I.exportMs = Import.Resurrect.exportMs ∧
     I.commandMs = Import.Resurrect.commandMs ∧
+    I.listedMs = Import.Resurrect.listedMs ∧
     P.drainTimeoutMs = Session.drainTimeoutMs ∧
     (∀ look, P.again look = Session.Start.asksAgain look) ∧
     (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧

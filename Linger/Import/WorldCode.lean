@@ -36,9 +36,9 @@ private def context (home : Option String) : IO (System.FilePath × String) := d
 
 def commandMs : Nat := Linger.Import.impl.commandMs
 
-private def ended (pending : IO.Ref (Option Command.Job)) (what : String) : IO IO.Process.Output :=
-  do
-  let deadline := (← Os.Shell.monotonicMs) + commandMs
+private def ended (pending : IO.Ref (Option Command.Job)) (what : String) (within : Nat) :
+    IO IO.Process.Output := do
+  let deadline := (← Os.Shell.monotonicMs) + within
   repeat
     if let some output← Command.poll pending then
       return output
@@ -46,7 +46,7 @@ private def ended (pending : IO.Ref (Option Command.Job)) (what : String) : IO I
       break
   throw (IO.userError s!"{what} timed out")
 
-private def configuredDirectory : IO (Option String) := do
+private def configuredDirectory (within : Nat) : IO (Option String) := do
   let pending ← IO.mkRef (none : Option Command.Job)
   try
     let job ←
@@ -58,7 +58,7 @@ private def configuredDirectory : IO (Option String) := do
       | .error failure =>
         throw (IO.userError s!"could not execute 'tmux': {failure.why}")
     pending.set (some job)
-    let output ← ended pending "tmux configuration query"
+    let output ← ended pending "tmux configuration query" within
     if output.exitCode != 0 then
       return none
     let dir := (output.stdout.dropSuffix "\n").toString
@@ -66,10 +66,10 @@ private def configuredDirectory : IO (Option String) := do
   finally
     Command.stop pending
 
-private def savePath (origin : System.FilePath) (home : String) (data : Linger.Os.Env.PathRead) :
-    IO (Except String System.FilePath) := do
+private def savePath (origin : System.FilePath) (home : String) (data : Linger.Os.Env.PathRead)
+    (within : Nat) : IO (Except String System.FilePath) := do
   let path : Except String String ←
-    if let some dir← configuredDirectory then
+    if let some dir← configuredDirectory within then
       let dir :=
         if dir == "~" then home
         else if dir.startsWith "~/" then home ++ (dir.drop 1).toString else dir
@@ -91,9 +91,9 @@ private structure Save where
   path : System.FilePath
   panes : List Pane
 
-private def readSave (origin : System.FilePath) (home : String) (data : Linger.Os.Env.PathRead) :
-    IO (Except String (Option Save)) := do
-  match ← savePath origin home data with
+private def readSave (origin : System.FilePath) (home : String) (data : Linger.Os.Env.PathRead)
+    (within : Nat) : IO (Except String (Option Save)) := do
+  match ← savePath origin home data within with
   | .error why =>
     return .error why
   | .ok save =>
@@ -130,7 +130,7 @@ private def archiveOutput (args : Array String) (limit : Nat) : IO String := do
   let pending ← IO.mkRef (none : Option Command.Job)
   try
     pending.set (some (← Command.startLimited "tar" args limit))
-    let output ← ended pending "pane capture archive"
+    let output ← ended pending "pane capture archive" commandMs
     unless output.exitCode == 0 do
       throw (IO.userError s!"could not read pane capture archive: {output.stderr}")
     return output.stdout
@@ -192,12 +192,12 @@ private def recordsOf (name : String) : IO Linger.Session.Records := do
            endings := only (← has (← Paths.recordPath name)),
            entries := only (table.any fun (entry, id) => entry == name || id == name) }
 
-private def latest : IO (Option (System.FilePath × List Pane)) := do
+private def latest (within : Nat) : IO (Option (System.FilePath × List Pane)) := do
   let home ← Paths.home
   let data ← Paths.readPath Linger.Os.Env.xdgOf "XDG_DATA_HOME"
   let read : IO (Except String (Option (System.FilePath × List Pane))) := do
     let (origin, home) ← context home
-    return (← readSave origin home data).map (·.map fun save => (save.path, save.panes))
+    return (← readSave origin home data within).map (·.map fun save => (save.path, save.panes))
   match ← read.toBaseIO with
   | .ok (.ok found) =>
     return found
@@ -208,13 +208,13 @@ private def latest : IO (Option (System.FilePath × List Pane)) := do
     return none
 
 def sourceRows (records : Linger.Session.Records) : IO (List (List (String × String))) := do
-  let some (_, panes) ← latest | return []
+  let some (_, panes) ← latest Linger.Import.impl.listedMs | return []
   return (Linger.Display.View.byName Linger.Display.listing.before (·.name)
           (Linger.Import.impl.listed records panes)).map
       sourceRow
 
 private def paneNamed (name : String) : IO (Option Pane) := do
-  return (← latest).bind fun (_, panes) => panes.find? (·.name == name)
+  return (← latest commandMs).bind fun (_, panes) => panes.find? (·.name == name)
 
 def sourceRow? (name : String) : IO (Option (List (String × String))) := do
   let some pane ← paneNamed name | return none
@@ -230,7 +230,7 @@ inductive Adopted where
 def adopt (name : String) (cmd : List String) (deadline : Nat) : IO Adopted := do
   if (← recordsOf name).holds name then
     return .none
-  let some found ← latest | return .none
+  let some found ← latest commandMs | return .none
   let (save, panes) := found
   let some pane := panes.find? (·.name == name) | return .none
   let present ← System.FilePath.isDir pane.dir
