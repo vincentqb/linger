@@ -161,7 +161,7 @@ shim_out="$logs/shim.out"
   || { tail -25 "$shim_out"; fail "lingertest"; }
 tail -1 "$shim_out" | grep -q '^ALL PASS$' || fail "lingertest"
 shim_n="$(grep -c '^PASS ' "$shim_out")"
-if [ -d /proc/self ]; then shim_want=161; else shim_want=154; fi
+if [ -d /proc/self ]; then shim_want=162; else shim_want=154; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 

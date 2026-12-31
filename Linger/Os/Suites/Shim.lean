@@ -792,6 +792,10 @@ def testSpawnFailures : IO Unit := do
           pure false
       check "a shebang-less executable still runs (execvp's ENOEXEC fallback)" ran
 
+def faults : IO (Option Nat) := do
+  let .ok stat ← (IO.FS.readFile "/proc/self/stat").toBaseIO | return none
+  return ((((stat.splitOn ") ").getLastD "").splitOn " ")[7]?).bind (·.toNat?)
+
 def talkWith (prog : String) (args : Array String) : IO (Option Command.Talk) := do
   match ← Command.talk prog args false with
   | .ok t =>
@@ -876,6 +880,22 @@ def testTalk : IO Unit := do
       t.stop
       pure ((← peekNohang t.pid) == .unreapable && (← t.tryWait) == some (128 + 9))
   check "a talk finished, or stopped, leaves no zombie" (finished && stopped)
+  if (← faults).isSome then
+    let pages := 8192
+    let mut block ← IO.getRandomBytes (USize.ofNat (pages * 4096))
+    let ended ←
+      match ← talkWith "/bin/sh" #["-c", "exit 0"] with
+      | none =>
+        pure false
+      | some t =>
+        pure ((← t.finish) == 0)
+    let before ← faults
+    for page in [0:pages] do
+      block := block.set! (page * 4096) 1
+    let copied := ((← faults).getD 0) - before.getD 0
+    check
+        s!"a talk starts in linger's memory, uncopied: of {pages} pages written after its start, {copied} faulted"
+        (ended && block.size == pages * 4096 && copied < pages / 8)
   let silent := #["-c", "exec sleep 30"]
   let late ←
     match ← talkWith "/bin/sh" silent with

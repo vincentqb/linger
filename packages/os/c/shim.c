@@ -25,6 +25,7 @@
 #include <termios.h>
 #include <unistd.h>
 #ifdef __linux__
+#include <sched.h>
 #include <sys/prctl.h>
 #endif
 #ifdef __APPLE__
@@ -666,6 +667,47 @@ static lean_obj_res piped_started(pid_t pid, int input, int output, int errors) 
     return lean_io_result_mk_ok(started);
 }
 
+struct piped_child {
+    char **argv, **shargv, **envp;
+    const char *path;
+    int isolated, piped, in, out, err, report, limit;
+};
+
+static int piped_begin(void *arg) {
+    const struct piped_child *c = arg;
+    spawn_reset(1, 0, 0, 0, c->report, c->limit);
+    if (c->isolated && setsid() < 0) spawn_fail(c->report, "setsid", errno);
+    if (c->piped && (dup2(c->in, 0) < 0 || dup2(c->out, 1) < 0 || dup2(c->err, 2) < 0))
+        spawn_fail(c->report, "dup2", errno);
+    if (c->piped) close_from_3(c->report, c->limit);
+    spawn_reset(0, 1, 0, 0, c->report, c->limit);
+    exec_search(c->argv, c->shargv, c->envp, c->path);
+    spawn_fail(c->report, "execve", errno);
+    return 127;
+}
+
+static pid_t start_copied(int (*begin)(void *), void *arg) {
+    pid_t pid = fork();
+    if (pid == 0) _exit(begin(arg));
+    return pid;
+}
+
+static pid_t start_shared(int (*begin)(void *), void *arg) {
+#ifdef __linux__
+    _Alignas(16) char stack[65536];
+    sigset_t all, was;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    pid_t pid = clone(begin, stack + sizeof stack, CLONE_VM | CLONE_VFORK | SIGCHLD, arg);
+    int e = errno;
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+    errno = e;
+    return pid;
+#else
+    return start_copied(begin, arg);
+#endif
+}
+
 LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg args,
                                          uint8_t isolated, uint8_t piped) {
     size_t nargs = lean_array_size(args);
@@ -697,25 +739,17 @@ LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg 
         free(argv); free(shargv);
         return io_err_code("pipe", e);
     }
-    int limit = fd_limit();
+    struct piped_child child = { argv, shargv, envp, path, isolated, piped,
+                                 in[0], out[1], err[1], errPipe[1], fd_limit() };
 
-    pid_t pid = fork();
-    if (pid != 0) release_stdio((unsigned)held);
+    pid_t pid = piped ? start_shared(piped_begin, &child) : start_copied(piped_begin, &child);
+    release_stdio((unsigned)held);
     if (pid < 0) {
         int e = errno;
         close(errPipe[0]); close(errPipe[1]);
         close_ends(in); close_ends(out); close_ends(err);
         free(argv); free(shargv);
         return io_err_code("fork", e);
-    }
-    if (pid == 0) {
-        spawn_reset(1, 1, 0, piped, errPipe[1], limit);
-        if (isolated && setsid() < 0) spawn_fail(errPipe[1], "setsid", errno);
-        if (piped && (dup2(in[0], 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0))
-            spawn_fail(errPipe[1], "dup2", errno);
-        spawn_reset(0, 0, piped, 0, errPipe[1], limit);
-        exec_search(argv, shargv, envp, path);
-        spawn_fail(errPipe[1], "execve", errno);
     }
     close(errPipe[1]);
     if (!piped) {

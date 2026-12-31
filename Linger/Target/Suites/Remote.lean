@@ -1661,7 +1661,7 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
         grouped
     proc := proc && unmasked signals && environment == ["yes"] && sessioned
     let thp ← probed path "thp"
-    huge := huge && thp == ["THP_enabled:\t1"]
+    huge := huge && thp == ["THP_enabled:\t0"]
     seen := seen ++ [s!"{descriptors} {group} {session} {signals} {environment}"]
     opted := opted ++ [thp]
   expect portable
@@ -1670,8 +1670,8 @@ private def startChecks (e : Env) (h : Hosts) : IO Unit := do
       s!"a transport starts with linger's environment, every signal at its default and none blocked, a listing's in a session of its own and a command's in linger's ({seen})"
   let unshown ← hugePagesUnshown
   expectMeasured unshown.isNone (unshown.isSome || huge)
-      s!"a transport starts with the opt-out of transparent huge pages linger holds cleared: \
-        THP_enabled 1 ({hugePagesSaid unshown s!"{opted}"})"
+      s!"a transport starts in linger's memory, uncopied, so it keeps linger's opt-out of \
+        transparent huge pages: THP_enabled 0 ({hugePagesSaid unshown s!"{opted}"})"
 
 private def pipeChecks (e : Env) (h : Hosts) : IO Unit := do
   let root := System.FilePath.mk e.dir / "pipe"

@@ -21,7 +21,7 @@ awk '/^[[:space:]]*(private[[:space:]]+)?def[[:space:]]/ && prev != "@[expose, r
     'Verify/*' 'Linger/*/Suites/*' \
   || fail "a negative literal comparison looks like an errno number: compare the sign, or classify the errno in packages/os/c/shim.c"
 awk '
-  /^static void (spawn_fail|close_from_3|spawn_reset|exec_search)\(/ { helper = 1; helpers++ }
+  /^static (void|int) (spawn_fail|close_from_3|spawn_reset|exec_search|piped_begin)\(/ { helper = 1; helpers++ }
   /^    if \(pid == 0\) \{/ { child = 1; children++ }
   helper || child {
     if ($0 ~ /(^|[^[:alnum:]_])(malloc|calloc|realloc|free|getenv|setenv|putenv|execvp|snprintf|printf|strerror|lean_[[:alnum:]_]+)[[:space:]]*\(/) {
@@ -32,8 +32,8 @@ awk '
   helper && /^}/ { helper = 0 }
   child && /^    }/ { child = 0 }
   END {
-    if (helpers != 4 || children != 2) {
-      print "  fork guard expected four helpers and two child blocks, saw " helpers ", " children
+    if (helpers != 5 || children != 1) {
+      print "  fork guard expected five helpers and one child block, saw " helpers ", " children
       failed = 1
     }
     exit failed
