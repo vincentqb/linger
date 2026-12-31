@@ -2524,12 +2524,8 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       record
     catch _ =>
       return ""
-  let client := procField (← read (IO.FS.readFile s!"/proc/{c1.pid}/status")) "THP_enabled"
   let daemon := procField (← read (e.daemonRecord "demo" "status")) "THP_enabled"
   let held := procField (← read (e.daemonRecord "demo" "smaps_rollup")) "AnonHugePages"
-  expectMeasured unshown.isNone (attached && (unshown.isSome || client == some "0"))
-      s!"an attach client opts out of transparent huge pages: THP_enabled 0 in its /proc status \
-        ({hugePagesSaid unshown s!"{client}"})"
   expectMeasured unshown.isNone
       (attached && (unshown.isSome || daemon == some "0" && held == some "0 kB"))
       s!"a session's daemon inherits the opt-out of transparent huge pages from the command that \
@@ -2548,6 +2544,13 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let out2 ← seen2.get
   expect (hasText out2 "marker-42" && hasText out2 "while-detached-42")
       "reattach: restore replays prior screen"
+  let client := procField (← read (IO.FS.readFile s!"/proc/{c2.pid}/status")) "THP_enabled"
+  let own := procField (← read (IO.FS.readFile s!"/proc/{c2.pid}/smaps_rollup")) "Anonymous"
+  let small := (own.bind fun said => (said.dropSuffix " kB").toString.toNat?).any (· < 4096)
+  expectMeasured unshown.isNone (unshown.isSome || client == some "0" && small)
+      s!"an attach client opts out of transparent huge pages before it takes any memory: \
+        THP_enabled 0, less than two such pages, 4096 kB, of its own \
+        ({hugePagesSaid unshown s!"{client}, {own}"})"
   let graphics := escCharset 0x28 0x30 ++ escCharset 0x29 0x30 ++ [0x0E]
   let drawn := ByteArray.mk (Render.screenText ((receiver.feed graphics).feed out2.toList)).toArray
   expect (hasText drawn "marker-42" && hasText drawn "while-detached-42")

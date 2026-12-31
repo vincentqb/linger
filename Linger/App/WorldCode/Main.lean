@@ -19,7 +19,6 @@ private def source : Linger.App.Api.Source where
   save := Linger.Import.Shell.exportSave
 
 def main (args : List String) : IO UInt32 := do
-  Os.Shell.disableThp
   let answer : Linger.Os.Answer ←
     try
       match Linger.App.cli.route args with

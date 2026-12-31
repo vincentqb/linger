@@ -322,13 +322,18 @@ LEAN_EXPORT lean_obj_res linger_ignore_sighup(void) {
     return io_ok_unit();
 }
 
-LEAN_EXPORT lean_obj_res linger_disable_thp(void) {
+static int64_t disable_thp(void) {
 #ifdef __linux__
-    int64_t r = prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) < 0 ? -(int64_t)errno : 0;
+    return prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) < 0 ? -(int64_t)errno : 0;
 #else
-    int64_t r = 0;
+    return 0;
 #endif
-    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
+}
+
+__attribute__((constructor(101))) static void disable_thp_first(void) { disable_thp(); }
+
+LEAN_EXPORT lean_obj_res linger_disable_thp(void) {
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)disable_thp()));
 }
 
 LEAN_EXPORT lean_obj_res linger_no_core(void) {
