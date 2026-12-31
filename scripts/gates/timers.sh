@@ -81,11 +81,11 @@ packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: pause 10
 packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
-packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do
-packages/os/Os/WorldCode/Command.lean: let revents ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat slice)
+packages/os/Os/WorldCode/Command.lean: Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (if last then 0 else Int32.ofNat slice)
 packages/os/Os/WorldCode/Command.lean: discard <| t.input.use fun fd => Os.Shell.poll #[fd] #[Os.Shell.POLLOUT] (Int32.ofNat slice)
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
-packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline step do'
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline step do
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do'
 [ "$timers" = "$expected_timers" ] \
   || fail "the program's timers changed; name each here with its bound, or wait on an event instead:
 $timers"

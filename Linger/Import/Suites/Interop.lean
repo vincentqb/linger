@@ -662,9 +662,12 @@ private def discoveryTimeout (f : Fixture) : IO Bool := do
   let start ← Os.Shell.monotonicMs
   let (rc, out, err) ← f.cli #["ls", "--porcelain"] #[("LINGER_TMUX_WAIT", some "1")]
   let took := (← Os.Shell.monotonicMs) - start
+  let left := (← readText (f.root / "tmux-calls.left")).toNat?
+  if let some pid := left then
+    discard <| Os.Shell.withPin pid.toUInt32 (ownIn [f.root.toString] pid.toUInt32) (·.signal 9)
   let soon ←
-    f.holds (took < Linger.Import.impl.commandMs)
-        s!"ls waited {took} ms for a tmux that never answers"
+    f.holds (left.isSome && took < Linger.Import.impl.commandMs)
+        s!"ls waited {took} ms for a tmux that never answers, which left {left} holding its output"
   return soon && rc == 0 && sourceNames out == [] && has out "\"name\":\"native\"" &&
       has err "tmux configuration query timed out" &&
       (← f.queries) == queryCall
@@ -1259,24 +1262,29 @@ private def badCapture (f : Fixture) (kind : String) : IO Bool := do
 
 private def boundedCommand (f : Fixture) (stderr : Bool) : IO Bool := do
   let reached := f.root / "output-finished"
-  let redirect := if stderr then " >&2" else ""
+  let redirect := if stderr then "'\\n' >&2" else ""
   let script :=
     s!"i=0; while [ \"$i\" -lt 30000 ]; do printf 1234567890{redirect}; i=$((i+1)); done; printf done > '{reached}'"
-  let pending ← IO.mkRef (some (← Os.Shell.Command.startLimited "/bin/sh" #["-c", script] 100))
-  let refused ← IO.mkRef false
+  let pending ←
+    IO.mkRef
+        (some
+          (← Os.Shell.Command.start "/bin/sh" #["-c", script] (Os.Shell.Command.text (some 100))))
+  let bounded ← IO.mkRef false
   try
     let done ←
       await "the overflowing command to be collected" do
-          let result ← (Os.Shell.Command.poll pending).toBaseIO
-          match result with
+          match ← (Os.Shell.Command.poll pending).toBaseIO with
           | .error error =>
-            refused.set <|
-                has (toString error)
-                  s!"command output exceeds {if stderr then 64 * 1024 else 100} bytes"
+            bounded.set (!stderr && has (toString error) "command output exceeds 100 bytes")
             return true
-          | .ok result =>
-            return result.isSome
-    return done && (← refused.get) && (← pending.get).isNone &&
+          | .ok none =>
+            return false
+          | .ok (some fed) =>
+            let said := fed.stderr.utf8ByteSize
+            bounded.set
+                (stderr && fed.exitCode == 0 && 0 < said && said ≤ Os.Shell.Command.Talk.errorsCap)
+            return true
+    return done && (← bounded.get) && (← pending.get).isNone &&
         (← readBytes reached) == some "done".toUTF8
   finally
     Os.Shell.Command.stop pending
@@ -1284,7 +1292,7 @@ private def boundedCommand (f : Fixture) (stderr : Bool) : IO Bool := do
 private def heldPipeCommand (f : Fixture) : IO Bool := do
   let reached := f.root / "descendant-pid"
   let script := s!"sleep {outlastMs / 1000} & printf '%s' \"$!\" > '{reached}'"
-  let job ← Os.Shell.Command.startLimited "/bin/sh" #["-c", script] 100
+  let job ← Os.Shell.Command.start "/bin/sh" #["-c", script] (Os.Shell.Command.text (some 100))
   let pending ← IO.mkRef (some job)
   try
     unless ← awaitPath reached do
@@ -1297,7 +1305,7 @@ private def heldPipeCommand (f : Fixture) : IO Bool := do
     let retired ← await s!"the descendant {pid} to end" (hasEnded pid.toUInt32)
     return running && uncollected.isNone && stillOwned && retired && (← pending.get).isNone &&
         (← IO.hasFinished job.stdout) &&
-        (← IO.hasFinished job.stderr)
+        (← IO.hasFinished job.talk.stderr)
   finally
     Os.Shell.Command.stop pending
 

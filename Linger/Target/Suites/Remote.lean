@@ -605,7 +605,7 @@ private def discoveryChecks (e : Env) : IO Unit := do
         (some
           (←
             Os.Shell.Command.start (← IO.appPath).toString
-                #["--discovery-ssh", root, "--", "stall-stop"]))
+                #["--discovery-ssh", root, "--", "stall-stop"] (Os.Shell.Command.text none)))
   try
     let ready ←
       await "the stalled host to start its descendant"
@@ -618,11 +618,13 @@ private def discoveryChecks (e : Env) : IO Unit := do
   finally
     cleanupDiscovery root
     Os.Shell.Command.stop pending
-  let exited ← IO.mkRef (some (← Os.Shell.Command.start "/bin/sh" #["-c", "exit 0"]))
+  let exited ←
+    IO.mkRef
+        (some (← Os.Shell.Command.start "/bin/sh" #["-c", "exit 0"] (Os.Shell.Command.text none)))
   let finished ←
     await "the exited job's pipes to close" do
         let some job ← exited.get | return false
-        return (← IO.hasFinished job.stdout) && (← IO.hasFinished job.stderr)
+        return (← IO.hasFinished job.stdout) && (← IO.hasFinished job.talk.stderr)
   let outcome ← (Os.Shell.Command.stop exited).toBaseIO
   if let .error err := outcome then
     IO.eprintln s!"remote: stopping an exited job failed: {err}"
@@ -1521,6 +1523,30 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
           s!"linger: missing: could not execute '{missing}': No such file or directory" &&
         has missingErr "no answer from linger serve on 'missing'")
       s!"a transport whose program does not exist is told by its path, in the operating system's words, and then that its host did not answer ({missingRc}, {missingErr})"
+  let holders := root / "holders"
+  let leaving (host answer : String) : IO String :=
+    script host
+      (transportFor host
+        ("  set -m\n" ++ s!"  /bin/sleep {2 * hangMs / 1000} < /dev/null > /dev/null &\n" ++
+          "  set +m\n" ++
+          s!"  echo \"$!\" >> {shellQuote holders.toString}\n" ++
+          s!"  cat {shellQuote welcome} {shellQuote (root / answer).toString}\n" ++
+          "  cat > /dev/null\n"))
+  let told ← leaving "told" "answer"
+  let row ← leaving "row" "listed"
+  let began ← Os.Shell.monotonicMs
+  let (toldRc, _, toldErr) ← h.naming [s!"told {told}"] (e.cliEnv h.procPath #["kill", "x@told"])
+  let between ← Os.Shell.monotonicMs
+  let (_, rows, _) ← h.naming [s!"row {row}"] (e.cliEnv h.procPath #["ls", "-r", "--porcelain"])
+  let ended ← Os.Shell.monotonicMs
+  let held := ((← readText holders).splitOn "\n").filterMap (·.toNat?)
+  for pid in held do
+    discard <| e.signalOwn pid.toUInt32 9
+  let state := rowField rows "x@row" "state"
+  expect
+      (held.length == 2 && toldRc == 0 && state == some "live" && between - began < Os.hangMs &&
+        ended - between < Os.hangMs)
+      s!"a command to a host and a listing of hosts end once their transport has, though a process it leaves behind holds its standard error ({held.length} left, {toldRc}, {toldErr}, {between - began} ms, {state}, {ended - between} ms)"
 
 private def waitingChecks (e : Env) (h : Hosts) : IO Unit := do
   let root := (System.FilePath.mk e.dir) / "transport"

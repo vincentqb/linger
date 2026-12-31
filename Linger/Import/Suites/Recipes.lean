@@ -296,7 +296,10 @@ if [ "$#" -ne 3 ] || [ "$1" != show-options ] || [ "$2" != -gqv ] || [ "$3" != @
     exit 97
 fi
 if [ "$LINGER_TMUX_WAIT" = 1 ]; then
+    set -m
 "# ++
+        s!"    /bin/sleep {2 * hangMs / 1000} &\n" ++
+        "    set +m\n    printf '%s' \"$!\" > \"$LINGER_TMUX_CALLS.left\"\n" ++
         s!"    exec /bin/sleep {2 * hangMs / 1000}\n" ++
         r#"fi
 if [ "$LINGER_TMUX_WAIT" = slow ]; then

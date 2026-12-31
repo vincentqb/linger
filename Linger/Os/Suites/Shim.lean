@@ -909,22 +909,25 @@ def testTalk : IO Unit := do
         t.stop
   check "a talk's write that waits until a deadline gives up at it, with what its program took"
       stalled
-  let errorsBounded ←
-    match ← talkWith "/bin/sh" #["-c", "echo said >&2; sleep 5 & exit 0"] with
+  let errorsOf (left : String) : IO (Option (String × Nat)) := do
+    match ← talkWith "/bin/sh" #["-c", s!"echo said >&2; {left} & exit 0"] with
     | none =>
-      pure false
+      return none
     | some t =>
       try
         let status ← t.finish
         let began ← monotonicMs
-        let errors ← t.errorsBy (began + 300)
+        let errors ← t.errorsBy (began + hangMs)
         let took := (← monotonicMs) - began
-        pure (status == 0 && errors == "said\n" && 300 ≤ took && took < 3000)
+        return if status == 0 then some (errors, took) else none
       finally
         t.stop
+  let held ← errorsOf "sleep 5"
+  let written ← errorsOf "while :; do echo more; done >&2"
   check
-      "a talk's standard error read until a deadline gives what came by then, though a program it left holds it"
-      errorsBounded
+      s!"a talk's standard error is what its program wrote once that has ended, though a program it left holds it or writes on ({held}, {written.map (·.2)} ms)"
+      ((held.any fun (errors, took) => errors == "said\n" && took < 4000) &&
+        (written.any fun (errors, took) => !errors.isEmpty && took < 4000))
 
 def ptyResult (cwd prog : String) (args : Array String := #[])
     (env : Option (Array ByteArray) := none) (cols : UInt32 := 80) (rows : UInt32 := 24) :

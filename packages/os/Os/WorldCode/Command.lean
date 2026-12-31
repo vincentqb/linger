@@ -69,144 +69,11 @@ private def killStarted (pid : UInt32) (isolated : Bool) : IO Unit := do
     | _ =>
       break
 
-structure Job where
-  pid : UInt32
-  stdout : Task (Except IO.Error String)
-  stderr : Task (Except IO.Error String)
-  ended : Std.Mutex (Option (Except IO.Error UInt32))
-
-private def closing (fd : UInt32) (read : UInt32 → IO String) : IO String := do
-  try
-    read fd
-  finally
-    Os.Shell.close fd
-
-private def reading (executable : String) (args : Array String) (out err : UInt32 → IO String) :
-    IO (Except Os.Shell.SpawnFailure Job) := do
-  unless ← Os.Shell.threadRoom do
-    throw (← Os.Shell.noThread executable)
-  match ← Os.Shell.trySpawnPiped executable args true with
-  | .error failure =>
-    return .error failure
-  | .ok piped =>
-    Os.Shell.close piped.input
-    let stdout ←
-      try
-        Os.Shell.dedicated executable (closing piped.output out)
-      catch failure =>
-        killStarted piped.pid true
-        Os.Shell.close piped.output
-        Os.Shell.close piped.errors
-        throw failure
-    let stderr ←
-      try
-        Os.Shell.dedicated executable (closing piped.errors err)
-      catch failure =>
-        killStarted piped.pid true
-        Os.Shell.close piped.errors
-        throw failure
-    return .ok { pid := piped.pid, stdout, stderr, ended := ← Std.Mutex.new none }
-
-private def readLimited (fd : UInt32) (limit : Option Nat) : IO String := do
-  let mut bytes := ByteArray.empty
-  let mut exceeded := false
-  repeat
-    let some chunk ← Os.Shell.read fd 65536 | break
-    if chunk.isEmpty then
-      break
-    match limit with
-    | some cap =>
-      if !exceeded && bytes.size + chunk.size ≤ cap then
-        bytes := bytes ++ chunk
-      else
-        exceeded := true
-    | none =>
-      bytes := bytes ++ chunk
-  if let some cap := limit then
-    if exceeded then
-      throw (IO.userError s!"command output exceeds {cap} bytes")
-  let some text := String.fromUTF8? bytes
-    | throw (IO.userError "command output is not UTF-8")
-  return text
-
-def tryStart (executable : String) (args : Array String) : IO (Except Os.Shell.SpawnFailure Job) :=
-  reading executable args (readLimited · none) (readLimited · none)
-
-private def started (executable : String) (args : Array String) (out err : UInt32 → IO String) :
-    IO Job := do
-  match ← reading executable args out err with
-  | .ok job =>
-    return job
-  | .error failure =>
-    throw (IO.userError s!"could not execute '{executable}': {failure.why}")
-
-def start (executable : String) (args : Array String) : IO Job :=
-  started executable args (readLimited · none) (readLimited · none)
-
-def startLimited (executable : String) (args : Array String) (limit : Nat) : IO Job :=
-  started executable args (readLimited · (some limit)) (readLimited · (some (64 * 1024)))
-
-private def Job.tryWait (job : Job) : IO (Option UInt32) := tryWaitOf "command" job.pid job.ended
-
-private def Job.wait (job : Job) : IO UInt32 := waitOf "command" job.tryWait
-
-def poll (pending : IO.Ref (Option Job)) : IO (Option IO.Process.Output) := do
-  if let some job← pending.get then
-    if (← IO.hasFinished job.stdout) && (← IO.hasFinished job.stderr) then
-      if let some exitCode← job.tryWait then
-        pending.set none
-        let stdout ← IO.ofExcept (← IO.wait job.stdout)
-        let stderr ← IO.ofExcept (← IO.wait job.stderr)
-        return some { exitCode, stdout, stderr }
-  return none
-
-private def retireGroup (job : Job) : IO Unit := signalOf job.pid 9 true job.ended
-
-def finish (pending : IO.Ref (Option Job)) : IO (Option IO.Process.Output) := do
-  let some job ← pending.get | return none
-  pending.set none
-  let waited ← IO.mkRef (none : Option UInt32)
-  try
-    try
-      retireGroup job
-    finally
-      waited.set (some (← job.wait))
-  finally
-    discard <| IO.wait job.stdout
-    discard <| IO.wait job.stderr
-  let some exitCode ← waited.get | return none
-  if exitCode == 128 + 9 then
-    return none
-  let stdout ← IO.ofExcept (← IO.wait job.stdout)
-  let stderr ← IO.ofExcept (← IO.wait job.stderr)
-  return some { exitCode, stdout, stderr }
-
-def stop (pending : IO.Ref (Option Job)) (graceMs : Nat := 0) : IO Unit := do
-  if let some job← pending.get then
-    pending.set none
-    try
-      try
-        try
-          if graceMs > 0 then
-            signalOf job.pid 15 false job.ended
-            let deadline := (← Os.Shell.monotonicMs) + graceMs
-            repeat
-              if (← IO.hasFinished job.stdout) && (← IO.hasFinished job.stderr) then
-                break
-              unless ← Os.Shell.nap deadline 5 do
-                break
-        finally
-          retireGroup job
-      finally
-        discard job.wait
-    finally
-      discard <| IO.wait job.stdout
-      discard <| IO.wait job.stderr
-
 structure End.State where
   fd : Option UInt32
   users : Nat := 0
   closing : Bool := false
+  last : Bool := false
 
 structure End where
   state : IO.Ref End.State
@@ -265,6 +132,8 @@ private def End.next (e : End) : IO (Option ByteArray) := do
 
 def sliceMs : Nat := 200
 
+def End.last (e : End) : BaseIO Unit := e.state.modify ({ · with last := true })
+
 def End.closing (e : End) : BaseIO Bool := do
   let s ← e.state.get
   return s.closing || s.fd.isNone
@@ -278,6 +147,7 @@ def End.nextBy (e : End) (deadline : Option Nat) : IO Got := do
   repeat
     if ← e.closing then
       return .ended
+    let last := (← e.state.get).last
     let now ← Os.Shell.monotonicMs
     let slice ←
       match deadline with
@@ -290,7 +160,8 @@ def End.nextBy (e : End) (deadline : Option Nat) : IO Got := do
     let ready ←
       try
         e.use fun fd => do
-            let revents ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat slice)
+            let revents ←
+              Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (if last then 0 else Int32.ofNat slice)
             return (revents[0]?.getD 0) != 0
       catch _ =>
         pure (some true)
@@ -298,7 +169,9 @@ def End.nextBy (e : End) (deadline : Option Nat) : IO Got := do
     | none =>
       return .ended
     | some false =>
-      continue
+      if last then
+        e.close
+        return .ended
     | some true =>
       match ← e.next with
       | some bytes =>
@@ -407,6 +280,7 @@ def Talk.errors (t : Talk) : IO String := do
   return ((← IO.wait t.stderr).toOption.bind String.fromUTF8?).getD ""
 
 def Talk.errorsBy (t : Talk) (deadline : Nat) : IO String := do
+  t.errorEnd.last
   while !(← IO.hasFinished t.stderr) do
     unless ← Os.Shell.nap deadline 10 do
       t.errorEnd.close
@@ -423,15 +297,6 @@ def Talk.finish (t : Talk) : IO UInt32 := do
 
 private def Talk.kill (t : Talk) : IO Unit := signalOf t.pid 9 t.isolated t.ended
 
-def Talk.stop (t : Talk) : IO Unit := do
-  t.hangUp
-  t.kill
-  try
-    discard t.wait
-  catch _ =>
-    pure ()
-  t.output.close
-
 def Talk.waitBy (t : Talk) (deadline : Nat) : IO (Option UInt32) := do
   let mut step := 1
   repeat
@@ -441,6 +306,14 @@ def Talk.waitBy (t : Talk) (deadline : Nat) : IO (Option UInt32) := do
       return ← t.tryWait
     step := min 50 (2 * step)
   return none
+
+def reapMs : Nat := 1000
+
+def Talk.stop (t : Talk) : IO Unit := do
+  t.hangUp
+  t.kill
+  discard <| (t.waitBy ((← Os.Shell.monotonicMs) + reapMs)).toBaseIO
+  t.output.close
 
 def Talk.finishBy (t : Talk) (deadline : Nat) : IO UInt32 := do
   t.hangUp
@@ -459,68 +332,104 @@ def Talk.endBy (t : Talk) (graceMs : Nat) : IO Unit := do
     discard <| t.waitBy ((← Os.Shell.monotonicMs) + graceMs)
   t.stop
 
-structure Feeding (α : Type) where
+private def Talk.over (t : Talk) : IO Bool :=
+  t.ended.atomically do
+    if (← get).isSome then
+      return true
+    return (← Os.Shell.peekNohang t.pid) != .running
+
+structure Job (α : Type) where
   talk : Talk
   stdout : Task (Except IO.Error α)
 
-def startFeeding {α : Type} (executable : String) (args : Array String) (input : ByteArray)
-    (consume : Talk → IO α) : IO (Feeding α) := do
+def text (limit : Option Nat) (t : Talk) : IO String := do
+  let mut bytes := ByteArray.empty
+  let mut exceeded := false
+  repeat
+    let .bytes chunk ← t.readBy none | break
+    if !exceeded && limit.all (bytes.size + chunk.size ≤ ·) then
+      bytes := bytes ++ chunk
+    else
+      exceeded := true
+  if exceeded then
+    throw (IO.userError s!"command output exceeds {limit.getD 0} bytes")
+  let some text := String.fromUTF8? bytes
+    | throw (IO.userError "command output is not UTF-8")
+  return text
+
+def tryStart {α : Type} (executable : String) (args : Array String) (read : Talk → IO α)
+    (input : ByteArray := .empty) : IO (Except Os.Shell.SpawnFailure (Job α)) := do
   match ← talk executable args (isolated := true) with
   | .error failure =>
-    throw (IO.userError s!"could not execute '{executable}': {failure.why}")
+    return .error failure
   | .ok t =>
     let stdout ←
       try
-        Os.Shell.dedicated executable (consume t)
+        Os.Shell.dedicated executable (read t)
       catch failure =>
         t.stop
         throw failure
     discard <| t.write input
     t.hangUp
-    return { talk := t, stdout }
+    return .ok { talk := t, stdout }
+
+def start {α : Type} (executable : String) (args : Array String) (read : Talk → IO α)
+    (input : ByteArray := .empty) : IO (Job α) := do
+  match ← tryStart executable args read input with
+  | .ok job =>
+    return job
+  | .error failure =>
+    throw (IO.userError s!"could not execute '{executable}': {failure.why}")
 
 structure Fed (α : Type) where
   exitCode : UInt32
   stdout : α
   stderr : String
 
-def Feeding.poll {α : Type} (pending : IO.Ref (Option (Feeding α))) : IO (Option (Fed α)) := do
+def poll {α : Type} (pending : IO.Ref (Option (Job α))) : IO (Option (Fed α)) := do
   if let some job← pending.get then
-    if (← IO.hasFinished job.stdout) && (← IO.hasFinished job.talk.stderr) then
-      if let some exitCode← job.talk.tryWait then
-        pending.set none
-        let stdout ← IO.ofExcept (← IO.wait job.stdout)
-        return some { exitCode, stdout, stderr := ← job.talk.errors }
+    if (← IO.hasFinished job.stdout) && (← job.talk.over) then
+      job.talk.errorEnd.last
+      if ← IO.hasFinished job.talk.stderr then
+        if let some exitCode← job.talk.tryWait then
+          pending.set none
+          let stdout ← IO.ofExcept (← IO.wait job.stdout)
+          return some { exitCode, stdout, stderr := ← job.talk.errors }
   return none
 
-def Feeding.finish {α : Type} (pending : IO.Ref (Option (Feeding α))) : IO (Option (Fed α)) := do
+private def Job.readBy {α : Type} (job : Job α) (deadline : Nat) : IO Unit := do
+  while !((← IO.hasFinished job.stdout) && (← IO.hasFinished job.talk.stderr)) do
+    unless ← Os.Shell.nap deadline 5 do
+      break
+
+private def Job.retire {α : Type} (job : Job α) : IO Unit := do
+  job.talk.output.close
+  job.talk.errorEnd.close
+  discard <| IO.wait job.stdout
+  discard <| IO.wait job.talk.stderr
+
+def finish {α : Type} (pending : IO.Ref (Option (Job α))) : IO (Option (Fed α)) := do
   let some job ← pending.get | return none
   pending.set none
-  let waited ← IO.mkRef (none : Option UInt32)
-  try
-    try
-      job.talk.kill
-    finally
-      waited.set (some (← job.talk.wait))
-  finally
-    discard <| IO.wait job.stdout
-    discard <| IO.wait job.talk.stderr
-  let some exitCode ← waited.get | return none
+  job.talk.kill
+  let ended ← (job.talk.waitBy ((← Os.Shell.monotonicMs) + reapMs)).toBaseIO
+  job.talk.output.last
+  job.talk.errorEnd.last
+  job.readBy ((← Os.Shell.monotonicMs) + Os.hangMs)
+  job.retire
+  let some exitCode ← IO.ofExcept ended | return none
   if exitCode == 128 + 9 then
     return none
   let stdout ← IO.ofExcept (← IO.wait job.stdout)
   return some { exitCode, stdout, stderr := ← job.talk.errors }
 
-def Feeding.stop {α : Type} (pending : IO.Ref (Option (Feeding α))) : IO Unit := do
+def stop {α : Type} (pending : IO.Ref (Option (Job α))) (graceMs : Nat := 0) : IO Unit := do
   if let some job← pending.get then
     pending.set none
-    try
-      try
-        job.talk.kill
-      finally
-        discard job.talk.wait
-    finally
-      discard <| IO.wait job.stdout
-      discard <| IO.wait job.talk.stderr
+    if graceMs > 0 then
+      job.talk.signal 15
+      job.readBy ((← Os.Shell.monotonicMs) + graceMs)
+    job.talk.stop
+    job.retire
 
 end Os.Shell.Command

@@ -759,7 +759,7 @@ public def childrenPiped (dir : System.FilePath) : IO Unit := do
         | .error failure =>
           refute s!"a talk of /bin/sh did not start: {failure.why}"),
       ("job", do
-        let pending ← IO.mkRef (some (← Command.start "/bin/sh" endsAtOnce))
+        let pending ← IO.mkRef (some (← Command.start "/bin/sh" endsAtOnce (Command.text none)))
         return discard (Command.finish pending))]
   let mut said := ""
   for (way, start) in ways do

@@ -36,8 +36,8 @@ private def context (home : Option String) : IO (System.FilePath × String) := d
 
 def commandMs : Nat := Linger.Import.impl.commandMs
 
-private def ended (pending : IO.Ref (Option Command.Job)) (what : String) (within : Nat) :
-    IO IO.Process.Output := do
+private def ended (pending : IO.Ref (Option (Command.Job String))) (what : String) (within : Nat) :
+    IO (Command.Fed String) := do
   let deadline := (← Os.Shell.monotonicMs) + within
   repeat
     if let some output← Command.poll pending then
@@ -47,10 +47,13 @@ private def ended (pending : IO.Ref (Option Command.Job)) (what : String) (withi
   throw (IO.userError s!"{what} timed out")
 
 private def configuredDirectory (within : Nat) : IO (Option String) := do
-  let pending ← IO.mkRef (none : Option Command.Job)
+  let pending ← IO.mkRef (none : Option (Command.Job String))
   try
     let job ←
-      match ← Command.tryStart "tmux" #["show-options", "-gqv", "@resurrect-dir"] with
+      match
+        ←
+          Command.tryStart "tmux" #["show-options", "-gqv", "@resurrect-dir"]
+              (Command.text none) with
       | .ok job =>
         pure job
       | .error (.notFound _) =>
@@ -127,9 +130,9 @@ private def latestSave (save : System.FilePath) : IO Bool := do
     throw error
 
 private def archiveOutput (args : Array String) (limit : Nat) : IO String := do
-  let pending ← IO.mkRef (none : Option Command.Job)
+  let pending ← IO.mkRef (none : Option (Command.Job String))
   try
-    pending.set (some (← Command.startLimited "tar" args limit))
+    pending.set (some (← Command.start "tar" args (Command.text (some limit))))
     let output ← ended pending "pane capture archive" commandMs
     unless output.exitCode == 0 do
       throw (IO.userError s!"could not read pane capture archive: {output.stderr}")

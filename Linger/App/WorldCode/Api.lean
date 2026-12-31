@@ -817,7 +817,7 @@ private def listRemotes (client : String)
     (hosts : Array (String × Linger.Target.Remote.Transport)) : IO (Except UInt8 (Array Listed)) :=
   do
   let signals ← IO.mkRef (#[] : Array (Std.Async.Signal.Waiter × Std.Async.AsyncTask Int))
-  let jobs ← IO.mkRef (#[] : Array (Nat × IO.Ref (Option (Command.Feeding (List ExactJSON.Value)))))
+  let jobs ← IO.mkRef (#[] : Array (Nat × IO.Ref (Option (Command.Job (List ExactJSON.Value)))))
   let listed ←
     try
       for signal in [Std.Async.Signal.sigterm, .sigint, .sighup] do
@@ -847,16 +847,15 @@ private def listRemotes (client : String)
               pending.set
                   (some
                     (←
-                      Command.startFeeding cmd args.toArray
+                      Command.start cmd args.toArray Remote.kept
                           (Linger.App.Serve.remote.lines client "sessions/list"
-                              (Serve.Listed.json { names? := none })).toUTF8
-                          Remote.kept))
+                              (Serve.Listed.json { names? := none })).toUTF8))
           catch err =>
             outputs := outputs.set! index (.silent (Remote.errorLines (toString err)))
         let mut running := #[]
         for (index, pending) in ← jobs.get do
           try
-            if let some output← Command.Feeding.poll pending then
+            if let some output← Command.poll pending then
               outputs := outputs.set! index (listedOf output)
           catch _ =>
             pure ()
@@ -868,7 +867,7 @@ private def listRemotes (client : String)
             break
       for (index, pending) in ← jobs.get do
         try
-          if let some output← Command.Feeding.finish pending then
+          if let some output← Command.finish pending then
             outputs := outputs.set! index (listedOf output)
         catch _ =>
           pure ()
@@ -876,7 +875,7 @@ private def listRemotes (client : String)
     finally
       for (_, pending) in ← jobs.get do
         try
-          Command.Feeding.stop pending
+          Command.stop pending
         catch _ =>
           pure ()
       for (waiter, _) in ← signals.get do

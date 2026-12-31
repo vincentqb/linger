@@ -223,7 +223,7 @@ fi
 ./.lake/build/bin/suites --suites \
   robust:88:$robust_skips resume:109:$resume_skips watch:60 serve:99:$serve_skips \
   attach:166:$attach_skips manager:179 table:56 identity:82 agent:93:$agent_skips \
-  crash:55:$crash_skips remote:111:$remote_skips delivery:95:$delivery_skips \
+  crash:55:$crash_skips remote:112:$remote_skips delivery:95:$delivery_skips \
   interop:75:$interop_skips status:62 rename:22 upgrade:55:$upgrade_skips title:21:$title_skips \
   keyboard:31 quiet:7:$quiet_skips overview:63:$overview_skips graphics:9 terminal:41 recipes:35 \
   shells:3 api:13 \

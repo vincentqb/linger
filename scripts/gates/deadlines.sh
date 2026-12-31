@@ -9,7 +9,7 @@ dl_cadences='sampleMs askAgainMs waitAgainMs acceptRetryMs napMs napCapMs reapWa
   quietMs busyMs'
 dl_notices='lateMs tellMs'
 dl_keys='escapeMs'
-dl_cleanups='endGraceMs'
+dl_cleanups='endGraceMs reapMs'
 dl_holds='sweepMs'
 dl_programs='heldMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \

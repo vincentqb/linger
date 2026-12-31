@@ -54,7 +54,7 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
   let term ← IO.getEnv "TERM"
   unless Linger.Os.Env.escapes terminal term do
     return .refused needsEscapes
-  let pending ← IO.mkRef (none : Option Os.Shell.Command.Job)
+  let pending ← IO.mkRef (none : Option (Os.Shell.Command.Job String))
   let paint :=
     Linger.Display.Listing.Paint.of (Linger.Os.Env.escapes terminal term)
       (Linger.Os.Env.withColor terminal (← IO.getEnv "NO_COLOR") term)
@@ -187,7 +187,7 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
         started ← monotonicMs
         sorting := sortNext
         sortNext := false
-        pending.set (some (← Os.Shell.Command.start executable args))
+        pending.set (some (← Os.Shell.Command.start executable args (Os.Shell.Command.text none)))
     return .cancel
   finally
     sizes.stop
